@@ -39,7 +39,7 @@ C:\Users\user\anaconda3\python.exe nl_closure\run_nl_closure.py --case all --no-
 ```
 
 所有产物写入 `nl_closure/out/`（已被 `.gitignore` 忽略），**不覆盖** `cases/`
-下 26 个算例的任何冻结证据。
+下 32 个算例（26 CB + 6 NL）的任何冻结证据。
 
 ## 文件
 

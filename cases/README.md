@@ -245,8 +245,9 @@ C:\Users\user\anaconda3\python.exe D:\AI-work\BridgeStudio\cases\run_cases_erect
 
 # 离线回归（只需 FEM-Eigen 构建产物，不需要 ANSYS）。
 # 构建目录须用与冻结证据同工具链的 mingw64 版本（见 tests/benchmark/README.md）。
-ctest --test-dir D:\AI-work\FEM-Eigen\_d_build --output-on-failure
-powershell -ExecutionPolicy Bypass -File D:\AI-work\FEM-Eigen\run_tests.ps1 -BuildDir _d_build
+# 当前 build/ 由仓库根的构建配置脚本以 Ninja + mingw64 g++ 重建；历史 _d_build 已清理。
+ctest --test-dir D:\AI-work\FEM-Eigen\build --output-on-failure
+D:\AI-work\FEM-Eigen\run_tests.ps1 -BuildDir build
 ```
 
 新增算例时：在 `cases/` 下建 `CBxx_*` 目录、写 `run_cases_*.py`，
