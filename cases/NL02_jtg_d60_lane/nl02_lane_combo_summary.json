@@ -1,0 +1,41 @@
+{
+  "case": "NL02",
+  "desc": "自然语言驱动车道荷载：影响线包络 S_Q + 恒载 S_G + 三种 JTG D60 组合",
+  "text": "40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 车道荷载",
+  "has_live": true,
+  "impact_factor": 1.32735063383,
+  "f1": 6.96870724252,
+  "qk_kn_m": 10.5,
+  "pk_kn": 340.0,
+  "n_live_entries": 40,
+  "live_disp_min_mm": -0.00314254605283,
+  "combos": [
+    {
+      "name": "基本组合（承载力）",
+      "expr": "1.2·S_G + 1.4·S_Q",
+      "control_my": 3351557.6957099997,
+      "elem": 4,
+      "end": "j",
+      "has_live": true,
+      "lane_defined": true
+    },
+    {
+      "name": "频遇组合（正常使用）",
+      "expr": "S_G + 0.7·S_Q",
+      "control_my": 1675778.8478549998,
+      "elem": 4,
+      "end": "j",
+      "has_live": true,
+      "lane_defined": true
+    },
+    {
+      "name": "准永久组合",
+      "expr": "S_G + 0.4·S_Q",
+      "control_my": 957587.91306,
+      "elem": 4,
+      "end": "j",
+      "has_live": true,
+      "lane_defined": true
+    }
+  ]
+}

@@ -93,6 +93,10 @@ class ModelSpec(BaseModel):
     material_name: str = "钢材 Q345"
     E: float = Field(2.06e11, description="弹性模量 Pa")
     rho: float = Field(7850.0, description="密度 kg/m^3")
+    # JTG D60 车道荷载：命中车道/活载/影响线/汽车荷载词时为 True。
+    # qk=10.5 kN/m、Pk 随跨径内插、冲击系数由内核按规范填，Python 侧不重复实现。
+    # 默认 False，保证未提车道的既有模型 .dat 逐位不变。
+    lane: bool = False
 
     @model_validator(mode="after")
     def _check_consistency(self) -> "ModelSpec":

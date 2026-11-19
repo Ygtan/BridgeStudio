@@ -1,0 +1,17 @@
+算例 NL02 : 自然语言驱动车道荷载：影响线包络 S_Q + 恒载 S_G + 三种 JTG D60 组合
+自然语言: 40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 车道荷载
+生成时间: 2026-11-19 16:49:16
+档位: B（规范解析锚点 + 内核影响线实证，无 ANSYS 车道通道）
+
+唯一数据源: ModelSpec(lane=True) -> nl_to_bridge.model_spec_to_bridge
+求解: solve_2d.py::solve_2d -> example_mixed.exe + example_influence.exe
+
+文件清单:
+  nl02_lane.nl.txt               自然语言原文
+  nl02_lane.model.json           BridgeSpec 模型快照
+  nl02_lane.dat                  前处理输出（含 *LANE_LOAD）
+  nl02_lane_envelope_lane1.txt   车道内力/位移包络（内核原始）
+  nl02_lane.out                  静力求解结果
+  compare_report.txt             规范核对 + 组合报告（档 B）
+
+复现: C:\Users\user\anaconda3\python.exe D:\AI-work\BridgeStudio\cases\run_lane_cases.py --case NL02

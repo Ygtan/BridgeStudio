@@ -134,6 +134,21 @@ def extract_material(text: str):
     return ("钢材 Q345", 2.06e11, 7850.0)
 
 
+_LANE_WORDS = r"车道|活载|影响线|汽车荷载|公路[--]?[IⅠ]级"
+
+
+def extract_lane(text: str) -> bool:
+    """是否启用 JTG D60 车道荷载。
+
+    命中「车道 / 活载 / 影响线 / 汽车荷载 / 公路-I级」即为 True；
+    但「不计 / 不考虑 / 不含 / 无车道活载」等否定式优先，返回 False。
+    规范参数（qk / Pk / 冲击系数）由内核填，Python 侧不重复实现。
+    """
+    if re.search(r"(?:不计|不考虑|不含|不考虑|无|去掉|排除)[^。；;]{0,6}(?:" + _LANE_WORDS + r")", text):
+        return False
+    return bool(re.search(_LANE_WORDS, text, re.I))
+
+
 # ---------- 组合成完整 spec ----------
 def parse_full(text: str, notes: list[str] | None = None) -> ModelSpec:
     """一句话 → ModelSpec。
@@ -155,6 +170,7 @@ def parse_full(text: str, notes: list[str] | None = None) -> ModelSpec:
         material_name=mat[0],
         E=mat[1],
         rho=mat[2],
+        lane=extract_lane(text),
     )
     sup = extract_supports(text, length)
     if sup is not None:
