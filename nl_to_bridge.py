@@ -132,13 +132,21 @@ def model_spec_to_bridge(ms: ModelSpec, *, n_elem: Optional[int] = None,
                                   self_weight=self_weight, notes=nt)
     spec = build_beam_bridge(**kw)
     for ld in ms.loads:
-        if ld.type != "point" or ld.position is None:
+        if ld.type != "point":
             continue
-        nid = _nearest_node(spec.nodes, float(ld.position), 0.0)
+        # 无位置标记时不静默丢荷载：按全桥跨中落点（与 build_beam_bridge
+        # 的 point_kN 语义一致），并把默认值写进 notes 交界面显示。
+        if ld.position is None:
+            pos = float(ms.length) / 2.0
+            nt.append(
+                f"集中力 {ld.value:g} kN 未写位置：按跨中 {pos:g} m 处理（默认值）")
+        else:
+            pos = float(ld.position)
+        nid = _nearest_node(spec.nodes, pos, 0.0)
         spec.nodal_loads.append(
             NodalLoadDef(node=nid, dof=2, value=-abs(float(ld.value)) * 1000.0))
         nt.append(
-            f"集中力 {ld.value:g} kN @ {ld.position:g} m -> 最近节点 {nid}")
+            f"集中力 {ld.value:g} kN @ {pos:g} m -> 最近节点 {nid}")
     return spec, nt
 
 

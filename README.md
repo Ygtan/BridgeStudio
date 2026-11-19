@@ -557,9 +557,9 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
 2. 任何数值新功能必须先有理论解或交叉校验（anastruct / MIDAS / 黄金基线）。
 3. 内核目录只在 `fem_eigen_export.py` 一处探测，其他模块一律复用。
 4. **ANSYS 算例归档回归守卫（独立于上面的 54 个 verify 脚本与 5443 项断言，
-   不计入其统计）**：`python cases/run_all.py check` 只读扫描 28 个算例目录 /
-   30 份校核报告，核对判定为 PASS 且关键产物数量不低于冻结值，输出
-   `30/30 通过` 并写 `cases/_regression_summary.txt`；`--strict-hash` 追加
+   不计入其统计）**：`python cases/run_all.py check` 只读扫描 30 个算例目录 /
+   32 份校核报告，核对判定为 PASS 且关键产物数量不低于冻结值，输出
+   `32/32 通过` 并写 `cases/_regression_summary.txt`；`--strict-hash` 追加
    报告字节级指纹校验，`--json` 供 CI 消费。基线在
    `cases/.regression/golden.csv`，只有确认结果变更合理后才用
    `run_all.py freeze` 显式刷新。真正重跑求解器走 `run_all.py run`
@@ -568,12 +568,13 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
 5. **独立解析锚点（破解「同源共犯」，与上一条正交）**：
    `python cases/verify_analytic_anchors.py` 用 `cases/analytic_anchors.py`
    的纯闭式解（不 import BridgeSpec / FEM-Eigen，不读任何算例配置）直接
-   校验 CB01~CB05 与 NL01 的 ANSYS 反力 / 挠度 / 支座弯矩 / 弹簧力，**26/26 通过**。
+   校验 CB01~CB05 与 NL01/NL03/NL04 的 ANSYS 反力 / 挠度 / 支座弯矩 / 弹簧力，
+   **36/36 通过**（NL03 两跨跨中集中力、NL04 简支梁闭式解为阶段 J 新增）。
    `run_all.py check` 只能证明「双求解器 + 同源导出」自洽，本守卫能发现
    `.dat` 与 `.inp` 同时写错这一类共同失效。3D 的 EB-vs-BEAM188 差异
    边界见 `cases/BEAM188_BOUNDARY.md`（未跑过的 L/h 扫描表不虚构）。
 6. **工程化接入状态如实登记**：`cases/ENGINEERING_STATUS.md` 区分「组件存在 /
-   环节打通 / 自动编排」三层。`verify_nl_to_cases.py` 3/3 实证自然语言 → 建模
+   环节打通 / 自动编排」三层。`verify_nl_to_cases.py` 12/12 实证自然语言 → 建模
    参数；`nl_to_bridge.py` + `cases/run_nl_cases.py` NL01 打通「自然语言 →
    FEM/ANSYS → 对比」等跨工况端到端；`cases/run_lane_cases.py` NL02 打通
    「自然语言 → JTG D60 车道 → 影响线包络 S_Q → 三组合」（B\* 档：无 ANSYS
@@ -592,15 +593,22 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    守卫/源码陈旧报告。**CI 明确不跑 ANSYS 端到端与 recompute**（无 Windows
    许可/exe），由本机 recompute 补位。口径：STALE ≠ 归档错误，触发本机复算，
    一致后才重新 freeze。详见 `cases/ENGINEERING_STATUS.md` §1b。
-8. **计算书与校核报告合流（阶段 I）**：`python cases/merge_calcbook.py --all`
-   把 golden.csv 的 30 份冻结报告转成 30 份独立 `*_calcbook.html`（A:3/B:24/B\*:1/C:2），
+8. **计算书与校核报告合流（阶段 I，阶段 J 扩至 32 份）**：`python cases/merge_calcbook.py --all`
+   把 golden.csv 的 32 份冻结报告转成 32 份独立 `*_calcbook.html`（A:5/B:24/B\*:1/C:2），
    **每章标注档位口径**、原文逐字搬运、附冻结 SHA 与判定行清单；只读归档、
    不重算力学、不改 golden（报告 SHA 前后不变）。档位映射 `TIER_MAP` 显式登记，
-   新增算例未登记会硬报错。`python cases/verify_calcbook.py` **156/156** 校验
+   新增算例未登记会硬报错。`python cases/verify_calcbook.py` **166/166** 校验
    档位全覆盖 / 原文完整 / 判定行无遗漏 / 低档误读警示 / 报告 SHA 未变；
    CI 加两步（守卫 + 重生成后 git 无差异）。合流计算书不在 golden 指纹内、
    不被 `run_all.py` 当校核报告；力学图表计算书仍走 `report_2d/3d` 四出口。
    详见 `cases/INDEX.md` §1 与 `cases/ENGINEERING_STATUS.md`。
+9. **映射层剩余工况（阶段 J）**：`verify_nl_to_cases.py` 12/12 校验多集中力逐条
+   定位、混合支座语义、两处降级 note。端到端新增 NL03（两跨跨中各100kN，修复
+   `extract_loads` 的全局串位 bug：旧版「跨中100kN 10米处50kN」两个力都落跨中）、
+   NL04（一端固支一端铰支，2D 竖向弯曲下 fixed 退化为 pinned，简支闭式解锚定），
+   均 FEM + ANSYS 对拍 PASS、独立闭式解直打 CSV 全过（锚点守卫 36/36）。
+   非等跨支座 / 局部 UDL 规则解析器产不出，已在 `nl_parser._note_unsupported`
+   显式登记降级 note，不建伪算例。回归基线 30/30→**32/32**。
 
 ### B 类后续项的口径文档
 

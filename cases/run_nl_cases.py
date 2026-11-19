@@ -35,7 +35,7 @@ from run_cases import _run, FEM_EXE, ANSYS_EXE, MSYS_BIN, MSYS_USR  # noqa: E402
 from nl_parser import parse_full  # noqa: E402
 from nl_to_bridge import model_spec_to_bridge  # noqa: E402
 from ansys_bridge import (spec_to_apdl, parse_fem_result,  # noqa: E402
-                          parse_ansys_csv, compare)
+                          parse_ansys_csv, compare, compare_generic)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -48,6 +48,28 @@ CASES = {
         text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 均布荷载 20kN/m",
         title="NL01 NL-driven two-span beam 2x20m UDL 20kN/m",
         desc="自然语言驱动：与 CB01 同几何/荷载，验证解析->映射->求解->对比全链",
+    ),
+    "NL03": dict(
+        folder="NL03_nl_multi_point_loads",
+        stem="nl03_multi_point",
+        n_spans=2,
+        text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 10m处集中力100kN 30m处集中力100kN",
+        title="NL03 two-span beam two midspan point loads 100kN each",
+        desc="多集中力：两跨跨中各100kN，验证 extract_loads 逐条定位 + 映射层落点",
+        mode="generic",
+        grade="档 A：FEM + ANSYS 双求解器对拍 + 独立闭式解（见 verify_analytic_anchors.py NL03 段）",
+        note="两跨跨中集中力各100kN（每跨10m处）；闭式解 R_end=5P/16, R_mid=11P/8, M_mid=-3PL/16",
+    ),
+    "NL04": dict(
+        folder="NL04_nl_mixed_supports",
+        stem="nl04_mixed_support",
+        n_spans=1,
+        text="40m 一端固支一端铰支 矩形截面 h=1.2m b=0.6m 均布荷载20kN/m",
+        title="NL04 propped-fixed beam (2D vertical: fixed degenerates to pinned)",
+        desc="混合支座：验证 fixed 在 2D 竖向弯曲下退化为 pinned，反力/挠度=简支解",
+        mode="generic",
+        grade="档 A：FEM + ANSYS 双求解器对拍 + 简支闭式解（见 verify_analytic_anchors.py NL04 段）",
+        note="一端固支一端铰支，40m 单跨，UDL 20kN/m；内核不约束转角，竖向解=简支梁",
     ),
 }
 
@@ -86,12 +108,15 @@ def run_case(name: str, generate_only: bool = False) -> bool:
     print("  前处理   : {}  ({} 行)".format(dat.name, len(dat.read_text(encoding='utf-8').splitlines())))
     print("  ANSYS APDL: {}  ({} 行)".format(inp.name, len(inp.read_text(encoding='utf-8').splitlines())))
 
-    # 与 CB01 归档逐位比对（.dat 同源应完全一致）
+    # 与 CB01 归档逐位比对：仅 NL01（同几何/荷载）应完全一致；
+    # 其余工况（如 NL03 多集中力）荷载不同，不做此比对。
     cb_dat = HERE / "CB01_two_span_continuous_beam" / "cb01_2span.dat"
-    if cb_dat.exists():
-        same = dat.read_text(encoding="utf-8") == cb_dat.read_text(encoding="utf-8")
-        log.append("与 CB01 .dat 逐位一致: {}".format(same))
-        print("  与 CB01 .dat 逐位一致: {}".format(same))
+    same_with_cb01 = None
+    if cfg.get("same_as_cb01") or name == "NL01":
+        if cb_dat.exists():
+            same_with_cb01 = dat.read_text(encoding="utf-8") == cb_dat.read_text(encoding="utf-8")
+            log.append("与 CB01 .dat 逐位一致: {}".format(same_with_cb01))
+            print("  与 CB01 .dat 逐位一致: {}".format(same_with_cb01))
 
     csvs = [case_dir / (stem + s) for s in ("_disp.csv", "_reac.csv", "_elem.csv")]
     for p in csvs:
@@ -133,17 +158,23 @@ def run_case(name: str, generate_only: bool = False) -> bool:
     adisp = parse_ansys_csv(csvs[0])
     areac = parse_ansys_csv(csvs[1])
     aelem = parse_ansys_csv(csvs[2])
-    report, ok = compare(spec, fem, adisp, areac, aelem,
-                         stem=stem, n_spans=cfg["n_spans"])
+    if cfg.get("mode") == "generic":
+        report, ok = compare_generic(spec, fem, adisp, areac, aelem,
+                                     stem=stem, note=cfg.get("note", ""))
+        grade = cfg.get("grade", "档 B：FEM + ANSYS 双求解器对拍 + 力平衡")
+    else:
+        report, ok = compare(spec, fem, adisp, areac, aelem,
+                             stem=stem, n_spans=cfg["n_spans"])
+        grade = "档 A：闭式解 + FEM + ANSYS 三方对拍"
     header = ("=" * 78 + "\n"
-              "自然语言驱动算例 {} (档 A：闭式解 + FEM + ANSYS 三方对拍)\n"
+              "自然语言驱动算例 {} ({})\n"
               "  NL 输入  : {}\n"
               "  解析备注 : {}\n"
               "  映射路径 : ModelSpec -> nl_to_bridge.model_spec_to_bridge -> BridgeSpec\n"
               "  .dat 与 CB01 逐位一致: {}\n"
               + "=" * 78 + "\n").format(
-                  name, cfg["text"], "；".join(notes) or "无",
-                  any("逐位一致: True" in x for x in log))
+                  name, grade, cfg["text"], "；".join(notes) or "无",
+                  same_with_cb01 if same_with_cb01 is not None else "不适用（工况不同）")
     report = header + report
     (case_dir / "compare_report.txt").write_text(report, encoding="utf-8")
     print("\n".join(report.splitlines()[-6:]))

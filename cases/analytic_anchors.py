@@ -20,6 +20,20 @@
 from __future__ import annotations
 
 
+def simple_span_udl(q: float, L: float, EI: float, x: float | None = None) -> dict:
+    """单跨简支梁满布均布荷载 q（N/m，向下取正）。
+
+    用于 NL04：2D 竖向弯曲下内核不约束转角，fixed 端退化为 pinned，
+    故「一端固支一端铰支」的竖向解与简支梁相同。
+    """
+    out = dict(R_end=q * L / 2.0,
+               M_mid=q * L * L / 8.0,
+               total=q * L)
+    if x is not None:
+        out["v"] = q * x * (L ** 3 - 2.0 * L * x * x + x ** 3) / (24.0 * EI)
+    return out
+
+
 def two_span_udl(q: float, L: float, EI: float, x: float | None = None) -> dict:
     """两跨等跨连续梁，满布均布荷载 q（N/m，向下取正）。"""
     if not (0.0 <= x or x is None):

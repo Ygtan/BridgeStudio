@@ -1,0 +1,639 @@
+
+ ANSYS Multiphysics                                
+
+
+ *------------------------------------------------------------------*
+ |                                                                  |
+ |   W E L C O M E   T O   T H E   A N S Y S (R)  P R O G R A M     |
+ |                                                                  |
+ *------------------------------------------------------------------*
+
+
+
+
+ ***************************************************************
+ *            ANSYS Release 18.0     LEGAL NOTICES             *
+ ***************************************************************
+ *                                                             *
+ * Copyright 2016 SAS IP, Inc.  All rights reserved.           *
+ * Unauthorized use, distribution or duplication is            *
+ * prohibited.                                                 *
+ *                                                             *
+ * Ansys is a registered trademark of ANSYS, Inc. or its       *
+ * subsidiaries in the United States or other countries.       *
+ * See the ANSYS, Inc. online documentation or the ANSYS, Inc. *
+ * documentation CD or online help for the complete Legal      *
+ * Notice.                                                     *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * THIS ANSYS SOFTWARE PRODUCT AND PROGRAM DOCUMENTATION       *
+ * INCLUDE TRADE SECRETS AND CONFIDENTIAL AND PROPRIETARY      *
+ * PRODUCTS OF ANSYS, INC., ITS SUBSIDIARIES, OR LICENSORS.    *
+ * The software products and documentation are furnished by    *
+ * ANSYS, Inc. or its subsidiaries under a software license    *
+ * agreement that contains provisions concerning               *
+ * non-disclosure, copying, length and nature of use,          *
+ * compliance with exporting laws, warranties, disclaimers,    *
+ * limitations of liability, and remedies, and other           *
+ * provisions.  The software products and documentation may be *
+ * used, disclosed, transferred, or copied only in accordance  *
+ * with the terms and conditions of that software license      *
+ * agreement.                                                  *
+ *                                                             *
+ * ANSYS, Inc. is a UL registered                              *
+ * ISO 9001:2008 company.                                      *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * This product is subject to U.S. laws governing export and   *
+ * re-export.                                                  *
+ *                                                             *
+ * For U.S. Government users, except as specifically granted   *
+ * by the ANSYS, Inc. software license agreement, the use,     *
+ * duplication, or disclosure by the United States Government  *
+ * is subject to restrictions stated in the ANSYS, Inc.        *
+ * software license agreement and FAR 12.212 (for non-DOD      *
+ * licenses).                                                  *
+ *                                                             *
+ ***************************************************************
+
+ Release 18.0
+     
+ Point Releases and Patches installed:   
+     
+ ANSYS, Inc. Products Release 18.0   
+ ANSYS Mechanical Products Release 18.0  
+ ANSYS Autodyn Release 18.0  
+ ANSYS LS-DYNA Release 18.0  
+ ANSYS AIM Release 18.0  
+ ANSYS CFX (includes ANSYS CFD-Post) Release 18.0
+ ANSYS Fluent (includes ANSYS CFD-Post) Release 18.0 
+ ANSYS TurboGrid Release 18.0
+ ANSYS FENSAP-ICE Release 18.0   
+ ANSYS Polyflow (includes ANSYS CFD-Post) Release 18.0   
+ ANSYS Forte Release 18.0
+ ANSYS Chemkin Release 18.0  
+ ANSYS ICEM CFD Release 18.0 
+ ANSYS Aqwa Release 18.0 
+ ANSYS Icepak (includes ANSYS CFD-Post) Release 18.0 
+ AutoCAD Release 18.0
+ ACIS Release 18.0   
+ Catia, Version 4 Release 18.0   
+ Catia, Version 6 Release 18.0   
+ Creo Elements/Direct Modeling Release 18.0  
+ Inventor Release 18.0   
+ JTOpen Release 18.0 
+ NX Release 18.0 
+ Parasolid Release 18.0  
+ Creo Parametric (formerly Pro/ENGINEER) Release 18.0
+ Solid Edge Release 18.0 
+ SolidWorks Release 18.0 
+ ANSYS, Inc. License Manager Release 18.0
+
+
+          *****  ANSYS COMMAND LINE ARGUMENTS  *****
+  INITIAL JOBNAME              = nl04_mixed_support                                                                                                                                                                                                                                      
+  BATCH MODE REQUESTED (-b)    = LIST
+  INPUT FILE COPY MODE (-c)    = COPY
+
+ RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
+ CURRENT JOBNAME=nl04_mixed_support  19:10:56  NOV 19, 2026 CP=      0.219
+
+     1  /BATCH  
+     2  /TITLE,NL04 propped-fixed beam (2D vertical: fixed degenerates to pinned)   
+     3  ! Generated by BridgeStudio/ansys_bridge.py from ONE BridgeSpec 
+     4  ! Same nodes/elements/material/section/BC/loads as the FEM-Eigen .dat   
+     5  /PREP7  
+     6  ! ---- Element type: 2D elastic beam (Euler-Bernoulli) ---- 
+     7  ET,1,BEAM3  
+     8  ! ---- Real constant: ARCT, IZZ, HEIGHT ----
+     9  R,1,0.72,0.0864,1.2 
+    10  ! ---- Material ----
+    11  MP,EX,1,2.06e+11
+    12  MP,PRXY,1,0.3   
+    13  MP,DENS,1,7850  
+    14  MP,ALPX,1,1.2e-05   
+    15  ! ---- Nodes ----   
+    16  N,1,0,0,0.0 
+    17  N,2,4,0,0.0 
+    18  N,3,8,0,0.0 
+    19  N,4,12,0,0.0
+    20  N,5,16,0,0.0
+    21  N,6,20,0,0.0
+    22  N,7,24,0,0.0
+    23  N,8,28,0,0.0
+    24  N,9,32,0,0.0
+    25  N,10,36,0,0.0   
+    26  N,11,40,0,0.0   
+    27  ! ---- Elements ----
+    28  TYPE,1  
+    29  MAT,1   
+    30  REAL,1  
+    31  E,1,2   
+    32  E,2,3   
+    33  E,3,4   
+    34  E,4,5   
+    35  E,5,6   
+    36  E,6,7   
+    37  E,7,8   
+    38  E,8,9   
+    39  E,9,10  
+    40  E,10,11 
+    41  ! ---- Boundary conditions (1=UX 2=UY 3=ROTZ) ----  
+    42  D,1,UX,0
+    43  D,1,UY,0
+    44  D,11,UY,0   
+    45  ! ---- Loads ----   
+    46  *DO,EID,1,10
+    47   SFBEAM,EID,1,PRES,20000,20000  
+    48  *ENDDO  
+    49  ! ---- Solve ----   
+    50  FINISH  
+    51  /SOLU   
+    52  ANTYPE,STATIC   
+    53  SOLVE   
+    54  FINISH  
+    55  ! ---- Post-processing: export machine-readable results ----
+    56  /POST1  
+    57  SET,LAST
+    58  ! BEAM3 SMISC: 1/2/6 = N/V/M at I, 7/8/12 = N/V/M at J  
+    59  ETABLE,ENI,SMISC,1  
+    60  ETABLE,EVI,SMISC,2  
+    61  ETABLE,EMI,SMISC,6  
+    62  ETABLE,ENJ,SMISC,7  
+    63  ETABLE,EVJ,SMISC,8  
+    64  ETABLE,EMJ,SMISC,12 
+    65  *DIM,ADSP,ARRAY,11,4
+    66  *DO,I,1,11  
+    67   ADSP(I,1)=I
+    68   *GET,TMP,NODE,I,U,X
+    69   ADSP(I,2)=TMP  
+    70   *GET,TMP,NODE,I,U,Y
+    71   ADSP(I,3)=TMP  
+    72   *GET,TMP,NODE,I,ROT,Z  
+    73   ADSP(I,4)=TMP  
+    74  *ENDDO  
+    75  ! *VWRITE with an array starting index writes ALL remaining rows;   
+    76  ! do NOT wrap it in a *DO loop (that duplicates the tail).  
+    77  *CFOPEN,nl04_mixed_support_disp,csv 
+    78  *VWRITE,ADSP(1,1),ADSP(1,2),ADSP(1,3),ADSP(1,4) 
+    79   (1X,F8.0,3(1X,E18.10)) 
+    80  *CFCLOS 
+    81  *DIM,ARCT,ARRAY,11,3
+    82  *DO,I,1,11  
+    83   ARCT(I,1)=I
+    84   *GET,TMP,NODE,I,RF,FX  
+    85   ARCT(I,2)=TMP  
+    86   *GET,TMP,NODE,I,RF,FY  
+    87   ARCT(I,3)=TMP  
+    88  *ENDDO  
+    89  *CFOPEN,nl04_mixed_support_reac,csv 
+    90  *VWRITE,ARCT(1,1),ARCT(1,2),ARCT(1,3)   
+    91   (1X,F8.0,2(1X,E18.10)) 
+    92  *CFCLOS 
+    93  *DIM,AELM,ARRAY,10,7
+    94  *DO,I,1,10  
+    95   AELM(I,1)=I
+    96   *GET,TMP,ELEM,I,ETAB,ENI   
+    97   AELM(I,2)=TMP  
+    98   *GET,TMP,ELEM,I,ETAB,EVI   
+    99   AELM(I,3)=TMP  
+   100   *GET,TMP,ELEM,I,ETAB,EMI   
+   101   AELM(I,4)=TMP  
+   102   *GET,TMP,ELEM,I,ETAB,ENJ   
+   103   AELM(I,5)=TMP  
+   104   *GET,TMP,ELEM,I,ETAB,EVJ   
+   105   AELM(I,6)=TMP  
+   106   *GET,TMP,ELEM,I,ETAB,EMJ   
+   107   AELM(I,7)=TMP  
+   108  *ENDDO  
+   109  *CFOPEN,nl04_mixed_support_elem,csv 
+   110  *VWRITE,AELM(1,1),AELM(1,2),AELM(1,3),AELM(1,4),AELM(1,5),AELM(1,6),AELM(1,7)   
+   111   (1X,F8.0,6(1X,E18.10)) 
+   112  *CFCLOS 
+   113  FINISH  
+   114  /EXIT,NOSAVE
+
+ RUN SETUP PROCEDURE FROM FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans
+
+ /INPUT FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans  LINE=       0
+
+ TITLE= 
+ NL04 propped-fixed beam (2D vertical: fixed degenerates to pinned)            
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   19:10:56  NOV 19, 2026 CP=      0.297
+
+ NL04 propped-fixed beam (2D vertical: fixed degenerates to pinned)            
+
+
+
+          ***** ANSYS ANALYSIS DEFINITION (PREP7) *****
+
+ ELEMENT TYPE       1 IS BEAM3        2-D ELASTIC BEAM            
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    ROTZ
+  TWO-DIMENSIONAL MODEL
+
+ REAL CONSTANT SET       1  ITEMS   1 TO   6
+   0.72000      0.86400E-01   1.2000       0.0000       0.0000       0.0000    
+
+ MATERIAL         1     EX   =  0.2060000E+12  
+
+ MATERIAL         1     PRXY =  0.3000000      
+
+ MATERIAL         1     DENS =   7850.000      
+
+ MATERIAL         1     ALPX =  0.1200000E-04  
+
+ NODE         1  KCS=      0  X,Y,Z=  0.0000       0.0000       0.0000     
+
+ NODE         2  KCS=      0  X,Y,Z=  4.0000       0.0000       0.0000     
+
+ NODE         3  KCS=      0  X,Y,Z=  8.0000       0.0000       0.0000     
+
+ NODE         4  KCS=      0  X,Y,Z=  12.000       0.0000       0.0000     
+
+ NODE         5  KCS=      0  X,Y,Z=  16.000       0.0000       0.0000     
+
+ NODE         6  KCS=      0  X,Y,Z=  20.000       0.0000       0.0000     
+
+ NODE         7  KCS=      0  X,Y,Z=  24.000       0.0000       0.0000     
+
+ NODE         8  KCS=      0  X,Y,Z=  28.000       0.0000       0.0000     
+
+ NODE         9  KCS=      0  X,Y,Z=  32.000       0.0000       0.0000     
+
+ NODE        10  KCS=      0  X,Y,Z=  36.000       0.0000       0.0000     
+
+ NODE        11  KCS=      0  X,Y,Z=  40.000       0.0000       0.0000     
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      1       1      2
+
+ ELEMENT      2       2      3
+
+ ELEMENT      3       3      4
+
+ ELEMENT      4       4      5
+
+ ELEMENT      5       5      6
+
+ ELEMENT      6       6      7
+
+ ELEMENT      7       7      8
+
+ ELEMENT      8       8      9
+
+ ELEMENT      9       9     10
+
+ ELEMENT     10      10     11
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           11 TO          11 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ *DO LOOP ON PARAMETER= EID FROM  1.0000     TO  10.000     BY  1.0000    
+
+ SPECIFIED SURFACE LOAD PRES FOR BEAM ELEMENT       1  LKEY = 1
+     VALI,VALJ     =     20000.         20000.    
+
+ *ENDDO  INDEX= EID                             
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.297
+
+
+
+ *****  ANSYS SOLUTION ROUTINE  *****
+
+
+ PERFORM A STATIC ANALYSIS
+  THIS WILL BE A NEW ANALYSIS
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   19:10:56  NOV 19, 2026 CP=      0.297
+
+ NL04 propped-fixed beam (2D vertical: fixed degenerates to pinned)            
+
+
+
+                       S O L U T I O N   O P T I O N S
+
+   PROBLEM DIMENSIONALITY. . . . . . . . . . . . .2-D                  
+   DEGREES OF FREEDOM. . . . . . UX   UY   ROTZ
+   ANALYSIS TYPE . . . . . . . . . . . . . . . . .STATIC (STEADY-STATE)
+   GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
+
+ *** NOTE ***                            CP =       0.297   TIME= 19:10:56
+ Present time 0 is less than or equal to the previous time.  Time will   
+ default to 1.                                                           
+
+                      L O A D   S T E P   O P T I O N S
+
+   LOAD STEP NUMBER. . . . . . . . . . . . . . . .     1
+   TIME AT END OF THE LOAD STEP. . . . . . . . . .  1.0000    
+   NUMBER OF SUBSTEPS. . . . . . . . . . . . . . .     1
+   STEP CHANGE BOUNDARY CONDITIONS . . . . . . . .    NO
+   PRINT OUTPUT CONTROLS . . . . . . . . . . . . .NO PRINTOUT
+   DATABASE OUTPUT CONTROLS. . . . . . . . . . . .ALL DATA WRITTEN
+                                                  FOR THE LAST SUBSTEP
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= nl04_mixed_support.mntr                                                                                                                                                                                                                                             
+
+
+
+
+            **** CENTER OF MASS, MASS, AND MASS MOMENTS OF INERTIA ****
+
+  CALCULATIONS ASSUME ELEMENT MASS AT ELEMENT CENTROID
+
+  TOTAL MASS =  0.22608E+06
+
+                           MOM. OF INERTIA         MOM. OF INERTIA
+  CENTER OF MASS            ABOUT ORIGIN        ABOUT CENTER OF MASS
+
+  XC =   20.000          IXX =    0.000          IXX =    0.000    
+  YC =   0.0000          IYY =   0.1203E+09      IYY =   0.2984E+08
+  ZC =   0.0000          IZZ =   0.1203E+09      IZZ =   0.2984E+08
+                         IXY =    0.000          IXY =    0.000    
+                         IYZ =    0.000          IYZ =    0.000    
+                         IZX =    0.000          IZX =    0.000    
+
+
+  *** MASS SUMMARY BY ELEMENT TYPE ***
+
+  TYPE      MASS
+     1   226080.    
+
+ Range of element maximum matrix coefficients in global coordinates
+ Maximum = 3.708E+10 at element 10.                                      
+ Minimum = 3.708E+10 at element 10.                                      
+
+   *** ELEMENT MATRIX FORMULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        10  BEAM3         0.000   0.000000
+ Time at end of element matrix formulation CP = 0.328125.                
+
+ SPARSE MATRIX DIRECT SOLVER.
+  Number of equations =          30,    Maximum wavefront =      6
+  Memory allocated for solver              =     0.064 MB
+  Memory required for in-core solution     =     0.061 MB
+  Memory required for out-of-core solution =     0.059 MB
+
+ *** NOTE ***                            CP =       0.391   TIME= 19:10:56
+ The Sparse Matrix Solver is currently running in the in-core memory     
+ mode.  This memory mode uses the most amount of memory in order to      
+ avoid using the hard drive as much as possible, which most often        
+ results in the fastest solution time.  This mode is recommended if      
+ enough physical memory is present to accommodate all of the solver      
+ data.                                                                   
+ Sparse solver maximum pivot= 7.416E+10 at node 2 UX.                    
+ Sparse solver minimum pivot= 13348800 at node 6 UY.                     
+ Sparse solver minimum pivot in absolute value= 13348800 at node 6 UY.   
+
+   *** ELEMENT RESULT CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        10  BEAM3         0.000   0.000000
+
+   *** NODAL LOAD CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        10  BEAM3         0.000   0.000000
+ *** LOAD STEP     1   SUBSTEP     1  COMPLETED.    CUM ITER =      1
+ *** TIME =   1.00000         TIME INC =   1.00000      NEW TRIANG MATRIX
+
+
+ *** ANSYS BINARY FILE STATISTICS
+  BUFFER SIZE USED= 16384
+        0.062 MB WRITTEN ON ELEMENT MATRIX FILE: nl04_mixed_support.emat
+        0.062 MB WRITTEN ON ELEMENT SAVED DATA FILE: nl04_mixed_support.esav
+        0.062 MB WRITTEN ON ASSEMBLED MATRIX FILE: nl04_mixed_support.full
+        0.312 MB WRITTEN ON RESULTS FILE: nl04_mixed_support.rst
+
+ FINISH SOLUTION PROCESSING
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.516
+
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   19:10:56  NOV 19, 2026 CP=      0.516
+
+ NL04 propped-fixed beam (2D vertical: fixed degenerates to pinned)            
+
+
+
+          ***** ANSYS RESULTS INTERPRETATION (POST1) *****
+
+ *** NOTE ***                            CP =       0.516   TIME= 19:10:56
+ Reading results into the database (SET command) will update the current 
+ displacement and force boundary conditions in the database with the     
+ values from the results file for that load set.  Note that any          
+ subsequent solutions will use these values unless action is taken to    
+ either SAVE the current values or not overwrite them (/EXIT,NOSAVE).    
+
+
+ USE LAST SUBSTEP ON RESULT FILE  FOR LOAD CASE 0 
+
+ SET COMMAND GOT LOAD STEP=     1  SUBSTEP=     1  CUMULATIVE ITERATION=     1
+   TIME/FREQUENCY=  1.0000    
+ TITLE= NL04 propped-fixed beam (2D vertical: fixed degenerates to pinned)      
+
+ STORE ENI      FROM ITEM=SMIS COMP=   1  FOR ALL SELECTED ELEMENTS
+
+ STORE EVI      FROM ITEM=SMIS COMP=   2  FOR ALL SELECTED ELEMENTS
+
+ STORE EMI      FROM ITEM=SMIS COMP=   6  FOR ALL SELECTED ELEMENTS
+
+ STORE ENJ      FROM ITEM=SMIS COMP=   7  FOR ALL SELECTED ELEMENTS
+
+ STORE EVJ      FROM ITEM=SMIS COMP=   8  FOR ALL SELECTED ELEMENTS
+
+ STORE EMJ      FROM ITEM=SMIS COMP=  12  FOR ALL SELECTED ELEMENTS
+
+ SET PARAMETER DIMENSIONS ON  ADSP TYPE=ARRA  DIMENSIONS=    11     4     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  11.000     BY  1.0000    
+
+ PARAMETER ADSP(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Z     VALUE=-0.299652403E-02
+
+ PARAMETER ADSP(I,4) =   -0.2996524032E-02
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= nl04_mixed_support_disp.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ SET PARAMETER DIMENSIONS ON  ARCT TYPE=ARRA  DIMENSIONS=    11     3     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  11.000     BY  1.0000    
+
+ PARAMETER ARCT(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FY    VALUE=  400000.000     
+
+ PARAMETER ARCT(I,3) =     400000.0000    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= nl04_mixed_support_reac.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ SET PARAMETER DIMENSIONS ON  AELM TYPE=ARRA  DIMENSIONS=    10     7     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  10.000     BY  1.0000    
+
+ PARAMETER AELM(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ENI       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVI       VALUE= -400000.000    
+
+ PARAMETER AELM(I,3) =    -400000.0000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMI       VALUE= 0.124418875E-08
+
+ PARAMETER AELM(I,4) =    0.1244188752E-08
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ENJ       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVJ       VALUE= -320000.000    
+
+ PARAMETER AELM(I,6) =    -320000.0000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMJ       VALUE=  1440000.00    
+
+ PARAMETER AELM(I,7) =     1440000.000    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= nl04_mixed_support_elem.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ EXIT THE ANSYS POST1 DATABASE PROCESSOR
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.578
+
+
+
+ EXIT ANSYS WITHOUT SAVING DATABASE
+
+
+ NUMBER OF WARNING MESSAGES ENCOUNTERED=          0
+ NUMBER OF ERROR   MESSAGES ENCOUNTERED=          0
+
++--------------------- A N S Y S   S T A T I S T I C S ------------------------+
+
+Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
+Date Run: 11/19/2026   Time: 19:10     Process ID: 24652
+Operating System: Windows 10  (Build: 19045)
+
+Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
+
+Compiler: Intel(R) FORTRAN Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) C/C++ Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) Math Kernel Library Version 11.3.3 Product Build 20160413
+
+Number of machines requested            :    1
+Total number of cores available         :    8
+Number of physical cores available      :    4
+Number of processes requested           :    1
+Number of threads per process requested :    2
+Total number of cores requested         :    2 (Shared Memory Parallel)                    
+
+GPU Acceleration: Not Requested
+
+Job Name: nl04_mixed_support
+Working Directory: D:\AI-work\BridgeStudio\cases\NL04_nl_mixed_supports
+
+Total CPU time for main thread                    :        0.5 seconds
+Total CPU time summed for all threads             :        0.9 seconds
+
+Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
+Elapsed time spent solution - preprocessing       :        0.0 seconds
+Elapsed time spent computing solution             :        0.1 seconds
+Elapsed time spent solution - postprocessing      :        0.0 seconds
+Elapsed time spent post-processing model (/POST1) :        0.0 seconds
+ 
+Equation solver used                              :            Sparse (symmetric)
+Equation solver computational rate                :        0.2 Mflops
+
+Maximum total memory used                         :       10.0 MB
+Maximum total memory allocated                    :     2112.0 MB
+Total physical memory available                   :         16 GB
+
++------------------ E N D   A N S Y S   S T A T I S T I C S -------------------+
+
+
+ *---------------------------------------------------------------------------*
+ |                                                                           |
+ |                            ANSYS RUN COMPLETED                            |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Ansys Release 18.0          Build 18.0         UP20161219     WINDOWS x64 |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Database Requested(-db)  1024 MB    Scratch Memory Requested      1024 MB |
+ | Maximum Database Used       1 MB    Maximum Scratch Memory Used      9 MB |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ |        CP Time      (sec) =          0.859       Time  =  19:10:57        |
+ |        Elapsed Time (sec) =          5.000       Date  =  11/19/2026      |
+ |                                                                           |
+ *---------------------------------------------------------------------------*

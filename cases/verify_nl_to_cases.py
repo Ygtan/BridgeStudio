@@ -67,12 +67,62 @@ def main() -> int:
         print("  {:<26s} 自然语言 {:>22s}  CB01归档 {:>22s}  {}".format(
             label, str(a), str(b), "PASS" if ok else "FAIL"))
 
+    # ---- 阶段 J：剩余工况的解析/映射断言 ----
+    from nl_to_bridge import model_spec_to_bridge
+
+    n_extra = 0
+
+    def extra(label: str, got, expect) -> None:
+        nonlocal failed, n_extra
+        n_extra += 1
+        ok = got == expect
+        failed += (not ok)
+        print("  {:<26s} 实测 {:>22s}  期望 {:>22s}  {}".format(
+            label, str(got), str(expect), "PASS" if ok else "FAIL"))
+
+    print("-" * 92)
+    print("阶段 J：剩余工况（多集中力 / 混合支座 / 降级登记）")
+
+    # 多集中力：每个力独立定位，不再全局串位
+    ms = parse_full("40m 两跨连续梁 10m处集中力100kN 30m处集中力200kN")
+    extra("多集中力位置 (m)", [l.position for l in ms.loads if l.type == "point"],
+          [10.0, 30.0])
+    extra("多集中力值 (kN)", [l.value for l in ms.loads if l.type == "point"],
+          [100.0, 200.0])
+    mn: list[str] = []
+    spj, _ = model_spec_to_bridge(ms, notes=mn)
+    extra("多集中力落点 node", [l.node for l in spj.nodal_loads], [6, 16])
+    # 跨中 + 定点：旧版两个力都会落到跨中
+    ms2 = parse_full("40m 简支梁 跨中集中力100kN 10米处集中力50kN")
+    extra("跨中+定点位置 (m)", [l.position for l in ms2.loads if l.type == "point"],
+          [20.0, 10.0])
+
+    # 无位置集中力：不静默丢弃，按跨中默认落点
+    n3: list[str] = []
+    ms3 = parse_full("40m 梁 集中力100kN", n3)
+    sp3, _ = model_spec_to_bridge(ms3, notes=n3)
+    extra("无位置力默认落点 node", [l.node for l in sp3.nodal_loads], [6])
+    extra("无位置力默认提示", any("默认值" in n for n in n3), True)
+
+    # 混合支座：fixed 在竖向弯曲下退化为 pinned（边界不含转角 dof 3）
+    ms4 = parse_full("40m 一端固支一端铰支 均布荷载20kN/m")
+    extra("混合支座类型", [(s.position, s.type) for s in ms4.supports],
+          [(0.0, "fixed"), (40.0, "pinned")])
+
+    # 降级登记：非等跨支座 / 局部 UDL 必须给出 note，不静默按默认算
+    n5: list[str] = []
+    parse_full("40m 两跨连续梁 支座0m 15m 40m 均布荷载20kN/m", n5)
+    extra("非等跨支座降级 note", any("非等跨支座" in n for n in n5), True)
+    n6: list[str] = []
+    parse_full("40m 两跨连续梁 0~20m 均布荷载 20kN/m", n6)
+    extra("局部UDL降级 note", any("局部 UDL" in n for n in n6), True)
+
     print("-" * 92)
     print("  {} : {}".format(TEXT, "; ".join(notes[:2]) or "规则解析无备注"))
-    print("  边界: 本守卫只覆盖参数一致性；自然语言 -> APDL/ANSYS 的自动编排")
-    print("        尚未实现，CB 系列仍由 run_cases*.py 的手写 kwargs 驱动。")
-    print("  汇总: {}/{} 通过  ({})".format(len(checks) - failed, len(checks),
-                                        "PASS" if failed == 0 else "FAIL"))
+    print("  边界: 本守卫覆盖参数一致性 + 剩余工况解析/映射；端到端见 NL03/NL04 算例。")
+    print("  汇总: {}/{} 通过  ({})".format(
+        len(checks) + n_extra - failed, len(checks) + n_extra,
+        "PASS" if failed == 0 else "FAIL"))
     print("=" * 92)
     return 0 if failed == 0 else 1
 

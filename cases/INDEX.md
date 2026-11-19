@@ -1,12 +1,12 @@
 # CB / NL 算例索引与归档分层
 
-> 28 个算例目录（26 CB + 2 NL）/ 30 份校核报告 / 18 个驱动脚本。全局入口见 `run_all.py`，
+> 30 个算例目录（26 CB + 4 NL）/ 32 份校核报告 / 18 个驱动脚本。全局入口见 `run_all.py`，
 > 环境配置见 `env_config.py` + `REPRODUCE.md`，冻结基线见 `.regression/golden.csv`。
 > 本索引是人工可读口径表；机器判定以 `run_all.py check` 为准。
 >
-> **分档计算书**（阶段 I）：`python cases/merge_calcbook.py --all` 把 30 份冻结报告
-> 转成本目录 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字搬运、不重算力学），
-> `python cases/verify_calcbook.py` 156/156 校验零污染与档位正确。合流计算书**不在
+> **分档计算书**（阶段 I，阶段 J 扩至 32 份）：`python cases/merge_calcbook.py --all`
+> 把 32 份冻结报告转成本目录 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字
+> 搬运、不重算力学），`python cases/verify_calcbook.py` 166/166 校验零污染与档位正确。合流计算书**不在
 > golden 指纹内**、不被 `run_all.py` 当校核报告；档位口径仍以本文 §1 为准。
 >
 > **回归可信度三层**（2026-11-19 H 阶段）：归档指纹 `run_all.py check` 只证「归档未被删改」；
@@ -19,7 +19,7 @@
 
 | 档 | 含义 | 算例 |
 |---|---|---|
-| **A** | 有独立闭式解 + ANSYS 对标 | CB01 / CB02 / NL01 |
+| **A** | 有独立闭式解 + ANSYS 对标 | CB01 / CB02 / NL01 / NL03 / NL04 |
 | **B** | ANSYS 商业软件对标（无闭式解，含 NLGEOM / ARCLEN） | CB03–CB04、CB3D01–04、06–14、16–17、19、21–23 |
 | **B\*** | 规范解析锚点 + 内核实证，**无 ANSYS 通道**（车道影响线） | NL02 |
 | **C** | 内核自洽，**不参与 FEM-vs-ANSYS 数值对比** | CB3D05 / CB3D15 |
@@ -38,6 +38,8 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB01 | 两跨连续梁 2×20 m，UDL 20 kN/m，闭式解逐点 | run_cases.py | compare_report.txt | A |
 | NL01 | 自然语言驱动两跨梁（一句话→ModelSpec→BridgeSpec），与 CB01 同几何荷载、.dat 逐位一致 | run_nl_cases.py | compare_report.txt | A |
 | NL02 | 自然语言驱动 JTG D60 车道荷载：影响线包络 S_Q + 恒载 S_G + 三组合（qk/Pk/μ 规范核对） | run_lane_cases.py | compare_report.txt | **B\*** |
+| NL03 | 多集中力：两跨跨中各100kN，验证 extract_loads 逐条定位（修复全局串位 bug）；闭式解 R_end=5P/16 | run_nl_cases.py | compare_report.txt | A |
+| NL04 | 混合支座：一端固支一端铰支，验证 2D 竖向弯曲下 fixed 退化为 pinned；简支梁闭式解锚定 | run_nl_cases.py | compare_report.txt | A |
 | CB02 | 三跨箱梁 3×30 m，UDL 20 kN/m，闭式解支座弯矩 | run_cases.py | compare_report.txt | A |
 | CB03 | 两跨连续梁 + 自重（DENS + ACEL） | run_cases.py | compare_report.txt | B |
 | CB04 | 两跨连续梁 + 双 200 kN 集中力 | run_cases.py | compare_report.txt | B |
@@ -67,7 +69,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 **编号跳空**：CB3D18 / CB3D20 为预留未立项；稳定路径已由 CB3D17/CB3D22 覆盖，
 阶段态起点已由 CB3D23 覆盖。详见 `run_all.py list`。
 
-## 3. 归档分层（876 文件 / 261 MB）
+## 3. 归档分层（体积以实际 `du -sh cases` 为准，ANSYS 中间文件占大头）
 
 **最小证据集（必须保留，已入库）**
 - 前处理：`.dat` / `.model.json` / `.cfg.json` / 探针参数（`.sag` / `.beam` / `.snap` / `.frame`）

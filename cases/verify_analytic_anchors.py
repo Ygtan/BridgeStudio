@@ -25,7 +25,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from analytic_anchors import (  # noqa: E402
-    three_span_udl, two_span_midpoint_loads, two_span_udl, two_span_with_spring,
+    simple_span_udl, three_span_udl, two_span_midpoint_loads, two_span_udl,
+    two_span_with_spring,
 )
 
 RTOL = 1.0e-3
@@ -105,6 +106,38 @@ def run() -> int:
         ck.check("中支座反力 node11 (N)", reac[11][1], ref["R_mid"])
         ck.check("跨中挠度 node6 (m, 向下为正)", -disp[6][1], ref["v"])
         ck.check("中支座负弯矩 e10 j端 (N*m)", abs(elem[10][5]), abs(ref["M_mid"]))
+
+    # ---------- NL03 多集中力：两跨跨中各 100 kN ----------
+    # 验证 extract_loads 逐条定位 + 映射层落点：两个力若被解析成同一位置
+    # （旧版 bug：全局「跨中」覆盖），反力分布会与闭式解不符。
+    d = HERE / "NL03_nl_multi_point_loads"
+    if (d / "nl03_multi_point_reac.csv").exists():
+        ref = two_span_midpoint_loads(100000.0, L2)   # R_end=5P/16, R_mid=11P/8, M_mid=-3PL/16
+        reac = read_csv3(d / "nl03_multi_point_reac.csv")
+        disp = read_csv3(d / "nl03_multi_point_disp.csv")
+        elem = read_csv3(d / "nl03_multi_point_elem.csv")
+        print("[NL03] 多集中力 2x20m 两跨跨中各100kN（闭式解直打 ANSYS CSV）")
+        ck.check("端支座反力 node1 (N)", reac[1][1], ref["R_end"])
+        ck.check("中支座反力 node11 (N)", reac[11][1], ref["R_mid"])
+        ck.check("端支座反力 node21 (N)", reac[21][1], ref["R_end"])
+        ck.check("反力合计 (N)", reac[1][1] + reac[11][1] + reac[21][1], ref["total"])
+        ck.check("中支座负弯矩 e10 j端 (N*m)", abs(elem[10][5]), abs(ref["M_mid"]))
+
+    # ---------- NL04 混合支座：一端固支一端铰支 ----------
+    # 2D 竖向弯曲下内核不约束转角，fixed 端退化为 pinned；
+    # 故反力/挠度/跨中弯矩应等于 40m 简支梁 UDL 闭式解。
+    d = HERE / "NL04_nl_mixed_supports"
+    if (d / "nl04_mixed_support_reac.csv").exists():
+        ref = simple_span_udl(20000.0, 40.0, EI2, x=20.0)
+        reac = read_csv3(d / "nl04_mixed_support_reac.csv")
+        disp = read_csv3(d / "nl04_mixed_support_disp.csv")
+        elem = read_csv3(d / "nl04_mixed_support_elem.csv")
+        print("[NL04] 混合支座 40m UDL 20kN/m（fixed 退化为 pinned，简支解直打 CSV）")
+        ck.check("固定端反力 node1 (N)", reac[1][1], ref["R_end"])
+        ck.check("铰支端反力 node11 (N)", reac[11][1], ref["R_end"])
+        ck.check("跨中挠度 node6 (m, 向下为正)", -disp[6][1], ref["v"])
+        ck.check("跨中弯矩 e5 j端 (N*m)", abs(elem[5][5]), ref["M_mid"])
+        ck.check("反力合计 (N)", reac[1][1] + reac[11][1], ref["total"])
 
     # ---------- CB02 三跨 UDL ----------
     d = HERE / "CB02_three_span_continuous_beam"

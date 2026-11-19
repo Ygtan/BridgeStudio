@@ -45,7 +45,7 @@ GOLDEN = HERE / ".regression" / "golden.csv"
 #: 与 cases/INDEX.md §1 口径分档一致。显式列出每个算例短码，
 #: 新增算例若未登记会硬报错（不会静默归到 B 档）。
 TIER_MAP: dict[str, str] = {
-    "CB01": "A", "CB02": "A", "NL01": "A",
+    "CB01": "A", "CB02": "A", "NL01": "A", "NL03": "A", "NL04": "A",
     "NL02": "B*",
     "CB3D05": "C", "CB3D15": "C",
     "CB03": "B", "CB04": "B", "CB05": "B",

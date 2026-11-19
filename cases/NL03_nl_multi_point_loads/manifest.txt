@@ -1,0 +1,23 @@
+算例 NL03 : 多集中力：两跨跨中各100kN，验证 extract_loads 逐条定位 + 映射层落点
+自然语言: 40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 10m处集中力100kN 30m处集中力100kN
+生成时间: 2026-11-19 19:09:46
+
+唯一数据源: ModelSpec（nl_parser.parse_full）-> BridgeSpec（nl_to_bridge）
+  解析备注 = 未声明自重，gravity=0（与均布荷载闭式解锚点一致）；集中力 100 kN @ 10 m -> 最近节点 6；集中力 100 kN @ 30 m -> 最近节点 16
+  映射层   = nl_to_bridge.py::model_spec_to_bridge
+
+文件清单:
+  nl03_multi_point.nl.txt      自然语言原文
+  nl03_multi_point.dat         BridgeStudio 前处理输出
+  nl03_multi_point.model.json  BridgeSpec 模型快照（JSON）
+  nl03_multi_point.inp         ANSYS MAPDL 命令流（同源）
+  nl03_multi_point.result      FEM-Eigen 求解结果
+  nl03_multi_point_ansys.out   ANSYS 批处理输出
+  nl03_multi_point_disp/_reac/_elem.csv ANSYS 节点位移/反力/单元端力 CSV
+  compare_report.txt           三方对比报告（含 NL 来源标注）
+  run_log.txt                  运行命令与退出码
+
+复现步骤:
+  1) C:\Users\user\anaconda3\python.exe D:\AI-work\BridgeStudio\cases\run_nl_cases.py --case NL03
+  2) FEM-Eigen: D:\AI-work\FEM-Eigen\build\example_mixed.exe nl03_multi_point.dat
+  3) ANSYS: C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe -b -j nl03_multi_point -i nl03_multi_point.inp -o nl03_multi_point_ansys.out

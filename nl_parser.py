@@ -110,20 +110,30 @@ def extract_supports(text: str, length: float) -> list[Support] | None:
     return None
 
 
+#: 集中力位置：只在该荷载**前文近邻窗口**里找，避免多个集中力串位。
+#: 支持「10m处 / 10米处 / 10米 处 / 跨中」；取窗口内最后一个标记即最近的一个。
+_POINT_POS_RE = re.compile(
+    r"([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)\s*处|跨中", re.I)
+
+
 def extract_loads(text: str, length: float) -> list[Load]:
     loads: list[Load] = []
     # 均布荷载：必须带 /m
     for m in re.finditer(r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN/m|千牛/米|kn/m|KN/m)", text, re.I):
         loads.append(Load(type="udl", value=float(m.group(1)), start=None, end=None))
-    # 集中力：裸 kN（不带 /m）
-    for m in re.finditer(r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN|千牛|kn|KN)(?!/m)", text):
+    # 集中力：裸 kN（不带 /m）。位置逐条抓：早先版本全句只找一个
+    # 「X米 处」再被全局「跨中」覆盖，导致「跨中100kN 10米处50kN」两个力
+    # 都落到跨中、「10m处100kN 30m处200kN」两个力都丢位置。这里改为在每个
+    # kN 匹配的前文 26 字符窗口内独立取最近标记；无标记的集中力 position=None
+    # （由映射层显式登记，不再静默丢荷载）。
+    for m in re.finditer(r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN|千牛|kn|KN)(?!/m)", text, re.I):
         val = float(m.group(1))
         pos = None
-        pm = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*米\s*处", text)
-        if pm:
-            pos = float(pm.group(1))
-        if "跨中" in text:
-            pos = length / 2.0
+        window = text[max(0, m.start() - 26):m.start()]
+        hits = list(_POINT_POS_RE.finditer(window))
+        if hits:
+            h = hits[-1]
+            pos = length / 2.0 if h.group(0).lower().startswith("跨中") else float(h.group(1))
         loads.append(Load(type="point", value=val, position=pos))
     return loads
 
@@ -147,6 +157,39 @@ def extract_lane(text: str) -> bool:
     if re.search(r"(?:不计|不考虑|不含|不考虑|无|去掉|排除)[^。；;]{0,6}(?:" + _LANE_WORDS + r")", text):
         return False
     return bool(re.search(_LANE_WORDS, text, re.I))
+
+
+# ---------- 无法精确表达的工况：显式降级登记 ----------
+def _note_unsupported(text: str, length: float, n_spans: int,
+                      notes: list[str]) -> None:
+    """规则解析覆盖不了的语义，显式登记，不静默按默认值算。
+
+    与项目「抓不到就列默认值」口径一致：值仍按默认展开（等跨/全跨），
+    但必须在 notes 里说清楚，界面/调用方能显示给用户。
+    """
+    # 非等跨支座：「支座 0m 15m 40m」这类显式位置列表。
+    m_sup = re.search(r"支座[^。；;]{0,40}", text)
+    if m_sup:
+        positions = [float(x) for x in re.findall(
+            r"([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)", m_sup.group(0))]
+        if positions:
+            expected = [length * i / n_spans for i in range(n_spans + 1)]
+            if len(positions) != len(expected) or any(
+                    abs(a - b) > 1e-6 for a, b in zip(sorted(positions), expected)):
+                notes.append(
+                    f"支座位置 {positions} 与等跨 {[round(x,2) for x in expected]} "
+                    "不符：规则解析暂按等跨展开（非等跨支座需另建验证算例）")
+
+    # 局部 UDL：「0~20m 均布荷载 20kN/m」「0到20m …」「0-20m …」。
+    for m in re.finditer(
+            r"([0-9]+(?:\.[0-9]+)?)\s*(?:~|～|到|至|-)\s*([0-9]+(?:\.[0-9]+)?)\s*"
+            r"(?:米|m|M)[^。；;]{0,30}?(?:kN/m|千牛/米|kn/m|KN/m)", text, re.I):
+        a, b = float(m.group(1)), float(m.group(2))
+        if a > 1e-6 or b < length - 1e-6:
+            notes.append(
+                f"均布荷载区间 {a:g}~{b:g} m 非全跨：规则解析暂按全跨 "
+                f"{length:g} m 处理（局部 UDL 需另建验证算例）")
+            break
 
 
 # ---------- 组合成完整 spec ----------
@@ -176,7 +219,9 @@ def parse_full(text: str, notes: list[str] | None = None) -> ModelSpec:
     if sup is not None:
         spec.supports = sup
     spec.loads = extract_loads(text, length)
-    return guard_spec(spec, notes if notes is not None else [])
+    out_notes = notes if notes is not None else []
+    _note_unsupported(text, length, n_spans, out_notes)
+    return guard_spec(spec, out_notes)
 
 
 # ---------- 自然语言迭代修改 ----------
