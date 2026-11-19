@@ -24,13 +24,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
 HERE = Path(__file__).resolve().parent
 BRIDGESTUDIO = HERE.parent
 sys.path.insert(0, str(BRIDGESTUDIO))
 
-os.environ["PATH"] = (r"C:\msys64\mingw64\bin" + os.pathsep
-                      + os.environ.get("PATH", ""))
+os.environ["PATH"] = ENV.env()["PATH"]
 
 from ansys_bridge_sag import (  # noqa: E402
     BRIDGE_CFG, SAG_CFG, bridge_report, build_cases, model_snapshot,
@@ -39,8 +39,8 @@ from ansys_bridge_sag import (  # noqa: E402
 from fem_eigen_cable import parse_cable_result, solve_cable_bridge  # noqa: E402
 from suspension_3d import build_suspension_3d  # noqa: E402
 
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
-PROBE_EXE = Path(r"D:\AI-work\FEM-Eigen\build\cable_sag_probe.exe")
+ANSYS_EXE = ENV.ansys_exe
+PROBE_EXE = ENV.fem_exe("cable_sag_probe.exe")
 
 CASE = "CB3D14_cable_sag_ernst"
 STEM = "cb3d14_cable_sag"

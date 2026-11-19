@@ -31,13 +31,14 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
-BRIDGESTUDIO = Path(r"D:\AI-work\BridgeStudio")
-FEM_EIGEN = Path(r"D:\AI-work\FEM-Eigen")
+BRIDGESTUDIO = Path(__file__).resolve().parent.parent
+FEM_EIGEN = ENV.fem_eigen_dir
 FEM_EXE = FEM_EIGEN / "build" / "example_mixed.exe"
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
-MSYS_BIN = r"C:\msys64\mingw64\bin"
-MSYS_USR = r"C:\msys64\usr\bin"
+ANSYS_EXE = ENV.ansys_exe
+MSYS_BIN = str(ENV.msys_bin) if ENV.msys_bin else ""
+MSYS_USR = str(ENV.msys_usr) if ENV.msys_usr else ""
 CASES_DIR = Path(__file__).resolve().parent
 
 sys.path.insert(0, str(BRIDGESTUDIO))

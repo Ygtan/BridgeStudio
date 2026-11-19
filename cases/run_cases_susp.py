@@ -28,13 +28,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
 HERE = Path(__file__).resolve().parent
 BRIDGESTUDIO = HERE.parent
 sys.path.insert(0, str(BRIDGESTUDIO))
 
-os.environ["PATH"] = (r"C:\msys64\mingw64\bin" + os.pathsep
-                      + os.environ.get("PATH", ""))
+os.environ["PATH"] = ENV.env()["PATH"]
 
 from suspension_3d import build_suspension_3d  # noqa: E402
 from fem_eigen_cable import solve_cable_bridge  # noqa: E402
@@ -45,7 +45,7 @@ from ansys_bridge_susp import (  # noqa: E402
     unstrained_lengths,
 )
 
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
+ANSYS_EXE = ENV.ansys_exe
 
 #: 两个体系共用的参数。索自重 cable_dens=0 -> W=0，关闭垂度/Ernst，
 #: 与 ANSYS LINK180 的无垂度轴向杆一致；索面积取较大值使初应变落在

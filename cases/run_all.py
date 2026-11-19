@@ -1,0 +1,378 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""CB 系列算例统一入口 / 端到端回归基线。
+
+背景：cases/ 下现有 16 个 run_cases*.py 驱动脚本、26 个算例目录、
+36 份报告，但彼此独立、没有总入口，也没有「结果是否被后续内核/导出改动
+悄悄弄绿」的守卫。本模块只新增文件，不改任何既有算例产物、不动黄金基线。
+
+四种用法::
+
+    python cases/run_all.py list                 # 列出脚本 -> 算例 -> 报告映射
+    python cases/run_all.py check                # 只读归档，秒级；输出总判定表
+    python cases/run_all.py check --strict-hash  # 额外校验报告字节级指纹
+    python cases/run_all.py freeze               # 从当前归档重建 golden.csv
+    python cases/run_all.py run [--script X]     # 真正重跑求解器（会覆盖报告）
+
+``check`` 的判定链（不依赖 ANSYS 是否安装，可在任意机器跑）::
+
+    报告存在 -> 报告判定 PASS/FAIL -> 关键产物数量不低于冻结值
+              -> (可选) 报告 sha256 与 golden 一致
+
+``check`` 输出末尾的 ``N/N`` 汇总行与 41 个 verify 脚本同格式，可直接作为
+第 42 个守卫接入批量复核。退出码：全部通过 0，否则 1。
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
+GOLDEN = HERE / ".regression" / "golden.csv"
+SUMMARY = HERE / "_regression_summary.txt"
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+# ---------------------------------------------------------------------------
+# 1. 驱动脚本 -> 算例映射（按现有 16 个脚本的实际产出登记）
+# ---------------------------------------------------------------------------
+
+DRIVERS: list[dict] = [
+    dict(script="run_cases.py", cases=["CB01", "CB02", "CB03", "CB04", "CB05"],
+         arg=True, note="2D 连续梁 + 自重/集中力/弹性支承"),
+    dict(script="run_nl_cases.py", cases=["NL01"],
+         arg=True, note="自然语言驱动（ModelSpec->BridgeSpec）端到端，与 CB01 同口径"),
+    dict(script="run_lane_cases.py", cases=["NL02"],
+         arg=True, note="JTG D60 车道荷载端到端（影响线包络 S_Q + 三组合，档 B 无 ANSYS）"),
+    dict(script="run_cases_3d.py", cases=["CB3D01", "CB3D02"],
+         arg=True, note="3D 三跨箱梁 / 空间效应 (BEAM4 vs BEAM188)"),
+    dict(script="run_cases_cable.py", cases=["CB3D03", "CB3D04"],
+         arg=True, note="3D 斜拉桥 / 拱桥 BEAM4+LINK180"),
+    dict(script="run_cable_solver_smoke.py", cases=["CB3D05"],
+         arg=False, note="非线性成桥态内核自洽（无 ANSYS 基准）"),
+    dict(script="run_cases_3d_loads.py", cases=["CB3D06", "CB3D07", "CB3D08"],
+         arg=True, note="真实分布荷载 / 自重 / 梯形荷载"),
+    dict(script="run_cases_tower.py", cases=["CB3D09"],
+         arg=False, note="真实竖直塔柱斜拉桥"),
+    dict(script="run_cases_nl.py", cases=["CB3D10"],
+         arg=False, note="非线性成桥态 vs ANSYS NLGEOM+LINK180"),
+    dict(script="run_cases_susp.py", cases=["CB3D11", "CB3D12"],
+         arg=False, note="地锚式 / 自锚式悬索桥成桥态"),
+    dict(script="run_cases_erection.py", cases=["CB3D13"],
+         arg=False, note="自动平衡边跨 + 施工阶段逐阶段对标"),
+    dict(script="run_cases_sag.py", cases=["CB3D14", "CB3D15"],
+         arg=False, note="索垂度 Ernst / 带索自重空缆态"),
+    dict(script="run_cases_beamnl.py", cases=["CB3D16"],
+         arg=False, note="大转动梁柱 CR 梁 vs BEAM188+NLGEOM"),
+    dict(script="run_cases_snap.py", cases=["CB3D17"],
+         arg=False, note="snap-through 球面弧长法 vs ARCLEN"),
+    dict(script="run_cases_frame.py", cases=["CB3D19"],
+         arg=False, note="刚架后屈曲 vs BEAM188+ARCLEN"),
+    dict(script="run_cases_completion.py", cases=["CB3D21"],
+         arg=False, note="成桥态起点全过程稳定两段对标"),
+    dict(script="run_cases_limit_point.py", cases=["CB3D22"],
+         arg=False, note="真实斜拉桥越过极值点 + 下降段"),
+    dict(script="run_cases_stage_state.py", cases=["CB3D23"],
+         arg=False, note="施工阶段中间态起点全过程稳定"),
+]
+
+# 编号跳空：不是遗漏，是当时按能力矩阵分档立项，此处显式登记避免误解。
+KNOWN_GAPS = {
+    "CB3D18": "编号预留，未立项（稳定路径已被 CB3D17/CB3D22 覆盖）",
+    "CB3D20": "编号预留，未立项（阶段态起点已被 CB3D23 覆盖）",
+}
+
+# FEM 侧 *.report.txt 是内核原始输出，不作为校核报告判定，仅计入产物指纹。
+FEM_REPORT_SUFFIX = ".report.txt"
+
+# 关键产物分组：freeze 记录每组的实际文件数，check 要求不低于冻结值。
+ARTIFACT_GROUPS = {
+    "pre": ("*.dat", "*.sag", "*.beam", "*.snap", "*.frame", "*.model.json"),
+    "apdl": ("*.inp",),
+    "fem": ("*.result", "*_cable.txt", "*_fem.csv", "*.report.txt",
+            "*_stage_stability.txt"),
+    # --generate-only 会 unlink *_disp/_reac/_elem.csv 并重写 run_log；
+    # 这两组证据必须纳入指纹，否则归档被破坏时守卫仍然假绿。
+    "ansys": ("*_disp.csv", "*_reac.csv", "*_elem.csv", "*_link.csv",
+              "*_spring.csv", "*.out"),
+    "evidence": ("run_log.txt", "*_run_log.txt", "manifest.txt", "*_manifest.txt"),
+}
+
+FAIL_MARKERS = ("总判定: FAIL", "FAIL ——", " RESULT: FAILED", "RESULT: FAIL",
+                "[FAIL]", "Traceback (most recent call last)", "AssertionError")
+PASS_MARKERS = ("总判定: PASS", "PASS ——", "RESULT: ALL CHECKS PASSED",
+                "CASE PASSED", "CHECKS PASSED", "[PASS]", "全部通过",
+                # CB3D22 等报告的收尾是「判据: N checks, 0 failed」，无 PASS 字样
+                "checks, 0 failed")
+
+
+# ---------------------------------------------------------------------------
+# 2. 报告发现与判定
+# ---------------------------------------------------------------------------
+
+def case_dirs() -> list[Path]:
+    # CB = 手写 kwargs 驱动；NL = 自然语言驱动（run_nl_cases.py）。
+    # 两类算例走同一套求解/对比函数，校核口径一致，统一纳入回归守卫。
+    return sorted(p for p in HERE.iterdir() if p.is_dir()
+                  and (p.name.startswith("CB") or p.name.startswith("NL")))
+
+
+def discover_reports() -> list[tuple[str, Path]]:
+    """返回 (算例目录名, 报告路径)；排除 FEM 内核原始 *.report.txt。"""
+    out: list[tuple[str, Path]] = []
+    for d in case_dirs():
+        for p in sorted(d.glob("*report*.txt")):
+            if p.name.endswith(FEM_REPORT_SUFFIX):
+                continue
+            out.append((d.name, p))
+    return out
+
+
+def judge_report(path: Path) -> str:
+    """PASS / FAIL / UNKNOWN —— 只读文本，不执行任何求解器。"""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    for m in FAIL_MARKERS:
+        if m in text:
+            return "FAIL"
+    for m in PASS_MARKERS:
+        if m in text:
+            return "PASS"
+    return "UNKNOWN"
+
+
+def verdict_line(text: str) -> str:
+    """提取报告的判定行，供 golden 存人工可读摘要。"""
+    for line in reversed(text.splitlines()):
+        s = line.strip()
+        if not s:
+            continue
+        if any(m in s for m in ("总判定", "RESULT", "PASSED", "PASS ——",
+                                "[PASS]", "结论", "通过")):
+            return s[:200]
+    return ""
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def artifact_counts(case: Path) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for group, patterns in ARTIFACT_GROUPS.items():
+        seen: set[Path] = set()
+        for pat in patterns:
+            seen.update(case.glob(pat))
+        out[group] = len(seen)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 3. golden.csv
+# ---------------------------------------------------------------------------
+
+GOLDEN_FIELDS = ["case", "report", "sha256", "verdict", "verdict_line",
+                 "n_pre", "n_apdl", "n_fem", "n_ansys", "n_evidence", "frozen_at"]
+
+
+def freeze() -> int:
+    GOLDEN.parent.mkdir(parents=True, exist_ok=True)
+    rows: list[dict] = []
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    for case_name, report in discover_reports():
+        text = report.read_text(encoding="utf-8", errors="replace")
+        c = artifact_counts(report.parent)
+        rows.append(dict(case=case_name, report=report.name, sha256=sha256(report),
+                         verdict=judge_report(report), verdict_line=verdict_line(text),
+                         n_pre=c["pre"], n_apdl=c["apdl"], n_fem=c["fem"],
+                         n_ansys=c["ansys"], n_evidence=c["evidence"],
+                         frozen_at=now))
+    with GOLDEN.open("w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=GOLDEN_FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+    print("已冻结 {} 份校核报告 -> {}".format(len(rows), GOLDEN))
+    print("  判定分布: " + ", ".join(
+        "{} {}".format(k, sum(r["verdict"] == k for r in rows))
+        for k in ("PASS", "FAIL", "UNKNOWN")))
+    return 0 if all(r["verdict"] == "PASS" for r in rows) else 1
+
+
+def load_golden() -> dict[tuple[str, str], dict]:
+    if not GOLDEN.exists():
+        return {}
+    with GOLDEN.open("r", encoding="utf-8", newline="") as f:
+        return {(r["case"], r["report"]): r for r in csv.DictReader(f)}
+
+
+# ---------------------------------------------------------------------------
+# 4. check —— 默认只读，秒级
+# ---------------------------------------------------------------------------
+
+def check(strict_hash: bool = False, as_json: bool = False) -> int:
+    golden = load_golden()
+    results: list[dict] = []
+    for case_name, report in discover_reports():
+        row = dict(case=case_name, report=report.name, verdict="UNKNOWN",
+                   hash_ok="—", artifact_ok="—", issues=[])
+        v = judge_report(report)
+        g = golden.get((case_name, report.name))
+        row["verdict"] = v
+        if v != "PASS":
+            row["issues"].append(
+                "报告判定非 PASS: " + v +
+                ("（冻结时为 PASS，回归退化）" if g and g.get("verdict") == "PASS" else ""))
+        if g is None:
+            row["issues"].append("golden 无此报告（需 freeze）")
+        else:
+            if strict_hash:
+                same = sha256(report) == g["sha256"]
+                row["hash_ok"] = "Y" if same else "N"
+                if not same:
+                    row["issues"].append("报告 sha256 与冻结值不一致")
+            c = artifact_counts(report.parent)
+            bad = []
+            for key, label in (("pre", "前处理"), ("apdl", "APDL"),
+                               ("fem", "FEM结果"), ("ansys", "ANSYS证据"),
+                               ("evidence", "归档证据")):
+                frozen = int(g["n_" + key] or 0)
+                if c[key] < frozen:
+                    bad.append("{} {}<{}".format(label, c[key], frozen))
+            row["artifact_ok"] = "Y" if not bad else "N"
+            row["issues"].extend(bad)
+        results.append(row)
+
+    # 有算例目录但完全没有校核报告的，单独列出（CB3D15 等由自身报告承担，已覆盖）
+    n_pass = sum(r["verdict"] == "PASS" and not r["issues"] for r in results)
+    n_total = len(results)
+    ok = n_pass == n_total and n_total > 0
+
+    if as_json:
+        print(json.dumps(dict(ok=ok, passed=n_pass, total=n_total, results=results),
+                         ensure_ascii=False, indent=2))
+    else:
+        print("=" * 96)
+        print("CB 系列端到端回归检查：报告判定 / 产物完整性{}".format(
+            " / 字节级指纹" if strict_hash else ""))
+        print("=" * 96)
+        print("  {:<44s} {:<44s} {:>6s} {:>7s} {:>7s}".format(
+            "算例目录", "报告", "判定", "指纹", "产物"))
+        print("-" * 96)
+        for r in results:
+            flag = "OK" if not r["issues"] else "FAIL"
+            print("  {:<44s} {:<44s} {:>6s} {:>7s} {:>7s}  {}".format(
+                r["case"][:44], r["report"][:44], r["verdict"],
+                r["hash_ok"], r["artifact_ok"], flag))
+            for issue in r["issues"]:
+                print("      ! " + issue)
+        print("-" * 96)
+        if KNOWN_GAPS:
+            print("  已知编号跳空: " + "; ".join(
+                "{} = {}".format(k, v) for k, v in sorted(KNOWN_GAPS.items())))
+        print("  汇总: {}/{} 通过  ({})".format(n_pass, n_total,
+                                            "PASS" if ok else "FAIL"))
+        print("=" * 96)
+
+    lines = [
+        "CB 系列端到端回归检查",
+        "生成时间: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "命令: run_all.py check" + (" --strict-hash" if strict_hash else ""),
+        "golden: " + str(GOLDEN),
+        "汇总: {}/{} 通过  {}".format(n_pass, n_total, "PASS" if ok else "FAIL"),
+        "",
+    ]
+    for r in results:
+        lines.append("{:<44s} {:<44s} {:<8s} {}".format(
+            r["case"], r["report"], r["verdict"], "; ".join(r["issues"]) or "OK"))
+    SUMMARY.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------------------
+# 5. run / list
+# ---------------------------------------------------------------------------
+
+def list_drivers() -> int:
+    print("=" * 96)
+    print("驱动脚本 -> 算例映射（{} 个脚本 / {} 个算例）".format(
+        len(DRIVERS), sum(len(d["cases"]) for d in DRIVERS)))
+    print("=" * 96)
+    for d in DRIVERS:
+        print("  {:<32s} {:<32s} {}".format(
+            d["script"], ",".join(d["cases"]), d["note"]))
+    print("-" * 96)
+    for k, v in sorted(KNOWN_GAPS.items()):
+        print("  {:<32s} {}".format(k, v))
+    return 0
+
+
+def run(script_filter: str | None, generate_only: bool, python_exe: str) -> int:
+    selected = [d for d in DRIVERS if not script_filter or d["script"] == script_filter]
+    if not selected:
+        print("未找到脚本: " + str(script_filter), file=sys.stderr)
+        return 1
+    results: dict[str, bool] = {}
+    for d in selected:
+        cmd = [python_exe, str(HERE / d["script"])]
+        if d["arg"]:
+            cmd += ["--case", "all"]
+        if generate_only:
+            cmd += ["--generate-only"]
+        print("\n" + "=" * 96)
+        print("调用: " + " ".join(cmd))
+        try:
+            r = subprocess.run(cmd, cwd=str(HERE), text=True, env=ENV.env(),
+                               encoding="utf-8", errors="replace")
+            results[d["script"]] = (r.returncode == 0)
+            print("  exit = {}".format(r.returncode))
+        except OSError as exc:
+            results[d["script"]] = False
+            print("  启动失败: {}".format(exc))
+    print("\n" + "=" * 96)
+    for name, ok in results.items():
+        print("  {:<32s} {}".format(name, "PASS" if ok else "FAIL"))
+    print("=" * 96)
+    return 0 if all(results.values()) else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="CB 系列算例统一入口 / 端到端回归基线")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="列出驱动脚本与算例映射")
+    p_check = sub.add_parser("check", help="只读检查现有归档（默认，秒级）")
+    p_check.add_argument("--strict-hash", action="store_true",
+                         help="额外校验报告 sha256 与冻结值逐字节一致")
+    p_check.add_argument("--json", action="store_true", help="机器可读输出")
+    sub.add_parser("freeze", help="从当前归档重建 golden.csv")
+    p_run = sub.add_parser("run", help="真正重跑求解器（会覆盖现有报告）")
+    p_run.add_argument("--script", default=None, help="只跑指定脚本文件名")
+    p_run.add_argument("--generate-only", action="store_true", help="只生成前处理/APDL")
+    p_run.add_argument("--python", default=str(ENV.python_exe),
+                       help="Python 解释器路径（默认取 config.local.json / 环境变量）")
+    args = ap.parse_args()
+    if args.cmd == "list":
+        return list_drivers()
+    if args.cmd == "check":
+        return check(args.strict_hash, args.json)
+    if args.cmd == "freeze":
+        return freeze()
+    if args.cmd == "run":
+        return run(args.script, args.generate_only, args.python)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

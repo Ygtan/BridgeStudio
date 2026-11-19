@@ -27,6 +27,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
 HERE = Path(__file__).resolve().parent
 BRIDGESTUDIO = HERE.parent
@@ -37,10 +38,10 @@ from ansys_bridge_3d import (  # noqa: E402
     parse_ansys_csv_3d, compare_3d,
 )
 
-FEM_EIGEN = Path(r"D:\AI-work\FEM-Eigen")
+FEM_EIGEN = ENV.fem_eigen_dir
 FEM_EXE_3D = FEM_EIGEN / "build" / "example_3d_report.exe"
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
-MSYS_BIN = r"C:\msys64\mingw64\bin"
+ANSYS_EXE = ENV.ansys_exe
+MSYS_BIN = str(ENV.msys_bin) if ENV.msys_bin else ""
 CASES_DIR = HERE
 
 CASES_3D = {

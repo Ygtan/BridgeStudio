@@ -23,21 +23,21 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
 HERE = Path(__file__).resolve().parent
 BRIDGESTUDIO = HERE.parent
 sys.path.insert(0, str(BRIDGESTUDIO))
 
-os.environ["PATH"] = (r"C:\msys64\mingw64\bin" + os.pathsep
-                      + os.environ.get("PATH", ""))
+os.environ["PATH"] = ENV.env()["PATH"]
 
 from ansys_bridge_beamnl import (  # noqa: E402
     BNL_CASES, BNL_GROUPS, CASE_ID, PARAMS_FILE, beamnl_apdl,
     exact_values, params_text, read_disp_csv,
 )
 
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
-PROBE_EXE = Path(r"D:\AI-work\FEM-Eigen\build\beam_nl_probe.exe")
+ANSYS_EXE = ENV.ansys_exe
+PROBE_EXE = ENV.fem_exe("beam_nl_probe.exe")
 
 CASE = "CB3D16_large_rotation_beam_column"
 STEM = CASE_ID

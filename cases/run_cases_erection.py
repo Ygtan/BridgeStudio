@@ -33,13 +33,13 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
 HERE = Path(__file__).resolve().parent
 BRIDGESTUDIO = HERE.parent
 sys.path.insert(0, str(BRIDGESTUDIO))
 
-os.environ["PATH"] = (r"C:\msys64\mingw64\bin" + os.pathsep
-                      + os.environ.get("PATH", ""))
+os.environ["PATH"] = ENV.env()["PATH"]
 
 from suspension_3d import build_suspension_3d  # noqa: E402
 from fem_eigen_cable import (solve_cable_bridge,  # noqa: E402
@@ -53,7 +53,7 @@ from ansys_bridge_erection import (  # noqa: E402
     main_cable_EA, stage_apdl, stage_from_ansys, stage_input,
 )
 
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
+ANSYS_EXE = ENV.ansys_exe
 
 #: 主跨/材料/索面积与 CB3D11、CB3D12 一致，只改 system / side_span /
 #: q2_deck / erection，因此差异可直接归因于「自动平衡边跨 + 施工阶段」。

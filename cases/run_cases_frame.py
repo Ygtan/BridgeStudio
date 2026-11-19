@@ -23,13 +23,13 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
 HERE = Path(__file__).resolve().parent
 BRIDGESTUDIO = HERE.parent
 sys.path.insert(0, str(BRIDGESTUDIO))
 
-os.environ["PATH"] = (r"C:\msys64\mingw64\bin" + os.pathsep
-                      + os.environ.get("PATH", ""))
+os.environ["PATH"] = ENV.env()["PATH"]
 
 from ansys_bridge_frame import (  # noqa: E402
     CASE_ID, PARAMS_FILE, FRAME_CASE_NAME, FRAME_CFG, FRAME_ANSYS_CASES,
@@ -38,8 +38,8 @@ from ansys_bridge_frame import (  # noqa: E402
     right_node,
 )
 
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
-PROBE_EXE = Path(r"D:\AI-work\FEM-Eigen\build\frame_probe.exe")
+ANSYS_EXE = ENV.ansys_exe
+PROBE_EXE = ENV.fem_exe("frame_probe.exe")
 
 OUT = HERE / FRAME_CASE_NAME
 STEM = CASE_ID

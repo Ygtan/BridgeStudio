@@ -22,13 +22,13 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
 HERE = Path(__file__).resolve().parent
 BRIDGESTUDIO = HERE.parent
 sys.path.insert(0, str(BRIDGESTUDIO))
 
-os.environ["PATH"] = (r"C:\msys64\mingw64\bin" + os.pathsep
-                      + os.environ.get("PATH", ""))
+os.environ["PATH"] = ENV.env()["PATH"]
 
 from cable_stayed_3d import build_cable_stayed_3d  # noqa: E402
 from fem_eigen_cable import solve_cable_bridge  # noqa: E402
@@ -37,7 +37,7 @@ from ansys_bridge_nl import (  # noqa: E402
 )
 from ansys_bridge_3d import parse_ansys_csv_3d  # noqa: E402
 
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
+ANSYS_EXE = ENV.ansys_exe
 OUT = HERE / "CB3D10_completion_vs_ansys_nl"
 STEM = "cb3d10_completion"
 NL_STEM = STEM + "_nl"

@@ -14,6 +14,11 @@
 | 归档（不再投入） | `D:\AI-work\前处理\fe_nl_preprocessor` | NL-FE 原型，本项目的前身 |
 | 归档（不再投入） | `D:\AI-work\前处理\explore-x20` | X20 原型，多格式导出器的来源；接入约定见 `X20_接入约定.md` |
 
+> **跨机提示**：2026-10-28 是换机交接点（FEM-Eigen 早期由 `FEM-Eigen Dev` 提交 47 次，
+> 此后为 `Ygtan`）。上表两个「归档（不再投入）」目录**在本机不存在**，不要按旧路径找。
+> 本机现存的历史副本（备份 / 导出包 / 独立包）与换机后最小复现步骤见 **`REPRODUCE.md`**；
+> paths 解析统一走 `cases/env_config.py` + `cases/config.local.json`。
+
 ## 契约
 
 前处理与求解内核**只通过 `.dat` 文件耦合**（FEM-Eigen new format），
@@ -551,6 +556,31 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
 1. 改完任何 `.py` 必须重跑全部 verify 脚本再提交（当前 **54 个脚本全绿**，其中 50 个带汇总输出的脚本合计 **5443 项断言**；`verify_app.py` 109/109、`verify_cable_opt_3d.py` 119/119、`verify_cable_length_3d.py` 58/58、`verify_newton_3d.py` 52/52、`verify_report_3d.py` 149/149、`verify_view_3d.py` 69/69、`verify_envelope_3d.py` 152/152、`verify_capacity_2d.py` 271/271、`verify_capacity_axial_2d.py` 382/382、`verify_compact_dat_2d.py` 201/201、`verify_strength_2d.py` 168/168、`verify_modal_2d.py` 111/111、`verify_validate_2d.py` 83/83、`verify_report_2d.py` 150/150、`verify_modal_detail_2d.py` 133/133、`verify_b_class_spec.py` 234/234、`verify_prestress_loss_2d.py` 308/308、`verify_newton_2d.py` 251/251、`verify_length_2d.py` 267/267、`verify_opt_2d.py` 286/286、`verify_2d_export_import.py` 264/264、`verify_stage_tension_3d.py` 84/84、`verify_stage_tension_2d.py` 27/27、`verify_stage_prestress.py` 88/88、`verify_combo_system.py` 86/86、`verify_x20_contract.py` 92/92、`verify_capability_matrix.py` 286/286、`verify_curvature_3d.py` 51/51，内核侧另有 `ctest` 37/37 与 `dat_byte_regression` 37/37 黄金基线）。
 2. 任何数值新功能必须先有理论解或交叉校验（anastruct / MIDAS / 黄金基线）。
 3. 内核目录只在 `fem_eigen_export.py` 一处探测，其他模块一律复用。
+4. **ANSYS 算例归档回归守卫（独立于上面的 54 个 verify 脚本与 5443 项断言，
+   不计入其统计）**：`python cases/run_all.py check` 只读扫描 28 个算例目录 /
+   30 份校核报告，核对判定为 PASS 且关键产物数量不低于冻结值，输出
+   `30/30 通过` 并写 `cases/_regression_summary.txt`；`--strict-hash` 追加
+   报告字节级指纹校验，`--json` 供 CI 消费。基线在
+   `cases/.regression/golden.csv`，只有确认结果变更合理后才用
+   `run_all.py freeze` 显式刷新。真正重跑求解器走 `run_all.py run`
+   （默认不执行，且会覆盖现有报告）。登记 16 个驱动脚本的归属与
+   CB3D18/CB3D20 跳空原因见 `run_all.py list`。
+5. **独立解析锚点（破解「同源共犯」，与上一条正交）**：
+   `python cases/verify_analytic_anchors.py` 用 `cases/analytic_anchors.py`
+   的纯闭式解（不 import BridgeSpec / FEM-Eigen，不读任何算例配置）直接
+   校验 CB01~CB05 与 NL01 的 ANSYS 反力 / 挠度 / 支座弯矩 / 弹簧力，**26/26 通过**。
+   `run_all.py check` 只能证明「双求解器 + 同源导出」自洽，本守卫能发现
+   `.dat` 与 `.inp` 同时写错这一类共同失效。3D 的 EB-vs-BEAM188 差异
+   边界见 `cases/BEAM188_BOUNDARY.md`（未跑过的 L/h 扫描表不虚构）。
+6. **工程化接入状态如实登记**：`cases/ENGINEERING_STATUS.md` 区分「组件存在 /
+   环节打通 / 自动编排」三层。`verify_nl_to_cases.py` 3/3 实证自然语言 → 建模
+   参数；`nl_to_bridge.py` + `cases/run_nl_cases.py` NL01 打通「自然语言 →
+   FEM/ANSYS → 对比」等跨工况端到端；`cases/run_lane_cases.py` NL02 打通
+   「自然语言 → JTG D60 车道 → 影响线包络 S_Q → 三组合」（B\* 档：无 ANSYS
+   车道通道）；`verify_lane_load.py` 20/20 守卫车道词识别 / Lane2D 映射 /
+   qk-Pk-μ 规范参数 / 真实组合消费。**仍未做**：计算书与校核报告合流、
+   非同源 MIDAS 对拍、承载力验算（opt-in）。历次改动未改内核，能力矩阵
+   P/N 项（Timoshenko、B5、σl2 沿程分布等）一律不升格。
 
 ### B 类后续项的口径文档
 

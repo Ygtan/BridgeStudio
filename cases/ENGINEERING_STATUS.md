@@ -1,0 +1,54 @@
+# 工程化接入状态（如实登记，不把 P 写成 Y）
+
+> 2026-11-19 盘点。本文区分「组件存在」「环节已打通」「已自动编排」三件事：
+> 组件存在 ≠ 端到端打通，端到端打通 ≠ 从自然语言一键完成。
+
+## 1. 已实证打通的四个环节
+
+| 环节 | 证据 | 状态 |
+|---|---|---|
+| 自然语言 → 建模参数 | `verify_nl_to_cases.py` 3/3：40 m / 支座 0-20-40 / UDL 20 kN/m 与 CB01 归档逐项一致（规则通道，不联网） | ✅ 已实证 |
+| 自然语言 → 车道荷载 → 组合 | `verify_lane_load.py` 20/20（车道词含否定式识别、Lane2D 映射、规范 qk/Pk/μ、真实组合消费）；NL02 端到端 PASS（影响线包络 + 三组合 has_live=True） | ✅ 已打通（B\* 档，无 ANSYS 车道通道） |
+| 自然语言 → BridgeSpec（映射层） | `nl_to_bridge.py::model_spec_to_bridge`：以 `ModelSpec` 为真源，一句话生成的 `.dat`/`.inp` 与 CB01 归档 SHA 逐位一致；跨中集中力按坐标落最近节点 | ✅ 已打通（等跨工况） |
+| 自然语言 → FEM/ANSYS → 对比（端到端） | `run_nl_cases.py` NL01 真跑：FEM-Eigen + ANSYS 18.0 均 exit=0，三方对拍 PASS；`verify_analytic_anchors.py` 新增 NL01 4 项闭式解直打 ANSYS CSV 全过 | ✅ 已打通（等跨工况） |
+| BridgeSpec → FEM-Eigen `.dat` | 26 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
+| BridgeSpec → ANSYS `.inp` | `ansys_bridge.spec_to_apdl()` 单一数据源；BEAM3/BEAM4/LINK180/BEAM188/COMBIN14/NLGEOM 均有归档 | ✅ 已打通 |
+| FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 28/28 + `verify_analytic_anchors.py` 22/22（独立闭式解，正交双链） | ✅ 已打通 |
+
+## 2. 尚未自动编排的环节（本次未做，不伪称完成）
+
+| 缺口 | 现状 | 最小接入路径 |
+|---|---|---|
+| **自然语言 → APDL/ANSYS 一键校核** | **已落地等跨工况**：`nl_to_bridge.py` 映射层 + `run_nl_cases.py` NL01 端到端 PASS（见第 1 节）。CB 系列仍由手写 `kwargs` 驱动，两套入口并存但校核口径统一 | 剩余工况：非等跨支座、局部 UDL、弹簧/固支支座、多集中力——映射层已显式登记降级（见 `nl_to_bridge.py` notes），需各建验证算例；不能直接套用 CB01 闭式解 |
+| **JTG D60 组合进入 CB 算例链** | **已落地，含真实 S_Q**：`emit_combo_section.py` 生成独立 `<stem>_combo.txt`，不碰冻结的 `compare_report.txt`。无车道算例（CB01/NL01）显式声明「S_Q 缺项、不是组合验算」；带车道算例 NL02 读 `combo_summary.json` 出真实三组合控制值（has_live=True，S_Q 由 example_influence.exe 影响线包络提供）。默认不调用则零产出 | 完整承载力验算仍需配筋/截面（capacity_2d / capacity_axial_2d，opt-in）；本附件只给组合内力，不给「验算通过」结论 |
+| **计算书与 ANSYS 对比报告合流** | `report_2d.py` / `report_3d.py` / `export_html.py` / `report_docx.py` 可出计算书；`run_nl.py` 已用 `build_document + write_html`。CB 归档未产出规范计算书 | 把 `compare_report.txt` 的数值表作为计算书"商业软件校核"章的数据源；注意口径区分（A/B/C 三档，见 `cases/INDEX.md`） |
+| **非同源独立建模对拍** | 本机无 MIDAS 环境；现有两份 APDL 均从同一 BridgeSpec 导出，不构成独立建模验证 | 外部软件可用后，按 CB01 几何/荷载手建一次模型，对拍反力/弯矩/挠度；结果另立算例，不覆盖现有归档 |
+
+## 3. 能力矩阵项：保持原口径
+
+本次 A~E 五阶段工作**没有改动内核**，下列项维持 `能力边界矩阵.md` 的原标记，
+不因新增守卫或文档而升格：
+
+- **Timoshenko / 剪切变形梁单元**：FEM-Eigen 3D 只有 Euler-Bernoulli 三次梁；
+  BEAM188 差异边界见 `BEAM188_BOUNDARY.md`，该格仍按原口径管理。
+- **B5 无应力曲率**：仍只立规格。
+- **σl2 沿程分布**：仍不输出沿程，只给代表截面标量。
+- **B3 非线性稳定全过程**：本轮未触碰；其 `Y` 边界（opt-in 默认关闭、
+  λ 非 JTG 安全系数）以 README 第 22 次收口记录为准。
+- **2D 承载力 / 组合体系**：继续受 `RebarSpec2D`、B1「暂不做组合体系」等
+  既有约束，不越线。
+- **Pk 跨径口径**：内核 `applyJtgD60LaneLoads2D` 以「车道首尾节点距离」作
+  JTG D60 Pk 的 L（Lane2D 覆盖全桥 → L=全桥长）。多跨连续梁按此取 Pk 会高于
+  「按主跨跨径内插」的工程惯例。NL02 报告并列两种口径但不改内核；需按主跨
+  取值时用显式 Q/P 车道（`code=""`）。属既定口径差异，非实现错误。
+
+## 4. 建议的下一步（按依赖顺序）
+
+1. ~~映射层 + 新验证算例（自然语言 → BridgeSpec）~~ **已完成 2026-11-19**：
+   `nl_to_bridge.py` + NL01 端到端 PASS，已纳入 `run_all.py`（29/29）与
+   独立锚点（26/26）；
+2. ~~规范组合 opt-in 附件~~ **已完成 2026-11-19**：`emit_combo_section.py`，
+   零污染 + 缺活载诚实标注 + 力平衡自检；
+3. 最后把计算书与校核报告合流，并在每章标注 A/B/C 档口径；
+4. 映射层剩余工况（非等跨 / 局部 UDL / 混合支座）各建验证算例，不能套 CB01 闭式解；
+5. 非同源对拍待外部软件环境就绪后单独立项。

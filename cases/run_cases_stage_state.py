@@ -30,12 +30,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
 
 HERE = Path(__file__).resolve().parent
 BRIDGESTUDIO = HERE.parent
 sys.path.insert(0, str(BRIDGESTUDIO))
-os.environ["PATH"] = (r"C:\msys64\mingw64\bin" + os.pathsep
-                      + os.environ.get("PATH", ""))
+os.environ["PATH"] = ENV.env()["PATH"]
 
 from ansys_stage_stability import (  # noqa: E402
     CASE_ID, CASE_NAME, STAGE_ID, STAGE_ACTIVE, STAGE_LOADS, PINC,
@@ -45,8 +45,8 @@ from ansys_stage_stability import (  # noqa: E402
     stage_active_elements, parse_fem_stability, read_curve_csv,
 )
 
-ANSYS_EXE = Path(r"C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe")
-DEFAULT_FEM_EXE = Path(r"D:\AI-work\FEM-Eigen\_d_build\cable_solver.exe")
+ANSYS_EXE = ENV.ansys_exe
+DEFAULT_FEM_EXE = ENV.fem_eigen_dir / "_d_build" / "cable_solver.exe"
 OUT = HERE / CASE_NAME
 STEM = CASE_ID
 BAD_ID = "st_bad_stage"

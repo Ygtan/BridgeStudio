@@ -45,3 +45,7 @@ cases/**/*.db
 # ARCLEN 弧长子步控制记录 / 求解器统计（CB3D17，每次求解重生成）
 cases/**/*.arc
 cases/**/*.stat
+
+# ---- 本机路径配置与每次 check 重写的汇总（不入库；golden.csv 入库）----
+cases/config.local.json
+cases/_regression_summary.txt

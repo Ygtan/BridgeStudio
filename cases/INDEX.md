@@ -1,0 +1,85 @@
+# CB / NL 算例索引与归档分层
+
+> 28 个算例目录（26 CB + 2 NL）/ 30 份校核报告 / 18 个驱动脚本。全局入口见 `run_all.py`，
+> 环境配置见 `env_config.py` + `REPRODUCE.md`，冻结基线见 `.regression/golden.csv`。
+> 本索引是人工可读口径表；机器判定以 `run_all.py check` 为准。
+
+## 1. 口径分档（先分清「和谁比」）
+
+| 档 | 含义 | 算例 |
+|---|---|---|
+| **A** | 有独立闭式解 + ANSYS 对标 | CB01 / CB02 / NL01 |
+| **B** | ANSYS 商业软件对标（无闭式解，含 NLGEOM / ARCLEN） | CB03–CB04、CB3D01–04、06–14、16–17、19、21–23 |
+| **B\*** | 规范解析锚点 + 内核实证，**无 ANSYS 通道**（车道影响线） | NL02 |
+| **C** | 内核自洽，**不参与 FEM-vs-ANSYS 数值对比** | CB3D05 / CB3D15 |
+
+B\* 档必须显式标注：2D 车道影响线包络在 ANSYS 侧无对应通道，NL02 的 PASS 是
+「规范参数核对 + 内核影响线实证 + 组合消费活载」，**不是**商业软件对标。
+
+C 档必须显式标注，不能把「PASS」读成「已通过商业软件校核」：
+- CB3D05：共转列式非线性成桥态 / 索长迭代，无线性 ANSYS 基准；ANSYS 对标在 CB3D10/11/12。
+- CB3D15：带索自重空缆态差分，无 APDL / 无 ANSYS 证据；W>0 对标在 CB3D14，5 阶段对标在 CB3D13。
+
+## 2. 算例清单
+
+| 编号 | 主题 | 驱动脚本 | 校核报告 | 档 |
+|---|---|---|---|---|
+| CB01 | 两跨连续梁 2×20 m，UDL 20 kN/m，闭式解逐点 | run_cases.py | compare_report.txt | A |
+| NL01 | 自然语言驱动两跨梁（一句话→ModelSpec→BridgeSpec），与 CB01 同几何荷载、.dat 逐位一致 | run_nl_cases.py | compare_report.txt | A |
+| NL02 | 自然语言驱动 JTG D60 车道荷载：影响线包络 S_Q + 恒载 S_G + 三组合（qk/Pk/μ 规范核对） | run_lane_cases.py | compare_report.txt | **B\*** |
+| CB02 | 三跨箱梁 3×30 m，UDL 20 kN/m，闭式解支座弯矩 | run_cases.py | compare_report.txt | A |
+| CB03 | 两跨连续梁 + 自重（DENS + ACEL） | run_cases.py | compare_report.txt | B |
+| CB04 | 两跨连续梁 + 双 200 kN 集中力 | run_cases.py | compare_report.txt | B |
+| CB05 | 两跨连续梁 + 中支座 COMBIN14 弹性支承 | run_cases.py | compare_report.txt | B |
+| CB3D01 | 三跨 3D 箱梁，BEAM4(EB) 严格一致 + BEAM188 差异量化 | run_cases_3d.py | compare_report.txt | B |
+| CB3D02 | 3D 空间效应，同上双基准 | run_cases_3d.py | compare_report.txt | B |
+| CB3D03 | 3D 斜拉桥，BEAM4 + LINK180 | run_cases_cable.py | compare_report.txt | B |
+| CB3D04 | 3D 拱桥，BEAM4 + LINK180 | run_cases_cable.py | compare_report.txt | B |
+| CB3D05 | 非线性成桥态 / 索长迭代（48 索，6 次收敛） | run_cable_solver_smoke.py | smoke_report.txt | **C** |
+| CB3D06 | 3D 真实分布荷载（UDL） | run_cases_3d_loads.py | compare_report.txt | B |
+| CB3D07 | 3D 真实分布自重 | run_cases_3d_loads.py | compare_report.txt | B |
+| CB3D08 | 3D 梯形分布荷载 | run_cases_3d_loads.py | compare_report.txt | B |
+| CB3D09 | 真实竖直塔柱斜拉桥 | run_cases_tower.py | compare_report.txt | B |
+| CB3D10 | 非线性成桥态 vs ANSYS NLGEOM + LINK180（rtol 2e-3） | run_cases_nl.py | compare_report.txt | B |
+| CB3D11 | 地锚式悬索桥成桥态 | run_cases_susp.py | cb3d11_susp_earth_nl_compare_report.txt | B |
+| CB3D12 | 自锚式悬索桥成桥态 | run_cases_susp.py | cb3d12_susp_self_nl_compare_report.txt | B |
+| CB3D13 | 平衡悬臂施工 5 阶段 + 自动平衡边跨（3 份报告） | run_cases_erection.py | *_nl / *_balance / *_erection_compare_report.txt | B |
+| CB3D14 | 索垂度 / Ernst 等效弹模，7 组 LINK180 细索链 | run_cases_sag.py | cb3d14_cable_sag_compare_report.txt | B |
+| CB3D15 | 带索自重悬索桥空缆态（H 从 354 → 3346 kN） | run_cases_sag.py | cb3d15_cable_selfweight_report.txt | **C** |
+| CB3D16 | 大转动梁柱 CR 梁 vs BEAM188 + NLGEOM（9 组） | run_cases_beamnl.py | cb3d16_beam_nl_compare_report.txt | B |
+| CB3D17 | snap-through 球面弧长法 vs ARCLEN + 解析锚点 | run_cases_snap.py | cb3d17_snap_through_arc_length_compare_report.txt | B |
+| CB3D19 | CR 梁刚架后屈曲 vs BEAM188 + ARCLEN | run_cases_frame.py | cb3d19_frame_postbuckling_compare_report.txt | B |
+| CB3D21 | 成桥态起点全过程稳定，ANSYS 两段对标 | run_cases_completion.py | cb3d21_completion_stability_compare_report.txt | B |
+| CB3D22 | 真实斜拉桥越过极值点 + 下降段（20 checks） | run_cases_limit_point.py | cb3d22_limit_point_compare_report.txt | B |
+| CB3D23 | 施工阶段中间态起点全过程稳定（72 checks） | run_cases_stage_state.py | cb3d23_stage_state_compare_report.txt | B |
+
+**编号跳空**：CB3D18 / CB3D20 为预留未立项；稳定路径已由 CB3D17/CB3D22 覆盖，
+阶段态起点已由 CB3D23 覆盖。详见 `run_all.py list`。
+
+## 3. 归档分层（876 文件 / 261 MB）
+
+**最小证据集（必须保留，已入库）**
+- 前处理：`.dat` / `.model.json` / `.cfg.json` / 探针参数（`.sag` / `.beam` / `.snap` / `.frame`）
+- APDL：`.inp`（含 `_b4.inp`、`_nl.inp`、各阶段/子任务 `.inp`）
+- FEM 结果：`.result` / `*_cable.txt` / `*_fem.csv` / `*.report.txt` / `*_stage_stability.txt`
+- ANSYS 证据：`*_ansys.out`、`*_disp.csv` / `*_reac.csv` / `*_elem.csv` / `*_link.csv` / `*_spring.csv`
+- 判定与复现：`compare_report.txt`（或 `*_compare_report.txt`）、`manifest.txt`、`run_log.txt`
+- 回归基线：`.regression/golden.csv`
+
+**可压缩 / 不入库（ANSYS 每次重跑再生成，`.gitignore` 已排除）**
+`.rst` / `.full` / `.emat` / `.esav` / `.DSP` / `.mntr` / `.ldhi` / `.rdb` /
+`.db` / `.r001` / `.arc` / `.stat` / `.err` / `.log`
+这些占 261 MB 的大头。若需把归档整体搬机，建议只打包「最小证据集」，
+ANSYS 二进制结果按算例单独压缩、不放进 git。
+
+**结果形态不统一的事实**（不要当成缺失）：
+- 2D 五例的 FEM 结果是 `.result`；
+- 3D 线性算例是 `*.report.txt` + `*_disp/_reac/_elem.csv`；
+- 非线性 / 探针算例是 `*_cable.txt`、`*_fem.csv`、`.sag` / `.snap` / `.beam` / `.frame`；
+- CB3D05 / CB3D15 为 C 档，无 `.result`、无 APDL（已在各自报告写明）。
+
+## 4. 已知口径更新
+
+CB3D21 报告生成于 2026-11-15，文末「起点不同源缺陷待修 / B3 仍 P」在
+第 22 次收口（2026-11-16）后已过时；报告末尾已追加更新说明，原始文字保留
+作历史证据，不改任何冻结数值。

@@ -15,3 +15,12 @@ stage   name      H (kN)        sag (m)       midz (m)
 
 W=0 reference (CB3D13 caliber): stage 0 H=0.1 kN, sag=0 m
 final stage H: W>0 = 3346.54 kN, W=0 = 3000 kN, delta = +11.55 %
+
+--- 对标口径标注（2026-11-19，不改上方数值）---
+本例是「内核自洽」判据，**不是商业软件对标**：只核对空缆态在 W>0 与 W=0
+下的悬链线 / 找形差分（H、sag、midz、终态 H 增量），本目录无 .inp /
+无 ANSYS 日志，不参与 FEM-vs-ANSYS 数值对比表。
+其 W>0 悬链线闭锁与 5 阶段施工对标分别由 CB3D14（Ernst / 80 段 LINK180）
+与 CB3D13（5 阶段逐阶段 ANSYS）承担；那些算例与本例同源参数但不同口径。
+归档降级说明：本目录仅 4 个文件（.dat/.model.json/_cable.txt/本报告），
+是 26 个算例中唯一没有 APDL 与 ANSYS 证据的一个，按「内核自洽」档管理。

@@ -1,0 +1,9 @@
+{
+  "_comment": "复制到同目录 config.local.json 后按本机修改；本文件入库，config.local.json 被 gitignore。所有键均可省略，省略时按 env_config.py 的环境变量/默认探测取值。",
+  "ansys_exe": "C:/Program Files/ANSYS Inc/v180/ANSYS/bin/winx64/ANSYS180.exe",
+  "fem_eigen_dir": "D:/AI-work/FEM-Eigen",
+  "msys_bin": "C:/msys64/mingw64/bin",
+  "msys_usr": "C:/msys64/usr/bin",
+  "python_exe": "C:/Users/user/anaconda3/python.exe",
+  "_license_note": "ANSYS 许可由安装环境（ANSYSLMD_LICENSE_FILE 等）提供，不在此文件写密钥。"
+}
