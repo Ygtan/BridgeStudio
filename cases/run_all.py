@@ -13,11 +13,17 @@
     python cases/run_all.py check --strict-hash  # 额外校验报告字节级指纹
     python cases/run_all.py freeze               # 从当前归档重建 golden.csv
     python cases/run_all.py run [--script X]     # 真正重跑求解器（会覆盖报告）
+    python cases/source_fingerprint.py --freeze  # 建立源码指纹 baseline（FEM+Studio+驱动）
+    python cases/source_fingerprint.py --compare # 报源码是否较 baseline 陈旧
 
 ``check`` 的判定链（不依赖 ANSYS 是否安装，可在任意机器跑）::
 
     报告存在 -> 报告判定 PASS/FAIL -> 关键产物数量不低于冻结值
               -> (可选) 报告 sha256 与 golden 一致
+              -> 源码指纹状态 FRESH/STALE（默认仅提示；--require-fresh-source 计入失败）
+
+注意：归档 PASS 只证明归档未被删改，不代表当前内核能复现。源码状态 STALE 时
+需跑 ``recompute.py`` 在当前内核上复算，再决定是否重新 freeze。
 
 ``check`` 输出末尾的 ``N/N`` 汇总行与 41 个 verify 脚本同格式，可直接作为
 第 42 个守卫接入批量复核。退出码：全部通过 0，否则 1。
@@ -37,6 +43,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 from env_config import ENV  # noqa: E402  跨机路径解析（cases/ 同目录）
+import source_fingerprint as SRC  # noqa: E402  源码陈旧检测（cases/ 同目录）
 GOLDEN = HERE / ".regression" / "golden.csv"
 SUMMARY = HERE / "_regression_summary.txt"
 
@@ -222,8 +229,10 @@ def load_golden() -> dict[tuple[str, str], dict]:
 # 4. check —— 默认只读，秒级
 # ---------------------------------------------------------------------------
 
-def check(strict_hash: bool = False, as_json: bool = False) -> int:
+def check(strict_hash: bool = False, as_json: bool = False,
+          require_fresh_source: bool = False) -> int:
     golden = load_golden()
+    src = SRC.compare()
     results: list[dict] = []
     for case_name, report in discover_reports():
         row = dict(case=case_name, report=report.name, verdict="UNKNOWN",
@@ -259,9 +268,19 @@ def check(strict_hash: bool = False, as_json: bool = False) -> int:
     n_pass = sum(r["verdict"] == "PASS" and not r["issues"] for r in results)
     n_total = len(results)
     ok = n_pass == n_total and n_total > 0
+    # 源码陈旧：默认只提示不计入 N/N（归档本身仍有效）；--require-fresh-source 时计入。
+    stale = src["status"] == "STALE"
+    stale_blocks = require_fresh_source and stale
+    if stale_blocks:
+        ok = False
 
     if as_json:
-        print(json.dumps(dict(ok=ok, passed=n_pass, total=n_total, results=results),
+        print(json.dumps(dict(ok=ok, passed=n_pass, total=n_total, results=results,
+                              source=dict(status=src["status"],
+                                          changed=len(src["changed"]),
+                                          added=len(src["added"]),
+                                          removed=len(src["removed"]),
+                                          blocks=stale_blocks)),
                          ensure_ascii=False, indent=2))
     else:
         print("=" * 96)
@@ -282,6 +301,17 @@ def check(strict_hash: bool = False, as_json: bool = False) -> int:
         if KNOWN_GAPS:
             print("  已知编号跳空: " + "; ".join(
                 "{} = {}".format(k, v) for k, v in sorted(KNOWN_GAPS.items())))
+        # 源码状态：归档绿不等于当前内核能复现，必须显式报出。
+        if src["status"] == "FRESH":
+            print("  源码状态: FRESH（归档与当前源码指纹一致）")
+        elif src["status"] == "STALE":
+            print("  源码状态: STALE —— 源码较 baseline 变更 {} / 新增 {} / 删除 {}；"
+                  "归档可能不代表当前内核，建议 recompute".format(
+                      len(src["changed"]), len(src["added"]), len(src["removed"])))
+            print("           " + ("已按 --require-fresh-source 计入失败" if stale_blocks
+                                  else "仅提示，未计入 N/N（如需强制用 --require-fresh-source）"))
+        else:
+            print("  源码状态: NO_BASELINE —— 先跑 python cases/source_fingerprint.py --freeze")
         print("  汇总: {}/{} 通过  ({})".format(n_pass, n_total,
                                             "PASS" if ok else "FAIL"))
         print("=" * 96)
@@ -291,6 +321,9 @@ def check(strict_hash: bool = False, as_json: bool = False) -> int:
         "生成时间: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "命令: run_all.py check" + (" --strict-hash" if strict_hash else ""),
         "golden: " + str(GOLDEN),
+        "源码状态: {}（变更 {}/新增 {}/删除 {}{}）".format(
+            src["status"], len(src["changed"]), len(src["added"]), len(src["removed"]),
+            "，已计入失败" if stale_blocks else "，仅提示"),
         "汇总: {}/{} 通过  {}".format(n_pass, n_total, "PASS" if ok else "FAIL"),
         "",
     ]
@@ -356,6 +389,8 @@ def main() -> int:
     p_check.add_argument("--strict-hash", action="store_true",
                          help="额外校验报告 sha256 与冻结值逐字节一致")
     p_check.add_argument("--json", action="store_true", help="机器可读输出")
+    p_check.add_argument("--require-fresh-source", action="store_true",
+                         help="源码较 baseline 陈旧时计入失败（CI 防回归用）")
     sub.add_parser("freeze", help="从当前归档重建 golden.csv")
     p_run = sub.add_parser("run", help="真正重跑求解器（会覆盖现有报告）")
     p_run.add_argument("--script", default=None, help="只跑指定脚本文件名")
@@ -366,7 +401,7 @@ def main() -> int:
     if args.cmd == "list":
         return list_drivers()
     if args.cmd == "check":
-        return check(args.strict_hash, args.json)
+        return check(args.strict_hash, args.json, args.require_fresh_source)
     if args.cmd == "freeze":
         return freeze()
     if args.cmd == "run":

@@ -49,3 +49,5 @@ cases/**/*.stat
 # ---- 本机路径配置与每次 check 重写的汇总（不入库；golden.csv 入库）----
 cases/config.local.json
 cases/_regression_summary.txt
+# recompute.py 每次复算重写的报告（运行时产物；source_baseline.json 入库）
+cases/.regression/recompute_report.json

@@ -1,0 +1,57 @@
+name: BridgeStudio 回归守卫
+
+# CI 能力边界（如实登记，不伪称 ANSYS 端到端进 CI）：
+#   ✅ 能跑：Python 编译、归档只读指纹、独立闭式解锚点、源码陈旧检测、
+#           pydantic 依赖的自然语言/车道守卫（pip 安装后）。
+#   ❌ 不能跑：FEM-Eigen exe（Windows MinGW 构建）、ANSYS 18.0（需 Windows+
+#           商业许可）、recompute 真复算。这些只能在开发者本机（D:\AI-work）
+#           用 `python cases/recompute.py --case all` 执行。
+#   CI 的职责是「挡住归档被删改 + 闭式解回归 + 源码陈旧可见」，
+#   本机 recompute 的职责是「证明当前内核能复现归档」。两者互补，缺一不可。
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 安装最小依赖（pydantic 供自然语言/车道守卫）
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "pydantic>=2.5"
+
+      - name: 1/5 编译全部 Python 模块与守卫
+        run: |
+          python -m py_compile \
+            bridge_spec.py model_spec.py nl_parser.py nl_to_bridge.py \
+            ansys_bridge.py solve_2d.py combination.py \
+            cases/*.py
+
+      - name: 2/5 归档只读回归（报告判定 + 产物完整性，秒级）
+        run: python cases/run_all.py check
+
+      - name: 3/5 归档字节指纹（严格，防归档被静默改写）
+        run: python cases/run_all.py check --strict-hash
+
+      - name: 4/5 独立闭式解锚点（纯标准库，直打 ANSYS CSV）
+        run: python cases/verify_analytic_anchors.py
+
+      - name: 5/5 自然语言/车道守卫（需 pydantic）
+        run: |
+          python cases/verify_nl_to_cases.py
+          python cases/verify_lane_load.py
+
+      - name: 源码陈旧检测（STALE 仅报告，不阻断；--compare 退出码恒 0）
+        run: python cases/source_fingerprint.py --compare

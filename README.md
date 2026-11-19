@@ -581,6 +581,17 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    qk-Pk-μ 规范参数 / 真实组合消费。**仍未做**：计算书与校核报告合流、
    非同源 MIDAS 对拍、承载力验算（opt-in）。历次改动未改内核，能力矩阵
    P/N 项（Timoshenko、B5、σl2 沿程分布等）一律不升格。
+7. **回归可信度三层（第 4 条的补丁）**：第 4 条的 `check` 只读归档指纹，
+   证明不了「归档生成后内核改动仍能复现」（归档 11-13~15，内核 11-19 又有提交）。
+   新增：① `python cases/source_fingerprint.py --freeze/--compare` 对 234 个源码
+   文件（FEM 内核 + Studio + 驱动）做 sha256 指纹，`check` 增源码状态行，
+   `--require-fresh-source` 令 STALE 计入失败；② `python cases/recompute.py
+   --case all` 备份归档 → 当前内核真跑 → 结果数值按 rtol=1e-6 比对（非字节）
+   → 始终恢复归档，证明当前内核能复现（实测 NL02 一致，归档 SHA 不变）；
+   ③ `.github/workflows/guards.yml` CI 跑编译/check/严格指纹/独立锚点/nl+lane
+   守卫/源码陈旧报告。**CI 明确不跑 ANSYS 端到端与 recompute**（无 Windows
+   许可/exe），由本机 recompute 补位。口径：STALE ≠ 归档错误，触发本机复算，
+   一致后才重新 freeze。详见 `cases/ENGINEERING_STATUS.md` §1b。
 
 ### B 类后续项的口径文档
 

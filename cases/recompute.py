@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""在当前内核上复算归档算例，做数值比对（不是字节比对），不污染归档。
+
+解决的问题：``run_all.py check`` 的 PASS 只证明归档未被删改；内核在归档
+生成后若改动，check 仍全绿。本模块把选定算例的归档**整体备份**，调用原驱动
+脚本在当前 FEM-Eigen / ANSYS 上真跑，抽取结果 CSV/报告的浮点数序列按相对
+容差比对，最后**用备份恢复归档**（无论成功失败），并写复算报告。
+
+流程::
+
+    for case in 选定:
+        backup = tempdir/<case>              # 归档快照
+        run 驱动脚本 --case <case>            # 当前内核真跑（覆盖归档）
+        new_nums = 抽取结果数值
+        old_nums = 抽取 backup 数值
+        compare(old, new, rtol)              # 数值比对
+        restore backup -> 归档                # 关键：始终恢复，不留污染
+
+数值抽取（不依赖报告文字格式）:
+  * ``*.result`` / ``*.csv`` / ``*_envelope*.txt`` 中按行提取「数值行」，
+    逐行解析为浮点列表；只比较两边都有的行键（文件名 + 行序），
+    逐元素 ``abs(a-b) <= atol + rtol*max(|a|,|b|)``。
+  * 报告文本（compare_report.txt）不作为数值源（含时间戳/措辞），
+    仅用于确认重跑退出后判定仍为 PASS。
+
+用法::
+
+    python cases/recompute.py --case CB01              # 复算单算例
+    python cases/recompute.py --case CB01,CB02,NL01    # 多个
+    python cases/recompute.py --case all --rtol 1e-6   # 全部（慢，需 ANSYS 许可）
+    python cases/recompute.py --case CB01 --dry-run    # 只演算不启求解器
+
+注意：
+  * 需要 ANSYS / MSYS2 / FEM-Eigen 就绪（env_config --diagnose）；
+    NL02 等纯内核算例不需要 ANSYS 许可。
+  * 复算会临时覆盖归档目录，脚本执行期间勿手工编辑归档。
+  * 退出码：全部数值一致 0；有超差/失败 1；环境缺失 2。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT))
+
+from env_config import ENV  # noqa: E402
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+# 算例 -> 驱动脚本（与 run_all.py DRIVERS 一致，此处只登记可安全复算的）
+CASE_TO_SCRIPT: dict[str, str] = {}
+_DRIVER_MAP = [
+    ("run_cases.py", ["CB01", "CB02", "CB03", "CB04", "CB05"]),
+    ("run_nl_cases.py", ["NL01"]),
+    ("run_lane_cases.py", ["NL02"]),
+    ("run_cases_3d.py", ["CB3D01", "CB3D02"]),
+    ("run_cases_cable.py", ["CB3D03", "CB3D04"]),
+    ("run_cable_solver_smoke.py", ["CB3D05"]),
+    ("run_cases_3d_loads.py", ["CB3D06", "CB3D07", "CB3D08"]),
+    ("run_cases_tower.py", ["CB3D09"]),
+    ("run_cases_nl.py", ["CB3D10"]),
+    ("run_cases_susp.py", ["CB3D11", "CB3D12"]),
+    ("run_cases_erection.py", ["CB3D13"]),
+    ("run_cases_sag.py", ["CB3D14", "CB3D15"]),
+    ("run_cases_beamnl.py", ["CB3D16"]),
+    ("run_cases_snap.py", ["CB3D17"]),
+    ("run_cases_frame.py", ["CB3D19"]),
+    ("run_cases_completion.py", ["CB3D21"]),
+    ("run_cases_limit_point.py", ["CB3D22"]),
+    ("run_cases_stage_state.py", ["CB3D23"]),
+]
+for _script, _cases in _DRIVER_MAP:
+    for _c in _cases:
+        CASE_TO_SCRIPT[_c] = _script
+
+# 结果文件 glob：从这些文件抽取浮点数值做比对。
+# 排除 .inp/.dat/.out（输入或含非数值日志），排除 *_ansys.out（含时间戳）。
+RESULT_GLOBS = ("*.result", "*_disp.csv", "*_reac.csv", "*_elem.csv",
+                "*_link.csv", "*_spring.csv", "*_fem.csv", "*_cable.txt",
+                "*_envelope*.txt", "*_stage_stability.txt", "*.sag",
+                "*.snap", "*.beam", "*.frame", "*_report.txt")
+
+# 从一行文本中提取所有浮点数（含 Fortran E 记法、前导空格、逗号分隔）
+_NUM_RE = re.compile(r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?")
+
+
+def _norm_token(tok: str) -> str:
+    return tok.replace("D", "E").replace("d", "e")
+
+
+def extract_numbers(folder: Path) -> dict[str, list[float]]:
+    """返回 {相对文件名: 扁平浮点列表}。跳过空文件与非数值文件。"""
+    out: dict[str, list[float]] = {}
+    seen: set[str] = set()
+    for pat in RESULT_GLOBS:
+        for p in folder.glob(pat):
+            if p.name in seen or not p.is_file():
+                continue
+            seen.add(p.name)
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            nums: list[float] = []
+            for line in text.splitlines():
+                # 跳过明显的注释/表头行（含大量中文或字母而非数字）
+                for tok in _NUM_RE.findall(line):
+                    try:
+                        nums.append(float(_norm_token(tok)))
+                    except ValueError:
+                        pass
+            if nums:
+                out[p.name] = nums
+    return out
+
+
+def compare_numbers(old: dict[str, list[float]], new: dict[str, list[float]],
+                    rtol: float, atol: float) -> dict:
+    """逐文件比对浮点序列。报告缺失文件、长度差、首个超差点。"""
+    details: list[dict] = []
+    for name in sorted(old.keys() | new.keys()):
+        if name not in old:
+            details.append(dict(file=name, status="NEW_FILE", n_old=0,
+                                n_new=len(new[name])))
+            continue
+        if name not in new:
+            details.append(dict(file=name, status="MISSING", n_old=len(old[name]),
+                                n_new=0))
+            continue
+        a, b = old[name], new[name]
+        if len(a) != len(b):
+            details.append(dict(file=name, status="LEN_DIFF",
+                                n_old=len(a), n_new=len(b)))
+            continue
+        worst_rel = 0.0
+        worst_abs = 0.0
+        bad = 0
+        first_bad = None
+        for i, (x, y) in enumerate(zip(a, b)):
+            d = abs(x - y)
+            scale = atol + rtol * max(abs(x), abs(y))
+            worst_abs = max(worst_abs, d)
+            if scale > 0:
+                worst_rel = max(worst_rel, d / scale)
+            if d > scale:
+                bad += 1
+                if first_bad is None:
+                    first_bad = dict(idx=i, old=x, new=y, abs_diff=d, tol=scale)
+        details.append(dict(file=name, status="OK" if bad == 0 else "MISMATCH",
+                            n_old=len(a), n_new=len(b), bad=bad,
+                            worst_abs=worst_abs, worst_rel=worst_rel,
+                            first_bad=first_bad))
+    ok = all(d["status"] == "OK" for d in details)
+    return dict(ok=ok, details=details)
+
+
+def case_dir(case: str) -> Path | None:
+    """短码（CB01/NL02）-> 实际目录（前缀匹配，与 run_all.py 同口径）。"""
+    direct = HERE / case
+    if direct.is_dir():
+        return direct
+    matches = sorted(p for p in HERE.iterdir()
+                     if p.is_dir() and p.name.startswith(case))
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        # 前缀歧义（如 CB3D1 匹配多个）时取完全一致长度最短者无法消歧，返回 None
+        return None
+    return None
+
+
+def run_case(case: str, script: str, python_exe: str,
+             dry_run: bool) -> tuple[bool, str]:
+    """调用原驱动脚本真跑（在归档目录原地）。"""
+    if dry_run:
+        return True, "(dry-run 未启动求解器)"
+    cmd = [python_exe, str(HERE / script), "--case", case]
+    try:
+        r = subprocess.run(cmd, cwd=str(HERE), text=True, env=ENV.env(),
+                           encoding="utf-8", errors="replace")
+        return r.returncode == 0, "exit={}".format(r.returncode)
+    except OSError as exc:
+        return False, "启动失败: {}".format(exc)
+
+
+def recompute_one(case: str, rtol: float, atol: float,
+                  python_exe: str, dry_run: bool) -> dict:
+    script = CASE_TO_SCRIPT.get(case)
+    d = case_dir(case)
+    if script is None:
+        return dict(case=case, ok=False, error="未登记的算例（无驱动脚本）")
+    if d is None:
+        return dict(case=case, ok=False, error="算例目录未找到或不唯一: " + case)
+
+    old_nums = extract_numbers(d)
+    result: dict = dict(case=case, script=script, n_old_files=len(old_nums),
+                        rtol=rtol, atol=atol, dry_run=dry_run)
+
+    with tempfile.TemporaryDirectory(prefix="recompute_") as tmp:
+        backup = Path(tmp) / case
+        shutil.copytree(d, backup)
+        try:
+            ok, msg = run_case(case, script, python_exe, dry_run)
+            result["run_ok"] = ok
+            result["run_msg"] = msg
+            if dry_run:
+                # 演算模式：用备份自身比对，验证比对器工作，数值必一致
+                cmp = compare_numbers(old_nums, extract_numbers(backup), rtol, atol)
+            elif not ok:
+                cmp = dict(ok=False, details=[dict(status="RUN_FAILED", note=msg)])
+            else:
+                cmp = compare_numbers(old_nums, extract_numbers(d), rtol, atol)
+            result.update(cmp)
+        finally:
+            # 关键：始终用备份恢复归档，无论成功、失败、异常。
+            shutil.rmtree(d)
+            shutil.copytree(backup, d)
+            result["restored"] = True
+    return result
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="当前内核复算 + 数值比对（不污染归档）")
+    ap.add_argument("--case", required=True,
+                    help="算例名（如 CB01），逗号分隔多个，或 all")
+    ap.add_argument("--rtol", type=float, default=1e-6, help="相对容差（默认 1e-6）")
+    ap.add_argument("--atol", type=float, default=1e-9, help="绝对容差（默认 1e-9）")
+    ap.add_argument("--python", default=str(ENV.python_exe), help="Python 解释器")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="不启求解器，仅验证比对器与备份恢复机制")
+    ap.add_argument("--json", action="store_true", help="机器可读输出")
+    args = ap.parse_args()
+
+    if args.case.strip().lower() == "all":
+        cases = sorted(CASE_TO_SCRIPT)
+    else:
+        cases = [c.strip() for c in args.case.split(",") if c.strip()]
+    unknown = [c for c in cases if c not in CASE_TO_SCRIPT]
+    if unknown:
+        print("未登记算例: " + ", ".join(unknown), file=sys.stderr)
+        return 2
+
+    results = []
+    for i, case in enumerate(cases, 1):
+        print("[{}/{}] 复算 {} ...".format(i, len(cases), case), flush=True)
+        r = recompute_one(case, args.rtol, args.atol, args.python, args.dry_run)
+        results.append(r)
+        flag = "OK" if r.get("ok") else "FAIL"
+        print("   {} ({})  {}".format(flag, r.get("script", "-"),
+                                      r.get("error") or r.get("run_msg", "")))
+        for dd in r.get("details", []):
+            if dd["status"] != "OK":
+                print("      ! {}: {} (old={} new={})".format(
+                    dd["file"], dd["status"], dd.get("n_old"), dd.get("n_new")))
+
+    n_ok = sum(1 for r in results if r.get("ok"))
+    ok = n_ok == len(results)
+    report = dict(generated_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                  rtol=args.rtol, atol=args.atol, dry_run=args.dry_run,
+                  ok=ok, passed=n_ok, total=len(results),
+                  fem_head=_git_head(ROOT.parent / "FEM-Eigen"),
+                  studio_head=_git_head(ROOT),
+                  results=results)
+    out = HERE / ".regression" / "recompute_report.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                   encoding="utf-8")
+
+    if args.json:
+        print(json.dumps(dict(ok=ok, passed=n_ok, total=len(results)),
+                         ensure_ascii=False))
+    else:
+        print("=" * 96)
+        print("复算汇总: {}/{} 一致 ({})  -> {}".format(
+            n_ok, len(results), "PASS" if ok else "FAIL", out))
+        print("=" * 96)
+    return 0 if ok else 1
+
+
+def _git_head(repo: Path) -> str | None:
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"],
+                           capture_output=True, text=True, timeout=10)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

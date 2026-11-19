@@ -3,6 +3,12 @@
 > 28 个算例目录（26 CB + 2 NL）/ 30 份校核报告 / 18 个驱动脚本。全局入口见 `run_all.py`，
 > 环境配置见 `env_config.py` + `REPRODUCE.md`，冻结基线见 `.regression/golden.csv`。
 > 本索引是人工可读口径表；机器判定以 `run_all.py check` 为准。
+>
+> **回归可信度三层**（2026-11-19 H 阶段）：归档指纹 `run_all.py check` 只证「归档未被删改」；
+> 源码指纹 `source_fingerprint.py` 报「归档相对当前源码是否陈旧」；当前内核复算
+> `recompute.py` 证「当前源码能复现归档」。STALE 时跑 `python cases/recompute.py --case all`，
+> 数值一致再 `source_fingerprint.py --freeze`。CI（`.github/workflows/guards.yml`）跑前两层，
+> 不跑 ANSYS/recompute（无 Windows 许可/exe），详见 `ENGINEERING_STATUS.md` §1b。
 
 ## 1. 口径分档（先分清「和谁比」）
 
