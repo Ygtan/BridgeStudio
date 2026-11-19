@@ -11,9 +11,9 @@
 | 自然语言 → 车道荷载 → 组合 | `verify_lane_load.py` 20/20（车道词含否定式识别、Lane2D 映射、规范 qk/Pk/μ、真实组合消费）；NL02 端到端 PASS（影响线包络 + 三组合 has_live=True） | ✅ 已打通（B\* 档，无 ANSYS 车道通道） |
 | 自然语言 → BridgeSpec（映射层） | `nl_to_bridge.py::model_spec_to_bridge`：以 `ModelSpec` 为真源，一句话生成的 `.dat`/`.inp` 与 CB01 归档 SHA 逐位一致；跨中集中力按坐标落最近节点 | ✅ 已打通（等跨工况） |
 | 自然语言 → FEM/ANSYS → 对比（端到端） | `run_nl_cases.py` NL01 真跑：FEM-Eigen + ANSYS 18.0 均 exit=0，三方对拍 PASS；`verify_analytic_anchors.py` 新增 NL01 4 项闭式解直打 ANSYS CSV 全过 | ✅ 已打通（等跨工况） |
-| BridgeSpec → FEM-Eigen `.dat` | 26 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
+| BridgeSpec → FEM-Eigen `.dat` | 28 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
 | BridgeSpec → ANSYS `.inp` | `ansys_bridge.spec_to_apdl()` 单一数据源；BEAM3/BEAM4/LINK180/BEAM188/COMBIN14/NLGEOM 均有归档 | ✅ 已打通 |
-| FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 28/28 + `verify_analytic_anchors.py` 22/22（独立闭式解，正交双链） | ✅ 已打通 |
+| FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 30/30 + `verify_analytic_anchors.py` 26/26（独立闭式解，正交双链） | ✅ 已打通 |
 
 ## 2. 尚未自动编排的环节（本次未做，不伪称完成）
 
@@ -45,8 +45,8 @@
 ## 4. 建议的下一步（按依赖顺序）
 
 1. ~~映射层 + 新验证算例（自然语言 → BridgeSpec）~~ **已完成 2026-11-19**：
-   `nl_to_bridge.py` + NL01 端到端 PASS，已纳入 `run_all.py`（29/29）与
-   独立锚点（26/26）；
+   `nl_to_bridge.py` + NL01 端到端 PASS，已纳入 `run_all.py`（当时 29/29，
+   现 30/30）与独立锚点（当时 22/22，现 26/26）；
 2. ~~规范组合 opt-in 附件~~ **已完成 2026-11-19**：`emit_combo_section.py`，
    零污染 + 缺活载诚实标注 + 力平衡自检；
 3. 最后把计算书与校核报告合流，并在每章标注 A/B/C 档口径；
