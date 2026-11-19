@@ -1,0 +1,5 @@
+运行时间: 2026-11-19 20:32:44
+建模入口: independent_apdl.py::build_independent_inp（不经 spec_to_apdl）
+命令: C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe -b -j ind01_cb01 -i ind01_cb01.inp -o ind01_cb01_ansys.out
+exit = 0  elapsed = 4.0s
+缺失 CSV: 无

@@ -14,6 +14,12 @@
 > `recompute.py` 证「当前源码能复现归档」。STALE 时跑 `python cases/recompute.py --case all`，
 > 数值一致再 `source_fingerprint.py --freeze`。CI（`.github/workflows/guards.yml`）跑前两层，
 > 不跑 ANSYS/recompute（无 Windows 许可/exe），详见 `ENGINEERING_STATUS.md` §1b。
+>
+> **独立 APDL 对拍**（阶段 M，不纳入上表 30 个 CB/NL 口径）：`IND01_independent_apdl`
+> 用 `independent_apdl.py` 手写参数化 APDL（不经 `spec_to_apdl`）重建 CB01 同物理模型，
+> `verify_independent_apdl.py` 12/12 证明两条生成路径的 ANSYS 结果逐位一致 + 闭式解锚点。
+> 口径：仍为 ANSYS 18.0 / BEAM3，**是独立生成路径对拍，不是第三方软件验证**；
+> MIDAS 等非同源软件对拍仍需外部环境。
 
 ## 1. 口径分档（先分清「和谁比」）
 

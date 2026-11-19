@@ -4,6 +4,7 @@ name: BridgeStudio 回归守卫
 #   ✅ 能跑：Python 编译、归档只读指纹、独立闭式解锚点、源码陈旧检测、
 #           pydantic 依赖的自然语言/车道守卫（pip 安装后）、统一入口逐位
 #           对齐守卫（CB01~CB04 自然语言生成 .dat/.inp 与归档比对）、
+#           独立 APDL 对拍守卫（只读两条生成路径的归档 CSV + 闭式解）、
 #           分档计算书合流守卫（纯标准库，档位标注/原文逐字搬运/零污染）。
 #   ❌ 不能跑：FEM-Eigen exe（Windows MinGW 构建）、ANSYS 18.0（需 Windows+
 #           商业许可）、recompute 真复算。这些只能在开发者本机（D:\AI-work）
@@ -34,34 +35,37 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install "pydantic>=2.5"
 
-      - name: 1/8 编译全部 Python 模块与守卫
+      - name: 1/9 编译全部 Python 模块与守卫
         run: |
           python -m py_compile \
             bridge_spec.py model_spec.py nl_parser.py nl_to_bridge.py \
             ansys_bridge.py solve_2d.py combination.py \
             cases/*.py
 
-      - name: 2/8 归档只读回归（报告判定 + 产物完整性，秒级）
+      - name: 2/9 归档只读回归（报告判定 + 产物完整性，秒级）
         run: python cases/run_all.py check
 
-      - name: 3/8 归档字节指纹（严格，防归档被静默改写）
+      - name: 3/9 归档字节指纹（严格，防归档被静默改写）
         run: python cases/run_all.py check --strict-hash
 
-      - name: 4/8 独立闭式解锚点（纯标准库，直打 ANSYS CSV）
+      - name: 4/9 独立闭式解锚点（纯标准库，直打 ANSYS CSV）
         run: python cases/verify_analytic_anchors.py
 
-      - name: 5/8 自然语言/车道守卫（需 pydantic）
+      - name: 5/9 自然语言/车道守卫（需 pydantic）
         run: |
           python cases/verify_nl_to_cases.py
           python cases/verify_lane_load.py
 
-      - name: 6/8 统一自然语言入口守卫（CB01~CB04 逐位复现冻结归档）
+      - name: 6/9 统一自然语言入口守卫（CB01~CB04 逐位复现冻结归档）
         run: python cases/verify_unified_entry.py
 
-      - name: 7/8 分档计算书合流守卫（纯标准库，156 项）
+      - name: 7/9 独立 APDL 对拍守卫（两条生成路径 + 闭式解，只读归档 CSV）
+        run: python cases/verify_independent_apdl.py
+
+      - name: 8/9 分档计算书合流守卫（纯标准库，156 项）
         run: python cases/verify_calcbook.py
 
-      - name: 8/8 合流确定性复核（重生成后 git 工作区应无差异）
+      - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all
           git diff --exit-code -- 'cases/**/*_calcbook.html'
