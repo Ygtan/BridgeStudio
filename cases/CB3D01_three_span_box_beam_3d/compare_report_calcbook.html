@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D01_three_span_box_beam_3d · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D01_three_span_box_beam_3d <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D01_three_span_box_beam_3d</div>
+<div><span class="k">校核报告</span>compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>4f3a5c1c5ec6261ce57f93a93c0f823263ba4c8182cfc141d119e5d4b21b1012</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 3D 建模 -&gt; FEM-Eigen 3D 计算 -&gt; ANSYS 校核 流程打通，与 BEAM4(EB) 严格一致；BEAM188 差异已量化</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 2 / FEM 1 / ANSYS 8 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>31 个节点 x 6 自由度 = 186 项; 最大绝对差 4.800000e-11, 量级 1.280853e-03, 相对 3.748e-08  PASS</td><td class='pass'>PASS</td></tr><tr><td>30 单元 x 6 分量 = 180 项; 最大绝对差 1.862645e-09, 量级 1.782000e+06, 相对 1.045e-15  PASS</td><td class='pass'>PASS</td></tr><tr><td>外荷载 ΣFZ = -1800000 N, 支座反力 ΣFZ = 1800000 N, 残差 0.000000e+00 (0.000e+00)  PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 3D 建模 -&gt; FEM-Eigen 3D 计算 -&gt; ANSYS 校核 流程打通，与 BEAM4(EB) 严格一致；BEAM188 差异已量化</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul><li>[1] 严格校核 — 节点位移 (FEM-Eigen 3D vs ANSYS BEAM4, EB 对 EB)</li><li>[2] 严格校核 — 单元 i 端内力幅值 (FEM-Eigen 3D vs ANSYS BEAM4)</li><li>[3] ANSYS BEAM4 反力 / 外荷载 竖向力平衡自查</li><li>[4] 商业软件对照 — ANSYS BEAM188 (Timoshenko) 与 EB 基准的差异</li></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>============================================================================================
+3D 连续箱梁校核: cb3d01_3span  (FEM-Eigen 3D / ANSYS BEAM4 / ANSYS BEAM188)
+============================================================================================
+模型: 31 节点 / 30 单元 / 单一 BEAM / Z 竖向
+截面: A=0.478 m2  IY=0.4148 m4 (竖向)  IZ=3.3751 m4 (横向)  J=1.18863 m4  G=8.58333e+10 Pa
+说明: FEM-Eigen 3D 内核无 *ELEMENT_LOAD/*GRAVITY，均布荷载已节点化为
+      *CLOAD(DOF=3)，ANSYS 侧用同一组 F,node,FZ，严格同源。
+
+[1] 严格校核 — 节点位移 (FEM-Eigen 3D vs ANSYS BEAM4, EB 对 EB)
+  31 个节点 x 6 自由度 = 186 项; 最大绝对差 4.800000e-11, 量级 1.280853e-03, 相对 3.748e-08  PASS
+    UZ    最大幅值 0.0012808525     最大差 4.8e-11     
+    UY    最大幅值 0                最大差 0           
+    ROTX  最大幅值 0                最大差 0           
+    ROTY  最大幅值 0.00015640961    最大差 3.9e-12     
+
+[2] 严格校核 — 单元 i 端内力幅值 (FEM-Eigen 3D vs ANSYS BEAM4)
+    注: 两套内核端力符号约定不同，按幅值比较（与 2D 剪力处理一致）
+  30 单元 x 6 分量 = 180 项; 最大绝对差 1.862645e-09, 量级 1.782000e+06, 相对 1.045e-15  PASS
+    N   最大幅值 0                最大差 0           
+    Vy  最大幅值 0                最大差 0           
+    Vz  最大幅值 329400           最大差 0           
+    T   最大幅值 0                最大差 0           
+    My  最大幅值 1782000          最大差 1.863e-09   
+    Mz  最大幅值 0                最大差 0           
+
+[3] ANSYS BEAM4 反力 / 外荷载 竖向力平衡自查
+    注: 只统计竖向支座节点；ANSYS 在无约束但有外荷载的节点上
+        *GET,NODE,RF,FZ 返回的是节点荷载残差，不能计入反力。
+  外荷载 ΣFZ = -1800000 N, 支座反力 ΣFZ = 1800000 N, 残差 0.000000e+00 (0.000e+00)  PASS
+  竖向支座 4 个: [1, 11, 21, 31]
+    node 1    RF_FZ =           240600 N
+    node 11   RF_FZ =           659400 N
+    node 21   RF_FZ =           659400 N
+    node 31   RF_FZ =           240600 N
+
+[4] 商业软件对照 — ANSYS BEAM188 (Timoshenko) 与 EB 基准的差异
+  节点位移: 最大绝对差 4.25659e-05 / 位移量级 0.00131941 = 3.2261% (node 16 DOF3, BEAM4=-0.00010269318, BEAM188=-0.00014525904)
+  竖向挠度峰值 node 5: BEAM4(EB)=-0.0012808525 m, BEAM188=-0.0013194055 m, 差 3.0100%
+  差异来源: BEAM188 基于一阶剪切变形(Timoshenko) + 线性形函数;
+             FEM-Eigen 3D / BEAM4 为 Euler-Bernoulli 三次梁。
+             实测单单元悬臂梁 BEAM188 挠度 = 0.859 EB (剪切锁定),
+             细分后收敛到 1.0678 EB = EB + PL/(GA)。
+
+============================================================================================
+总判定: PASS —— 3D 建模 -&gt; FEM-Eigen 3D 计算 -&gt; ANSYS 校核 流程打通，与 BEAM4(EB) 严格一致；BEAM188 差异已量化
+============================================================================================
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

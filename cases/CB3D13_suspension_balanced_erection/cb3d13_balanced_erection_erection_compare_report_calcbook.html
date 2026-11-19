@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D13_suspension_balanced_erection · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D13_suspension_balanced_erection <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D13_suspension_balanced_erection</div>
+<div><span class="k">校核报告</span>cb3d13_balanced_erection_erection_compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>ea84c7d2a38b4e15a7a9a1002d21a2afea1c72b371074c8022488f3adf6fd8dc</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 施工阶段逐阶段 ANSYS 对标通过</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 6 / FEM 1 / ANSYS 19 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>[1] 主跨主缆线形 z           65 项; 最大绝对差 8.606200e-05, 量级 1.700000e+01, 相对 5.062e-06  PASS</td><td class='pass'>PASS</td></tr><tr><td>[2] 主缆段轴力 T            60 项; 最大绝对差 2.145400e+01, 量级 3.195309e+06, 相对 6.714e-06  PASS</td><td class='pass'>PASS</td></tr><tr><td>[3] 主缆水平力 H            5 项; 最大绝对差 2.146826e+01, 量级 3.000000e+06, 相对 7.156e-06  PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 施工阶段逐阶段 ANSYS 对标通过</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul><li>[1] 主跨主缆线形 z           65 项; 最大绝对差 8.606200e-05, 量级 1.700000e+01, 相对 5.062e-06  PASS</li><li>[2] 主缆段轴力 T            60 项; 最大绝对差 2.145400e+01, 量级 3.195309e+06, 相对 6.714e-06  PASS</li><li>[3] 主缆水平力 H            5 项; 最大绝对差 2.146826e+01, 量级 3.000000e+06, 相对 7.156e-06  PASS</li></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>==================================================================================================
+施工阶段找形逐阶段 ANSYS 对标: cb3d13_balanced_erection
+==================================================================================================
+输入: FEM [ERECTION_SHAPE / CHAIN / LOAD / FORCE]（cable_solver.exe）
+ANSYS: 主跨主缆 LINK180 索链（13 节点 / 12 段）+ NLGEOM,ON
+  初始几何 = FEM 阶段线形 + 0.20 m 正弦扰动；两端塔顶固定
+  阶段下料长度 L0 = L_stage/(1+T_stage/EA)，逐段由 INISTATE 注入初应变
+  荷载 = 该阶段吊索搬运到主缆节点的竖向力（同源，不重演吊装规则）
+  ANSYS 从扰动几何独立收敛；不是从 FEM 答案出发
+判据: 每组 scale=max(|FEM|,|ANSYS|)，逐项 |got-ref| &lt;= scale*2.0e-03
+
+不参与对标: stage 0 空缆态（内核 H 二分命中下界 100 N、矢高 0，
+  为退化直线态；ANSYS 无横向荷载索链存在多解/不稳定，如实列出不隐藏）
+
+[1] 主跨主缆线形 z           65 项; 最大绝对差 8.606200e-05, 量级 1.700000e+01, 相对 5.062e-06  PASS
+    最大差项: s5_z6  FEM=5  ANSYS=4.9999139
+[2] 主缆段轴力 T            60 项; 最大绝对差 2.145400e+01, 量级 3.195309e+06, 相对 6.714e-06  PASS
+    最大差项: s5_T5  FEM=3001666.2  ANSYS=3001644.8
+[3] 主缆水平力 H            5 项; 最大绝对差 2.146826e+01, 量级 3.000000e+06, 相对 7.156e-06  PASS
+    最大差项: s5_H  FEM=3000000  ANSYS=2999978.5
+
+逐阶段摘要（FEM / ANSYS）
+  st   名称        qsum(kN)       H(kN)          midz(m)      sag(m)       max|dz|(m)  
+  1    吊装        150.0          281.5          1.01369      15.98631     8.038e-05   
+  2    吊装        750.0          1196.0         1.95039      15.04961     3.450e-05   
+  3    吊装        1350.0         1777.7         2.65559      14.34441     6.923e-06   
+  4    合拢        1650.0         2259.4         5.05017      11.94983     3.668e-05   
+  5    铺装        2200.0         3000.0         4.99991      12.00009     8.606e-05   
+
+FEM 阶段序列（[ERECTION]）：
+  stage 0 空缆       H=         0.1 kN  sag=  0.00000 m  midz= 17.00000 m
+  stage 1 吊装       H=       281.5 kN  sag= 15.98639 m  midz=  1.01361 m
+  stage 2 吊装       H=      1196.0 kN  sag= 15.04965 m  midz=  1.95035 m
+  stage 3 吊装       H=      1777.7 kN  sag= 14.34442 m  midz=  2.65558 m
+  stage 4 合拢       H=      2259.5 kN  sag= 11.94979 m  midz=  5.05021 m
+  stage 5 铺装       H=      3000.0 kN  sag= 12.00000 m  midz=  5.00000 m
+
+口径边界: FEM 施工阶段采用「主缆总无应力长度守恒、塔顶鞍座可滑」
+  二分 H；ANSYS LINK180 是「各段下料长度固定」。从成桥线形直接
+  卸载到部分荷载阶段时两者不是同一问题，实测 stage5/4/3 线形差
+  3.4 mm / 15 mm / 2.18 m，stage1/2 低张力不收敛。本算例对标的是
+  「给定阶段下料长度 + 阶段荷载，两套软件给出同一平衡态」，不是
+  ANSYS 独立预测 FEM 的鞍座滑移口径。
+
+==================================================================================================
+总判定: PASS —— 施工阶段逐阶段 ANSYS 对标通过
+==================================================================================================
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

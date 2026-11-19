@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D05_cable_solver_completion · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D05_cable_solver_completion <span class="badge" style="background:#cf222e">C 档 · 内核自洽（不参与 FEM-vs-ANSYS 数值对比）</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#cf222e">C</span></h2>
+<p>本报告只做内核自洽校核，无对应 ANSYS 基准；「PASS」**不是**「已通过商业软件校核」，不得据此判断工程精度。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（C 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D05_cable_solver_completion</div>
+<div><span class="k">校核报告</span>smoke_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>fda72531ca3c71f5c65c6a6dedb715e99af05a577057f3b8b7e7f0014527dde6</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 非线性成桥态 / 索长迭代 / 共转列式链路打通</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 0 / FEM 1 / ANSYS 0 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（C 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>[PASS] converged == 1                             returncode=0 iterations=6</td><td class='pass'>PASS</td></tr><tr><td>[PASS] closure_err &lt; 1e-6 m                       closure_err=1.421777e-09 m</td><td class='pass'>PASS</td></tr><tr><td>[PASS] tension_err &lt; 1e-6                         tension_err=5.287491e-09</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 索结果条数 = 索数                                 48 / 48</td><td class='pass'>PASS</td></tr><tr><td>[PASS] max |dL| &lt; 1e-6 m（索长闭合）                    max |dL|=3.892779e-10 m</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 全部索力 &gt; 0（只受拉）                              min=682510.3 N  max=1402816.5 N</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 索力范围与汇总一致                                  tension_min_kN=682.51  max_kN=1402.82  sum_kN=48185.7</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 支座反力 vs 施加荷载 量级一致 (&lt;1%)                    support=76972.7 kN applied=77177.4 kN 相对 2.652e-03</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 非线性成桥态 / 索长迭代 / 共转列式链路打通</td><td class='pass'>PASS</td></tr><tr><td>本例 PASS 的含意仅为：收敛 / 几何闭合 / 索长闭合 / 只受拉 / 力平衡量级一致。</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（C 档）</h2>
+<ul><li>[1] 收敛与几何闭合</li><li>[2] 索力迭代与索长闭合（[CABLE] 段）</li><li>[3] 竖向力平衡（成桥态整体）</li><li>[4] 与线性对标链的关系</li></ul>
+
+<h2>五、校核报告原文（C 档，逐字搬运）</h2>
+<pre>========================================================================================
+CB3D05 — FEM-Eigen cable_solver.exe 非线性成桥态 / 索长迭代校核
+========================================================================================
+模型: 91 节点 / 136 单元 / 48 根 CABLE / 546 DOF
+      主跨 200 m + 两侧各 80 m，塔高 60 m，4×12 根斜拉索，扇形布置
+内核: fem_3d_nl.hpp 共转列式几何非线性；MODE=COMPLETION METHOD=DECK
+
+[1] 收敛与几何闭合
+  [PASS] converged == 1                             returncode=0 iterations=6
+  [PASS] closure_err &lt; 1e-6 m                       closure_err=1.421777e-09 m
+  [PASS] tension_err &lt; 1e-6                         tension_err=5.287491e-09
+
+[2] 索力迭代与索长闭合（[CABLE] 段）
+  [PASS] 索结果条数 = 索数                                 48 / 48
+  [PASS] max |dL| &lt; 1e-6 m（索长闭合）                    max |dL|=3.892779e-10 m
+  [PASS] 全部索力 &gt; 0（只受拉）                              min=682510.3 N  max=1402816.5 N
+  [PASS] 索力范围与汇总一致                                  tension_min_kN=682.51  max_kN=1402.82  sum_kN=48185.7
+
+[3] 竖向力平衡（成桥态整体）
+  [PASS] 支座反力 vs 施加荷载 量级一致 (&lt;1%)                    support=76972.7 kN applied=77177.4 kN 相对 2.652e-03
+  口径说明: 此处 0.265% 的差额是内核统计口径差异，不是求解不平衡。
+      cable_solver.cpp:570-585 的 appliedV 只累加 (*CLOAD) 显式节点荷载
+      与 CABLE 自重等效节点力；成桥态 DECKLOAD 分配的桥面荷载未计入该统计，
+      而 support_share_kN=250.0 kN 与差额 204.7 kN 量级吻合。
+  注: balance_pct=-52.793% 是「索力竖向分量 / 总恒载」的比值偏差，
+      差额由桥塔 / 支座承担，属斜拉桥成桥态的正常受力分配，不是不平衡残差。
+      真正的收敛判据是 [1] closure_err/tension_err 与 [2] 索长闭合 |dL|。
+
+[4] 与线性对标链的关系
+  CB3D03/CB3D04 走 example_3d_report.exe（线性内核，CABLE 退化为轴向杆），
+  与 ANSYS BEAM4+LINK180 严格对标；本算例走 cable_solver.exe（非线性内核），
+  无对应线性 ANSYS 基准，故只做内核自洽校核，不参与 ANSYS 数值对比。
+  结果文件含 [CABLE]/[CAMBER]/[ERECTED]/[U]/[MODAL]/[NEWTON]/[LENGTH] 等段。
+
+========================================================================================
+总判定: PASS —— 非线性成桥态 / 索长迭代 / 共转列式链路打通
+
+--- 对标口径标注（2026-11-19，不改上方冻结判定）---
+本例是「内核自洽」判据，**不是商业软件对标**：FEM-Eigen cable_solver.exe
+共转列式非线性内核没有对应的线性 ANSYS 基准，故本目录无 .inp / 无 ANSYS 日志，
+不参与 FEM-vs-ANSYS 数值对比表。真正的 ANSYS NLGEOM+LINK180 对标另见
+CB3D10（成桥态）与 CB3D11/CB3D12（地锚/自锚悬索），其正算口径与本例不同源。
+本例 PASS 的含意仅为：收敛 / 几何闭合 / 索长闭合 / 只受拉 / 力平衡量级一致。
+========================================================================================
+</pre>
+
+<h2>六、口径边界声明（C 档）</h2>
+<p>本报告只做内核自洽校核，无对应 ANSYS 基准；「PASS」**不是**「已通过商业软件校核」，不得据此判断工程精度。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 C ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

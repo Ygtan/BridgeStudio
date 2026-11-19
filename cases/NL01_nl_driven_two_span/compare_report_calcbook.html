@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>NL01_nl_driven_two_span · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>NL01_nl_driven_two_span <span class="badge" style="background:#1a7f37">A 档 · 独立闭式解 + ANSYS 对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#1a7f37">A</span></h2>
+<p>本报告同时通过独立解析闭式解与 ANSYS 商业软件对标；两条链正交，结果可信度最高。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（A 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>NL01_nl_driven_two_span</div>
+<div><span class="k">校核报告</span>compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>501285f94c180abf5d377a827f4139aca3cfd36cd52dd803e67cd52f09fc2714</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 建模 -&gt; FEM-Eigen 计算 -&gt; ANSYS 校核 流程已打通，结果与闭式解/商业软件一致</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 1 / FEM 1 / ANSYS 4 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（A 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>最大差 / 最大位移                          4.7379999e-09              0.001              PASS</td><td class='pass'>PASS</td></tr><tr><td>最大绝对偏差 4.555915e-12 m （x=6.000 m），最大理论挠度 9.737684e-04 m，相对 4.679e-09  PASS</td><td class='pass'>PASS</td></tr><tr><td>1                        150000             150000             150000    0.00e+00  PASS</td><td class='pass'>PASS</td></tr><tr><td>11                       500000             500000             500000    0.00e+00  PASS</td><td class='pass'>PASS</td></tr><tr><td>21                       150000             150000             150000    0.00e+00  PASS</td><td class='pass'>PASS</td></tr><tr><td>中支座负弯矩相对闭式解                              0.00e+00           0.00e+00              PASS</td><td class='pass'>PASS</td></tr><tr><td>20 个单元 i/j 端弯矩幅值: 最大绝对差 6.211849e-10 N*m，相对 6.212e-16  PASS</td><td class='pass'>PASS</td></tr><tr><td>20 个单元 i/j 端剪力幅值: 最大绝对差 0.000000e+00 N，相对 0.000e+00  PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 建模 -&gt; FEM-Eigen 计算 -&gt; ANSYS 校核 流程已打通，结果与闭式解/商业软件一致</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（A 档）</h2>
+<ul><li>[1] 节点竖向位移 UY (m，向下为负)  FEM-Eigen vs ANSYS</li><li>[1b] 与 Euler-Bernoulli 闭式解逐点对比（左跨 v(x)=q(L^3x-3Lx^3+2x^4)/(48EI)）</li><li>[2] 支座竖向反力 (N，向上为正)  FEM-Eigen / ANSYS / 闭式解</li><li>[3] 单元端弯矩 (N*m)</li></ul>
+
+<h2>五、校核报告原文（A 档，逐字搬运）</h2>
+<pre>==============================================================================
+自然语言驱动算例 NL01 (档 A：闭式解 + FEM + ANSYS 三方对拍)
+  NL 输入  : 40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 均布荷载 20kN/m
+  解析备注 : 未声明自重，gravity=0（与均布荷载闭式解锚点一致）
+  映射路径 : ModelSpec -&gt; nl_to_bridge.model_spec_to_bridge -&gt; BridgeSpec
+  .dat 与 CB01 逐位一致: True
+==============================================================================
+==============================================================================
+连续梁算例：BridgeStudio 前处理 -&gt; FEM-Eigen / ANSYS 18.0 三方校核
+==============================================================================
+算例编号      : nl01_2span
+跨数 / 单跨   : 2 跨 x 20.000 m （总长 40.000 m）
+单元 / 节点   : 20 个 2D BEAM / 21 节点，单元长 2.000 m
+材料 / 截面   : 钢材 Q345 E=2.06e+11 Pa ; A=0.72 m2  I=0.0864 m4  H=1.2 m
+荷载          : 全桥均布 q=20000 N/m 向下；自重关闭（*GRAVITY 0 0 / 无 ACEL）
+支座节点      : 1, 11, 21
+判定容差      : 相对误差 &lt;= 0.001 （沿用 tests/benchmark/ansys 的 rtol）
+
+------------------------------------------------------------------------------
+[1] 节点竖向位移 UY (m，向下为负)  FEM-Eigen vs ANSYS
+  指标                                             实测                 限值        相对误差  判定
+  最大差 / 最大位移                          4.7379999e-09              0.001              PASS
+  全 21 节点 UY 最大绝对差 4.600000e-12 m（最大位移量级 9.708738e-04 m）
+  注：nm 级差异来自两个程序线性方程组求解器的舍入，非建模差异
+  最大绝对差节点: 4  最大相对差节点: 7
+  节点   1 x=   0.00 m : FEM   0.00000000e+00  ANSYS   0.00000000e+00  差   0.00e+00
+  节点   6 x=  10.00 m : FEM  -9.36413760e-04  ANSYS  -9.36413760e-04  差   0.00e+00
+  节点  11 x=  20.00 m : FEM   0.00000000e+00  ANSYS   0.00000000e+00  差   0.00e+00
+  节点  21 x=  40.00 m : FEM   0.00000000e+00  ANSYS   0.00000000e+00  差   0.00e+00
+
+[1b] 与 Euler-Bernoulli 闭式解逐点对比（左跨 v(x)=q(L^3x-3Lx^3+2x^4)/(48EI)）
+  最大绝对偏差 4.555915e-12 m （x=6.000 m），最大理论挠度 9.737684e-04 m，相对 4.679e-09  PASS
+
+------------------------------------------------------------------------------
+[2] 支座竖向反力 (N，向上为正)  FEM-Eigen / ANSYS / 闭式解
+  支座节点                  FEM-Eigen              ANSYS                闭式解        相对误差  判定
+  1                        150000             150000             150000    0.00e+00  PASS
+  11                       500000             500000             500000    0.00e+00  PASS
+  21                       150000             150000             150000    0.00e+00  PASS
+  反力合计: FEM 800000 N ; ANSYS 800000 N ; 总荷载 q*Ltot 800000 N
+
+------------------------------------------------------------------------------
+[3] 单元端弯矩 (N*m)
+  中支座左邻单元 10 的 j 端弯矩: FEM M2=-1000000 ; ANSYS SMISC12=-1000000 ; 闭式解=-1000000
+  幅值一致性: 一致（两者符号约定相同）
+  中支座负弯矩相对闭式解                              0.00e+00           0.00e+00              PASS
+  20 个单元 i/j 端弯矩幅值: 最大绝对差 6.211849e-10 N*m，相对 6.212e-16  PASS
+  20 个单元 i/j 端剪力幅值: 最大绝对差 0.000000e+00 N，相对 0.000e+00  PASS
+  剪力符号约定: FEM-Eigen V 与 ANSYS SMISC 2/8 反号（幅值一致，属约定差异）
+  最大正弯矩闭式解 562500 N*m（用于量级核查）
+
+==============================================================================
+总判定: PASS —— 建模 -&gt; FEM-Eigen 计算 -&gt; ANSYS 校核 流程已打通，结果与闭式解/商业软件一致
+==============================================================================
+</pre>
+
+<h2>六、口径边界声明（A 档）</h2>
+<p>本报告同时通过独立解析闭式解与 ANSYS 商业软件对标；两条链正交，结果可信度最高。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 A ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

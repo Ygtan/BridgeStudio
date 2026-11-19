@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D15_suspension_cable_selfweight · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D15_suspension_cable_selfweight <span class="badge" style="background:#cf222e">C 档 · 内核自洽（不参与 FEM-vs-ANSYS 数值对比）</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#cf222e">C</span></h2>
+<p>本报告只做内核自洽校核，无对应 ANSYS 基准；「PASS」**不是**「已通过商业软件校核」，不得据此判断工程精度。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（C 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D15_suspension_cable_selfweight</div>
+<div><span class="k">校核报告</span>cb3d15_cable_selfweight_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>3a91b7f64a620b420733c4483b9a4801429df5b01765686ba4c29dd6ff75d256</code></div>
+<div><span class="k">总判定</span><span class="fail">UNKNOWN</span></div>
+<div><span class="k">判定原文</span>[PASS] empty-cable stage is a real catenary, not the degenerate straight state</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 0 / FEM 1 / ANSYS 0 / 证据 0</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（C 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>[PASS] empty-cable stage is a real catenary, not the degenerate straight state</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（C 档）</h2>
+<ul></ul>
+
+<h2>五、校核报告原文（C 档，逐字搬运）</h2>
+<pre>============================================================================================
+CB3D15  self-anchored suspension WITH cable self-weight (W&gt;0)
+============================================================================================
+stage 0 (empty cable): H=354.451 kN   sag=11.7321108 m   midz=5.26789 m
+kernel H bisection lower bound = 0.1 kN (cable_solver.cpp: lo=1e2)
+[PASS] empty-cable stage is a real catenary, not the degenerate straight state
+
+stage   name      H (kN)        sag (m)       midz (m)
+   0    空缆              354.451     11.7321108       5.26789
+   1    吊装              592.345     14.6172602       2.38274
+   2    吊装               1495.3      14.818766       2.18123
+   3    吊装              2080.67     14.2543059       2.74569
+   4    合拢              2607.53     11.9494314       5.05057
+   5    铺装              3346.54             12             5
+
+W=0 reference (CB3D13 caliber): stage 0 H=0.1 kN, sag=0 m
+final stage H: W&gt;0 = 3346.54 kN, W=0 = 3000 kN, delta = +11.55 %
+
+--- 对标口径标注（2026-11-19，不改上方数值）---
+本例是「内核自洽」判据，**不是商业软件对标**：只核对空缆态在 W&gt;0 与 W=0
+下的悬链线 / 找形差分（H、sag、midz、终态 H 增量），本目录无 .inp /
+无 ANSYS 日志，不参与 FEM-vs-ANSYS 数值对比表。
+其 W&gt;0 悬链线闭锁与 5 阶段施工对标分别由 CB3D14（Ernst / 80 段 LINK180）
+与 CB3D13（5 阶段逐阶段 ANSYS）承担；那些算例与本例同源参数但不同口径。
+归档降级说明：本目录仅 4 个文件（.dat/.model.json/_cable.txt/本报告），
+是 26 个算例中唯一没有 APDL 与 ANSYS 证据的一个，按「内核自洽」档管理。
+</pre>
+
+<h2>六、口径边界声明（C 档）</h2>
+<p>本报告只做内核自洽校核，无对应 ANSYS 基准；「PASS」**不是**「已通过商业软件校核」，不得据此判断工程精度。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 C ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

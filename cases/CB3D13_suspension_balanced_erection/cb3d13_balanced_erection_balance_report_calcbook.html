@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D13_suspension_balanced_erection · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D13_suspension_balanced_erection <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D13_suspension_balanced_erection</div>
+<div><span class="k">校核报告</span>cb3d13_balanced_erection_balance_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>0ceb7a8fe4f5cb3ab7f680705de50f7fdad7315b5eed3aa5f2a0fdfd9dbac3a9</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 自动平衡边跨成立（梁端无抗拔需求）</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 6 / FEM 1 / ANSYS 19 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>几何一致性 |L_side - L_bal| = 0.000e+00 m  PASS</td><td class='pass'>PASS</td></tr><tr><td>max|Rz| / (q_deck * L_main) = 4.063983e-04  判据 &lt;= 1.0e-03  PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 自动平衡边跨成立（梁端无抗拔需求）</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>==================================================================================================
+自锚式自动平衡边跨量化验证: cb3d13_balanced_erection
+==================================================================================================
+平衡边跨条件 V=0:  L_bal = sqrt(2*H*dz_top/q) = 71.414284 m
+生成器 side_span=0 -&gt; 自动取 L_bal: 是；实际边跨 71.414284 m
+边跨/主跨 = 0.5951（地锚式常规约 1/3；自锚式因 V=0 显著偏长）
+几何一致性 |L_side - L_bal| = 0.000e+00 m  PASS
+
+梁端（主缆锚点）竖向反力 Rz，负号 = 支座受拔：
+  节点 1001   Rz =        0.975 kN
+  节点 1027   Rz =        0.975 kN
+  max|Rz| / (q_deck * L_main) = 4.063983e-04  判据 &lt;= 1.0e-03  PASS
+
+塔顶纵向反力 Rx（两侧主缆水平力自平衡后 residual）：
+  节点 3001   Rx =       -6.934 kN
+  节点 4001   Rx =        6.934 kN
+  max|Rx| / H = 2.311456e-03（FEM H = 3000.0 kN）
+
+对照：手动 40 m 边跨（CB3D12，同一主跨/荷载/索面积）
+  节点 1001   Rz =     -872.621 kN
+  节点 1027   Rz =        0.000 kN
+  max|Rz| / (q_deck*L_main) = 3.635921e-01
+  -&gt; 边跨不足使主缆在锚点产生上拔，需要抗拔支座或压重；
+     自动平衡边跨把该力压到近零，这正是 V=0 条件的工程意义。
+
+==================================================================================================
+总判定: PASS —— 自动平衡边跨成立（梁端无抗拔需求）
+==================================================================================================
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

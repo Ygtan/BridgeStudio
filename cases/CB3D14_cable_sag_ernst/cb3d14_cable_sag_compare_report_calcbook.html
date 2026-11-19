@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D14_cable_sag_ernst · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D14_cable_sag_ernst <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D14_cable_sag_ernst</div>
+<div><span class="k">校核报告</span>cb3d14_cable_sag_compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>da6348e3178bdcc499f82a79252cb0229b19a8971547810471e542d01de0812a</code></div>
+<div><span class="k">总判定</span><span class="fail">UNKNOWN</span></div>
+<div><span class="k">判定原文</span>CB3D14 CABLE SAG CASE PASSED</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 7 / FEM 1 / ANSYS 21 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>sag_01      462.051   99.919490771    1039172.830   0.843427 1038952.066   2.124e-04     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_02      462.051   99.921490771    1019493.327   0.835705 1019268.963   2.201e-04     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_03      462.051   99.923490771    1000000.000   0.827600  999772.054   2.279e-04     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_04      462.051   99.925490771     980701.933   0.819102  980470.412   2.361e-04     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_05      462.051   99.927490771     961608.453   0.810200  961373.392   2.444e-04     PASS</td><td class='pass'>PASS</td></tr><tr><td>rod_00        0.000   99.923490771     895843.386   1.000000  895843.375   1.268e-08     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_half    231.026   99.916824870    1000000.000   0.950496  999950.664   4.934e-05     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_01      0.555791812  0.555887087  1.714e-04  1038952.000  1039202.750     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_02      0.566520383  0.566620918  1.775e-04  1019268.875  1019524.500     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_03      0.577563750  0.577669830  1.837e-04   999772.000  1000032.562     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_04      0.588928940  0.589040860  1.900e-04   980470.312   980736.000     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_05      0.600622580  0.600740647  1.966e-04   961373.312   961644.250     PASS</td><td class='pass'>PASS</td></tr><tr><td>sag_half    0.288781875  0.288792917  3.824e-05   999950.625  1000015.812     PASS</td><td class='pass'>PASS</td></tr><tr><td>relative = 1.053e-04   [PASS]</td><td class='pass'>PASS</td></tr><tr><td>W=0 straight-rod degeneration: Eeq/E = 1.000000000 (must be 1)  [PASS]</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>====================================================================================================
+CB3D14  cable sag / Ernst modulus: FEM kernel closed-form vs ANSYS segmented LINK180
+====================================================================================================
+FEM  : cable_sag_probe.exe -&gt; fem_3d.hpp::cableTensionFromChord +
+       fem_3d_nl.hpp::cableErnstModulus (same code as cable_solver.exe)
+ANSYS: 80 LINK180 segments, NLGEOM,ON, horizontal-uniform nodal self weight,
+       INISTATE,EPEL per segment, initial geometry = straight + 0.20 m sine
+Tolerance: rtol=2e-3 on each group scale (same as H/I stages)
+
+case              W         L0 (m)      T_fem (N)      Eeq/E     H_ansys        dT/T    state
+sag_01      462.051   99.919490771    1039172.830   0.843427 1038952.066   2.124e-04     PASS
+sag_02      462.051   99.921490771    1019493.327   0.835705 1019268.963   2.201e-04     PASS
+sag_03      462.051   99.923490771    1000000.000   0.827600  999772.054   2.279e-04     PASS
+sag_04      462.051   99.925490771     980701.933   0.819102  980470.412   2.361e-04     PASS
+sag_05      462.051   99.927490771     961608.453   0.810200  961373.392   2.444e-04     PASS
+rod_00        0.000   99.923490771     895843.386   1.000000  895843.375   1.268e-08     PASS
+sag_half    231.026   99.916824870    1000000.000   0.950496  999950.664   4.934e-05     PASS
+
+case          f_fem (m)  f_ansys (m)       df/f    T_min (N)    T_max (N)    state
+sag_01      0.555791812  0.555887087  1.714e-04  1038952.000  1039202.750     PASS
+sag_02      0.566520383  0.566620918  1.775e-04  1019268.875  1019524.500     PASS
+sag_03      0.577563750  0.577669830  1.837e-04   999772.000  1000032.562     PASS
+sag_04      0.588928940  0.589040860  1.900e-04   980470.312   980736.000     PASS
+sag_05      0.600622580  0.600740647  1.966e-04   961373.312   961644.250     PASS
+sag_half    0.288781875  0.288792917  3.824e-05   999950.625  1000015.812     PASS
+
+Ernst tangent dT/dL0 (finite difference of ANSYS H over L0 sweep):
+  ANSYS_fd = -9.699638e+06 N/m
+  FEM_Ernst= -9.698616e+06 N/m   (Eeq*A/L0 with Eeq/E=0.827600)
+  relative = 1.053e-04   [PASS]
+
+W=0 straight-rod degeneration: Eeq/E = 1.000000000 (must be 1)  [PASS]
+
+Known difference: FEM closed form is a shallow-sag first-order model
+(single T instead of tension varying along the cable); the ANSYS chain
+is a finer discrete solution.  The gap scales with (V/H)^2 and is
+~2e-4 here, three orders below the 17%-68% Ernst correction.
+
+CB3D14 CABLE SAG CASE PASSED
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

@@ -578,8 +578,8 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    FEM/ANSYS → 对比」等跨工况端到端；`cases/run_lane_cases.py` NL02 打通
    「自然语言 → JTG D60 车道 → 影响线包络 S_Q → 三组合」（B\* 档：无 ANSYS
    车道通道）；`verify_lane_load.py` 20/20 守卫车道词识别 / Lane2D 映射 /
-   qk-Pk-μ 规范参数 / 真实组合消费。**仍未做**：计算书与校核报告合流、
-   非同源 MIDAS 对拍、承载力验算（opt-in）。历次改动未改内核，能力矩阵
+   qk-Pk-μ 规范参数 / 真实组合消费。**仍未做**：非同源 MIDAS 对拍、
+   承载力验算（opt-in）。历次改动未改内核，能力矩阵
    P/N 项（Timoshenko、B5、σl2 沿程分布等）一律不升格。
 7. **回归可信度三层（第 4 条的补丁）**：第 4 条的 `check` 只读归档指纹，
    证明不了「归档生成后内核改动仍能复现」（归档 11-13~15，内核 11-19 又有提交）。
@@ -592,6 +592,15 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    守卫/源码陈旧报告。**CI 明确不跑 ANSYS 端到端与 recompute**（无 Windows
    许可/exe），由本机 recompute 补位。口径：STALE ≠ 归档错误，触发本机复算，
    一致后才重新 freeze。详见 `cases/ENGINEERING_STATUS.md` §1b。
+8. **计算书与校核报告合流（阶段 I）**：`python cases/merge_calcbook.py --all`
+   把 golden.csv 的 30 份冻结报告转成 30 份独立 `*_calcbook.html`（A:3/B:24/B\*:1/C:2），
+   **每章标注档位口径**、原文逐字搬运、附冻结 SHA 与判定行清单；只读归档、
+   不重算力学、不改 golden（报告 SHA 前后不变）。档位映射 `TIER_MAP` 显式登记，
+   新增算例未登记会硬报错。`python cases/verify_calcbook.py` **156/156** 校验
+   档位全覆盖 / 原文完整 / 判定行无遗漏 / 低档误读警示 / 报告 SHA 未变；
+   CI 加两步（守卫 + 重生成后 git 无差异）。合流计算书不在 golden 指纹内、
+   不被 `run_all.py` 当校核报告；力学图表计算书仍走 `report_2d/3d` 四出口。
+   详见 `cases/INDEX.md` §1 与 `cases/ENGINEERING_STATUS.md`。
 
 ### B 类后续项的口径文档
 

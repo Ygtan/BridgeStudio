@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D16_large_rotation_beam_column · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D16_large_rotation_beam_column <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D16_large_rotation_beam_column</div>
+<div><span class="k">校核报告</span>cb3d16_beam_nl_compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>0f5b1ee5eebed1748b8fb8bf025dc2ff029fbe393d02c15d00ce905fb406d989</code></div>
+<div><span class="k">总判定</span><span class="fail">UNKNOWN</span></div>
+<div><span class="k">判定原文</span>CB3D16 LARGE-ROTATION BEAM-COLUMN CASE PASSED</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 8 / FEM 1 / ANSYS 16 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>cir025    CIRCLE   3.8140e-10  2.0510e-10  6.5285e-08      PASS  quarter circle, theta=pi/2</td><td class='pass'>PASS</td></tr><tr><td>cir050    CIRCLE   5.0400e-10  4.9360e-10  7.8559e-08      PASS  half circle, theta=pi</td><td class='pass'>PASS</td></tr><tr><td>cir075    CIRCLE   3.7700e-09  3.8470e-10  1.5510e-07      PASS  three-quarter circle, theta=3pi/2</td><td class='pass'>PASS</td></tr><tr><td>cir100    CIRCLE   3.6090e-10  4.1020e-10  4.0626e-08      PASS  full circle, theta=2pi, tip returns to root</td><td class='pass'>PASS</td></tr><tr><td>pd000     PDELTA   4.8074e-09  2.0416e-10  8.3986e-02      PASS  no axial force, linear EB baseline</td><td class='pass'>PASS</td></tr><tr><td>pd025     PDELTA   8.7494e-07  2.6746e-07  1.4223e-01      PASS  P/Pcr=0.25, mild P-Delta</td><td class='pass'>PASS</td></tr><tr><td>pd050     PDELTA   3.5556e-06  1.0985e-06  2.3084e-01      PASS  P/Pcr=0.50, matches test_3d_nl.cpp beam-column</td><td class='pass'>PASS</td></tr><tr><td>pd075     PDELTA   2.3436e-05  7.3381e-06  6.7657e-01      PASS  P/Pcr=0.75, strong P-Delta amplification</td><td class='pass'>PASS</td></tr><tr><td>full-circle closure |tip-root| = 2.6301e-12 m   [PASS]</td><td class='pass'>PASS</td></tr><tr><td>amplification factor monotonically increases 1 -&gt; 3.957   [PASS]</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>========================================================================================================
+CB3D16  large-rotation beam-column: FEM CR kernel (fem_3d_nl.hpp) vs ANSYS BEAM188+NLGEOM
+========================================================================================================
+FEM  : beam_nl_probe.exe -&gt; solveModel3DNonlinear (co-rotational triad,
+       analytic geometric stiffness crBeamTangent12, Newton + load steps)
+ANSYS: BEAM188 + NLGEOM,ON + NSUBST/NEQIT, ASEC section, LAST-result CSV
+  CIRCLE group: pure end moment, default linear interpolation (no shear)
+  PDELTA group: KEYOPT(3)=2 cubic + G*1000 -&gt; remove shear locking / shear
+                flexibility, so BEAM188 degenerates to Euler-Bernoulli
+Tolerance: |dU| &lt;= ATOL + RTOL*per-DOF scale, ATOL=1.0e-08 RTOL=2.0e-03
+
+case      kind        max|dU|     max|dR| worst d/tol     state  physics
+cir025    CIRCLE   3.8140e-10  2.0510e-10  6.5285e-08      PASS  quarter circle, theta=pi/2
+cir050    CIRCLE   5.0400e-10  4.9360e-10  7.8559e-08      PASS  half circle, theta=pi
+cir075    CIRCLE   3.7700e-09  3.8470e-10  1.5510e-07      PASS  three-quarter circle, theta=3pi/2
+cir100    CIRCLE   3.6090e-10  4.1020e-10  4.0626e-08      PASS  full circle, theta=2pi, tip returns to root
+pd000     PDELTA   4.8074e-09  2.0416e-10  8.3986e-02      PASS  no axial force, linear EB baseline
+pd025     PDELTA   8.7494e-07  2.6746e-07  1.4223e-01      PASS  P/Pcr=0.25, mild P-Delta
+pd050     PDELTA   3.5556e-06  1.0985e-06  2.3084e-01      PASS  P/Pcr=0.50, matches test_3d_nl.cpp beam-column
+pd075     PDELTA   2.3436e-05  7.3381e-06  6.7657e-01      PASS  P/Pcr=0.75, strong P-Delta amplification
+
+--- CIRCLE: finite rotation, analytic circular elastica ---
+case          theta     xtip_ansys     xtip_exact     ytip_ansys     ytip_exact   rot_error
+cir025      1.57080    6.376435773    6.366197724    6.376435773    6.366197724   1.306e-10
+cir050      3.14159    0.000000000    0.000000000    6.407288619    6.366197724   1.306e-10
+cir075      4.71239   -2.153058870   -2.122065908    2.153058873    2.122065908   8.163e-11
+cir100      6.28319    0.000000000   -0.000000000    0.000000000    0.000000000   2.858e-11
+  full-circle closure |tip-root| = 2.6301e-12 m   [PASS]
+  NOTE: the ~1e-2..4e-2 m gap between FEM/ANSYS and the exact arc is the
+  8-segment chord discretisation (O(theta^2/n^2)); FEM and ANSYS share it,
+  while their mutual difference stays at 1e-9 m / 1e-10 rad.
+
+--- PDELTA: analytic geometric stiffness (Timoshenko beam-column) ---
+case           P/Pcr       ymid_fem     ymid_ansys        y_exact    amp_fem     amp_ex
+pd000           0.00    0.009920595    0.009920595    0.009920635    1.00000    1.00000
+pd025           0.25    0.013182320    0.013183195    0.013183311    1.32878    1.32888
+pd050           0.50    0.019700852    0.019704408    0.019705236    1.98585    1.98629
+pd075           0.75    0.039235063    0.039258499    0.039263554    3.95489    3.95777
+  amplification factor monotonically increases 1 -&gt; 3.957   [PASS]
+
+CB3D16 LARGE-ROTATION BEAM-COLUMN CASE PASSED
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

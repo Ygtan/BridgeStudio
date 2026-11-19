@@ -4,6 +4,11 @@
 > 环境配置见 `env_config.py` + `REPRODUCE.md`，冻结基线见 `.regression/golden.csv`。
 > 本索引是人工可读口径表；机器判定以 `run_all.py check` 为准。
 >
+> **分档计算书**（阶段 I）：`python cases/merge_calcbook.py --all` 把 30 份冻结报告
+> 转成本目录 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字搬运、不重算力学），
+> `python cases/verify_calcbook.py` 156/156 校验零污染与档位正确。合流计算书**不在
+> golden 指纹内**、不被 `run_all.py` 当校核报告；档位口径仍以本文 §1 为准。
+>
 > **回归可信度三层**（2026-11-19 H 阶段）：归档指纹 `run_all.py check` 只证「归档未被删改」；
 > 源码指纹 `source_fingerprint.py` 报「归档相对当前源码是否陈旧」；当前内核复算
 > `recompute.py` 证「当前源码能复现归档」。STALE 时跑 `python cases/recompute.py --case all`，

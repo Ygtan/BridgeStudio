@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D19_frame_postbuckling_arc_length · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D19_frame_postbuckling_arc_length <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D19_frame_postbuckling_arc_length</div>
+<div><span class="k">校核报告</span>cb3d19_frame_postbuckling_compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>dbf52143ce79e8109a62147cc27b4d507517b48a27a19f486e035d6c67a779d9</code></div>
+<div><span class="k">总判定</span><span class="fail">UNKNOWN</span></div>
+<div><span class="k">判定原文</span>RESULT: ALL CHECKS PASSED</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 2 / FEM 1 / ANSYS 2 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>[PASS] k0 FEM vs 独立锚点 [fine] : k0_fem=1.211946322188e+07  rel=1.907e-13 (tol 1.0e-08)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] k0 FEM vs 独立锚点 [coarse] : k0_fem=1.211946322188e+07  rel=1.907e-13 (tol 1.0e-08)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] k0 FEM vs 独立锚点 [psi_half] : k0_fem=1.211946322188e+07  rel=1.907e-13 (tol 1.0e-08)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] lambda_reaction vs TIME [fr_fine] : worst=5.663932e-05 (tol 1.0e-04), n=120</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 初始斜率 vs k0/PREF [fr_fine] : slope=3.020577944  analytic=3.029865805  rel=3.065e-03 (tol 1.0e-02)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 下降段反向荷载 [fr_fine] : lambda_min=-0.0186223</td><td class='pass'>PASS</td></tr><tr><td>[PASS] lambda_reaction vs TIME [fr_coarse] : worst=2.931966e-05 (tol 1.0e-04), n=55</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 初始斜率 vs k0/PREF [fr_coarse] : slope=3.023520122  analytic=3.029865805  rel=2.094e-03 (tol 1.0e-02)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 下降段反向荷载 [fr_coarse] : lambda_min=-0.0186068</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 收敛与残差 [fine] : converged=1 error_empty=1 max_res_rel=8.835e-10 npoints=659</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 下降段与终止位移 [fine] : lambda_min=-0.0186535 v_final=0.950635</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 收敛与残差 [coarse] : converged=1 error_empty=1 max_res_rel=7.960e-10 npoints=655</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 下降段与终止位移 [coarse] : lambda_min=-0.0186535 v_final=0.950989</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 收敛与残差 [psi_half] : converged=1 error_empty=1 max_res_rel=9.208e-10 npoints=656</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 下降段与终止位移 [psi_half] : lambda_min=-0.0186535 v_final=0.950243</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 负例错误码 [bad_noload] : expect zero_reference_load got zero_reference_load</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 曲线一致性 [fr_fine] vs FEM[fine] : worst|dlambda|=3.404741e-04 @ v=0.03115 (tol 1.0e-03)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 第一极限点 [fr_fine] : ANSYS=(0.0432315,0.0895740) FEM=(0.0434672,0.0893558) tol=2.0e-03</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 曲线一致性 [fr_coarse] vs FEM[coarse] : worst|dlambda|=3.277273e-04 @ v=0.03444 (tol 1.0e-03)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 第一极限点 [fr_coarse] : ANSYS=(0.0446536,0.0897523) FEM=(0.0434710,0.0893558) tol=2.0e-03</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 日志 0 error [fr_fine] : errors=0 warnings=1</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 日志 0 error [fr_coarse] : errors=0 warnings=1</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>CB3D19 CR beam frame post-buckling: FEM arc-length vs ANSYS ARCLEN
+==============================================================================
+E=2.1e+11 Pa  G=8.1e+13 Pa  A=0.001 m2  IY=IZ=1e-06 m4  J=2e-06 m4
+B=2 m  H=0.5 m  NELEM=24/slope  PREF=4e+06 N  VMAX=0.95 m
+BEAM188 KEYOPT(3)=2 + Gx1000 (EB退化); IY=IZ 消除局部轴约定差异
+
+--- 独立解析锚点：2D 线性刚架刚度矩阵（纯 Python，非 FEM 内核）---
+k0_analytic = 1.211946322189e+07 N/m ; k0/PREF = 3.029865805471
+[PASS] k0 FEM vs 独立锚点 [fine] : k0_fem=1.211946322188e+07  rel=1.907e-13 (tol 1.0e-08)
+[PASS] k0 FEM vs 独立锚点 [coarse] : k0_fem=1.211946322188e+07  rel=1.907e-13 (tol 1.0e-08)
+[PASS] k0 FEM vs 独立锚点 [psi_half] : k0_fem=1.211946322188e+07  rel=1.907e-13 (tol 1.0e-08)
+
+--- ANSYS 逐子步：反力反算 λ 与 TIME、初始线性斜率、极限点 ---
+[PASS] lambda_reaction vs TIME [fr_fine] : worst=5.663932e-05 (tol 1.0e-04), n=120
+[PASS] ANSYS 初始斜率 vs k0/PREF [fr_fine] : slope=3.020577944  analytic=3.029865805  rel=3.065e-03 (tol 1.0e-02)
+  first limit point [fr_fine]: v*=0.0432315  lambda*=0.0895740 (raw v=0.0419247 lambda=0.0895006)
+[PASS] 下降段反向荷载 [fr_fine] : lambda_min=-0.0186223
+  v_final=0.952925 ; ANSYS log errors=0 warnings=1
+[PASS] lambda_reaction vs TIME [fr_coarse] : worst=2.931966e-05 (tol 1.0e-04), n=55
+[PASS] ANSYS 初始斜率 vs k0/PREF [fr_coarse] : slope=3.023520122  analytic=3.029865805  rel=2.094e-03 (tol 1.0e-02)
+  first limit point [fr_coarse]: v*=0.0446536  lambda*=0.0897523 (raw v=0.0423826 lambda=0.0895382)
+[PASS] 下降段反向荷载 [fr_coarse] : lambda_min=-0.0186068
+  v_final=0.961405 ; ANSYS log errors=0 warnings=1
+
+--- FEM 弧长路径自洽 ---
+[PASS] 收敛与残差 [fine] : converged=1 error_empty=1 max_res_rel=8.835e-10 npoints=659
+[PASS] 下降段与终止位移 [fine] : lambda_min=-0.0186535 v_final=0.950635
+[PASS] 收敛与残差 [coarse] : converged=1 error_empty=1 max_res_rel=7.960e-10 npoints=655
+[PASS] 下降段与终止位移 [coarse] : lambda_min=-0.0186535 v_final=0.950989
+[PASS] 收敛与残差 [psi_half] : converged=1 error_empty=1 max_res_rel=9.208e-10 npoints=656
+[PASS] 下降段与终止位移 [psi_half] : lambda_min=-0.0186535 v_final=0.950243
+[PASS] 负例错误码 [bad_noload] : expect zero_reference_load got zero_reference_load
+
+--- FEM 弧长路径 vs ANSYS ARCLEN 曲线（三点二次插值）---
+[PASS] 曲线一致性 [fr_fine] vs FEM[fine] : worst|dlambda|=3.404741e-04 @ v=0.03115 (tol 1.0e-03)
+[PASS] 第一极限点 [fr_fine] : ANSYS=(0.0432315,0.0895740) FEM=(0.0434672,0.0893558) tol=2.0e-03
+[PASS] 曲线一致性 [fr_coarse] vs FEM[coarse] : worst|dlambda|=3.277273e-04 @ v=0.03444 (tol 1.0e-03)
+[PASS] 第一极限点 [fr_coarse] : ANSYS=(0.0446536,0.0897523) FEM=(0.0434710,0.0893558) tol=2.0e-03
+
+[PASS] ANSYS 日志 0 error [fr_fine] : errors=0 warnings=1
+[PASS] ANSYS 日志 0 error [fr_coarse] : errors=0 warnings=1
+
+RESULT: ALL CHECKS PASSED
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

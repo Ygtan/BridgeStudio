@@ -14,6 +14,7 @@
 | BridgeSpec → FEM-Eigen `.dat` | 28 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
 | BridgeSpec → ANSYS `.inp` | `ansys_bridge.spec_to_apdl()` 单一数据源；BEAM3/BEAM4/LINK180/BEAM188/COMBIN14/NLGEOM 均有归档 | ✅ 已打通 |
 | FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 30/30 + `verify_analytic_anchors.py` 26/26（独立闭式解，正交双链） | ✅ 已打通 |
+| 校核报告 → 分档计算书 | `merge_calcbook.py` 30 份 `*_calcbook.html`（每章标注 A/B/C/B\* 档），`verify_calcbook.py` 156/156；只做文档合流、不重算力学、报告 SHA 未变 | ✅ 已打通（阶段 I） |
 
 ## 1b. 回归可信度加固（2026-11-19 H 阶段）
 
@@ -37,7 +38,7 @@
 |---|---|---|
 | **自然语言 → APDL/ANSYS 一键校核** | **已落地等跨工况**：`nl_to_bridge.py` 映射层 + `run_nl_cases.py` NL01 端到端 PASS（见第 1 节）。CB 系列仍由手写 `kwargs` 驱动，两套入口并存但校核口径统一 | 剩余工况：非等跨支座、局部 UDL、弹簧/固支支座、多集中力——映射层已显式登记降级（见 `nl_to_bridge.py` notes），需各建验证算例；不能直接套用 CB01 闭式解 |
 | **JTG D60 组合进入 CB 算例链** | **已落地，含真实 S_Q**：`emit_combo_section.py` 生成独立 `<stem>_combo.txt`，不碰冻结的 `compare_report.txt`。无车道算例（CB01/NL01）显式声明「S_Q 缺项、不是组合验算」；带车道算例 NL02 读 `combo_summary.json` 出真实三组合控制值（has_live=True，S_Q 由 example_influence.exe 影响线包络提供）。默认不调用则零产出 | 完整承载力验算仍需配筋/截面（capacity_2d / capacity_axial_2d，opt-in）；本附件只给组合内力，不给「验算通过」结论 |
-| **计算书与 ANSYS 对比报告合流** | `report_2d.py` / `report_3d.py` / `export_html.py` / `report_docx.py` 可出计算书；`run_nl.py` 已用 `build_document + write_html`。CB 归档未产出规范计算书 | 把 `compare_report.txt` 的数值表作为计算书"商业软件校核"章的数据源；注意口径区分（A/B/C 三档，见 `cases/INDEX.md`） |
+| **计算书与 ANSYS 对比报告合流** | **已落地（阶段 I）**：`cases/merge_calcbook.py` 读 golden.csv 的 30 份冻结报告（纯标准库、只读、不重算力学），生成 30 份独立 `*_calcbook.html`（A:3/B:24/B\*:1/C:2）；**每章标注档位口径**，原文逐字搬运，附冻结 SHA / 判定行清单 / 口径边界声明。`cases/verify_calcbook.py` 156/156 校验档位全覆盖、原文完整、判定行无遗漏、报告 SHA 未变；CI 加两步（守卫 + 重生成无 diff）。力学图表仍走 `report_3d` 四出口（吃 SolveResult），本合流只做"校核报告→计算书"的文档转换，二者互补 | 完整力学计算书（含图表/截面验算）仍走 `report_2d/3d` 四出口；本合流不替代求解，也不把 C 档 PASS 升格 |
 | **非同源独立建模对拍** | 本机无 MIDAS 环境；现有两份 APDL 均从同一 BridgeSpec 导出，不构成独立建模验证 | 外部软件可用后，按 CB01 几何/荷载手建一次模型，对拍反力/弯矩/挠度；结果另立算例，不覆盖现有归档 |
 
 ## 3. 能力矩阵项：保持原口径
@@ -65,6 +66,8 @@
    现 30/30）与独立锚点（当时 22/22，现 26/26）；
 2. ~~规范组合 opt-in 附件~~ **已完成 2026-11-19**：`emit_combo_section.py`，
    零污染 + 缺活载诚实标注 + 力平衡自检；
-3. 最后把计算书与校核报告合流，并在每章标注 A/B/C 档口径；
+3. ~~计算书与校核报告合流 + 每章档位标注~~ **已完成 2026-11-19**：
+   `merge_calcbook.py` 生成 30 份分档计算书，`verify_calcbook.py` 156/156，
+   CI 接入确定性复核；
 4. 映射层剩余工况（非等跨 / 局部 UDL / 混合支座）各建验证算例，不能套 CB01 闭式解；
 5. 非同源对拍待外部软件环境就绪后单独立项。

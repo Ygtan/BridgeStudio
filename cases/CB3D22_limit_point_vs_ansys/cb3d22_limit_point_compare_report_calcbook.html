@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D22_limit_point_vs_ansys · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D22_limit_point_vs_ansys <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D22_limit_point_vs_ansys</div>
+<div><span class="k">校核报告</span>cb3d22_limit_point_compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>7bc0d10667b8d6d6c8982583a767ed1e169b56d6ae03f282c48392dfd496c038</code></div>
+<div><span class="k">总判定</span><span class="fail">UNKNOWN</span></div>
+<div><span class="k">判定原文</span></div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 3 / APDL 2 / FEM 2 / ANSYS 2 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td colspan='2'>（报告无 PASS/FAIL 判定行）</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>CB3D22 ③a 真实斜拉桥越过极值点 / 下降段 —— FEM vs ANSYS 两段对标
+========================================================================
+构型: 与 CB3D21 同一座 50 节点 / 63 单元 / 16 索双塔三跨斜拉桥，
+      仅桥塔截面按 TOWER_SCALE=0.012 缩放（稳定敏感构型，
+      不是实际设计尺寸），增量荷载改为塔顶 2009 节点 +X 水平力。
+同源: 16 根索 L0 = L_design/(1+EPS0), EPS0=0.0008, INISTATE eps≡EPS0
+口径: FEM R=F0+λ·Finc−Fint(u); ANSYS step1 TIME=1 成桥态,
+      step2 λ=TIME−1; 按 ΔUX 插值 λ 对拍（λ 非单调）。
+ANSYS: lp_load 荷载控制到 λ=1.5（极值点前）、lp_arc ARCLEN 越过极值点。
+------------------------------------------------------------------------
+FEM   : NPOINT=553  lambda_max=1.62494051 @ dUX=0.200410507  lambda_end=1.24293771
+ANSYS : NPOINT=2039  lambda_max=1.62274808 @ dUX=0.201182045  lambda_end=1.24868184
+极值点相对差: d-lambda=0.001349, d-UX=0.00385
+判据: 20 checks, 0 failed
+如实边界: 稳定敏感细塔是为观测极值点而构造的研究构型，不是实际设计；
+分支屈曲 / 初始缺陷 / 材料非线性 / 施工阶段中间态稳定仍未覆盖。
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

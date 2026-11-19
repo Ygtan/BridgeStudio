@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D03_cable_stayed_3d · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D03_cable_stayed_3d <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D03_cable_stayed_3d</div>
+<div><span class="k">校核报告</span>compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>1c52b40132cbca03841a5fdd21c4dbc0eeaaf587aa275e2b851051a2565c49cf</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 3D 混合单元建模 -&gt; FEM-Eigen 3D 计算 -&gt; ANSYS BEAM4+LINK180 校核 流程打通，结果严格一致</div>
+<div><span class="k">冻结时间</span>2026-11-19 16:49:17</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 1 / FEM 1 / ANSYS 4 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>14 节点 x 6 DOF = 84 项; 最大绝对差 4.100000e-11, 量级 5.833925e-03, 相对 7.028e-09  PASS</td><td class='pass'>PASS</td></tr><tr><td>12 BEAM x 6 分量 = 72 项; 最大绝对差 3.250000e-02, 量级 7.255706e+05, 相对 4.479e-08  PASS</td><td class='pass'>PASS</td></tr><tr><td>6 根轴向杆; 最大绝对差 4.400000e-03, 量级 2.136412e+05, 相对 2.060e-08  PASS</td><td class='pass'>PASS</td></tr><tr><td>外荷载 ΣFZ = -1200000 N, 支座反力 ΣFZ = 1200000 N, 残差 0.000000e+00 (0.000e+00)  PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 3D 混合单元建模 -&gt; FEM-Eigen 3D 计算 -&gt; ANSYS BEAM4+LINK180 校核 流程打通，结果严格一致</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul><li>[1] 严格校核 — 节点位移 6 自由度 (FEM-Eigen 3D vs ANSYS BEAM4+LINK180)</li><li>[2] 严格校核 — BEAM 单元 i 端内力幅值 (FEM-Eigen 3D vs ANSYS BEAM4)</li><li>[3] 严格校核 — 轴向杆轴力幅值 (FEM-Eigen 3D vs ANSYS LINK180 SMISC 1)</li><li>[4] ANSYS 支座反力 / 外荷载 竖向力平衡自查</li></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>==============================================================================================
+3D 混合单元校核: cb3d03_cable_stayed  (FEM-Eigen 3D / ANSYS BEAM4+LINK180)
+==============================================================================================
+模型: 14 节点 / 18 单元 = 12 BEAM + 6 CABLE / Z 竖向
+  etype 1 BEAM   A=0.478 m2  IY=0.4148  IZ=3.3751  J=1.18863  G=1.4375e+10
+  etype 2 CABLE  A=0.004 m2  IY=0  IZ=0  J=0  G=0
+单元语义: FEM-Eigen 线性 3D 内核把 CABLE/TRUSS 都按 (EA/L)·c⊗c 轴向杆装配,
+          不区分只拉不压、不读 L0、无垂度；ANSYS LINK180 同为轴向杆，口径一致。
+          只受拉 / 悬链线 / Ernst / 索力迭代属于 cable_solver.exe 非线性链。
+局部坐标: X-Z 平面斜梁两侧均用 ez_ref=global Z，实测逐位一致；纯竖直 BEAM 会
+          差 90°，本算例竖向构件一律用轴向杆规避。
+
+[1] 严格校核 — 节点位移 6 自由度 (FEM-Eigen 3D vs ANSYS BEAM4+LINK180)
+  14 节点 x 6 DOF = 84 项; 最大绝对差 4.100000e-11, 量级 5.833925e-03, 相对 7.028e-09  PASS
+    UX    最大幅值 0.00030300108    最大差 3.9e-12     
+    UY    最大幅值 0                最大差 0           
+    UZ    最大幅值 0.0058339254     最大差 4.1e-11     
+    ROTY  最大幅值 0.0006286104     最大差 4.8e-12     
+
+[2] 严格校核 — BEAM 单元 i 端内力幅值 (FEM-Eigen 3D vs ANSYS BEAM4)
+  12 BEAM x 6 分量 = 72 项; 最大绝对差 3.250000e-02, 量级 7.255706e+05, 相对 4.479e-08  PASS
+    N   最大幅值 213464.9         最大差 0.0094      
+    Vy  最大幅值 0                最大差 0           
+    Vz  最大幅值 122557.06        最大差 0.0053      
+    T   最大幅值 0                最大差 0           
+    My  最大幅值 725570.57        最大差 0.0325      
+    Mz  最大幅值 0                最大差 0           
+
+[3] 严格校核 — 轴向杆轴力幅值 (FEM-Eigen 3D vs ANSYS LINK180 SMISC 1)
+  6 根轴向杆; 最大绝对差 4.400000e-03, 量级 2.136412e+05, 相对 2.060e-08  PASS
+  杆轴力 (FEM / ANSYS, N):
+    elem 13   94547.751          94547.75            CABLE
+    elem 14   185027.98          185027.98           CABLE
+    elem 15   213641.19          213641.19           CABLE
+    elem 16   213117.48          213117.48           CABLE
+    elem 17   183560.39          183560.39           CABLE
+    elem 18   90516.668          90516.672           CABLE
+  最大杆力 213641.19 N (elem 15)
+
+[4] ANSYS 支座反力 / 外荷载 竖向力平衡自查
+    注: 只统计竖向支座节点；ANSYS 在无约束但有外荷载的节点上
+        *GET,NODE,RF,FZ 返回节点荷载残差，不能计入反力。
+  外荷载 ΣFZ = -1200000 N, 支座反力 ΣFZ = 1200000 N, 残差 0.000000e+00 (0.000e+00)  PASS
+  竖向支座 3 个: [1, 13, 14]
+    node 1    RF_FZ =        170247.55 N
+    node 13   RF_FZ =        172557.06 N
+    node 14   RF_FZ =        857195.39 N
+
+==============================================================================================
+总判定: PASS —— 3D 混合单元建模 -&gt; FEM-Eigen 3D 计算 -&gt; ANSYS BEAM4+LINK180 校核 流程打通，结果严格一致
+==============================================================================================
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>
