@@ -74,3 +74,26 @@ python cases\run_all.py freeze                 :: 人工核对数值后显式刷
    （`AWP_ROOT180` / `ANSYS180_DIR`）> 默认探测。诊断输出会显示每项来源。
 4. **算例编号跳空**：CB3D18 / CB3D20 为预留未立项，原因登记在
    `cases/run_all.py list`，不是归档遗漏。
+
+## 5. 运行产物清理（阶段 O）
+
+工作区文件数远大于入库数（BridgeStudio 约 4900 vs 694；FEM-Eigen 约
+2500 vs 1337），差异几乎全是求解/编译中间产物。它们已被 `.gitignore`
+覆盖、下次运行自动重建，可用白名单脚本安全回收：
+
+```bat
+python cases\clean_artifacts.py                 :: dry-run，打印逐类精确清单
+python cases\clean_artifacts.py --apply         :: 真删（本机实测 4422 文件 / 990 MB）
+```
+
+保护名单：**git 跟踪文件一律不删**；FEM 当前 `build/`（exe 运行依赖）
+保留，`_d_build` / `_clean_build` / `_c_build` 三个历史构建探针目录才在
+清理范围；冻结归档 `golden.csv` / `source_baseline.json` 与 `cases/` 下
+`.dat/.inp/.csv/.txt/.out/.model.json` 等证据文件全部保留。脚本默认
+dry-run，整目录在确认无跟踪文件后才纳入删除。
+
+清理后实测：归档 `check --strict-hash --require-fresh-source` 34/34 + FRESH，
+锚点 50/50、自然语言 16/16、车道 20/20、统一入口 10/10、独立对拍 12/12、
+合流 176/176 全绿；`env_config --diagnose` 五项全 OK，FEM `build/` 47 个
+exe 与 44 项 CTest 注册完好。
+

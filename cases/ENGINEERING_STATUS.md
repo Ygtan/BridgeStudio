@@ -7,18 +7,20 @@
 
 | 环节 | 证据 | 状态 |
 |---|---|---|
-| 自然语言 → 建模参数 | `verify_nl_to_cases.py` 12/12：CB01 参数逐项一致 + 多集中力逐条定位 + 混合支座语义 + 两处降级 note（规则通道，不联网） | ✅ 已实证 |
+| 自然语言 → 建模参数 | `verify_nl_to_cases.py` 16/16：CB01 参数逐项一致 + 多集中力逐条定位 + 混合支座语义 + 阶段 N 非等跨支座/局部 UDL 正向落地断言（规则通道，不联网） | ✅ 已实证 |
 | 自然语言 → 车道荷载 → 组合 | `verify_lane_load.py` 20/20（车道词含否定式识别、Lane2D 映射、规范 qk/Pk/μ、真实组合消费）；NL02 端到端 PASS（影响线包络 + 三组合 has_live=True） | ✅ 已打通（B\* 档，无 ANSYS 车道通道） |
 | 自然语言 → BridgeSpec（映射层） | `nl_to_bridge.py::model_spec_to_bridge`：以 `ModelSpec` 为真源，一句话生成的 `.dat`/`.inp` 与 CB01 归档 SHA 逐位一致；跨中集中力按坐标落最近节点 | ✅ 已打通（等跨工况） |
-| 自然语言 → FEM/ANSYS → 对比（端到端） | `run_nl_cases.py` NL01/NL03/NL04 真跑：FEM-Eigen + ANSYS 18.0 均 exit=0，对拍 PASS；独立闭式解（UDL / 两跨跨中集中力 / 简支梁）直打 ANSYS CSV 全过 | ✅ 已打通（等跨 + 多集中力 + 混合支座） |
-| BridgeSpec → FEM-Eigen `.dat` | 30 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
+| 自然语言 → FEM/ANSYS → 对比（端到端） | `run_nl_cases.py` NL01/NL03/NL04/NL05/NL06 真跑：FEM-Eigen + ANSYS 18.0 均 exit=0，对拍 PASS；独立闭式解 50 项（UDL / 多集中力 / 简支梁 / 三弯矩非等跨与局部 UDL）直打 ANSYS CSV 全过 | ✅ 已打通（等跨 + 多集中力 + 混合支座 + 非等跨 + 局部 UDL） |
+| BridgeSpec → FEM-Eigen `.dat` | 32 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
 | BridgeSpec → ANSYS `.inp` | `ansys_bridge.spec_to_apdl()` 单一数据源；BEAM3/BEAM4/LINK180/BEAM188/COMBIN14/NLGEOM 均有归档 | ✅ 已打通 |
-| FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 32/32 + `verify_analytic_anchors.py` 36/36（独立闭式解，正交双链） | ✅ 已打通 |
-| 校核报告 → 分档计算书 | `merge_calcbook.py` 32 份 `*_calcbook.html`（每章标注 A/B/C/B\* 档），`verify_calcbook.py` 166/166；只做文档合流、不重算力学、报告 SHA 未变 | ✅ 已打通（阶段 I） |
-| 映射层剩余工况 | **已落地（阶段 J）**：NL03 多集中力（两跨跨中各100kN，`extract_loads` 逐条定位修复了全局串位 bug）、NL04 混合支座（fixed 在 2D 竖向弯曲退化为 pinned，简支闭式解直打 CSV）；非等跨支座/局部 UDL 无法端到端，解析器已显式登记降级 note（不再静默按默认算） | ✅ 已打通可落地工况；降级工况诚实登记 |
+| FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 34/34 + `verify_analytic_anchors.py` 50/50（独立闭式解，正交双链） | ✅ 已打通 |
+| 校核报告 → 分档计算书 | `merge_calcbook.py` 34 份 `*_calcbook.html`（每章标注 A/B/C/B\* 档），`verify_calcbook.py` 176/176；只做文档合流、不重算力学、报告 SHA 未变 | ✅ 已打通（阶段 I/N） |
+| 映射层剩余工况 | **已落地（阶段 J/N）**：NL03 多集中力（`extract_loads` 逐条定位修复了全局串位 bug）、NL04 混合支座（fixed 在 2D 竖向弯曲退化为 pinned）、NL05 非等跨支座、NL06 局部 UDL（三弯矩闭式解直打 CSV）；原降级 note 降为解析失败时的兜底 | ✅ 可表达工况全部打通 |
 | 统一自然语言入口（阶段 K） | `run_cases.py` 的 CB01~CB04 改由等价中文描述经 `parse_full → model_spec_to_bridge` 生成；`verify_unified_entry.py` 10/10 逐位比对生成的 `.dat/.inp` 与冻结归档（CB02 显式写腹板2cm/翼缘2.5cm，CB03 自重由算例开关显式开启，CB04 按位置落节点6/16）；CB05 弹簧支座登记降级 | ✅ 可表达工况已统一；不可表达项保留手写入口 |
 | 独立 APDL 生成路径对拍（阶段 M） | `independent_apdl.py` 手写参数化 APDL（不经 `spec_to_apdl`）→ `IND01_independent_apdl`，真跑 ANSYS；`verify_independent_apdl.py` 12/12：两 `.inp` 结构不同（参数化 *DO vs 逐条 N/E + 独立数组/ETABLE 名），结果 CSV 与 CB01 逐位一致（最大差 0），闭式解锚点全过 | ✅ 已打通（**仍 ANSYS BEAM3，非第三方软件验证**）；MIDAS 对拍仍待外部环境 |
 | 非等跨支座 / 局部 UDL 端到端（阶段 N） | `nl_parser` 正向识别「支座 0m 15m 40m」与「0~20m 均布」，`nl_to_bridge` 在 build 之后落地 `BoundaryDef` / 多条 `ElemLoadDef`（分数精确对齐网格：15 m 在 40 m 梁上取 24 单元→node10，不就近到 16 m）；NL05/NL06 FEM+ANSYS 双求解器 PASS，三弯矩闭式解 14 项直打 CSV（锚点 50/50）；`verify_nl_to_cases.py` 16/16 把原降级断言改为正向落地断言 | ✅ 原降级工况已打通；弹簧刚度 `k` 仍不在 ModelSpec 字段内 |
+
+| 运行产物清理（阶段 O） | `cases/clean_artifacts.py` 白名单 + git 跟踪文件保护的 dry-run/--apply 清理：回收 Studio `out/`、`output/`、`__pycache__`、`cases/` ANSYS 中间文件、`nl_closure/` 产物与 FEM 三个历史构建目录（`_d_build`/`_clean_build`/`_c_build`），保留当前 `build/` 与全部入库证据。实测删 4422 文件 / 990 MB，全绿（34/34+FRESH，守卫全过），环境诊断五项 OK | ✅ 已落地（可重复执行，不改源码/归档） |
 
 ## 1b. 回归可信度加固（2026-11-19 H 阶段）
 
@@ -28,7 +30,7 @@
 
 | 机制 | 文件 | 结论 |
 |---|---|---|
-| 源码指纹 | `cases/source_fingerprint.py`、`.regression/source_baseline.json` | 237 个源码文件（FEM 内核 C/C++ + Studio Python + cases 驱动/守卫）sha256 聚合；`--compare` 报 FRESH/STALE/NO_BASELINE。baseline 只锚定建立时刻，不回溯假装证明历史归档一致 |
+| 源码指纹 | `cases/source_fingerprint.py`、`.regression/source_baseline.json` | 源码文件（FEM 内核 C/C++ + Studio Python + cases 驱动/守卫）sha256 聚合；`--compare` 报 FRESH/STALE/NO_BASELINE。baseline 只锚定建立时刻，不回溯假装证明历史归档一致 |
 | 陈旧可见 | `run_all.py check` 增源码状态行 | 默认 STALE 仅提示不计入 N/N；`--require-fresh-source` 计入失败（CI 防回归用） |
 | 当前内核复算 | `cases/recompute.py` | 备份归档 → 原驱动脚本在当前 FEM-Eigen/ANSYS 真跑 → 抽结果文件浮点序列按 rtol=1e-6 比对（非字节）→ **覆盖式恢复归档**。`--case 2d` 实测 11/11 一致（CB01~CB05 + NL01~NL06，全部 worst_rel=0），报告 `.regression/recompute_report.json`（FEM ff4e51c / Studio c4f3f84，复算时 HEAD）；归档 SHA 前后不变、strict check 34/34。阶段 L 修掉批量跑时 `rmtree` 触发环境删除保护导致的 CSV 竞态误判（改为从备份抽基准 + 覆盖式恢复） |
 | CI 守卫 | `.github/workflows/guards.yml` | 9 编号步骤：编译 / check / check --strict-hash / 独立锚点 / nl+lane 守卫(pydantic) / 统一入口逐位守卫 / 独立 APDL 对拍守卫 / 分档计算书合流守卫 / 合流确定性复核，外加源码陈旧报告。**明确不跑 ANSYS 端到端与 recompute**（CI 无 Windows/许可/exe）；独立 APDL 守卫只读已归档 CSV，故 CI 可跑。本机 recompute 与其互补 |
@@ -42,7 +44,7 @@
 |---|---|---|
 | **自然语言 → APDL/ANSYS 一键校核** | **已落地，含全部可表达工况**：`nl_to_bridge.py` 映射层 + NL01（等跨 UDL）/ NL03（多集中力）/ NL04（混合支座）/ NL05（非等跨支座）/ NL06（局部 UDL）端到端 PASS（见第 1 节）。阶段 K 起 CB01~CB04 也并入同一映射入口（`verify_unified_entry.py` 10/10 逐位复现归档），不再有两套建模入口；CB05 弹簧支座显式登记后保留手写通道 | 弹簧刚度 `k` 不在 ModelSpec 字段内，CB05 保留手写 kwargs + setup；非等跨/局部 UDL 已于阶段 N 消除降级（原 note 仅作解析失败时的兜底） |
 | **JTG D60 组合进入 CB 算例链** | **已落地，含真实 S_Q**：`emit_combo_section.py` 生成独立 `<stem>_combo.txt`，不碰冻结的 `compare_report.txt`。无车道算例（CB01/NL01）显式声明「S_Q 缺项、不是组合验算」；带车道算例 NL02 读 `combo_summary.json` 出真实三组合控制值（has_live=True，S_Q 由 example_influence.exe 影响线包络提供）。默认不调用则零产出 | 完整承载力验算仍需配筋/截面（capacity_2d / capacity_axial_2d，opt-in）；本附件只给组合内力，不给「验算通过」结论 |
-| **计算书与 ANSYS 对比报告合流** | **已落地（阶段 I）**：`cases/merge_calcbook.py` 读 golden.csv 的 32 份冻结报告（纯标准库、只读、不重算力学），生成 32 份独立 `*_calcbook.html`（A:5/B:24/B\*:1/C:2）；**每章标注档位口径**，原文逐字搬运，附冻结 SHA / 判定行清单 / 口径边界声明。`cases/verify_calcbook.py` 166/166 校验档位全覆盖、原文完整、判定行无遗漏、报告 SHA 未变；CI 加两步（守卫 + 重生成无 diff）。力学图表仍走 `report_3d` 四出口（吃 SolveResult），本合流只做"校核报告→计算书"的文档转换，二者互补 | 完整力学计算书（含图表/截面验算）仍走 `report_2d/3d` 四出口；本合流不替代求解，也不把 C 档 PASS 升格 |
+| **计算书与 ANSYS 对比报告合流** | **已落地（阶段 I/N）**：`cases/merge_calcbook.py` 读 golden.csv 的 34 份冻结报告（纯标准库、只读、不重算力学），生成 34 份独立 `*_calcbook.html`（A:7/B:24/B\*:1/C:2）；**每章标注档位口径**，原文逐字搬运，附冻结 SHA / 判定行清单 / 口径边界声明。`cases/verify_calcbook.py` 176/176 校验档位全覆盖、原文完整、判定行无遗漏、报告 SHA 未变；CI 加两步（守卫 + 重生成无 diff）。力学图表仍走 `report_3d` 四出口（吃 SolveResult），本合流只做"校核报告→计算书"的文档转换，二者互补 | 完整力学计算书（含图表/截面验算）仍走 `report_2d/3d` 四出口；本合流不替代求解，也不把 C 档 PASS 升格 |
 | **非同源独立建模对拍（MIDAS）** | **部分补位（阶段 M）**：`independent_apdl.py` 手写参数化 APDL，证明结果不依赖 `spec_to_apdl` 导出方式（12/12，逐位一致）。但两边同为 ANSYS 18.0 / BEAM3，**仍非真正的第三方软件独立验证** | 本机无 MIDAS 环境；外部软件可用后按 CB01 几何/荷载手建一次模型，对拍反力/弯矩/挠度；结果另立算例，不覆盖现有归档 |
 
 ## 3. 能力矩阵项：保持原口径
@@ -70,15 +72,16 @@
 
 1. ~~映射层 + 新验证算例（自然语言 → BridgeSpec）~~ **已完成 2026-11-19**：
    `nl_to_bridge.py` + NL01 端到端 PASS，已纳入 `run_all.py`（当时 29/29，
-   现 32/32）与独立锚点（当时 22/22，现 36/36）；
+   现 34/34）与独立锚点（当时 22/22，现 50/50）；
 2. ~~规范组合 opt-in 附件~~ **已完成 2026-11-19**：`emit_combo_section.py`，
    零污染 + 缺活载诚实标注 + 力平衡自检；
 3. ~~计算书与校核报告合流 + 每章档位标注~~ **已完成 2026-11-19**：
-   `merge_calcbook.py` 生成 32 份分档计算书，`verify_calcbook.py` 166/166，
+   `merge_calcbook.py` 生成 34 份分档计算书，`verify_calcbook.py` 176/176，
    CI 接入确定性复核；
 4. ~~映射层剩余工况验证算例~~ **已完成 2026-11-19（阶段 J）**：
    NL03 多集中力 + NL04 混合支座端到端 PASS（各带独立闭式解锚点）；
-   非等跨支座 / 局部 UDL 解析器产不出，已显式登记降级 note，不建伪算例；
+   非等跨支座 / 局部 UDL 当时登记降级 note，已于阶段 N 正向落地（见第 6 条）；
 5. ~~统一 CB 系列自然语言入口~~ **已完成 2026-11-19（阶段 K）**：CB01~CB04 由等价中文描述经映射层生成，`.dat/.inp` 与冻结归档逐位一致（守卫 10/10）；CB05 弹簧支座无法表达，显式登记并保留手写入口；
 6. ~~非等跨支座 / 局部 UDL 端到端~~ **已完成 2026-11-19（阶段 N）**：NL05（15+25 非等跨）/ NL06（仅首跨 UDL）双求解器 PASS，三弯矩闭式解直打 CSV（锚点 50/50），原降级 note 改正向落地断言（16/16）；
-7. 非同源 MIDAS 对拍待外部软件环境就绪后单独立项。
+7. ~~运行产物清理（阶段 O）~~ **已完成 2026-11-19**：`clean_artifacts.py` 白名单清理 4422 文件 / 990 MB，全绿、环境诊断五项 OK；
+8. 非同源 MIDAS 对拍待外部软件环境就绪后单独立项（阶段 M 的独立 APDL 对拍只补了生成路径盲区，非第三方验证）。
