@@ -24,10 +24,10 @@ ANSYS 版）：它把同一个 `STABASIS=COMPLETION` 主链路放到 50 节点 /
 
 | 编号 | 目录 | 内容 | 编排脚本 | FEM-Eigen 回归 |
 |---|---|---|---|---|
-| CB01 | `CB01_two_span_continuous_beam` | 两跨连续梁满布均布荷载，BEAM3 | `run_cases.py` | `continuous_beam` |
-| CB02 | `CB02_three_span_continuous_beam` | 三跨连续梁，含闭式解三方校核 | `run_cases.py` | `continuous_beam` |
-| CB03 | `CB03_selfweight` | 自重 `ACEL` / 等效线荷载 | `run_cases.py` | `continuous_beam` |
-| CB04 | `CB04_point_loads` | 节点集中力 | `run_cases.py` | `continuous_beam` |
+| CB01 | `CB01_two_span_continuous_beam` | 两跨连续梁满布均布荷载，BEAM3；自然语言→映射层 | `run_cases.py` | `continuous_beam` |
+| CB02 | `CB02_three_span_continuous_beam` | 三跨连续梁，含闭式解三方校核；腹板/翼缘厚显式写出 | `run_cases.py` | `continuous_beam` |
+| CB03 | `CB03_selfweight` | 自重 `ACEL` / 等效线荷载；自重由算例开关显式开启 | `run_cases.py` | `continuous_beam` |
+| CB04 | `CB04_point_loads` | 节点集中力；按位置落节点6/16 | `run_cases.py` | `continuous_beam` |
 | CB05 | `CB05_elastic_support` | 弹性支承 `COMBIN14` | `run_cases.py` | `continuous_beam` |
 | CB3D01 | `CB3D01_three_span_box_beam_3d` | 3D 三跨箱梁，BEAM4 基准 | `run_cases_3d.py` | `continuous_beam_3d` |
 | CB3D02 | `CB3D02_space_effects` | 3D 空间效应，BEAM188 差异量化 | `run_cases_3d.py` | `continuous_beam_3d` |

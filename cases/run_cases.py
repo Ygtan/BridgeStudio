@@ -7,6 +7,11 @@
     ... --case CB01
     ... --case CB02 --generate-only      # 只产出 .dat / .inp / .model.json，不求解
 
+建模入口（阶段 K 统一）：CB01~CB04 由等价自然语言描述经
+``nl_parser.parse_full -> nl_to_bridge.model_spec_to_bridge`` 生成 BridgeSpec，
+与归档逐位一致（守卫 ``verify_unified_entry.py``）；CB05 弹簧支座
+不在 2D ModelSpec 字段内，保留手写 kwargs 入口并显式登记原因。
+
 每个算例目录下会保留：
     <stem>.dat              BridgeStudio 前处理输出（FEM-Eigen 输入）
     <stem>.model.json       BridgeSpec 模型快照（可精确复现建模）
@@ -47,6 +52,8 @@ from bridge_spec import (BoundaryDef, NodalLoadDef,  # noqa: E402
                          build_beam_bridge)
 from ansys_bridge import (spec_to_apdl, parse_fem_result, parse_ansys_csv,  # noqa: E402
                           compare, compare_generic)
+from nl_parser import parse_full  # noqa: E402  统一入口：中文 -> ModelSpec
+from nl_to_bridge import model_spec_to_bridge  # noqa: E402  ModelSpec -> BridgeSpec
 
 
 def _as_spring(spec, node: int, k: float) -> None:
@@ -72,8 +79,7 @@ CASES = {
         n_spans=2,
         title="CB01 two-span continuous beam 2x20m UDL 20kN/m",
         desc="两跨等截面连续梁：2x20 m，矩形截面 0.6x1.2 m，20 个梁单元，均布荷载 20 kN/m",
-        kwargs=dict(span=40.0, n_spans=2, n_elem=20, shape="rectangular",
-                    h=1.2, b=0.6, udl_kN=20.0, gravity=0.0),
+        nl_text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 均布荷载 20kN/m",
     ),
     "CB02": dict(
         folder="CB02_three_span_continuous_beam",
@@ -81,8 +87,8 @@ CASES = {
         n_spans=3,
         title="CB02 three-span continuous box beam 3x30m UDL 20kN/m",
         desc="三跨等截面连续箱梁：3x30 m，箱形截面 h=2.0 m / b=8.0 m，30 个梁单元，均布荷载 20 kN/m",
-        kwargs=dict(span=90.0, n_spans=3, n_elem=30, shape="box",
-                    h=2.0, b=8.0, udl_kN=20.0, gravity=0.0),
+        # 腹板/翼缘厚必须显式写出，否则 Section 自动填 0.64/0.2 m，截面与归档不同。
+        nl_text="90m 三跨连续梁 箱形截面 h=2m b=8m 腹板2cm 翼缘2.5cm 均布荷载20kN/m",
     ),
     # ---- 扩展工况：自重 / 节点集中力 / 弹性支承（无现成闭式解，用通用对比） ----
     "CB03": dict(
@@ -93,8 +99,9 @@ CASES = {
         title="CB03 two-span beam UDL 20kN/m + self weight (DENS + ACEL)",
         desc="两跨连续梁（CB01 几何）叠加材料自重：DENS=7850 kg/m3, g=9.81",
         note="均布 20 kN/m + 自重（FEM *GRAVITY 0 -9.81 / ANSYS ACEL,0,9.81,0）",
-        kwargs=dict(span=40.0, n_spans=2, n_elem=20, shape="rectangular",
-                    h=1.2, b=0.6, udl_kN=20.0, gravity=-9.81),
+        nl_text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 均布荷载 20kN/m",
+        # ModelSpec 没有自重字段；由算例开关显式开启，不假装文本识别出了「自重」。
+        self_weight=True,
     ),
     "CB04": dict(
         folder="CB04_point_loads",
@@ -104,10 +111,9 @@ CASES = {
         title="CB04 two-span beam with two 200kN point loads at span midpoints",
         desc="两跨连续梁：无均布荷载，左右两跨跨中各 200 kN 节点集中力",
         note="节点 6 / 16 各 -200 kN（FEM *CLOAD / ANSYS F,FY）",
-        kwargs=dict(span=40.0, n_spans=2, n_elem=20, shape="rectangular",
-                    h=1.2, b=0.6, udl_kN=0.0, gravity=0.0),
-        setup=_two_point_loads,
+        nl_text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 10m处集中力200kN 30m处集中力200kN",
     ),
+    # CB05 无法统一：弹簧刚度 k 不在 ModelSpec 字段内，映射层只校验支座不设弹簧。
     "CB05": dict(
         folder="CB05_elastic_support",
         stem="cb05_elastic_support",
@@ -117,6 +123,7 @@ CASES = {
         title="CB05 two-span beam with elastic mid support K=2e6 N/m",
         desc="两跨连续梁：中支座改为竖向弹性支承 K=2e6 N/m，均布 20 kN/m",
         note="中支座 node 11 弹性支承（FEM *BOUNDARY K= / ANSYS COMBIN14）",
+        entry_note="弹簧刚度 k=2e6 无法由 ModelSpec 表达，保留手写 kwargs + setup 入口",
         kwargs=dict(span=40.0, n_spans=2, n_elem=20, shape="rectangular",
                     h=1.2, b=0.6, udl_kN=20.0, gravity=0.0),
         setup=lambda s: _as_spring(s, 11, 2.0e6),
@@ -156,9 +163,21 @@ def run_case(name: str, generate_only: bool = False) -> bool:
     print("=" * 78)
 
     # ---- 1. BridgeStudio 建模（唯一数据源） ----
-    spec = build_beam_bridge(**cfg["kwargs"])
-    if cfg.get("setup"):
-        cfg["setup"](spec)
+    # CB01~CB04：自然语言 -> ModelSpec -> BridgeSpec；CB05：手写 kwargs（弹簧无法表达）。
+    notes: list[str] = []
+    if cfg.get("nl_text"):
+        spec, notes = model_spec_to_bridge(
+            parse_full(cfg["nl_text"], notes),
+            self_weight=bool(cfg.get("self_weight", False)), notes=notes)
+        log.append("建模入口: 自然语言 -> ModelSpec -> BridgeSpec")
+        log.append("自然语言: " + cfg["nl_text"])
+        log.append("解析备注: " + ("；".join(notes) or "无"))
+    else:
+        spec = build_beam_bridge(**cfg["kwargs"])
+        if cfg.get("setup"):
+            cfg["setup"](spec)
+        log.append("建模入口: 手写 kwargs -> BridgeSpec（{}）".format(
+            cfg.get("entry_note", "无自然语言等价描述")))
     errs = list(spec.validate_model() or [])
     if errs:
         raise RuntimeError("{} 模型校验失败: {}".format(name, errs))
@@ -234,8 +253,15 @@ def run_case(name: str, generate_only: bool = False) -> bool:
         "算例 {} : {}".format(name, cfg["desc"]),
         "生成时间: " + datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "",
-        "唯一数据源: BridgeSpec（BridgeStudio/bridge_spec.py::build_beam_bridge）",
-        "  kwargs = {!r}".format(cfg["kwargs"]),
+        ("唯一数据源: ModelSpec（nl_parser.parse_full）-> BridgeSpec（nl_to_bridge 映射层）"
+         if cfg.get("nl_text") else
+         "唯一数据源: BridgeSpec（BridgeStudio/bridge_spec.py::build_beam_bridge，手写 kwargs）"),
+        *([ "  nl   = {}".format(cfg["nl_text"]),
+            "  自重 = {}".format(bool(cfg.get("self_weight", False))),
+            "  备注 = {}".format("；".join(notes) or "无")]
+          if cfg.get("nl_text") else
+          ["  kwargs = {!r}".format(cfg["kwargs"]),
+           "  入口说明 = {}".format(cfg.get("entry_note", "无"))]),
         "  setup  = {}".format(getattr(cfg.get("setup"), "__name__", "?") if cfg.get("setup") else "无"),
         "  工况   = {}".format(cfg.get("note", "等跨满布均布荷载（有闭式解）")),
         "",

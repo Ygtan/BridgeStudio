@@ -35,14 +35,14 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 
 | 编号 | 主题 | 驱动脚本 | 校核报告 | 档 |
 |---|---|---|---|---|
-| CB01 | 两跨连续梁 2×20 m，UDL 20 kN/m，闭式解逐点 | run_cases.py | compare_report.txt | A |
+| CB01 | 两跨连续梁 2×20 m，UDL 20 kN/m，闭式解逐点 | run_cases.py（自然语言→映射层） | compare_report.txt | A |
 | NL01 | 自然语言驱动两跨梁（一句话→ModelSpec→BridgeSpec），与 CB01 同几何荷载、.dat 逐位一致 | run_nl_cases.py | compare_report.txt | A |
 | NL02 | 自然语言驱动 JTG D60 车道荷载：影响线包络 S_Q + 恒载 S_G + 三组合（qk/Pk/μ 规范核对） | run_lane_cases.py | compare_report.txt | **B\*** |
 | NL03 | 多集中力：两跨跨中各100kN，验证 extract_loads 逐条定位（修复全局串位 bug）；闭式解 R_end=5P/16 | run_nl_cases.py | compare_report.txt | A |
 | NL04 | 混合支座：一端固支一端铰支，验证 2D 竖向弯曲下 fixed 退化为 pinned；简支梁闭式解锚定 | run_nl_cases.py | compare_report.txt | A |
-| CB02 | 三跨箱梁 3×30 m，UDL 20 kN/m，闭式解支座弯矩 | run_cases.py | compare_report.txt | A |
-| CB03 | 两跨连续梁 + 自重（DENS + ACEL） | run_cases.py | compare_report.txt | B |
-| CB04 | 两跨连续梁 + 双 200 kN 集中力 | run_cases.py | compare_report.txt | B |
+| CB02 | 三跨箱梁 3×30 m，UDL 20 kN/m，闭式解支座弯矩（腹板/翼缘厚显式写出） | run_cases.py（自然语言→映射层） | compare_report.txt | A |
+| CB03 | 两跨连续梁 + 自重（DENS + ACEL，自重由算例开关显式开启） | run_cases.py（自然语言→映射层） | compare_report.txt | B |
+| CB04 | 两跨连续梁 + 双 200 kN 集中力（按位置落节点6/16） | run_cases.py（自然语言→映射层） | compare_report.txt | B |
 | CB05 | 两跨连续梁 + 中支座 COMBIN14 弹性支承 | run_cases.py | compare_report.txt | B |
 | CB3D01 | 三跨 3D 箱梁，BEAM4(EB) 严格一致 + BEAM188 差异量化 | run_cases_3d.py | compare_report.txt | B |
 | CB3D02 | 3D 空间效应，同上双基准 | run_cases_3d.py | compare_report.txt | B |

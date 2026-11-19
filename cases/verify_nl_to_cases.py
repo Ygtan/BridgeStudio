@@ -7,8 +7,9 @@
     CB01 归档 .model.json -------------> BridgeSpec 的实际节点/支座/荷载
 两者在长度、支座位置、均布荷载三个维度应逐项一致。
 
-**它不证明**「自然语言 -> APDL -> ANSYS 校核」已自动打通：现有 CB 系列
-仍由手写 kwargs 驱动（见 run_cases.py::CASES），自动编排尚未实现。
+端到端已由 `run_nl_cases.py` 实证；阶段 K 起 CB01~CB04 也走同一条
+`ModelSpec -> BridgeSpec` 映射链（见 run_cases.py::CASES 与
+verify_unified_entry.py 的逐位归档比对），只有 CB05 弹簧支座保留手写入口。
 """
 from __future__ import annotations
 

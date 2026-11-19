@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
 """自然语言驱动的端到端算例：一句话 -> ModelSpec -> BridgeSpec -> FEM + ANSYS 校核。
 
-与 ``run_cases.py``（手写 kwargs）的区别只在建模入口：
-    run_cases.py   : build_beam_bridge(**手写 kwargs)
-    run_nl_cases.py: 中文描述 --nl_parser.parse_full--> ModelSpec
-                     --nl_to_bridge.model_spec_to_bridge--> BridgeSpec
+建模入口（阶段 K 统一后）：
+    run_cases.py   : CB01~CB04 由等价中文描述 --parse_full--> ModelSpec
+                     --model_spec_to_bridge--> BridgeSpec；CB05 弹簧仍手写 kwargs
+    run_nl_cases.py: NL01/NL03/NL04 由中文描述走同一条映射链
 其后 .dat/.inp 生成、FEM-Eigen 与 ANSYS 求解、三方对比全部复用同一套函数，
-因此 NL 算例与手写 CB 算例的校核口径完全一致。
+因此 CB 与 NL 算例的校核口径完全一致；`verify_unified_entry.py` 逐位证明
+前者生成的 .dat/.inp 与冻结归档一致。
 
 本脚本不覆盖任何 CB 归档；NL01 与 CB01 几何/荷载相同，用于实证
-「自然语言建模入口」这条链可独立走通并与手写链对齐。
+「自然语言建模入口」这条链可独立走通并与归档对齐。
 
 用法（需 anaconda python，含 pydantic）::
 
