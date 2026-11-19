@@ -14,8 +14,8 @@
         run 驱动脚本 --case <case>            # 当前内核真跑（覆盖归档）
         new_nums = 抽取结果数值
         old_nums = 抽取 backup 数值
-        compare(old, new, rtol)              # 数值比对
-        restore backup -> 归档                # 关键：始终恢复，不留污染
+        compare(old, new, rtol)              # 数值比对（基准取自备份快照）
+        overlay backup -> 归档               # 关键：覆盖式恢复，始终不留污染
 
 数值抽取（不依赖报告文字格式）:
   * ``*.result`` / ``*.csv`` / ``*_envelope*.txt`` 中按行提取「数值行」，
@@ -29,7 +29,13 @@
     python cases/recompute.py --case CB01              # 复算单算例
     python cases/recompute.py --case CB01,CB02,NL01    # 多个
     python cases/recompute.py --case all --rtol 1e-6   # 全部（慢，需 ANSYS 许可）
+    python cases/recompute.py --case 2d                # 9 个 2D 算例（快，推荐）
     python cases/recompute.py --case CB01 --dry-run    # 只演算不启求解器
+
+实现要点（阶段 L 修复）：
+  * 基准数值从备份快照抽取，与驱动脚本对归档的 unlink 完全隔离；
+  * 恢复用覆盖式 copytree(dirs_exist_ok=True)，不用 rmtree + copytree——
+    后者会触发受保护环境的批量删除拦截，造成 CSV 竞态误判与归档污染。
 
 注意：
   * 需要 ANSYS / MSYS2 / FEM-Eigen 就绪（env_config --diagnose）；
@@ -60,11 +66,16 @@ from env_config import ENV  # noqa: E402
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
+# 2D 算例快捷集合：连续梁 5 + 自然语言 4（含车道），本机 ANSYS 许可下可全量复算。
+# 3D 弧长/索非线性算例不在此集合（慢且属内核自洽，另有报告）。
+CASES_2D = ("CB01", "CB02", "CB03", "CB04", "CB05",
+            "NL01", "NL02", "NL03", "NL04")
+
 # 算例 -> 驱动脚本（与 run_all.py DRIVERS 一致，此处只登记可安全复算的）
 CASE_TO_SCRIPT: dict[str, str] = {}
 _DRIVER_MAP = [
     ("run_cases.py", ["CB01", "CB02", "CB03", "CB04", "CB05"]),
-    ("run_nl_cases.py", ["NL01"]),
+    ("run_nl_cases.py", ["NL01", "NL03", "NL04"]),
     ("run_lane_cases.py", ["NL02"]),
     ("run_cases_3d.py", ["CB3D01", "CB3D02"]),
     ("run_cases_cable.py", ["CB3D03", "CB3D04"]),
@@ -205,13 +216,17 @@ def recompute_one(case: str, rtol: float, atol: float,
     if d is None:
         return dict(case=case, ok=False, error="算例目录未找到或不唯一: " + case)
 
-    old_nums = extract_numbers(d)
-    result: dict = dict(case=case, script=script, n_old_files=len(old_nums),
+    result: dict = dict(case=case, script=script,
                         rtol=rtol, atol=atol, dry_run=dry_run)
 
     with tempfile.TemporaryDirectory(prefix="recompute_") as tmp:
         backup = Path(tmp) / case
         shutil.copytree(d, backup)
+        # 基准数值必须从**备份快照**抽取，不能在归档目录抽：驱动脚本在求解前
+        # 会 unlink 旧 CSV，某些受保护环境下删除被延迟，原目录可能被读到空值。
+        # 备份是进入本算例瞬间的完整快照，与驱动脚本运行完全隔离。
+        old_nums = extract_numbers(backup)
+        result["n_old_files"] = len(old_nums)
         try:
             ok, msg = run_case(case, script, python_exe, dry_run)
             result["run_ok"] = ok
@@ -226,8 +241,10 @@ def recompute_one(case: str, rtol: float, atol: float,
             result.update(cmp)
         finally:
             # 关键：始终用备份恢复归档，无论成功、失败、异常。
-            shutil.rmtree(d)
-            shutil.copytree(backup, d)
+            # 用覆盖式 copytree 而非 rmtree：驱动脚本求解前会 unlink 旧 CSV，
+            # 备份已含全部归档文件，直接覆盖回去即可；避免整目录删除触发
+            # 环境的批量删除保护（该保护会延迟 unlink，造成竞态误判）。
+            shutil.copytree(backup, d, dirs_exist_ok=True)
             result["restored"] = True
     return result
 
@@ -244,8 +261,11 @@ def main() -> int:
     ap.add_argument("--json", action="store_true", help="机器可读输出")
     args = ap.parse_args()
 
-    if args.case.strip().lower() == "all":
+    selector = args.case.strip().lower()
+    if selector == "all":
         cases = sorted(CASE_TO_SCRIPT)
+    elif selector == "2d":
+        cases = list(CASES_2D)
     else:
         cases = [c.strip() for c in args.case.split(",") if c.strip()]
     unknown = [c for c in cases if c not in CASE_TO_SCRIPT]

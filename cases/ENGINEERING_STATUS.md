@@ -26,9 +26,9 @@
 
 | 机制 | 文件 | 结论 |
 |---|---|---|
-| 源码指纹 | `cases/source_fingerprint.py`、`.regression/source_baseline.json` | 234 个源码文件（FEM 内核 C/C++ + Studio Python + cases 驱动/守卫）sha256 聚合；`--compare` 报 FRESH/STALE/NO_BASELINE。baseline 只锚定建立时刻，不回溯假装证明历史归档一致 |
+| 源码指纹 | `cases/source_fingerprint.py`、`.regression/source_baseline.json` | 237 个源码文件（FEM 内核 C/C++ + Studio Python + cases 驱动/守卫）sha256 聚合；`--compare` 报 FRESH/STALE/NO_BASELINE。baseline 只锚定建立时刻，不回溯假装证明历史归档一致 |
 | 陈旧可见 | `run_all.py check` 增源码状态行 | 默认 STALE 仅提示不计入 N/N；`--require-fresh-source` 计入失败（CI 防回归用） |
-| 当前内核复算 | `cases/recompute.py` | 备份归档 → 原驱动脚本在当前 FEM-Eigen/ANSYS 真跑 → 抽 5 类结果文件浮点序列按 rtol=1e-6 比对（非字节）→ **始终恢复归档**。实测 NL02 真跑一致（result 338 + 包络 1333 + 报告 83 数值），归档 SHA 前后不变 |
+| 当前内核复算 | `cases/recompute.py` | 备份归档 → 原驱动脚本在当前 FEM-Eigen/ANSYS 真跑 → 抽结果文件浮点序列按 rtol=1e-6 比对（非字节）→ **覆盖式恢复归档**。`--case 2d` 实测 9/9 一致（CB01~CB05 + NL01~NL04，全部 worst_rel=0），报告 `.regression/recompute_report.json`：FEM ff4e51c / Studio b917287；归档 SHA 前后不变、strict check 32/32。阶段 L 修掉批量跑时 `rmtree` 触发环境删除保护导致的 CSV 竞态误判（改为从备份抽基准 + 覆盖式恢复） |
 | CI 守卫 | `.github/workflows/guards.yml` | 8 编号步骤：编译 / check / check --strict-hash / 独立锚点 / nl+lane 守卫(pydantic) / 统一入口逐位守卫 / 分档计算书合流守卫 / 合流确定性复核，外加源码陈旧报告。**明确不跑 ANSYS 端到端与 recompute**（CI 无 Windows/许可/exe），本机 recompute 与其互补 |
 
 口径：STALE ≠ 归档错误，只表示「归档可能不代表当前源码」，触发本机 recompute 复算；

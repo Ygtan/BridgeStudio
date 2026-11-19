@@ -40,7 +40,12 @@ python cases\run_all.py check --strict-hash   :: 加字节级指纹
 ::    mingw32-make -C D:\AI-work\FEM-Eigen\build -j2
 ::    ctest --test-dir D:\AI-work\FEM-Eigen\build
 
-:: 6) 真正重跑算例（会覆盖报告！仅在确认要刷新基线时执行）
+:: 6) 当前内核复算（不改归档：备份→真跑→数值比对→覆盖式恢复）
+python cases\recompute.py --case 2d             :: 9 个 2D 算例，需 ANSYS 许可
+::   报告写入 cases\.regression\recompute_report.json；实测 9/9 一致
+::   （rtol=1e-6，FEM ff4e51c / Studio b917287，worst_rel=0）
+
+:: 7) 真正重跑算例（会覆盖报告！仅在确认要刷新基线时执行）
 python cases\run_all.py run --script run_cases.py
 python cases\run_all.py freeze                 :: 人工核对数值后显式刷新 golden
 ```
