@@ -15,6 +15,13 @@
   两跨、中支座弹簧 k:    先去掉中支座得 2L 简支梁，
       δ_load=5qL⁴/(24EI), δ_BB=L³/(6EI)，R_s=k·δ_load/(1+k·δ_BB)
 
+阶段 N（非等跨 / 局部 UDL，三弯矩方程；跨长 a,b，第一/二跨 q1,q2）:
+  M_B = -(q1·a³ + q2·b³) / [8(a+b)]
+  R_A = q1·a/2 + M_B/a,  R_C = q2·b/2 + M_B/b,  R_B = q1·a+q2·b−R_A−R_C
+  跨 i 挠度 v_i(x) = −[M_B·x³/(6a) + q1(a·x³/12 − x⁴/24)] + C1·x,
+      C1 = M_B·a/6 + q1·a³/24（第二跨用局部坐标 x′、b、q2、C1′=M_B·b/3+q2·b³/24）
+  等跨满布代回即 R_end=3qL/8 / M=−qL²/8 / v(L/2)=qL⁴/(192EI)，与既有锚点一致。
+
 只做标准静力线性梁，不涉及剪切变形 / 非线性 / 规范荷载组合。
 """
 from __future__ import annotations
@@ -62,6 +69,49 @@ def two_span_midpoint_loads(P: float, L: float) -> dict:
                 R_mid=11.0 * P / 8.0,
                 M_mid=-3.0 * P * L / 16.0,
                 total=2.0 * P)
+
+
+def two_span_udl_segments(q1: float, q2: float, a: float, b: float,
+                          EI: float, x: float | None = None) -> dict:
+    """两跨连续梁，跨长 a/b，第一跨均布 q1、第二跨均布 q2（N/m，向下为正）。
+
+    端支座简支、中支座刚性，Euler-Bernoulli 等截面 EI。``x`` 为全局坐标：
+    给定则返回该点挠度 ``v``（向下为正）；否则返回两跨跨中 ``v_left``/``v_right``。
+    """
+    MB = -(q1 * a ** 3 + q2 * b ** 3) / (8.0 * (a + b))
+    RA = q1 * a / 2.0 + MB / a
+    RC = q2 * b / 2.0 + MB / b
+    RB = q1 * a + q2 * b - RA - RC
+    out = dict(M_mid=MB, R_left=RA, R_mid=RB, R_right=RC,
+               total=q1 * a + q2 * b)
+
+    def v_left(xx: float) -> float:
+        c1 = MB * a / 6.0 + q1 * a ** 3 / 24.0
+        return (-(MB * xx ** 3 / (6.0 * a)
+                  + q1 * (a * xx ** 3 / 12.0 - xx ** 4 / 24.0)) + c1 * xx) / EI
+
+    def v_right(xp: float) -> float:
+        c1 = MB * b / 3.0 + q2 * b ** 3 / 24.0
+        return (-(MB * (xp ** 2 / 2.0 - xp ** 3 / (6.0 * b))
+                  + q2 * (b * xp ** 3 / 12.0 - xp ** 4 / 24.0)) + c1 * xp) / EI
+
+    if x is None:
+        out["v_left"], out["v_right"] = v_left(a / 2.0), v_right(b / 2.0)
+    else:
+        out["v"] = v_left(x) if x <= a else v_right(x - a)
+    return out
+
+
+def two_span_unequal_udl(q: float, a: float, b: float,
+                         EI: float, x: float | None = None) -> dict:
+    """两跨非等跨（a/b）满布均布荷载 q。"""
+    return two_span_udl_segments(q, q, a, b, EI, x)
+
+
+def two_span_first_span_udl(q: float, L: float,
+                            EI: float, x: float | None = None) -> dict:
+    """两跨等跨，仅第一跨满布 q（第二跨无荷载：C 支座上拔、次跨上拱）。"""
+    return two_span_udl_segments(q, 0.0, L, L, EI, x)
 
 
 def two_span_with_spring(q: float, L: float, EI: float, k: float) -> dict:

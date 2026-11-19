@@ -18,7 +18,7 @@ pydantic 也不够；本合流器只吃报告**文本**，用纯标准库渲染�
 
 用法::
 
-    python cases/merge_calcbook.py --all            # 生成全部 28 算例计算书
+    python cases/merge_calcbook.py --all            # 生成全部 34 算例计算书
     python cases/merge_calcbook.py --case CB01      # 单个算例（短码或目录名）
     python cases/merge_calcbook.py --all --json     # 机器可读结果
     python cases/merge_calcbook.py --all --check    # 只校验既有计算书，不写
@@ -46,6 +46,7 @@ GOLDEN = HERE / ".regression" / "golden.csv"
 #: 新增算例若未登记会硬报错（不会静默归到 B 档）。
 TIER_MAP: dict[str, str] = {
     "CB01": "A", "CB02": "A", "NL01": "A", "NL03": "A", "NL04": "A",
+    "NL05": "A", "NL06": "A",
     "NL02": "B*",
     "CB3D05": "C", "CB3D15": "C",
     "CB03": "B", "CB04": "B", "CB05": "B",

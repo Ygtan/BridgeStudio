@@ -4,7 +4,8 @@
 建模入口（阶段 K 统一后）：
     run_cases.py   : CB01~CB04 由等价中文描述 --parse_full--> ModelSpec
                      --model_spec_to_bridge--> BridgeSpec；CB05 弹簧仍手写 kwargs
-    run_nl_cases.py: NL01/NL03/NL04 由中文描述走同一条映射链
+    run_nl_cases.py: NL01/NL03~NL06 由中文描述走同一条映射链
+                     （NL05 非等跨支座 / NL06 局部 UDL 为阶段 N 新增）
 其后 .dat/.inp 生成、FEM-Eigen 与 ANSYS 求解、三方对比全部复用同一套函数，
 因此 CB 与 NL 算例的校核口径完全一致；`verify_unified_entry.py` 逐位证明
 前者生成的 .dat/.inp 与冻结归档一致。
@@ -71,6 +72,29 @@ CASES = {
         mode="generic",
         grade="档 A：FEM + ANSYS 双求解器对拍 + 简支闭式解（见 verify_analytic_anchors.py NL04 段）",
         note="一端固支一端铰支，40m 单跨，UDL 20kN/m；内核不约束转角，竖向解=简支梁",
+    ),
+    # ---- 阶段 N：非等跨支座 / 局部 UDL 真正落地（此前仅登记降级 note） ----
+    "NL05": dict(
+        folder="NL05_nl_unequal_supports",
+        stem="nl05_unequal",
+        n_spans=2,
+        text="40m 两跨连续梁 支座 0m 15m 40m 矩形截面 h=1.2m b=0.6m 均布荷载 20kN/m",
+        title="NL05 two-span unequal supports 15m+25m UDL 20kN/m",
+        desc="非等跨支座：支座 0/15/40m，24 单元按分数精确落节点（15m->node10）",
+        mode="generic",
+        grade="档 A：FEM + ANSYS 双求解器对拍 + 非等跨三弯矩闭式解（verify_analytic_anchors.py NL05 段）",
+        note="两跨非等跨 15m+25m 满布 20kN/m；闭式解 M_B=-q(a³+b³)/[8(a+b)]",
+    ),
+    "NL06": dict(
+        folder="NL06_nl_partial_udl",
+        stem="nl06_partial_udl",
+        n_spans=2,
+        text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 0~20m 均布 20kN/m",
+        title="NL06 two-span beam with UDL on first span only (0~20m)",
+        desc="局部 UDL：仅第一跨满布 20kN/m，落地为单元区间 1-10（非全跨）",
+        mode="generic",
+        grade="档 A：FEM + ANSYS 双求解器对拍 + 分段 UDL 三弯矩闭式解（verify_analytic_anchors.py NL06 段）",
+        note="两跨等跨 2x20m，仅首跨 UDL 20kN/m；闭式解 R_C=-qL/16（支座上拔）、次跨上拱",
     ),
 }
 

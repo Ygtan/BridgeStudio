@@ -7,6 +7,9 @@
     run_all.py check             报告判定 + 产物完整性 + 字节指纹
     verify_analytic_anchors.py   闭式解 oracle 直接对拍 ANSYS CSV 数值
 
+阶段 N 新增 NL05（两跨非等跨 15+25 满布）/ NL06（两跨等跨仅首跨 UDL）
+的三弯矩闭式解锚点（共 14 项，含 C 支座上拔与次跨上拱）。
+
 本脚本只读 ``*_reac.csv`` / ``*_disp.csv`` / ``*_elem.csv`` / ``*_spring.csv``，
 不 import bridge_spec / ansys_bridge / FEM-Eigen，也不调用任何求解器；
 因此能发现「.dat 与 .inp 同时写错」这类双求解器互证看不见的共同失效。
@@ -25,7 +28,8 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 from analytic_anchors import (  # noqa: E402
-    simple_span_udl, three_span_udl, two_span_midpoint_loads, two_span_udl,
+    simple_span_udl, three_span_udl, two_span_first_span_udl,
+    two_span_midpoint_loads, two_span_udl, two_span_unequal_udl,
     two_span_with_spring,
 )
 
@@ -138,6 +142,44 @@ def run() -> int:
         ck.check("跨中挠度 node6 (m, 向下为正)", -disp[6][1], ref["v"])
         ck.check("跨中弯矩 e5 j端 (N*m)", abs(elem[5][5]), ref["M_mid"])
         ck.check("反力合计 (N)", reac[1][1] + reac[11][1], ref["total"])
+
+    # ---------- NL05 非等跨支座：15m+25m 满布 UDL ----------
+    # 三弯矩方程闭式解直打 CSV；若解析器把支座按等跨展开（20/20）或
+    # 把 15m 就近落到 16m 节点，反力/挠度/弯矩会显著偏离。
+    d = HERE / "NL05_nl_unequal_supports"
+    if (d / "nl05_unequal_reac.csv").exists():
+        q = 20000.0
+        ref = two_span_unequal_udl(q, 15.0, 25.0, EI2, x=10.0)
+        ref_b = two_span_unequal_udl(q, 15.0, 25.0, EI2, x=30.0)
+        reac = read_csv3(d / "nl05_unequal_reac.csv")
+        disp = read_csv3(d / "nl05_unequal_disp.csv")
+        elem = read_csv3(d / "nl05_unequal_elem.csv")
+        print("[NL05] 非等跨 15m+25m UDL 20kN/m（支座 0/15/40m，三弯矩闭式解直打 CSV）")
+        ck.check("左端反力 node1 (N)", reac[1][1], ref["R_left"])
+        ck.check("中支座反力 node10 (N)", reac[10][1], ref["R_mid"])
+        ck.check("右端反力 node25 (N)", reac[25][1], ref["R_right"])
+        ck.check("反力合计 (N)", reac[1][1] + reac[10][1] + reac[25][1], ref["total"])
+        ck.check("x=10m 挠度 node7 (m, 向下为正)", -disp[7][1], ref["v"])
+        ck.check("x=30m 挠度 node19 (m, 向下为正)", -disp[19][1], ref_b["v"])
+        ck.check("中支座负弯矩 e9 j端 (N*m)", abs(elem[9][5]), abs(ref["M_mid"]))
+
+    # ---------- NL06 局部 UDL：仅第一跨 0~20m ----------
+    # 若映射层把局部 UDL 合并成全跨，C 支座将由 -25kN 上拔变成 +，且
+    # 次跨由 -0.702mm 上拱变成下挠，锚点能直接抓出。
+    d = HERE / "NL06_nl_partial_udl"
+    if (d / "nl06_partial_udl_reac.csv").exists():
+        ref = two_span_first_span_udl(20000.0, L2, EI2)
+        reac = read_csv3(d / "nl06_partial_udl_reac.csv")
+        disp = read_csv3(d / "nl06_partial_udl_disp.csv")
+        elem = read_csv3(d / "nl06_partial_udl_elem.csv")
+        print("[NL06] 2x20m 仅首跨 UDL 20kN/m（局部区间落地，三弯矩闭式解直打 CSV）")
+        ck.check("左端反力 node1 (N)", reac[1][1], ref["R_left"])
+        ck.check("中支座反力 node11 (N)", reac[11][1], ref["R_mid"])
+        ck.check("右端反力 node21 (N, 负值上拔)", reac[21][1], ref["R_right"])
+        ck.check("反力合计 (N)", reac[1][1] + reac[11][1] + reac[21][1], ref["total"])
+        ck.check("首跨跨中挠度 node6 (m)", -disp[6][1], ref["v_left"])
+        ck.check("次跨跨中挠度 node16 (m, 负值上拱)", -disp[16][1], ref["v_right"])
+        ck.check("中支座负弯矩 e10 j端 (N*m)", abs(elem[10][5]), abs(ref["M_mid"]))
 
     # ---------- CB02 三跨 UDL ----------
     d = HERE / "CB02_three_span_continuous_beam"

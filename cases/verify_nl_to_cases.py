@@ -110,17 +110,27 @@ def main() -> int:
     extra("混合支座类型", [(s.position, s.type) for s in ms4.supports],
           [(0.0, "fixed"), (40.0, "pinned")])
 
-    # 降级登记：非等跨支座 / 局部 UDL 必须给出 note，不静默按默认算
+    # 阶段 N：非等跨支座 / 局部 UDL 从「降级 note」升级为正向落地。
+    # 反向仍保留兜底：写法不被识别时必须登记 note，不静默按默认算。
     n5: list[str] = []
-    parse_full("40m 两跨连续梁 支座0m 15m 40m 均布荷载20kN/m", n5)
-    extra("非等跨支座降级 note", any("非等跨支座" in n for n in n5), True)
+    ms5 = parse_full("40m 两跨连续梁 支座0m 15m 40m 均布荷载20kN/m", n5)
+    extra("非等跨支座位置 (m)", [s.position for s in ms5.supports], [0.0, 15.0, 40.0])
+    sp5, _ = model_spec_to_bridge(ms5, notes=n5)
+    extra("非等跨支座落点 node", [b.node for b in sp5.boundaries], [1, 10, 25])
+    extra("非等跨支座无降级 note", any("非等跨支座需另建" in x for x in n5), False)
+
     n6: list[str] = []
-    parse_full("40m 两跨连续梁 0~20m 均布荷载 20kN/m", n6)
-    extra("局部UDL降级 note", any("局部 UDL" in n for n in n6), True)
+    ms6 = parse_full("40m 两跨连续梁 0~20m 均布荷载 20kN/m", n6)
+    extra("局部UDL区间 (m)", [(l.start, l.end) for l in ms6.loads if l.type == "udl"],
+          [(0.0, 20.0)])
+    sp6, _ = model_spec_to_bridge(ms6, notes=n6)
+    extra("局部UDL落点单元区间",
+          [(g.e_from, g.e_to) for g in sp6.elem_loads], [(1, 10)])
+    extra("局部UDL无降级 note", any("局部 UDL 需另建" in x for x in n6), False)
 
     print("-" * 92)
     print("  {} : {}".format(TEXT, "; ".join(notes[:2]) or "规则解析无备注"))
-    print("  边界: 本守卫覆盖参数一致性 + 剩余工况解析/映射；端到端见 NL03/NL04 算例。")
+    print("  边界: 本守卫覆盖参数一致性 + 工况解析/映射；端到端见 NL03~NL06 算例。")
     print("  汇总: {}/{} 通过  ({})".format(
         len(checks) + n_extra - failed, len(checks) + n_extra,
         "PASS" if failed == 0 else "FAIL"))

@@ -31,3 +31,5 @@ NL01_nl_driven_two_span,compare_report.txt,501285f94c180abf5d377a827f4139aca3cfd
 NL02_jtg_d60_lane,compare_report.txt,f30a22e2e20bc7a77de9fe9be14107e7bd60b8ca858e77ff9345a21e3d4dbc35,PASS,总判定: PASS —— 4 项规范核对 + 包络自洽 + 组合消费活载,2,0,1,0,1,2026-11-19 19:13:25
 NL03_nl_multi_point_loads,compare_report.txt,cfb2570d2fa436c3dcdadb134357a8f1aa60dd8861df245e751aef10ef08f96e,PASS,总判定: PASS —— FEM-Eigen 与 ANSYS 18.0 全面一致，竖向力平衡成立,2,1,1,4,2,2026-11-19 19:13:25
 NL04_nl_mixed_supports,compare_report.txt,ced41a955b41d3b74f6bd2ee12cfc05b53b2ecb94297255ddd80bfbae34d6023,PASS,总判定: PASS —— FEM-Eigen 与 ANSYS 18.0 全面一致，竖向力平衡成立,2,1,1,4,2,2026-11-19 19:13:25
+NL05_nl_unequal_supports,compare_report.txt,fa487de33a59bc74441c250be787091fed6378f790716f5272e39eeb79832d7f,PASS,总判定: PASS —— FEM-Eigen 与 ANSYS 18.0 全面一致，竖向力平衡成立,2,1,1,4,2,2026-11-19 21:17:42
+NL06_nl_partial_udl,compare_report.txt,7f7a61b3fee2b31fa813f7df1c07e315a005f5f1e9bdb0c44a9cafc98c0ba079,PASS,总判定: PASS —— FEM-Eigen 与 ANSYS 18.0 全面一致，竖向力平衡成立,2,1,1,4,2,2026-11-19 21:17:42

@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """CB 系列算例统一入口 / 端到端回归基线。
 
-背景：cases/ 下有 18 个驱动脚本、30 个算例目录（26 CB + 4 NL）、
-32 份冻结报告（CB3D13 含 3 份），彼此独立、没有总入口，也没有「结果是
+背景：cases/ 下有 18 个驱动脚本、32 个算例目录（26 CB + 6 NL）、
+34 份冻结报告（CB3D13 含 3 份），彼此独立、没有总入口，也没有「结果是
 否被后续内核/导出改动悄悄弄绿」的守卫。本模块只新增入口，不改任何既有
 算例产物、不动黄金基线（冻结值只在显式 freeze 时更新）。
 
@@ -58,9 +58,9 @@ if hasattr(sys.stdout, "reconfigure"):
 DRIVERS: list[dict] = [
     dict(script="run_cases.py", cases=["CB01", "CB02", "CB03", "CB04", "CB05"],
          arg=True, note="2D 连续梁 + 自重/集中力/弹性支承"),
-    dict(script="run_nl_cases.py", cases=["NL01", "NL03", "NL04"],
+    dict(script="run_nl_cases.py", cases=["NL01", "NL03", "NL04", "NL05", "NL06"],
          arg=True, note="自然语言驱动（ModelSpec->BridgeSpec）端到端：NL01 同 CB01 / "
-                        "NL03 多集中力 / NL04 混合支座"),
+                        "NL03 多集中力 / NL04 混合支座 / NL05 非等跨支座 / NL06 局部 UDL"),
     dict(script="run_lane_cases.py", cases=["NL02"],
          arg=True, note="JTG D60 车道荷载端到端（影响线包络 S_Q + 三组合，档 B 无 ANSYS）"),
     dict(script="run_cases_3d.py", cases=["CB3D01", "CB3D02"],

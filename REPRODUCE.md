@@ -31,7 +31,7 @@ copy cases\config.local.example.json cases\config.local.json
 :: 3) 环境自检：五项全 OK 才算就绪
 python cases\env_config.py --diagnose
 
-:: 4) 只读回归：秒级，不需要 ANSYS，输出 28/28 通过
+:: 4) 只读回归：秒级，不需要 ANSYS，输出 34/34 通过
 python cases\run_all.py check
 python cases\run_all.py check --strict-hash   :: 加字节级指纹
 
@@ -41,9 +41,9 @@ python cases\run_all.py check --strict-hash   :: 加字节级指纹
 ::    ctest --test-dir D:\AI-work\FEM-Eigen\build
 
 :: 6) 当前内核复算（不改归档：备份→真跑→数值比对→覆盖式恢复）
-python cases\recompute.py --case 2d             :: 9 个 2D 算例，需 ANSYS 许可
-::   报告写入 cases\.regression\recompute_report.json；实测 9/9 一致
-::   （rtol=1e-6，FEM ff4e51c / Studio b917287，worst_rel=0）
+python cases\recompute.py --case 2d             :: 11 个 2D 算例，需 ANSYS 许可
+::   报告写入 cases\.regression\recompute_report.json；实测 11/11 一致
+::   （rtol=1e-6，FEM ff4e51c / Studio c4f3f84 复算时 HEAD，worst_rel=0）
 
 :: 7) 真正重跑算例（会覆盖报告！仅在确认要刷新基线时执行）
 python cases\run_all.py run --script run_cases.py

@@ -1,0 +1,23 @@
+算例 NL05 : 非等跨支座：支座 0/15/40m，24 单元按分数精确落节点（15m->node10）
+自然语言: 40m 两跨连续梁 支座 0m 15m 40m 矩形截面 h=1.2m b=0.6m 均布荷载 20kN/m
+生成时间: 2026-11-19 21:16:11
+
+唯一数据源: ModelSpec（nl_parser.parse_full）-> BridgeSpec（nl_to_bridge）
+  解析备注 = 未声明自重，gravity=0（与均布荷载闭式解锚点一致）；非等跨支座已落地到节点 1(0m)/10(15m)/25(40m)
+  映射层   = nl_to_bridge.py::model_spec_to_bridge
+
+文件清单:
+  nl05_unequal.nl.txt          自然语言原文
+  nl05_unequal.dat             BridgeStudio 前处理输出
+  nl05_unequal.model.json      BridgeSpec 模型快照（JSON）
+  nl05_unequal.inp             ANSYS MAPDL 命令流（同源）
+  nl05_unequal.result          FEM-Eigen 求解结果
+  nl05_unequal_ansys.out       ANSYS 批处理输出
+  nl05_unequal_disp/_reac/_elem.csv ANSYS 节点位移/反力/单元端力 CSV
+  compare_report.txt           三方对比报告（含 NL 来源标注）
+  run_log.txt                  运行命令与退出码
+
+复现步骤:
+  1) C:\Users\user\anaconda3\python.exe D:\AI-work\BridgeStudio\cases\run_nl_cases.py --case NL05
+  2) FEM-Eigen: D:\AI-work\FEM-Eigen\build\example_mixed.exe nl05_unequal.dat
+  3) ANSYS: C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe -b -j nl05_unequal -i nl05_unequal.inp -o nl05_unequal_ansys.out
