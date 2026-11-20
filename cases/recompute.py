@@ -127,9 +127,21 @@ def extract_numbers(folder: Path) -> dict[str, list[float]]:
             except OSError:
                 continue
             nums: list[float] = []
+            is_csv = p.suffix.lower() == ".csv"
             for line in text.splitlines():
-                # 跳过明显的注释/表头行（含大量中文或字母而非数字）
-                for tok in _NUM_RE.findall(line):
+                # 跳过含 '=' 的元数据行：如 elapsed_ms=33.1 / iterations=10 /
+                # closure_err=... —— 这些是运行指纹，不是物理结果，重跑必变。
+                # 对非线性求解器(cable_solver/snap_probe 等)尤其关键，否则
+                # 耗时/迭代数字会被误当成数值差异（worst_rel 虚高到 1e5）。
+                if "=" in line:
+                    continue
+                toks = _NUM_RE.findall(line)
+                if not toks:
+                    continue
+                # CSV 结果行首列是节点/单元 ID。ANSYS 会因作业顺序重编号
+                # （如 1..50 vs 1001..1050），ID 不参与物理比对，只比其后数值。
+                start = 1 if (is_csv and len(toks) > 1) else 0
+                for tok in toks[start:]:
                     try:
                         nums.append(float(_norm_token(tok)))
                     except ValueError:
@@ -283,9 +295,13 @@ def main() -> int:
         print("   {} ({})  {}".format(flag, r.get("script", "-"),
                                       r.get("error") or r.get("run_msg", "")))
         for dd in r.get("details", []):
-            if dd["status"] != "OK":
-                print("      ! {}: {} (old={} new={})".format(
-                    dd["file"], dd["status"], dd.get("n_old"), dd.get("n_new")))
+            if dd.get("status") != "OK":
+                # 驱动失败时 details 项是 {status: RUN_FAILED, note: ...}，无 file 键；
+                # 文件比对失败项才有 file/n_old/n_new。用 .get 兼容两种形态。
+                print("      ! {}: {} (old={} new={}){}".format(
+                    dd.get("file", "(run)"), dd.get("status"),
+                    dd.get("n_old"), dd.get("n_new"),
+                    ("  " + str(dd.get("note"))) if dd.get("note") else ""))
 
     n_ok = sum(1 for r in results if r.get("ok"))
     ok = n_ok == len(results)

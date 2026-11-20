@@ -265,9 +265,16 @@ def run_case(case: dict, generate_only: bool = False) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--generate-only", action="store_true")
+    # 可选短码过滤：默认跑全部（向后兼容）；recompute.py 单算例复算时传
+    # --case CB3D11 / CB3D12，只跑指定算例，避免覆盖另一算例的归档。
+    ap.add_argument("--case", default="",
+                    help="仅跑指定短码（CB3D11/CB3D12），默认全部")
     a = ap.parse_args()
+    selected = a.case.strip().upper()
     all_ok = True
     for case in CASES:
+        if selected and not case["case"].startswith(selected):
+            continue
         all_ok &= run_case(case, a.generate_only)
     print("CB3D11/CB3D12 SUSPENSION ANSYS CASES PASSED" if all_ok
           else "CB3D11/CB3D12 SUSPENSION ANSYS CASES FAILED")
