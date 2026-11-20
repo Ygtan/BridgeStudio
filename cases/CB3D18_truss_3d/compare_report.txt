@@ -5,7 +5,7 @@
   etype 1 TRUSS  A=0.02 m2  real=1
   etype 2 TRUSS  A=0.012 m2  real=2
   etype 3 TRUSS  A=0.01 m2  real=3
-口径: 无阶段线性（stage 荷载已提到顶层 *CLOAD）；ANSYS LINK180 全杆单元
+口径: 荷载双写（顶层 *CLOAD + 阶段 *STAGE_LOAD 同值，各入口只取一段）；ANSYS LINK180 全杆单元
       纯 TRUSS 节点只有 3 平动 DOF（LINK180 不激活转动，与 FEM 内核一致）
 
 [1] 严格校核 — 节点位移 3 平动 (FEM-Eigen 3D vs ANSYS LINK180)

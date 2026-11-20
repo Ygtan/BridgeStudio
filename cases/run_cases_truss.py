@@ -6,12 +6,13 @@
 闭式解回归（``verify_truss_3d.py``），没有 ANSYS 商业软件对拍。
 
 模型：``truss_3d.build_truss_3d()``（两片竖向 Warren 桁架 + 上下弦横向
-联系，全部 TRUSS 单元，34 节点 / 109 单元）。对拍用**无阶段线性口径**：
-把构造器写进 stage 的荷载提到顶层 ``*CLOAD``，规避 C++ 内核阶段求解
-对纯桁架读成零的问题（见 ansys_bridge_truss.py 模块头）。
+联系，全部 TRUSS 单元，34 节点 / 109 单元）。建造器直接产出**荷载双写**
+模型——顶层 ``*CLOAD`` 与阶段 ``*STAGE_LOAD`` 同值。FEM 侧用线性报告器
+``example_3d_report.exe``（只读顶层荷载），阶段求解器读阶段荷载，二者各取
+所需、互不干扰（见 ModelSpec3D.with_top_loads_from_stages）。
 
 每个算例产出：
-    <stem>.dat                  FEM-Eigen 3D 前处理输出（无阶段，顶层 *CLOAD）
+    <stem>.dat                  FEM-Eigen 3D 前处理输出（荷载双写：顶层 + stage）
     <stem>.model.json           模型快照（原始 truss_3d 模型，含 stage）
     <stem>.inp                  ANSYS LINK180 APDL（全杆单元）
     <stem>.report.txt           C++ example_3d_report.exe 结果
@@ -61,7 +62,7 @@ CASE = dict(
     title="CB3D18 60m space steel truss bridge vs ANSYS LINK180",
     desc="60m 空间钢桁架桥：两片 8 节间 Warren 桁架（桁高 6m/桥宽 10m）+ "
          "上下弦交叉横联，34 节点 / 109 全 TRUSS 单元，桥面恒载 100kN/m "
-         "按 tributary 分配到下弦节点。无阶段线性口径。",
+         "按 tributary 分配到下弦节点。荷载双写（顶层 + stage）。",
     kwargs=dict(span=60.0, n_panel=8, depth=6.0, width=10.0,
                 A_chord_mm2=20000.0, A_diag_mm2=12000.0, A_lat_mm2=10000.0,
                 q_deck=100e3, E_steel=206e9, dens_steel=7850.0),
@@ -116,18 +117,21 @@ def _manifest(stem: str, info: dict, apdl_info: dict,
         "  单元 1..109 连续；实常数 1=弦杆 / 2=腹杆 / 3=横向联系；材料 1=钢材。",
         "",
         "链路:",
-        "  build_truss_3d() -> stage 荷载提到顶层 *CLOAD（无阶段线性口径）",
+        "  build_truss_3d() -> 荷载双写（顶层 *CLOAD + 阶段 *STAGE_LOAD 同值）",
         "  " + stem + ".dat        FEM-Eigen 3D 前处理（ModelSpec3D.to_dat）",
-        "  " + FEM_EXE_3D.name + " <stem>.dat -> <stem>.report.txt",
+        "  " + FEM_EXE_3D.name + " <stem>.dat -> <stem>.report.txt（线性，读顶层）",
         "  spec_truss_to_apdl() -> " + stem + ".inp (ANSYS LINK180)",
         "  ANSYS180.exe -b -j <job> -i <stem>.inp -> *_disp/_reac/_link.csv",
         "  compare_truss()  -> compare_report.txt",
         "",
-        "无阶段口径说明（关键）:",
-        "  C++ example_3d_report.exe 对带 *STAGE_LOAD 的纯 TRUSS 模型读出全零",
-        "  位移/轴力（阶段求解路径问题，未改内核）。本算例把 stage 荷载提到",
-        "  顶层 *CLOAD 并清空 stages；C++ 线性求解给出正确结果（跨中挠度",
-        "  ~131mm，与闭式解 5qL^4/384EI 一致），ANSYS 侧用同一组 F 施加。",
+        "荷载双写说明（关键）:",
+        "  FEM-Eigen 3D 两个入口读不同荷载段，互不重叠：线性报告器",
+        "  example_3d_report.exe 走 solveModel3D 只读顶层 *CLOAD；阶段求解器",
+        "  走 solveModel3DStages 只读 *STAGE_LOAD（内核 finalStageBuckling 在",
+        "  有 stages 时也只读 stage.loads）。因此同一组荷载写进两段，各入口",
+        "  各取所需、不重复计入。建造器已直接产出双写模型，无需下游搬运。",
+        "  C++ 线性报告给出正确结果（跨中挠度 ~131mm，与闭式解",
+        "  5qL^4/384EI 一致），ANSYS 侧用同一组 F 施加。",
         "",
         "ANSYS 语义（本机 ANSYS 18.0 实测）:",
         "  纯 LINK180 模型自动只激活 UX/UY/UZ 三自由度（转动为 inactive），",
@@ -142,8 +146,8 @@ def _manifest(stem: str, info: dict, apdl_info: dict,
         "  竖向反力平衡残差 0。",
         "",
         "文件清单:",
-        "  {:<34s} FEM 前处理输出（无阶段）".format(stem + ".dat"),
-        "  {:<34s} 模型快照（原始含 stage）".format(stem + ".model.json"),
+        "  {:<34s} FEM 前处理输出（荷载双写：顶层 + stage）".format(stem + ".dat"),
+        "  {:<34s} 模型快照（双写模型，含 stage）".format(stem + ".model.json"),
         "  {:<34s} ANSYS LINK180 APDL".format(stem + ".inp"),
         "  {:<34s} C++ 内核结果（3 平动 + 杆轴力）".format(stem + ".report.txt"),
         "  {:<34s} ANSYS 位移/反力/杆轴力 CSV".format("*_ansys_*.csv"),

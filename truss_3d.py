@@ -26,6 +26,13 @@
 - 单元：按生成顺序从 1 连续编号（弦杆 / 腹杆 / 横向联系按 etype 分组）
 - 实常数：1=弦杆，2=腹杆，3=横向联系；材料：1=钢材
 
+荷载口径（双写，2026-11-20）：桥面恒载同时写进顶层 ``*CLOAD`` 与阶段
+``*STAGE_LOAD``（值相同）。FEM-Eigen 3D 的线性报告器 ``example_3d_report.exe``
+只读顶层荷载，阶段求解器 ``example_3d_grillage`` 只读阶段荷载；两段各写一份，
+两个入口都正确、互不重复（详见 ModelSpec3D.with_top_loads_from_stages）。
+这消除了历史上"纯桁架带 STAGE_LOAD 被线性报告器读成全零、须手工把荷载提到
+顶层"的 workaround——本建造器直接产出双写模型，下游不再需要搬运荷载。
+
 单位：m / N / Pa（见 X20_接入约定.md §4）。
 """
 
@@ -224,6 +231,14 @@ def build_truss_3d(
         influences=influences,
         lanes=lanes,
     )
+    # 荷载双写（顶层 *CLOAD + 阶段 *STAGE_LOAD 同值）：
+    # FEM-Eigen 3D 的线性报告器 example_3d_report.exe 走 solveModel3D，只读
+    # 顶层 *CLOAD；阶段求解器 example_3d_grillage / cable_solver 走
+    # solveModel3DStages，只读 *STAGE_LOAD。两段各写一份，两个入口都能得到
+    # 正确结果，互不干扰、不重复计入（见 ModelSpec3D.with_top_loads_from_stages
+    # 的说明）。本模型是单阶段一次成桥，正是该方法的适用场景。这样下游无需
+    # 再手工把 stage 荷载提到顶层，也从根源上消除了"线性报告器读全零"。
+    model = model.with_top_loads_from_stages()
 
     info = {
         "span": span,

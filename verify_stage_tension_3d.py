@@ -363,7 +363,9 @@ DEFAULT_DAT_SHA = {
     "arch": "cdf5d3175778c56a",
     "arch_3d": "96147d9fa5c86443",
     "truss": "de23ea23554569ff",
-    "truss_3d": "6a5749b5907096d6",
+    # 2026-11-20 荷载双写：顶层 *CLOAD + 阶段 *STAGE_LOAD 同值；线性报告器与
+    # 阶段求解器各读一段，哈希随之刷新（旧值 6a5749b5907096d6）。
+    "truss_3d": "ffca6358aa60bc7c",
     "beam_bridge": "5771177801ba2730",
     "grillage3d": "fbd10208e5a52f96",
     "cable_stayed_2d": "e3c8d2f735ab89d9",

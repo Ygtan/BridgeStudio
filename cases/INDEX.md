@@ -69,7 +69,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB3D15 | 带索自重悬索桥空缆态（H 从 354 → 3346 kN） | run_cases_sag.py | cb3d15_cable_selfweight_report.txt | **C** |
 | CB3D16 | 大转动梁柱 CR 梁 vs BEAM188 + NLGEOM（9 组） | run_cases_beamnl.py | cb3d16_beam_nl_compare_report.txt | B |
 | CB3D17 | snap-through 球面弧长法 vs ARCLEN + 解析锚点 | run_cases_snap.py | cb3d17_snap_through_arc_length_compare_report.txt | B |
-| CB3D18 | 60m 空间钢桁架全 TRUSS vs LINK180（无阶段线性） | run_cases_truss.py | compare_report.txt | B |
+| CB3D18 | 60m 空间钢桁架全 TRUSS vs LINK180（荷载双写：顶层 + stage） | run_cases_truss.py | compare_report.txt | B |
 | CB3D19 | CR 梁刚架后屈曲 vs BEAM188 + ARCLEN | run_cases_frame.py | cb3d19_frame_postbuckling_compare_report.txt | B |
 | CB3D21 | 成桥态起点全过程稳定，ANSYS 两段对标 | run_cases_completion.py | cb3d21_completion_stability_compare_report.txt | B |
 | CB3D22 | 真实斜拉桥越过极值点 + 下降段（20 checks） | run_cases_limit_point.py | cb3d22_limit_point_compare_report.txt | B |

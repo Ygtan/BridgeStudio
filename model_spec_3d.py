@@ -804,6 +804,67 @@ class ModelSpec3D(BaseModel):
                 return t
         raise KeyError(etype_id)
 
+    # -------------------------------------------------- 荷载口径适配
+    #
+    # FEM-Eigen 3D 有两个独立入口，读的荷载段不同：
+    #   * solveModel3D（example_3d_report.exe 等线性报告器）只读顶层 *CLOAD；
+    #   * solveModel3DStages（example_3d_grillage / cable_solver）只读 *STAGE_LOAD。
+    # 二者互不重叠（assembleModel3D 不读 st.loads；阶段求解 mc.loads=st.loads
+    # 不读 m.loads；finalStageBucklingModel3D 有 stages 时也只读 st.loads）。
+    # 因此对"单阶段一次成桥"模型，把同一组荷载同时写进两段，两个入口都能
+    # 得到正确结果，且不会重复计入——这是消除"线性报告器读不到 stage 荷载"
+    # 的正解，无需改内核、也无需在下游手工搬运荷载。
+    def stage_load_totals(self) -> dict[tuple[int, int], float]:
+        """按 (node, dof) 聚合所有阶段的节点荷载增量。
+
+        多阶段时这是**各阶段增量的累加**（成桥态总荷载），与内核
+        ``finalStageBucklingModel3D`` 的口径一致。
+        """
+        acc: dict[tuple[int, int], float] = {}
+        for st in self.stages:
+            for ld in st.loads:
+                acc[(ld.node, ld.dof)] = acc.get((ld.node, ld.dof), 0.0) + ld.value
+        return acc
+
+    def with_top_loads_from_stages(self) -> "ModelSpec3D":
+        """返回双写副本：顶层 ``loads`` 补上阶段荷载聚合，``stages`` 原样保留。
+
+        适用条件（不满足直接 ValueError，避免静默写错）：
+        - 模型恰好 1 个阶段、无 activate/deactivate/prestress/CE/徐变/收缩等
+          阶段专属语义——即"一次成桥"的纯静力模型。多阶段的顶层总荷载虽可
+          累加，但阶段的激活/钝化、索张拉等会改变构型，顶层线性解不再等价，
+          故显式拒绝。
+        - 顶层 ``loads`` 为空（已有的顶层荷载不与阶段荷载混用，避免歧义）。
+
+        返回的副本里 ``*CLOAD``（顶层）与 ``*STAGE_LOAD``（阶段）数值一致：
+        线性报告器与阶段求解器各读各的段，互不干扰。
+        """
+        if len(self.stages) != 1:
+            raise ValueError(
+                "with_top_loads_from_stages 仅适用于单阶段一次成桥模型，"
+                "当前阶段数={}".format(len(self.stages)))
+        st = self.stages[0]
+        # activate 覆盖全部单元 = 一次成桥（与隐式全激活等价）；部分激活则非等价。
+        all_eids = {e.id for e in self.elements}
+        if st.deactivate or (st.activate and set(st.activate) != all_eids):
+            raise ValueError("阶段 activate 未覆盖全部单元或含 deactivate，"
+                             "不是一次成桥，拒绝双写")
+        if st.prestress or st.ce_constants or st.tensions or st.unstrained \
+                or st.creep_dphi != 0.0 or st.time != 0.0:
+            raise ValueError("阶段含预应力/CE/索张拉/徐变/龄期等专属语义，拒绝双写")
+        if self.loads:
+            raise ValueError("顶层 loads 非空，拒绝与阶段荷载双写（口径歧义）")
+        if self.creep_phi != 0.0 or self.creep_phi0 != 0.0 or self.shrinkage_ecs != 0.0:
+            raise ValueError("模型含徐变/收缩，顶层线性解与成桥态不等价，拒绝双写")
+
+        prepared = self.model_copy(deep=True)
+        prepared.loads = [
+            NodalLoad3D(node=node, dof=dof, value=val)
+            for (node, dof), val in sorted(self.stage_load_totals().items())
+            if val != 0.0
+        ]
+        return prepared
+
     # -------------------------------------------------- 统计
     @property
     def n_nodes(self) -> int:

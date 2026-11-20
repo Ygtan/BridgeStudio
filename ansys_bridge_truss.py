@@ -22,11 +22,14 @@ TRUSS」的情形，补齐 6 桥型 × ANSYS 对拍矩阵里最后缺的 truss �
 
 关键口径（本机 ANSYS 18.0 + FEM-Eigen 实测，2026-11-20）
 ------------------------------------------------------------
-1. **无阶段线性口径**：FEM-Eigen 3D 的阶段求解读 ``*STAGE_LOAD`` 时，对纯
-   TRUSS 模型读出全零位移/轴力（``truss_3d`` 默认把荷载写在 stage 里）。
-   解决：对拍驱动把 stage 荷载提到顶层 ``*CLOAD`` 并清空 stages；C++ 内核
-   线性求解给出正确结果（跨中挠度 ~131 mm，与闭式解 5qL⁴/384EI 一致），
-   ANSYS 侧用同一组 F 施加。两条链严格同源。
+1. **荷载双写口径**：FEM-Eigen 3D 有两个独立入口，读不同荷载段——线性
+   报告器 ``example_3d_report.exe``（``solveModel3D``）只读顶层 ``*CLOAD``；
+   阶段求解器（``solveModel3DStages``）只读 ``*STAGE_LOAD``；二者互不重叠
+   （``finalStageBucklingModel3D`` 有 stages 时也只读 stage.loads）。
+   ``truss_3d.build_truss_3d()`` 直接把同一组荷载写进两段（双写），两个入口
+   各取所需、不重复计入。对拍 FEM 侧走线性报告器得到正确结果（跨中挠度
+   ~131 mm，与闭式解 5qL⁴/384EI 一致），ANSYS 侧用同一组 F 施加，严格同源。
+   注意：任何读模型荷载的代码都不得把顶层与 stage 两段相加，否则得到 2F。
 2. **转动自由度**：ANSYS 对纯 LINK180 模型自动只激活 UX/UY/UZ 三自由度
    （转动 DOF 是 inactive，写 ``D,node,ROTX`` 会被忽略并刷警告）。这与
    FEM-Eigen 3D 的 ``buildDofMap3D`` 口径天然一致——纯 TRUSS 节点只有
@@ -62,10 +65,14 @@ def _dofs(a: int, b: int) -> list[int]:
 
 
 def _prepare(model: ModelSpec3D) -> tuple[ModelSpec3D, dict]:
-    """校验纯桁架模型，并把 stage 荷载提到顶层（无阶段线性口径）。
+    """校验纯桁架模型，导出前规范化荷载到顶层 ``*CLOAD``。
 
     返回 ``(prepared_model, info)``；不修改入参（用 model_copy 深拷贝）。
     ``info`` 含 etype/材料/real 映射与节点/单元 id 列表。
+
+    荷载：``build_truss_3d()`` 产出的模型已双写（顶层 + stage 同值），本函数
+    的聚合只做**幂等兜底**——兼容外部手工传入的、仅挂在 stage 上的模型。
+    聚合按 (node, dof) 累加并去重：顶层与 stage 同值时不会重复计入。
     """
     errs, _ = validate_model_3d(model)
     if errs:
@@ -88,16 +95,29 @@ def _prepare(model: ModelSpec3D) -> tuple[ModelSpec3D, dict]:
         if e.etype not in kinds:
             raise ValueError("单元 {} 的 etype={} 未定义".format(e.id, e.etype))
 
-    # 荷载：stage 负载提到顶层；顶层已有 *CLOAD 时累加（不重复计入）。
-    merged: dict[tuple[int, int], float] = {}
+    # 荷载口径：顶层 *CLOAD 与阶段 *STAGE_LOAD 若同时存在且同值（建造器双写），
+    # 只能算一份——两份相加会让线性报告器读到 2F（跨中挠度恰翻倍）。
+    # 规则：顶层非空则以顶层为准（校验与 stage 聚合值是否一致，不一致说明口径
+    # 歧义直接报错）；顶层为空才从 stage 聚合兜底（兼容外部仅挂 stage 的模型）。
+    stage_acc: dict[tuple[int, int], float] = {}
     for st in model.stages:
         for ld in st.loads:
-            merged[(ld.node, ld.dof)] = merged.get((ld.node, ld.dof), 0.0) + ld.value
-    for ld in model.loads:
-        merged[(ld.node, ld.dof)] = merged.get((ld.node, ld.dof), 0.0) + ld.value
+            stage_acc[(ld.node, ld.dof)] = stage_acc.get((ld.node, ld.dof), 0.0) + ld.value
+    if model.loads:
+        merged = {(ld.node, ld.dof): ld.value for ld in model.loads}
+        for key, val in stage_acc.items():
+            other = merged.get(key)
+            if other is not None and abs(other - val) > 1e-9 * max(1.0, abs(val)):
+                raise ValueError(
+                    "顶层 *CLOAD 与阶段 *STAGE_LOAD 在 (node,dof)={} 处不一致"
+                    "（{} vs {}），拒绝导出以免荷载翻倍".format(key, other, val))
+    else:
+        merged = dict(stage_acc)
 
     prepared = model.model_copy(deep=True)
-    prepared.stages = []
+    # 保留 stages：建造器已双写（顶层 + stage 同值），.dat 里两段都在，
+    # 线性报告器读顶层、阶段求解器读 stage，各取所需。这里按上面去重后的
+    # merged 重写顶层 loads（兼容外部仅挂 stage 的模型）。
     prepared.loads = [_nodal_load(nd, dof, val)
                       for (nd, dof), val in sorted(merged.items()) if val != 0.0]
 
@@ -282,7 +302,8 @@ def compare_truss(model: ModelSpec3D, fem: dict,
     for t in model.etypes:
         rc = next(r for r in model.reals if r.id == t.real)
         add("  etype {} TRUSS  A={:.6g} m2  real={}".format(t.id, rc.A, t.real))
-    add("口径: 无阶段线性（stage 荷载已提到顶层 *CLOAD）；ANSYS LINK180 全杆单元")
+    add("口径: 荷载双写（顶层 *CLOAD + 阶段 *STAGE_LOAD 同值，各入口只取一段）；"
+        "ANSYS LINK180 全杆单元")
     add("      纯 TRUSS 节点只有 3 平动 DOF（LINK180 不激活转动，与 FEM 内核一致）")
     add("")
 
@@ -350,9 +371,10 @@ def compare_truss(model: ModelSpec3D, fem: dict,
     add("")
     add("[3] ANSYS 支座反力 / 外荷载 竖向力平衡自查")
     add("    注: 只统计有竖向约束的支座节点；无约束但受载节点的 RF 是残差，不计入。")
-    fz_load = sum(ld.value for ld in model.loads if ld.dof == 3)
-    for st in model.stages:
-        fz_load += sum(ld.value for ld in st.loads if ld.dof == 3)
+    # 顶层与 stage 双写同值时只算一份：顶层非空以顶层为准，否则退回 stage。
+    load_src = model.loads if model.loads else [
+        ld for st in model.stages for ld in st.loads]
+    fz_load = sum(ld.value for ld in load_src if ld.dof == 3)
     sup = [b.node for b in model.boundaries if 3 in _dofs(*b.dofs)]
     fz_reac = sum(areac.get(nd, [0.0] * 6)[2] for nd in sup)
     bal = abs(fz_load + fz_reac)

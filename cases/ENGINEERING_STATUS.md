@@ -14,7 +14,7 @@
 | BridgeSpec → FEM-Eigen `.dat` | 33 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
 | BridgeSpec → ANSYS `.inp` | `ansys_bridge.spec_to_apdl()` 单一数据源；BEAM3/BEAM4/LINK180/BEAM188/COMBIN14/NLGEOM 均有归档 | ✅ 已打通 |
 | FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 35/35 + `verify_analytic_anchors.py` 50/50（独立闭式解，正交双链） | ✅ 已打通 |
-| 空间桁架 vs ANSYS LINK180（2026-11-20） | `run_cases_truss.py` CB3D18：60m 空间钢桁架（34 节点/109 全 TRUSS）真跑 FEM-Eigen 3D + ANSYS 18.0 LINK180，0 error/0 warning，位移相对差 2.4e-8、109 根杆轴力逐位一致、反力平衡残差 0；补上 6 桥型 × ANSYS 对拍矩阵最后缺的 truss 一格。采用无阶段线性口径（C++ 内核对带 STAGE 纯桁架读成零，未改内核） | ✅ 已打通（无阶段线性；非线性/索单元链不含） |
+| 空间桁架 vs ANSYS LINK180（2026-11-20） | `run_cases_truss.py` CB3D18：60m 空间钢桁架（34 节点/109 全 TRUSS）真跑 FEM-Eigen 3D + ANSYS 18.0 LINK180，0 error/0 warning，位移相对差 2.4e-8、109 根杆轴力逐位一致、反力平衡残差 0；补上 6 桥型 × ANSYS 对拍矩阵最后缺的 truss 一格。荷载双写（顶层 `*CLOAD` + 阶段 `*STAGE_LOAD` 同值），线性报告器与阶段求解器各读一段、不重复；`verify_truss_dual_load.py` 10/10 锁住口径。根因是两入口读不同荷载段（非阶段求解 bug），未改内核 | ✅ 已打通（荷载双写；非线性/索单元/施工阶段桁架链不含） |
 | 校核报告 → 分档计算书 | `merge_calcbook.py` 35 份 `*_calcbook.html`（每章标注 A/B/C/B\* 档），`verify_calcbook.py` 181/181；只做文档合流、不重算力学、报告 SHA 未变 | ✅ 已打通（阶段 I/N，CB3D18 加入后 35/181） |
 | 映射层剩余工况 | **已落地（阶段 J/N）**：NL03 多集中力（`extract_loads` 逐条定位修复了全局串位 bug）、NL04 混合支座（fixed 在 2D 竖向弯曲退化为 pinned）、NL05 非等跨支座、NL06 局部 UDL（三弯矩闭式解直打 CSV）；原降级 note 降为解析失败时的兜底 | ✅ 可表达工况全部打通 |
 | 统一自然语言入口（阶段 K） | `run_cases.py` 的 CB01~CB04 改由等价中文描述经 `parse_full → model_spec_to_bridge` 生成；`verify_unified_entry.py` 10/10 逐位比对生成的 `.dat/.inp` 与冻结归档（CB02 显式写腹板2cm/翼缘2.5cm，CB03 自重由算例开关显式开启，CB04 按位置落节点6/16）；CB05 弹簧支座登记降级 | ✅ 可表达工况已统一；不可表达项保留手写入口 |
