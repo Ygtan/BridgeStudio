@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-11-20 15:25:33",
+  "created_at": "2026-11-20 15:49:16",
   "fem_head": "05e5b5e",
-  "studio_head": "d3e2b72",
-  "n_files": 240,
-  "aggregate": "cb98599653c8672f67cf805d9970a3006772ad0bd88f1e5e17f6fe5922add225",
+  "studio_head": "5a5cacd",
+  "n_files": 242,
+  "aggregate": "368ed15ac76b862d1e2cac3deaa6ff439be51d3980a8e83505976b1d183e790e",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -85,6 +85,7 @@
     "studio_py/ansys_bridge_snap.py": "9ac9fff61ee9707ec83246c45aa113a6ff15caf94d3ef063d7ee5693d135f1cc",
     "studio_py/ansys_bridge_susp.py": "3d4f724dcebfb87655a81903c748c4d6ba1050b2e0b3f32a451e134754c43859",
     "studio_py/ansys_bridge_tower.py": "d694e30684dd3d3fb9db58c26a930e2723715150f3d9e28331eb544b1cabc843",
+    "studio_py/ansys_bridge_truss.py": "b6351dbc804a0f47fcd46fdb2ae9baa6c239d088ed12eacd8a1afaa59b4d7574",
     "studio_py/ansys_stage_stability.py": "1c99788ff0b37e4d18ed44c51aa8cb34a33adf63ee7fbc51f34ab4ce20a731df",
     "studio_py/apdl_io.py": "09ee761d13dc07a6579a7f1c22ce4bff114828e948b3eb80442afbc78f3079f5",
     "studio_py/app.py": "7eed850dd52fe9afad54988169e1c8ca8c6b424f19e77f79f309b2d9ac513796",
@@ -215,7 +216,7 @@
     "studio_py/verify_x20_contract.py": "697f7042cfb144e86c3fd0cfded2acda7ad522b33268bd51207b7a567762f195",
     "studio_py/view_3d.py": "ec02347c2c9c0f16edfa2013f13c95d6bbe59ea5b818ef25ee0b5fc2f5ecd63e",
     "studio_py/viz.py": "2af4c14bc5d84e71399b94a348a82e77b1547d2dbd83e145ae2cf5169342136d",
-    "cases_driver/run_all.py": "999aef024277901f4c23ebb1399b099f5732338834d9d0df6928f1e356fb5cc2",
+    "cases_driver/run_all.py": "add1fde23da3f5edc11086990d4724ad60213f0d4825b8ae8f4958a8818dc24e",
     "cases_driver/run_cable_solver_smoke.py": "95d9a2afc4ef995fa4c56de8bd2545ee08f5f3f34fc37768c0d37599281583bf",
     "cases_driver/run_cases.py": "e5fa56ee478a538f0a384fa265b454ed772257be9fb0162f8d9cb0e9ff3bbd44",
     "cases_driver/run_cases_3d.py": "74cbaa1d1616da658f4a07b2f2bd4bede628fedc9da7e13b03c301b38a8d671c",
@@ -232,6 +233,7 @@
     "cases_driver/run_cases_stage_state.py": "09a034aa85bd7ee3c7bc599d139365a1cd89c144e4f12a99a9e3b4ebd85ba6fc",
     "cases_driver/run_cases_susp.py": "6f13631bcebd6c06f0b200af0049ad71f54c5d6e2c9c1b2ae0bdad4b67efe5b6",
     "cases_driver/run_cases_tower.py": "a4adf2b37ef68ad27503762146764640f30bf996d37cc0be505319eff489e384",
+    "cases_driver/run_cases_truss.py": "3f58eacda8b8fd4df69ad405a729f4badd00529fb70ddb481a191b44b2d7fac6",
     "cases_driver/run_independent_cases.py": "08190c9029e5d7e10c4478f9a8b6c873a2679e4cb2fb732e9f2cb0fc16c94470",
     "cases_driver/run_lane_cases.py": "c17584d3b4368f2982ee70f400da802ae2dcf01cfcb266384fd36a59f3a3a44d",
     "cases_driver/run_nl_cases.py": "6e65962dfa4c0fb6504f3e49db2acd27b73d257839a2a57a4384a2098fc8ef03",
@@ -244,7 +246,7 @@
     "cases_driver/analytic_anchors.py": "9879f78b5521684336cfed26b5a0d4172f40477bb469f0f5283b28e5b168ab5d",
     "cases_driver/emit_combo_section.py": "8c7ea78c1cdd0fcfa52412fab935cf3e11effe8656845cfe471c38b9a098a597",
     "cases_driver/env_config.py": "0b9951eb4357dcbf9207965f1e53c0261cf2e33e0abc0167dc6d5b822b8a528e",
-    "cases_driver/merge_calcbook.py": "f9855ceae1fc4cc914ba3638d8a45cf6d2edbcd9be876e4b3ad5bc8c119f981d"
+    "cases_driver/merge_calcbook.py": "68b3cc8096cae9eeff1cc02ce7d0d201e5a0da84db5c04c17ff48c9089be2e2d"
   },
   "note": "baseline 只锚定建立时刻的源码；不回溯证明更早归档与当时源码一致。源码变动后 check --check-source 报 STALE，需 recompute 复算。"
 }

@@ -67,6 +67,8 @@ DRIVERS: list[dict] = [
          arg=True, note="3D 三跨箱梁 / 空间效应 (BEAM4 vs BEAM188)"),
     dict(script="run_cases_cable.py", cases=["CB3D03", "CB3D04"],
          arg=True, note="3D 斜拉桥 / 拱桥 BEAM4+LINK180"),
+    dict(script="run_cases_truss.py", cases=["CB3D18"],
+         arg=True, note="60m 空间钢桁架全 TRUSS vs ANSYS LINK180（无阶段线性口径）"),
     dict(script="run_cable_solver_smoke.py", cases=["CB3D05"],
          arg=False, note="非线性成桥态内核自洽（无 ANSYS 基准）"),
     dict(script="run_cases_3d_loads.py", cases=["CB3D06", "CB3D07", "CB3D08"],
@@ -97,9 +99,10 @@ DRIVERS: list[dict] = [
 
 # 编号跳空：不是遗漏，是当时按能力矩阵分档立项，此处显式登记避免误解。
 KNOWN_GAPS = {
-    "CB3D18": "编号预留，未立项（稳定路径已被 CB3D17/CB3D22 覆盖）",
     "CB3D20": "编号预留，未立项（阶段态起点已被 CB3D23 覆盖）",
 }
+# CB3D18 已于 2026-11-20 立项为「空间钢桁架 vs ANSYS LINK180」对拍算例，
+# 补上 6 桥型 × ANSYS 对拍矩阵最后缺的 truss 一格；不再是预留编号。
 
 # FEM 侧 *.report.txt 是内核原始输出，不作为校核报告判定，仅计入产物指纹。
 FEM_REPORT_SUFFIX = ".report.txt"

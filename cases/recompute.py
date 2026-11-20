@@ -80,6 +80,7 @@ _DRIVER_MAP = [
     ("run_lane_cases.py", ["NL02"]),
     ("run_cases_3d.py", ["CB3D01", "CB3D02"]),
     ("run_cases_cable.py", ["CB3D03", "CB3D04"]),
+    ("run_cases_truss.py", ["CB3D18"]),
     ("run_cable_solver_smoke.py", ["CB3D05"]),
     ("run_cases_3d_loads.py", ["CB3D06", "CB3D07", "CB3D08"]),
     ("run_cases_tower.py", ["CB3D09"]),

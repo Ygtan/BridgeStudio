@@ -53,7 +53,7 @@ TIER_MAP: dict[str, str] = {
     "CB3D01": "B", "CB3D02": "B", "CB3D03": "B", "CB3D04": "B",
     "CB3D06": "B", "CB3D07": "B", "CB3D08": "B", "CB3D09": "B",
     "CB3D10": "B", "CB3D11": "B", "CB3D12": "B", "CB3D13": "B",
-    "CB3D14": "B", "CB3D16": "B", "CB3D17": "B", "CB3D19": "B",
+    "CB3D14": "B", "CB3D16": "B", "CB3D17": "B", "CB3D18": "B", "CB3D19": "B",
     "CB3D21": "B", "CB3D22": "B", "CB3D23": "B",
 }
 

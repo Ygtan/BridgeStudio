@@ -557,14 +557,14 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
 2. 任何数值新功能必须先有理论解或交叉校验（anastruct / MIDAS / 黄金基线）。
 3. 内核目录只在 `fem_eigen_export.py` 一处探测，其他模块一律复用。
 4. **ANSYS 算例归档回归守卫（独立于上面的 54 个 verify 脚本与 5443 项断言，
-   不计入其统计）**：`python cases/run_all.py check` 只读扫描 32 个算例目录 /
-   34 份校核报告，核对判定为 PASS 且关键产物数量不低于冻结值，输出
-   `34/34 通过` 并写 `cases/_regression_summary.txt`；`--strict-hash` 追加
+   不计入其统计）**：`python cases/run_all.py check` 只读扫描 33 个算例目录 /
+   35 份校核报告，核对判定为 PASS 且关键产物数量不低于冻结值，输出
+   `35/35 通过` 并写 `cases/_regression_summary.txt`；`--strict-hash` 追加
    报告字节级指纹校验，`--json` 供 CI 消费。基线在
    `cases/.regression/golden.csv`，只有确认结果变更合理后才用
    `run_all.py freeze` 显式刷新。真正重跑求解器走 `run_all.py run`
-   （默认不执行，且会覆盖现有报告）。登记 18 个驱动脚本的归属与
-   CB3D18/CB3D20 跳空原因见 `run_all.py list`。
+   （默认不执行，且会覆盖现有报告）。登记 19 个驱动脚本的归属与
+   CB3D20 跳空原因见 `run_all.py list`。
 5. **独立解析锚点（破解「同源共犯」，与上一条正交）**：
    `python cases/verify_analytic_anchors.py` 用 `cases/analytic_anchors.py`
    的纯闭式解（不 import BridgeSpec / FEM-Eigen，不读任何算例配置）直接
@@ -593,8 +593,8 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    守卫/源码陈旧报告。**CI 明确不跑 ANSYS 端到端与 recompute**（无 Windows
    许可/exe），由本机 recompute 补位。口径：STALE ≠ 归档错误，触发本机复算，
    一致后才重新 freeze。详见 `cases/ENGINEERING_STATUS.md` §1b。
-8. **计算书与校核报告合流（阶段 I，阶段 N 扩至 34 份）**：`python cases/merge_calcbook.py --all`
-   把 golden.csv 的 34 份冻结报告转成 34 份独立 `*_calcbook.html`（A:7/B:24/B\*:1/C:2），
+8. **计算书与校核报告合流（阶段 I，阶段 N 扩至 34 份，CB3D18 加入后 35 份）**：`python cases/merge_calcbook.py --all`
+   把 golden.csv 的 35 份冻结报告转成 35 份独立 `*_calcbook.html`（A:7/B:25/B\*:1/C:2），
    **每章标注档位口径**、原文逐字搬运、附冻结 SHA 与判定行清单；只读归档、
    不重算力学、不改 golden（报告 SHA 前后不变）。档位映射 `TIER_MAP` 显式登记，
    新增算例未登记会硬报错。`python cases/verify_calcbook.py` **176/176** 校验
@@ -607,7 +607,7 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    `extract_loads` 的全局串位 bug）、NL04（一端固支一端铰支，2D 竖向弯曲下 fixed
    退化为 pinned）为阶段 J；NL05（15+25 非等跨支座）/ NL06（仅首跨 UDL）为阶段 N，
    三弯矩闭式解直打 CSV。均 FEM + ANSYS 对拍 PASS（锚点守卫 50/50）。
-   原「降级 note」仅作解析失败时的兜底，不再是当前状态。回归基线扩至 **34/34**。
+   原「降级 note」仅作解析失败时的兜底，不再是当前状态。回归基线扩至 **35/35**。
 
 ### B 类后续项的口径文档
 

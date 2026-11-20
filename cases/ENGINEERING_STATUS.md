@@ -11,10 +11,11 @@
 | 自然语言 → 车道荷载 → 组合 | `verify_lane_load.py` 20/20（车道词含否定式识别、Lane2D 映射、规范 qk/Pk/μ、真实组合消费）；NL02 端到端 PASS（影响线包络 + 三组合 has_live=True） | ✅ 已打通（B\* 档，无 ANSYS 车道通道） |
 | 自然语言 → BridgeSpec（映射层） | `nl_to_bridge.py::model_spec_to_bridge`：以 `ModelSpec` 为真源，一句话生成的 `.dat`/`.inp` 与 CB01 归档 SHA 逐位一致；跨中集中力按坐标落最近节点 | ✅ 已打通（等跨工况） |
 | 自然语言 → FEM/ANSYS → 对比（端到端） | `run_nl_cases.py` NL01/NL03/NL04/NL05/NL06 真跑：FEM-Eigen + ANSYS 18.0 均 exit=0，对拍 PASS；独立闭式解 50 项（UDL / 多集中力 / 简支梁 / 三弯矩非等跨与局部 UDL）直打 ANSYS CSV 全过 | ✅ 已打通（等跨 + 多集中力 + 混合支座 + 非等跨 + 局部 UDL） |
-| BridgeSpec → FEM-Eigen `.dat` | 32 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
+| BridgeSpec → FEM-Eigen `.dat` | 33 个算例目录均有前处理输出；`run_all.py check` 产物指纹 | ✅ 已打通 |
 | BridgeSpec → ANSYS `.inp` | `ansys_bridge.spec_to_apdl()` 单一数据源；BEAM3/BEAM4/LINK180/BEAM188/COMBIN14/NLGEOM 均有归档 | ✅ 已打通 |
-| FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 34/34 + `verify_analytic_anchors.py` 50/50（独立闭式解，正交双链） | ✅ 已打通 |
-| 校核报告 → 分档计算书 | `merge_calcbook.py` 34 份 `*_calcbook.html`（每章标注 A/B/C/B\* 档），`verify_calcbook.py` 176/176；只做文档合流、不重算力学、报告 SHA 未变 | ✅ 已打通（阶段 I/N） |
+| FEM / ANSYS / 闭式解对拍 | `run_all.py check --strict-hash` 35/35 + `verify_analytic_anchors.py` 50/50（独立闭式解，正交双链） | ✅ 已打通 |
+| 空间桁架 vs ANSYS LINK180（2026-11-20） | `run_cases_truss.py` CB3D18：60m 空间钢桁架（34 节点/109 全 TRUSS）真跑 FEM-Eigen 3D + ANSYS 18.0 LINK180，0 error/0 warning，位移相对差 2.4e-8、109 根杆轴力逐位一致、反力平衡残差 0；补上 6 桥型 × ANSYS 对拍矩阵最后缺的 truss 一格。采用无阶段线性口径（C++ 内核对带 STAGE 纯桁架读成零，未改内核） | ✅ 已打通（无阶段线性；非线性/索单元链不含） |
+| 校核报告 → 分档计算书 | `merge_calcbook.py` 35 份 `*_calcbook.html`（每章标注 A/B/C/B\* 档），`verify_calcbook.py` 181/181；只做文档合流、不重算力学、报告 SHA 未变 | ✅ 已打通（阶段 I/N，CB3D18 加入后 35/181） |
 | 映射层剩余工况 | **已落地（阶段 J/N）**：NL03 多集中力（`extract_loads` 逐条定位修复了全局串位 bug）、NL04 混合支座（fixed 在 2D 竖向弯曲退化为 pinned）、NL05 非等跨支座、NL06 局部 UDL（三弯矩闭式解直打 CSV）；原降级 note 降为解析失败时的兜底 | ✅ 可表达工况全部打通 |
 | 统一自然语言入口（阶段 K） | `run_cases.py` 的 CB01~CB04 改由等价中文描述经 `parse_full → model_spec_to_bridge` 生成；`verify_unified_entry.py` 10/10 逐位比对生成的 `.dat/.inp` 与冻结归档（CB02 显式写腹板2cm/翼缘2.5cm，CB03 自重由算例开关显式开启，CB04 按位置落节点6/16）；CB05 弹簧支座登记降级 | ✅ 可表达工况已统一；不可表达项保留手写入口 |
 | 独立 APDL 生成路径对拍（阶段 M） | `independent_apdl.py` 手写参数化 APDL（不经 `spec_to_apdl`）→ `IND01_independent_apdl`，真跑 ANSYS；`verify_independent_apdl.py` 12/12：两 `.inp` 结构不同（参数化 *DO vs 逐条 N/E + 独立数组/ETABLE 名），结果 CSV 与 CB01 逐位一致（最大差 0），闭式解锚点全过 | ✅ 已打通（**仍 ANSYS BEAM3，非第三方软件验证**）；MIDAS 对拍仍待外部环境 |

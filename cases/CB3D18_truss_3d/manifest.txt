@@ -1,0 +1,46 @@
+==================================================================================
+CB3D18 空间钢桁架桥 ANSYS LINK180 对拍归档
+==================================================================================
+
+模型: 60m 空间钢桁架桥：两片 8 节间 Warren 桁架（桁高 6m/桥宽 10m）+ 上下弦交叉横联，34 节点 / 109 全 TRUSS 单元，桥面恒载 100kN/m 按 tributary 分配到下弦节点。无阶段线性口径。
+唯一数据源: BridgeStudio.truss_3d.build_truss_3d(**{'span': 60.0, 'n_panel': 8, 'depth': 6.0, 'width': 10.0, 'A_chord_mm2': 20000.0, 'A_diag_mm2': 12000.0, 'A_lat_mm2': 10000.0, 'q_deck': 100000.0, 'E_steel': 206000000000.0, 'dens_steel': 7850.0})
+  导出时按 X20 §5.1 紧凑分块编号：节点 1-9 / 11-18 / 21-29 / 31-38，
+  单元 1..109 连续；实常数 1=弦杆 / 2=腹杆 / 3=横向联系；材料 1=钢材。
+
+链路:
+  build_truss_3d() -> stage 荷载提到顶层 *CLOAD（无阶段线性口径）
+  cb3d18_truss.dat        FEM-Eigen 3D 前处理（ModelSpec3D.to_dat）
+  example_3d_report.exe <stem>.dat -> <stem>.report.txt
+  spec_truss_to_apdl() -> cb3d18_truss.inp (ANSYS LINK180)
+  ANSYS180.exe -b -j <job> -i <stem>.inp -> *_disp/_reac/_link.csv
+  compare_truss()  -> compare_report.txt
+
+无阶段口径说明（关键）:
+  C++ example_3d_report.exe 对带 *STAGE_LOAD 的纯 TRUSS 模型读出全零
+  位移/轴力（阶段求解路径问题，未改内核）。本算例把 stage 荷载提到
+  顶层 *CLOAD 并清空 stages；C++ 线性求解给出正确结果（跨中挠度
+  ~131mm，与闭式解 5qL^4/384EI 一致），ANSYS 侧用同一组 F 施加。
+
+ANSYS 语义（本机 ANSYS 18.0 实测）:
+  纯 LINK180 模型自动只激活 UX/UY/UZ 三自由度（转动为 inactive），
+  与 FEM 内核「纯 TRUSS 节点只有 3 平动 DOF」天然一致；不写 ROT 约束。
+  LINK180 轴力 = ETABLE SMISC 1（与斜拉/拱算例同款，逐位一致）。
+  ANSYS 日志: 0 error / 0 warning（0 warning 为佳）
+
+对拍结果:
+  PASS  “FEM-Eigen 3D -> ANSYS LINK180 严格一致”
+  实测相对差量级 1e-8（报文字面量 8 位有效数字的舍入），轴力逐位一致，
+  竖向反力平衡残差 0。
+
+文件清单:
+  cb3d18_truss.dat                   FEM 前处理输出（无阶段）
+  cb3d18_truss.model.json            模型快照（原始含 stage）
+  cb3d18_truss.inp                   ANSYS LINK180 APDL
+  cb3d18_truss.report.txt            C++ 内核结果（3 平动 + 杆轴力）
+  *_ansys_*.csv                      ANSYS 位移/反力/杆轴力 CSV
+  *_ansys.out                        ANSYS 作业日志
+  compare_report.txt / manifest.txt / run_log.txt 三方对照报告 / 归档清单 / 命令与退出码
+
+复现:
+  C:\Users\user\anaconda3\python.exe D:\AI-work\BridgeStudio\cases\run_cases_truss.py
+==================================================================================

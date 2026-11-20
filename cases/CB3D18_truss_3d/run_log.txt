@@ -1,0 +1,7 @@
+CASE CB3D18  CB3D18 60m space steel truss bridge vs ANSYS LINK180
+$ D:\AI-work\FEM-Eigen\build\example_3d_report.exe cb3d18_truss.dat
+[FEM-Eigen-3D] exit=0
+    report written: cb3d18_truss.report.txt
+$ C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe -b -j cb3d18_truss_ansys -i cb3d18_truss.inp -o cb3d18_truss_ansys.out
+[ANSYS-LINK180] exit=0
+[ANSYS-LOG] errors=0 warnings=0
