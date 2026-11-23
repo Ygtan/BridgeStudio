@@ -286,11 +286,16 @@ def _metrics(res: Any) -> list[Metric]:
 # ---------------------------------------------------------------- 中间结构
 
 
-def build_2d_document(res: Any, spec: Any) -> R.Report:
+def build_2d_document(res: Any, spec: Any,
+                      *, l2_profile: dict[str, Any] | None = None) -> R.Report:
     """把 2D 求解结果装配成 `report_3d.Report`；四出口只读这一份。
 
     本函数**不写文件、不改 res / spec、不调内核**。章节完全由 `blocks`
     决定：缺数据的表不给、opt-in 未请求时整章不出现，不摆空表。
+
+    `l2_profile` 是 σl2(x) 沿程分布的 opt-in 字典（由 solve 侧用
+    `prestress_loss_profile_2d.parse_profile` 解析后传入）。默认 None →
+    整章不出现，既有调用零影响；非 ok 状态只给一句中文状态、不摆空表。
     """
     title = str(getattr(spec, "title", "")
                 or getattr(res, "title", "") or "二维桥梁")
@@ -397,6 +402,20 @@ def build_2d_document(res: Any, spec: Any) -> R.Report:
             blocks.append({"type": "note",
                            "text": str(loss_status_text(pl))})
         blocks.append({"type": "note", "text": LOSS_BOUNDARY_NOTE})
+
+    # ⑦a σl2(x) 沿程分布（阶段 C opt-in）：设计辅助表，不接 σpe/Pe。
+    #     默认不传 l2_profile → 整章不出现；非 ok 只给中文状态。
+    if l2_profile is not None:
+        from prestress_loss_profile_2d import (
+            profile_table, status_text as profile_status_text)
+
+        blocks.append({"type": "h1", "text": "σl2(x) 沿程分布（附录 G，设计辅助）"})
+        pt2 = profile_table(l2_profile)
+        if pt2:
+            add("l2_profile_table", pt2)
+        else:
+            blocks.append({"type": "note",
+                           "text": str(profile_status_text(l2_profile))})
 
     # ⑦b 2D 阶段分项预应力损失明细（第二十五次 opt-in）：独立阶段入口，
     #     与非阶段 ⑦ 不同文件 / 不同 BASIS，两章互不冒充、互不混行。
