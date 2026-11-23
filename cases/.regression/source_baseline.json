@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-11-23 16:59:52",
+  "created_at": "2026-11-23 17:04:25",
   "fem_head": "05e5b5e",
-  "studio_head": "5b4d7d7",
+  "studio_head": "f12a490",
   "n_files": 247,
-  "aggregate": "175d3fb42633a1435cc5724c764c4e9b66a0a287700d18934ac66816d6dade94",
+  "aggregate": "e116e58964aae411dd005395e553e4603c89753671fc5a74f11051381771a6b4",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -177,7 +177,7 @@
     "studio_py/verify_combo_system.py": "7ced843e5344c86f2daeb840e4feecb7cb1128fa97afb1dfe7e021ba34aed59d",
     "studio_py/verify_compact_dat_2d.py": "6b11cc3b0bf68f64aa1f05cf44240330602b775c139417fb23320b143b595554",
     "studio_py/verify_completion_stability_3d.py": "93e3964762e7ef00d451e8ba9f3e7139dbd1a3aaca58f540680bc784b3a9f161",
-    "studio_py/verify_curvature_3d.py": "75e4650d27e2f946ddafadc865773e4324d75bc17b1ef9b594c3e228b8015946",
+    "studio_py/verify_curvature_3d.py": "c0284e7069a529a430edd4f9057c08286d727ae04af3739d07e41e3881eca22f",
     "studio_py/verify_curvature_ansys.py": "4f9962eae4c25719d0fa74f5f2b87a8f601adb761b479b1b4f27aea89ff42b9d",
     "studio_py/verify_dual_plane_3d.py": "2991d8cf22014be5c51440c3d07dc7800f6a2677ceecfbd2a1a20194ccbefdb6",
     "studio_py/verify_envelope_3d.py": "6467b18bcc6a2902c872d2f51c9826ed88d6fe8e73e088c0d6a347713558a7b8",
