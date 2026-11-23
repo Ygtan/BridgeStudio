@@ -57,6 +57,11 @@ jobs:
           python cases/verify_lane_load.py
           python cases/verify_pk_span_basis.py
 
+      - name: 5b/9 B5 曲率口径守卫（纯离线，含四出口真渲染）
+        run: |
+          python verify_curvature_3d.py
+          python verify_curvature_ansys.py
+
       - name: 6/9 统一自然语言入口守卫（CB01~CB04 逐位复现冻结归档）
         run: python cases/verify_unified_entry.py
 

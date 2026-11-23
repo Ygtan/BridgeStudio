@@ -75,6 +75,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB3D21 | 成桥态起点全过程稳定，ANSYS 两段对标 | run_cases_completion.py | cb3d21_completion_stability_compare_report.txt | B |
 | CB3D22 | 真实斜拉桥越过极值点 + 下降段（20 checks） | run_cases_limit_point.py | cb3d22_limit_point_compare_report.txt | B |
 | CB3D23 | 施工阶段中间态起点全过程稳定（72 checks） | run_cases_stage_state.py | cb3d23_stage_state_compare_report.txt | B |
+| CB3D24 | B5 无应力曲率 κ0 vs ANSYS BEAM4 等效节点力矩（12 逐值 + 2 解析锚点） | run_cases_curvature.py | compare_report.txt | A |
 
 **编号跳空**：CB3D20 为预留未立项（阶段态起点已由 CB3D23 覆盖）；CB3D18 已于
 2026-11-20 立项为空间钢桁架 vs ANSYS LINK180 对拍算例（补 truss 一格）。

@@ -1,0 +1,3 @@
+CB3D24 B5 无应力曲率 ANSYS 对拍归档
+复现: C:\Users\user\anaconda3\python.exe D:\AI-work\BridgeStudio\cases\run_cases_curvature.py
+档位: A（独立解析锚点 + ANSYS 商业软件；仅单元级，不等于 B5 升 Y）

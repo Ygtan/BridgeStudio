@@ -1,0 +1,663 @@
+
+ ANSYS Multiphysics                                
+
+
+ *------------------------------------------------------------------*
+ |                                                                  |
+ |   W E L C O M E   T O   T H E   A N S Y S (R)  P R O G R A M     |
+ |                                                                  |
+ *------------------------------------------------------------------*
+
+
+
+
+ ***************************************************************
+ *            ANSYS Release 18.0     LEGAL NOTICES             *
+ ***************************************************************
+ *                                                             *
+ * Copyright 2016 SAS IP, Inc.  All rights reserved.           *
+ * Unauthorized use, distribution or duplication is            *
+ * prohibited.                                                 *
+ *                                                             *
+ * Ansys is a registered trademark of ANSYS, Inc. or its       *
+ * subsidiaries in the United States or other countries.       *
+ * See the ANSYS, Inc. online documentation or the ANSYS, Inc. *
+ * documentation CD or online help for the complete Legal      *
+ * Notice.                                                     *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * THIS ANSYS SOFTWARE PRODUCT AND PROGRAM DOCUMENTATION       *
+ * INCLUDE TRADE SECRETS AND CONFIDENTIAL AND PROPRIETARY      *
+ * PRODUCTS OF ANSYS, INC., ITS SUBSIDIARIES, OR LICENSORS.    *
+ * The software products and documentation are furnished by    *
+ * ANSYS, Inc. or its subsidiaries under a software license    *
+ * agreement that contains provisions concerning               *
+ * non-disclosure, copying, length and nature of use,          *
+ * compliance with exporting laws, warranties, disclaimers,    *
+ * limitations of liability, and remedies, and other           *
+ * provisions.  The software products and documentation may be *
+ * used, disclosed, transferred, or copied only in accordance  *
+ * with the terms and conditions of that software license      *
+ * agreement.                                                  *
+ *                                                             *
+ * ANSYS, Inc. is a UL registered                              *
+ * ISO 9001:2008 company.                                      *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * This product is subject to U.S. laws governing export and   *
+ * re-export.                                                  *
+ *                                                             *
+ * For U.S. Government users, except as specifically granted   *
+ * by the ANSYS, Inc. software license agreement, the use,     *
+ * duplication, or disclosure by the United States Government  *
+ * is subject to restrictions stated in the ANSYS, Inc.        *
+ * software license agreement and FAR 12.212 (for non-DOD      *
+ * licenses).                                                  *
+ *                                                             *
+ ***************************************************************
+
+ Release 18.0
+     
+ Point Releases and Patches installed:   
+     
+ ANSYS, Inc. Products Release 18.0   
+ ANSYS Mechanical Products Release 18.0  
+ ANSYS Autodyn Release 18.0  
+ ANSYS LS-DYNA Release 18.0  
+ ANSYS AIM Release 18.0  
+ ANSYS CFX (includes ANSYS CFD-Post) Release 18.0
+ ANSYS Fluent (includes ANSYS CFD-Post) Release 18.0 
+ ANSYS TurboGrid Release 18.0
+ ANSYS FENSAP-ICE Release 18.0   
+ ANSYS Polyflow (includes ANSYS CFD-Post) Release 18.0   
+ ANSYS Forte Release 18.0
+ ANSYS Chemkin Release 18.0  
+ ANSYS ICEM CFD Release 18.0 
+ ANSYS Aqwa Release 18.0 
+ ANSYS Icepak (includes ANSYS CFD-Post) Release 18.0 
+ AutoCAD Release 18.0
+ ACIS Release 18.0   
+ Catia, Version 4 Release 18.0   
+ Catia, Version 6 Release 18.0   
+ Creo Elements/Direct Modeling Release 18.0  
+ Inventor Release 18.0   
+ JTOpen Release 18.0 
+ NX Release 18.0 
+ Parasolid Release 18.0  
+ Creo Parametric (formerly Pro/ENGINEER) Release 18.0
+ Solid Edge Release 18.0 
+ SolidWorks Release 18.0 
+ ANSYS, Inc. License Manager Release 18.0
+
+
+          *****  ANSYS COMMAND LINE ARGUMENTS  *****
+  INITIAL JOBNAME              = cb3d24_curvature_ansys                                                                                                                                                                                                                                  
+  BATCH MODE REQUESTED (-b)    = LIST
+  INPUT FILE COPY MODE (-c)    = COPY
+
+ RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
+ CURRENT JOBNAME=cb3d24_curvature_ansys  16:56:10  NOV 23, 2026 CP=      0.250
+
+     1  /BATCH  
+     2  /TITLE,CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4 
+     3  /PREP7  
+     4  ET,1,BEAM4  
+     5  ! BEAM4 real constants: A, IZZ, IYY, TKZ, TKY, THETA
+     6  R,1,1,1,1,1,1,0.0   
+     7  ! RMORE: ISTRN, IXX(=J torsion constant), SHEARZ, SHEARY, SPIN, ADDMAS  
+     8  ! SHEARZ/SHEARY=0 -> no transverse shear, pure Euler-Bernoulli  
+     9  RMORE,0.0,1,0.0,0.0,0.0,0.0 
+    10  REAL,1  
+    11  MP,EX,1,34500000000 
+    12  MP,PRXY,1,0.3   
+    13  MP,GXY,1,10000000000
+    14  ! ---- Nodes (X longitudinal, Y transverse, Z vertical) ----
+    15  N,1,0,0,0   
+    16  N,2,10,0,0  
+    17  TYPE,1  
+    18  MAT,1   
+    19  ! ---- Elements ----
+    20  E,1,2   
+    21  ! ---- Boundary conditions (6 DOF) ---- 
+    22  D,1,UX,0
+    23  D,1,UY,0
+    24  D,1,UZ,0
+    25  D,1,ROTX,0  
+    26  D,1,ROTY,0  
+    27  D,1,ROTZ,0  
+    28  ! ---- Nodal loads (same *CLOAD as FEM-Eigen 3D) ----   
+    29  FINISH  
+    30  /SOLU   
+    31  ANTYPE,STATIC   
+    32  ! ---- equivalent nodal moments from kappa0 (B5, same as FEM f_eq) ---- 
+    33  F,1,MZ,-34500000
+    34  F,2,MZ,34500000 
+    35  SOLVE   
+    36  FINISH  
+    37  ! ---- Post-processing: machine-readable CSV ----   
+    38  /POST1  
+    39  SET,LAST
+    40  *DIM,ADSP,ARRAY,2,7 
+    41  *DO,I,1,2   
+    42   ADSP(I,1)=I
+    43   *GET,TMP,NODE,I,U,X
+    44   ADSP(I,2)=TMP  
+    45   *GET,TMP,NODE,I,U,Y
+    46   ADSP(I,3)=TMP  
+    47   *GET,TMP,NODE,I,U,Z
+    48   ADSP(I,4)=TMP  
+    49   *GET,TMP,NODE,I,ROT,X  
+    50   ADSP(I,5)=TMP  
+    51   *GET,TMP,NODE,I,ROT,Y  
+    52   ADSP(I,6)=TMP  
+    53   *GET,TMP,NODE,I,ROT,Z  
+    54   ADSP(I,7)=TMP  
+    55  *ENDDO  
+    56  *CFOPEN,cb3d24_curvature_ansys_disp,csv 
+    57  *VWRITE,ADSP(1,1),ADSP(1,2),ADSP(1,3),ADSP(1,4),ADSP(1,5),ADSP(1,6),ADSP(1,7)   
+    58   (1X,F8.0,6(1X,E18.10)) 
+    59  *CFCLOS 
+    60  *DIM,ARCT,ARRAY,2,7 
+    61  *DO,I,1,2   
+    62   ARCT(I,1)=I
+    63   *GET,TMP,NODE,I,RF,FX  
+    64   ARCT(I,2)=TMP  
+    65   *GET,TMP,NODE,I,RF,FY  
+    66   ARCT(I,3)=TMP  
+    67   *GET,TMP,NODE,I,RF,FZ  
+    68   ARCT(I,4)=TMP  
+    69   *GET,TMP,NODE,I,RF,MX  
+    70   ARCT(I,5)=TMP  
+    71   *GET,TMP,NODE,I,RF,MY  
+    72   ARCT(I,6)=TMP  
+    73   *GET,TMP,NODE,I,RF,MZ  
+    74   ARCT(I,7)=TMP  
+    75  *ENDDO  
+    76  *CFOPEN,cb3d24_curvature_ansys_reac,csv 
+    77  *VWRITE,ARCT(1,1),ARCT(1,2),ARCT(1,3),ARCT(1,4),ARCT(1,5),ARCT(1,6),ARCT(1,7)   
+    78   (1X,F8.0,6(1X,E18.10)) 
+    79  *CFCLOS 
+    80  ETABLE,ENI,SMISC,1  
+    81  ETABLE,EVYI,SMISC,2 
+    82  ETABLE,EVZI,SMISC,3 
+    83  ETABLE,ETI,SMISC,4  
+    84  ETABLE,EMYI,SMISC,5 
+    85  ETABLE,EMZI,SMISC,6 
+    86  ETABLE,ENJ,SMISC,7  
+    87  ETABLE,EVYJ,SMISC,8 
+    88  ETABLE,EVZJ,SMISC,9 
+    89  ETABLE,ETJ,SMISC,10 
+    90  ETABLE,EMYJ,SMISC,11
+    91  ETABLE,EMZJ,SMISC,12
+    92  *DIM,AELM,ARRAY,1,13
+    93  *DO,I,1,1   
+    94   AELM(I,1)=I
+    95   *GET,TMP,ELEM,I,ETAB,ENI   
+    96   AELM(I,2)=TMP  
+    97   *GET,TMP,ELEM,I,ETAB,EVYI  
+    98   AELM(I,3)=TMP  
+    99   *GET,TMP,ELEM,I,ETAB,EVZI  
+   100   AELM(I,4)=TMP  
+   101   *GET,TMP,ELEM,I,ETAB,ETI   
+   102   AELM(I,5)=TMP  
+   103   *GET,TMP,ELEM,I,ETAB,EMYI  
+   104   AELM(I,6)=TMP  
+   105   *GET,TMP,ELEM,I,ETAB,EMZI  
+   106   AELM(I,7)=TMP  
+   107   *GET,TMP,ELEM,I,ETAB,ENJ   
+   108   AELM(I,8)=TMP  
+   109   *GET,TMP,ELEM,I,ETAB,EVYJ  
+   110   AELM(I,9)=TMP  
+   111   *GET,TMP,ELEM,I,ETAB,EVZJ  
+   112   AELM(I,10)=TMP 
+   113   *GET,TMP,ELEM,I,ETAB,ETJ   
+   114   AELM(I,11)=TMP 
+   115   *GET,TMP,ELEM,I,ETAB,EMYJ  
+   116   AELM(I,12)=TMP 
+   117   *GET,TMP,ELEM,I,ETAB,EMZJ  
+   118   AELM(I,13)=TMP 
+   119  *ENDDO  
+   120  *CFOPEN,cb3d24_curvature_ansys_elem,csv 
+   121  *VWRITE,AELM(1,1),AELM(1,2),AELM(1,3),AELM(1,4),AELM(1,5),AELM(1,6),AELM(1,7),AELM(1,8),AELM(1,9),AELM(1,10),AELM(1,11),AELM(1,12),AELM(1,13)   
+   122   (1X,F8.0,12(1X,E18.10))
+   123  *CFCLOS 
+   124  FINISH  
+   125  /EXIT,NOSAVE
+
+ RUN SETUP PROCEDURE FROM FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans
+
+ /INPUT FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans  LINE=       0
+
+ TITLE= 
+ CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4  
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   16:56:10  NOV 23, 2026 CP=      0.312
+
+ CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4  
+
+
+
+          ***** ANSYS ANALYSIS DEFINITION (PREP7) *****
+
+ ELEMENT TYPE       1 IS BEAM4        3-D ELASTIC BEAM            
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ REAL CONSTANT SET       1  ITEMS   1 TO   6
+    1.0000       1.0000       1.0000       1.0000       1.0000       0.0000    
+
+ REAL CONSTANT SET       1  ITEMS   7 TO  12
+    0.0000       1.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT NUMBER=        1
+
+ MATERIAL         1     EX   =  0.3450000E+11  
+
+ MATERIAL         1     PRXY =  0.3000000      
+
+ MATERIAL         1     GXY  =  0.1000000E+11  
+
+ NODE         1  KCS=      0  X,Y,Z=  0.0000       0.0000       0.0000     
+
+ NODE         2  KCS=      0  X,Y,Z=  10.000       0.0000       0.0000     
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ ELEMENT      1       1      2      0
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.312
+
+
+
+ *****  ANSYS SOLUTION ROUTINE  *****
+
+
+ PERFORM A STATIC ANALYSIS
+  THIS WILL BE A NEW ANALYSIS
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         1 TO        1 BY        1
+  REAL= -34500000.0       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         2 TO        2 BY        1
+  REAL=  34500000.0       IMAG=  0.00000000    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   16:56:10  NOV 23, 2026 CP=      0.312
+
+ CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4  
+
+
+
+                       S O L U T I O N   O P T I O N S
+
+   PROBLEM DIMENSIONALITY. . . . . . . . . . . . .3-D                  
+   DEGREES OF FREEDOM. . . . . . UX   UY   UZ   ROTX ROTY ROTZ
+   ANALYSIS TYPE . . . . . . . . . . . . . . . . .STATIC (STEADY-STATE)
+   GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
+
+ *** NOTE ***                            CP =       0.312   TIME= 16:56:10
+ Present time 0 is less than or equal to the previous time.  Time will   
+ default to 1.                                                           
+
+                      L O A D   S T E P   O P T I O N S
+
+   LOAD STEP NUMBER. . . . . . . . . . . . . . . .     1
+   TIME AT END OF THE LOAD STEP. . . . . . . . . .  1.0000    
+   NUMBER OF SUBSTEPS. . . . . . . . . . . . . . .     1
+   STEP CHANGE BOUNDARY CONDITIONS . . . . . . . .    NO
+   PRINT OUTPUT CONTROLS . . . . . . . . . . . . .NO PRINTOUT
+   DATABASE OUTPUT CONTROLS. . . . . . . . . . . .ALL DATA WRITTEN
+                                                  FOR THE LAST SUBSTEP
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= cb3d24_curvature_ansys.mntr                                                                                                                                                                                                                                         
+
+
+ Range of element maximum matrix coefficients in global coordinates
+ Maximum = 1.38E+10 at element 1.                                        
+ Minimum = 1.38E+10 at element 1.                                        
+
+   *** ELEMENT MATRIX FORMULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         1  BEAM4         0.000   0.000000
+ Time at end of element matrix formulation CP = 0.34375.                 
+
+ SPARSE MATRIX DIRECT SOLVER.
+  Number of equations =           6,    Maximum wavefront =      6
+  Memory allocated for solver              =     0.062 MB
+  Memory required for in-core solution     =     0.059 MB
+  Memory required for out-of-core solution =     0.052 MB
+
+ *** NOTE ***                            CP =       0.391   TIME= 16:56:11
+ The Sparse Matrix Solver is currently running in the in-core memory     
+ mode.  This memory mode uses the most amount of memory in order to      
+ avoid using the hard drive as much as possible, which most often        
+ results in the fastest solution time.  This mode is recommended if      
+ enough physical memory is present to accommodate all of the solver      
+ data.                                                                   
+ Sparse solver maximum pivot= 3.45E+09 at node 2 ROTZ.                   
+ Sparse solver minimum pivot= 414000000 at node 2 UZ.                    
+ Sparse solver minimum pivot in absolute value= 414000000 at node 2 UZ.  
+
+   *** ELEMENT RESULT CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         1  BEAM4         0.000   0.000000
+
+   *** NODAL LOAD CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         1  BEAM4         0.000   0.000000
+ *** LOAD STEP     1   SUBSTEP     1  COMPLETED.    CUM ITER =      1
+ *** TIME =   1.00000         TIME INC =   1.00000      NEW TRIANG MATRIX
+
+
+ *** ANSYS BINARY FILE STATISTICS
+  BUFFER SIZE USED= 16384
+        0.062 MB WRITTEN ON ELEMENT MATRIX FILE: cb3d24_curvature_ansys.emat
+        0.062 MB WRITTEN ON ELEMENT SAVED DATA FILE: cb3d24_curvature_ansys.esav
+        0.062 MB WRITTEN ON ASSEMBLED MATRIX FILE: cb3d24_curvature_ansys.full
+        0.312 MB WRITTEN ON RESULTS FILE: cb3d24_curvature_ansys.rst
+
+ FINISH SOLUTION PROCESSING
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.547
+
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   16:56:11  NOV 23, 2026 CP=      0.578
+
+ CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4  
+
+
+
+          ***** ANSYS RESULTS INTERPRETATION (POST1) *****
+
+ *** NOTE ***                            CP =       0.578   TIME= 16:56:11
+ Reading results into the database (SET command) will update the current 
+ displacement and force boundary conditions in the database with the     
+ values from the results file for that load set.  Note that any          
+ subsequent solutions will use these values unless action is taken to    
+ either SAVE the current values or not overwrite them (/EXIT,NOSAVE).    
+
+
+ USE LAST SUBSTEP ON RESULT FILE  FOR LOAD CASE 0 
+
+ SET COMMAND GOT LOAD STEP=     1  SUBSTEP=     1  CUMULATIVE ITERATION=     1
+   TIME/FREQUENCY=  1.0000    
+ TITLE= CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments - B
+
+ SET PARAMETER DIMENSIONS ON  ADSP TYPE=ARRA  DIMENSIONS=     2     7     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  2.0000     BY  1.0000    
+
+ PARAMETER ADSP(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,6) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,7) =     0.000000000    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d24_curvature_ansys_disp.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ SET PARAMETER DIMENSIONS ON  ARCT TYPE=ARRA  DIMENSIONS=     2     7     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  2.0000     BY  1.0000    
+
+ PARAMETER ARCT(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FZ    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,6) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MZ    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,7) =     0.000000000    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d24_curvature_ansys_reac.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ STORE ENI      FROM ITEM=SMIS COMP=   1  FOR ALL SELECTED ELEMENTS
+
+ STORE EVYI     FROM ITEM=SMIS COMP=   2  FOR ALL SELECTED ELEMENTS
+
+ STORE EVZI     FROM ITEM=SMIS COMP=   3  FOR ALL SELECTED ELEMENTS
+
+ STORE ETI      FROM ITEM=SMIS COMP=   4  FOR ALL SELECTED ELEMENTS
+
+ STORE EMYI     FROM ITEM=SMIS COMP=   5  FOR ALL SELECTED ELEMENTS
+
+ STORE EMZI     FROM ITEM=SMIS COMP=   6  FOR ALL SELECTED ELEMENTS
+
+ STORE ENJ      FROM ITEM=SMIS COMP=   7  FOR ALL SELECTED ELEMENTS
+
+ STORE EVYJ     FROM ITEM=SMIS COMP=   8  FOR ALL SELECTED ELEMENTS
+
+ STORE EVZJ     FROM ITEM=SMIS COMP=   9  FOR ALL SELECTED ELEMENTS
+
+ STORE ETJ      FROM ITEM=SMIS COMP=  10  FOR ALL SELECTED ELEMENTS
+
+ STORE EMYJ     FROM ITEM=SMIS COMP=  11  FOR ALL SELECTED ELEMENTS
+
+ STORE EMZJ     FROM ITEM=SMIS COMP=  12  FOR ALL SELECTED ELEMENTS
+
+ SET PARAMETER DIMENSIONS ON  AELM TYPE=ARRA  DIMENSIONS=     1    13     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  1.0000     BY  1.0000    
+
+ PARAMETER AELM(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ENI       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVYI      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,3) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVZI      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,4) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ETI       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMYI      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,6) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMZI      VALUE=  34500000.0    
+
+ PARAMETER AELM(I,7) =     34500000.00    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ENJ       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,8) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVYJ      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,9) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVZJ      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,10) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ETJ       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,11) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMYJ      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,12) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMZJ      VALUE=  34500000.0    
+
+ PARAMETER AELM(I,13) =     34500000.00    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d24_curvature_ansys_elem.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ EXIT THE ANSYS POST1 DATABASE PROCESSOR
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.609
+
+
+
+ EXIT ANSYS WITHOUT SAVING DATABASE
+
+
+ NUMBER OF WARNING MESSAGES ENCOUNTERED=          0
+ NUMBER OF ERROR   MESSAGES ENCOUNTERED=          0
+
++--------------------- A N S Y S   S T A T I S T I C S ------------------------+
+
+Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
+Date Run: 11/23/2026   Time: 16:56     Process ID: 9996
+Operating System: Windows 10  (Build: 19045)
+
+Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
+
+Compiler: Intel(R) FORTRAN Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) C/C++ Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) Math Kernel Library Version 11.3.3 Product Build 20160413
+
+Number of machines requested            :    1
+Total number of cores available         :    8
+Number of physical cores available      :    4
+Number of processes requested           :    1
+Number of threads per process requested :    2
+Total number of cores requested         :    2 (Shared Memory Parallel)                    
+
+GPU Acceleration: Not Requested
+
+Job Name: cb3d24_curvature_ansys
+Working Directory: D:\AI-work\BridgeStudio\cases\CB3D24_unstressed_curvature
+
+Total CPU time for main thread                    :        0.5 seconds
+Total CPU time summed for all threads             :        0.9 seconds
+
+Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
+Elapsed time spent solution - preprocessing       :        0.0 seconds
+Elapsed time spent computing solution             :        0.1 seconds
+Elapsed time spent solution - postprocessing      :        0.0 seconds
+Elapsed time spent post-processing model (/POST1) :        0.0 seconds
+ 
+Equation solver used                              :            Sparse (symmetric)
+Equation solver computational rate                :        0.0 Mflops
+
+Maximum total memory used                         :       10.0 MB
+Maximum total memory allocated                    :     2112.0 MB
+Total physical memory available                   :         16 GB
+
++------------------ E N D   A N S Y S   S T A T I S T I C S -------------------+
+
+
+ *---------------------------------------------------------------------------*
+ |                                                                           |
+ |                            ANSYS RUN COMPLETED                            |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Ansys Release 18.0          Build 18.0         UP20161219     WINDOWS x64 |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Database Requested(-db)  1024 MB    Scratch Memory Requested      1024 MB |
+ | Maximum Database Used       1 MB    Maximum Scratch Memory Used      9 MB |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ |        CP Time      (sec) =          0.875       Time  =  16:56:11        |
+ |        Elapsed Time (sec) =         14.000       Date  =  11/23/2026      |
+ |                                                                           |
+ *---------------------------------------------------------------------------*

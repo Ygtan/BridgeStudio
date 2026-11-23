@@ -55,7 +55,14 @@
 
 - **Timoshenko / 剪切变形梁单元**：FEM-Eigen 3D 只有 Euler-Bernoulli 三次梁；
   BEAM188 差异边界见 `BEAM188_BOUNDARY.md`，该格仍按原口径管理。
-- **B5 无应力曲率**：仍只立规格。
+- **B5 无应力曲率（2026-11-23 阶段 B 部分补齐）**：3D FEM 自洽本就在位；
+  本轮补 ① ANSYS 对拍链（CB3D24：κ0 等效节点力矩，12 逐值 + 2 锚点全 PASS，
+  0 error/0 warning）与 ② 3D 计算书 opt-in 章（`curvature_txt` 入参，默认
+  零污染，四出口同源）。`ModelSpec3D.Element3D` 加 `k0y/k0z` 可选字段
+  写 `K0Y=/K0Z=`，默认 0 时 12 格 `.dat` 哈希逐位不变。守卫
+  `verify_curvature_ansys.py` 17/17、`verify_curvature_3d.py` 67/67。
+  **边界**：单元级常曲率悬臂，非全桥 My 对拍；未接真实制造参数、未覆盖
+  共转列式初曲率、未研究 χφ 耦合——能力矩阵 `3D=P` 不变，内核零改动。
 - **σl2 沿程分布**：仍不输出沿程，只给代表截面标量。
 - **B3 非线性稳定全过程**：本轮未触碰；其 `Y` 边界（opt-in 默认关闭、
   λ 非 JTG 安全系数）以 README 第 22 次收口记录为准。

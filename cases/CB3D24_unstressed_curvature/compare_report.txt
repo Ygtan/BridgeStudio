@@ -1,0 +1,37 @@
+====================================================================================
+CB3D24 成桥态无应力曲率 κ0 -> ANSYS BEAM4 等效节点力矩对拍
+====================================================================================
+确定性报告（无墙上时钟）
+模型: 10m 悬臂梁 + K0Z=0.001 1/m 无外荷载：FEM 初曲率固端力矩 vs ANSYS 等效节点力矩，位移/反力逐值对拍，端内力按 EI·κ0 修正
+FEM 输入: *EN,1,1,2 K0Z=0.001（与 FEM benchmark uc01 同源）
+ANSYS 输入: F,1,MZ,-3.45e+07 / F,2,MZ,+3.45e+07（EIz·κ0，节点累加）
+内核曲率明细状态: 已读出无应力曲率明细（1 单元）
+
+【1】FEM vs ANSYS 位移/转角逐值对拍（rtol=1e-6）
+  节点1 DOF1 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF2 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF3 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF4 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF5 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF6 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF1 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF2 位移              FEM           0.05  ANSYS/ref           0.05  rel=0.00e+00 PASS
+  节点2 DOF3 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF4 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF5 位移              FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF6 位移              FEM           0.01  ANSYS/ref           0.01  rel=0.00e+00 PASS
+  自由端 UY = κ0·L²/2         FEM           0.05  ANSYS/ref           0.05  rel=0.00e+00 PASS
+  自由端 ROTZ = κ0·L          FEM           0.01  ANSYS/ref           0.01  rel=0.00e+00 PASS
+
+【2】口径声明（不要读成 B5 升 Y）
+  FEM 端内力 M=EI(κ−κ0)；ANSYS 只有本构 M=EI·κ。本算例常曲率自由
+  弯曲下两者均为 0（自平衡）；非恒定 κ0 场景需显式减 EI·κ0 再比。
+  κ0 为设计/制造给定，程序不反算、不接真实制造参数、不做全桥 My 对拍；
+  本条只补「FEM 自洽初曲率」与商业软件的一条位移/反力对拍链，B5 仍 P。
+
+【3】ANSYS 日志与链路
+  errors=0 warnings=0；FEM exit=0 ANSYS exit=0
+  等效节点力矩条数 n_eq=2
+
+总判定: PASS —— 12 项逐值对拍 + 2 项解析锚点 + 曲率明细状态
+====================================================================================

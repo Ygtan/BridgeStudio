@@ -1,0 +1,103 @@
+{
+  "title": "CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments",
+  "nodes": [
+    {
+      "id": 1,
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.0
+    },
+    {
+      "id": 2,
+      "x": 10.0,
+      "y": 0.0,
+      "z": 0.0
+    }
+  ],
+  "materials": [
+    {
+      "id": 1,
+      "E": 34500000000.0,
+      "dens": 0.0,
+      "grade": ""
+    }
+  ],
+  "reals": [
+    {
+      "id": 1,
+      "A": 1.0,
+      "IY": 1.0,
+      "IZ": 1.0,
+      "J": 1.0,
+      "G": 10000000000.0,
+      "WT": 0.0,
+      "WB": 0.0,
+      "WY": 0.0,
+      "WTORS": 0.0,
+      "IW": 0.0,
+      "ADDMASS": 0.0,
+      "ISTRN": 0.0,
+      "W": 0.0,
+      "L0": 0.0,
+      "HTH": 0.0,
+      "AW": 0.0,
+      "T_PLATE": 0.0,
+      "rebar": null
+    }
+  ],
+  "etypes": [
+    {
+      "id": 1,
+      "kind": "BEAM",
+      "mat": 1,
+      "real": 1
+    }
+  ],
+  "elements": [
+    {
+      "id": 1,
+      "etype": 1,
+      "n1": 1,
+      "n2": 2,
+      "k0y": 0.0,
+      "k0z": 0.001
+    }
+  ],
+  "boundaries": [
+    {
+      "node": 1,
+      "dofs": [
+        1,
+        6
+      ],
+      "value": 0.0,
+      "k": 0.0
+    }
+  ],
+  "loads": [],
+  "elem_loads": [],
+  "self_weights": [],
+  "gravity": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "ces": [],
+  "ce_penalty": 1000000000000.0,
+  "stages": [],
+  "prestress_losses": {},
+  "influences": [],
+  "lanes": [],
+  "cable_bridge": null,
+  "creep_phi": 0.0,
+  "creep_chi": 0.8,
+  "creep_phi0": 0.0,
+  "creep_t0": 7.0,
+  "creep_beta_h": 700.0,
+  "creep_power": 0.3,
+  "creep_rh": 0.0,
+  "creep_h": 0.0,
+  "creep_fcm": 0.0,
+  "shrinkage_ts": 0.0,
+  "shrinkage_ecs": 0.0
+}

@@ -1078,6 +1078,14 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
   i 阶段 constant 尚未接入 stage，当前为成桥态单次顶推；独立包已同步
   3 个核心 `.py` 与重编译的 `cable_solver.exe`。
 
+### 阶段 B：B5 无应力曲率补 ANSYS 对拍 + 3D 计算书（2026-11-23，用户选 A+B）
+
+- **ANSYS 对拍**：新增 `ansys_bridge_curvature.py` + CB3D24 算例。FEM 初曲率的固端等效力矩写成 ANSYS BEAM4 等效节点力矩 `MZ(i)=−EIz·κ0z`、`MZ(j)=+EIz·κ0z`（节点累加；`F,node,MZ` 才是合法标签，`ROTZ` 会被忽略）。12 项逐值对拍相对差全 0、2 项解析锚点（UY=κ0L²/2、ROTZ=κ0L）、0 error/0 warning；`verify_curvature_ansys.py` 17/17。
+- **3D 计算书**：`report_3d.build_document(..., curvature_txt=...)` opt-in 入参，传入 `<stem>.curvature.txt` 原文才出「成桥态无应力曲率」章，默认 `None` 零污染；四出口（HTML/DOCX/CSV/PDF）同源；`verify_curvature_3d.py` 67/67（含真渲染与负例）。
+- **模型契约**：`ModelSpec3D.Element3D` 加 `k0y/k0z` 可选字段写 `K0Y=/K0Z=`，默认 0 时 12 格 `.dat` 哈希逐位不变（85/85 守卫）。
+- **边界**：单元级常曲率悬臂；未接真实制造参数、未覆盖共转列式初曲率、未做全桥 My 对拍——B5 仍 `2D=N / 3D=P`，内核零改动。
+- **回归**：`run_all.py check --strict-hash` 37/37、2D 复算 12/12 + CB3D24 复算 1/1、计算书 192/192。
+
 ### 阶段 S：Pk 按主跨跨径口径 opt-in（2026-11-23，用户选 A+B）
 
 - **问题**：内核 `applyJtgD60LaneLoads2D` 按车道首尾节点距取 Pk 的 L，多跨连续梁即全桥长，高于「按主跨跨径内插」的工程惯例；NL02 此前仅并列两种口径。

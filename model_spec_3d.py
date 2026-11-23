@@ -322,6 +322,11 @@ class Element3D(BaseModel):
     etype: int                      # 指向 ElemTypeDef3D.id
     n1: int
     n2: int
+    # 成桥态无应力曲率（B5，opt-in，默认 0 = 既有行为逐位不变）
+    # 与 FEM-Eigen fem_3d.hpp::Element3D 的 k0y/k0z 同名同单位（1/m）。
+    # 只在 BEAM 单元有效；非有限值或写在非 BEAM 上由内核拒绝。
+    k0y: float = 0.0
+    k0z: float = 0.0
 
 
 class Boundary3D(BaseModel):
@@ -975,7 +980,14 @@ class ModelSpec3D(BaseModel):
         for e in sorted(self.elements, key=lambda e: e.id):
             t = self._etype(e.etype)
             key = (t.id, t.mat, t.real)
-            groups.setdefault(key, []).append((e.id, e.n1, e.n2, ""))
+            # 无应力曲率 opt-in：作为 *EN 行附加项 K0Y=/K0Z= 写出。
+            # 默认 0 时 extra 为空串，既有 .dat 逐位不变。
+            extra = ""
+            if e.k0y != 0.0:
+                extra += f" K0Y={e.k0y:.12g}"
+            if e.k0z != 0.0:
+                extra += f" K0Z={e.k0z:.12g}"
+            groups.setdefault(key, []).append((e.id, e.n1, e.n2, extra))
 
         for (tid, mat, real), items in groups.items():
             L.append(f"*TYPE,{tid}")

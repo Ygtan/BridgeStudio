@@ -1,0 +1,8 @@
+CASE CB3D24  CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments
+$ D:\AI-work\FEM-Eigen\build\example_3d_report.exe cb3d24_curvature.dat --curvature-detail
+[FEM] exit=0
+    report written: cb3d24_curvature.report.txt
+    curvature written: cb3d24_curvature.curvature.txt
+$ C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe -b -j cb3d24_curvature_ansys -i cb3d24_curvature.inp -o cb3d24_curvature_ansys.out
+[ANSYS] exit=0
+[ANSYS-LOG] errors=0 warnings=0

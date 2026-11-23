@@ -47,6 +47,7 @@ BRIDGE = {
     "CB3D03": ("cable_stayed", "3D 斜拉桥 BEAM4+LINK180"),
     "CB3D04": ("arch", "3D 拱桥 BEAM4+LINK180"),
     "CB3D18": ("truss", "60m 空间钢桁架全 TRUSS vs LINK180"),
+    "CB3D24": ("beam_bridge", "B5 无应力曲率 κ0 vs ANSYS BEAM4 等效节点力矩"),
     "CB3D11": ("suspension", "地锚式悬索桥 NLGEOM"),
     "CB3D12": ("suspension", "自锚式悬索桥 NLGEOM"),
 }

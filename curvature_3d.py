@@ -177,3 +177,26 @@ def curvature_table(d: dict[str, Any] | None) -> dict[str, Any] | None:
         "rows": rows,
         "note": "κ0 为设计/制造给定参数，程序不反算；本表不含真实制造参数与 ANSYS 对拍",
     }
+
+
+def curvature_report_table(d: dict[str, Any] | None) -> dict[str, Any] | None:
+    """把解析结果转成 ``report_3d`` 四出口共用的表结构（headers/rows）。
+
+    与 :func:`curvature_table` 同源、只换一种渲染口径：状态非 ``ok`` 一律
+    返回 ``None``，由调用方给出显式中文状态，不摆一张只有表头的空表。
+    """
+    tab = curvature_table(d)
+    if not tab:
+        return None
+    headers = ["单元", "K0Y (1/m)", "K0Z (1/m)", "EIY (N·m²)",
+               "EIZ (N·m²)", "M0Y (N·m)", "M0Z (N·m)"]
+    rows = [[r["elem"], f'{r["k0y"]:.6g}', f'{r["k0z"]:.6g}',
+             f'{r["eiy"]:.6g}', f'{r["eiz"]:.6g}',
+             f'{r["m0y"]:.6g}', f'{r["m0z"]:.6g}'] for r in tab["rows"]]
+    return {
+        "title": tab["title"],
+        "headers": headers,
+        "rows": rows,
+        "note": (tab["note"] + "。数据来源：" + SOURCE
+                 + "；M0=EI·κ0 只作同批数字互核，不参与力学计算。"),
+    }

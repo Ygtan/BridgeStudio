@@ -1790,11 +1790,18 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                    out_dir: str | Path | None = None,
                    params: dict[str, Any] | None = None,
                    kind_label: str | None = None,
-                   opt: dict[str, Any] | None = None) -> Report:
+                   opt: dict[str, Any] | None = None,
+                   curvature_txt: str | None = None) -> Report:
     """把 SolveResult 拼成与排版无关的报告结构。
 
     `kind_label` 可覆盖「桥型」标签：大跨拱桥（arch_3d）走线性阶段内核，
     `res.kind` 是 grillage3d，但报告该写「大跨拱桥施工」而不是「三维梁格」。
+
+    `curvature_txt` 是 B5 无应力曲率的 opt-in 入参：传入
+    ``example_3d_report.exe --curvature-detail`` 写出的 ``<stem>.curvature.txt``
+    原文才出「成桥态无应力曲率」章；默认 ``None`` 时无任何块/表，既有报告
+    逐位不变。只解析不重算（``curvature_3d.py`` 唯一口径层），状态非 ``ok``
+    显式写中文，不摆空表。
     """
     out_dir = Path(out_dir or "out") / f"report_{res.kind}"
     figs = figures(res, model, out_dir)
@@ -2071,6 +2078,29 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         blocks.append({"type": "note",
                        "text": tabs["prestress_loss_table"]["note"]})
 
+    # 成桥态无应力曲率（B5）：仅显式传入 curvature_txt 时才解析出章。
+    # 只解析不重算；状态非 ok 给中文说明，不出空表、不把 κ0 当 0。
+    if curvature_txt is not None:
+        from curvature_3d import (curvature_report_table, parse_curvature_txt,
+                                  status_text)
+        cv = parse_curvature_txt(curvature_txt)
+        cv_tab = curvature_report_table(cv)
+        blocks.append({"type": "h1", "text": "成桥态无应力曲率"})
+        if cv_tab:
+            tabs["curvature_table"] = cv_tab
+            blocks.append({"type": "p", "text": (
+                "本章按 FEM-Eigen ``--curvature-detail`` 写出的同批数字原样列示"
+                "单元级无应力曲率 κ0 与对应固端弯矩 M0=EI·κ0。κ0 是设计/制造"
+                "给定量，程序不反算、不从位移或内力倒推；本表只作 FEM 自洽"
+                "口径披露，不含真实制造参数、不做 ANSYS 对拍、不构成规范"
+                "合格判定，也不改变成桥态内力（内力由 K·u=f_ext+f_eq 给出）。")})
+            blocks.append({"type": "table", "key": "curvature_table"})
+            blocks.append({"type": "note", "text": cv_tab["note"]})
+        else:
+            blocks.append({"type": "p", "text": (
+                status_text(cv) + "。本次不出曲率表；这不表示 κ0 为零，"
+                "只表示没有可解析的内核证据。")})
+
     if opt:
         from cable_opt import opt_table
 
@@ -2112,6 +2142,7 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     rest.pop("monitor_plan", None)
     rest.pop("opt_round", None)
     rest.pop("prestress_loss_table", None)   # 已跟着「预应力分项损失」章走
+    rest.pop("curvature_table", None)        # 已跟着「成桥态无应力曲率」章走
     rest.pop("stage_prestress_table", None)  # 已跟着「施工阶段预应力」章走
     rest.pop(ENVELOPE_PEAK_KEY, None)       # 已跟着「3D 包络视图」章走
     rest.pop(MODAL_TABLE_KEY, None)      # 已跟着「模态与自振特性」章走

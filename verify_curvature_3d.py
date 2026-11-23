@@ -133,6 +133,70 @@ def main() -> int:
     check("非 ok 状态不出表",
           cv.curvature_table({"status": "bad_basis"}) is None)
 
+    # ---------------- 5b. 四出口报告表结构（B1） ----------------
+    rt = cv.curvature_report_table(d)
+    check("报告表结构出表（ok）", rt is not None)
+    check("报告表 7 列头齐全",
+          rt is not None and len(rt["headers"]) == 7
+          and "K0Z (1/m)" in rt["headers"] and "M0Z (N·m)" in rt["headers"])
+    check("报告表行数 = NELEM",
+          rt is not None and len(rt["rows"]) == 1)
+    check("报告表写数据来源",
+          rt is not None and "--curvature-detail" in rt["note"])
+    check("报告表非 ok 不出表",
+          cv.curvature_report_table({"status": "no_curvature"}) is None)
+
+    import report_3d
+    sig = __import__("inspect").signature(report_3d.build_document)
+    check("build_document 有 curvature_txt opt-in 参数",
+          "curvature_txt" in sig.parameters)
+    src = (HERE / "report_3d.py").read_text(encoding="utf-8")
+    check("曲率章只在参数非 None 时进入",
+          "if curvature_txt is not None:" in src)
+    check("曲率章不摆空表（status 分支）",
+          "status_text(cv)" in src and "本次不出曲率表" in src)
+    check("明细表不重复曲率表",
+          'rest.pop("curvature_table", None)' in src)
+
+    # 端到端渲染：最小 SolveResult + curvature_txt -> HTML 真含表/数值；
+    # 不传参数 -> 无「成桥态无应力曲率」章（默认零污染）。
+    from result_3d import SolveResult
+    from model_spec_3d import (ModelSpec3D, Node3D, ElemTypeDef3D,
+                               Material3D, RealConst3D, Element3D,
+                               Boundary3D)
+    import tempfile
+    base_res = SolveResult(kind="grillage3d", title="曲率报告单测")
+    mini_model = ModelSpec3D(
+        nodes=[Node3D(id=1, x=0, y=0, z=0), Node3D(id=2, x=10, y=0, z=0)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        materials=[Material3D(id=1, E=3.45e10)],
+        reals=[RealConst3D(id=1, A=1.0, IY=1.0, IZ=1.0, J=1.0, G=1e10)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6))],
+    )
+    with tempfile.TemporaryDirectory() as td:
+        rep_on = report_3d.build_document(
+            base_res, mini_model, out_dir=td, curvature_txt=_txt())
+        html_on = report_3d.render_html(rep_on)
+        check("HTML 含曲率章", "成桥态无应力曲率" in html_on)
+        check("HTML 含 K0Z 数值", "0.001" in html_on)
+        check("HTML 含同批 M0 数值", "34500000" in html_on or "3.45e+07" in html_on)
+        check("表只入专章不入明细表",
+              "curvature_table" in rep_on.tables
+              and sum(1 for b in rep_on.blocks
+                      if b.get("key") == "curvature_table") == 1)
+        rep_off = report_3d.build_document(base_res, mini_model, out_dir=td)
+        html_off = report_3d.render_html(rep_off)
+        check("默认不传参数无曲率章", "成桥态无应力曲率" not in html_off)
+        check("默认无曲率表", "curvature_table" not in rep_off.tables)
+        rep_err = report_3d.build_document(
+            base_res, mini_model, out_dir=td,
+            curvature_txt=_txt(error_line="no_curvature_elements"))
+        check("无曲率单元给中文状态不出表",
+              "没有单元设置" in report_3d.render_html(rep_err)
+              or "本次不出曲率表" in report_3d.render_html(rep_err)
+              and "curvature_table" not in rep_err.tables)
+
     # ---------------- 6. 文档与 FE 同源 ----------------
     spec = (HERE / "B类后续项接入规格.md").read_text(encoding="utf-8")
     check("规格 §4.1 本轮实现范围在位", "### 4.1 本轮实现范围" in spec)

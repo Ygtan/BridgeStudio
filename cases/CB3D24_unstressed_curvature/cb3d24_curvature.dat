@@ -1,0 +1,18 @@
+# CB3D24 unstressed curvature kappa0 -> ANSYS BEAM4 equivalent moments
+# 由 BridgeStudio 导出（FEM-Eigen 3D new format，单位 m/N/Pa）
+*NODE
+1 0 0 0
+2 10 0 0
+*ET
+1 BEAM
+*MP
+1 E=3.45e+10
+*R
+1 A=1 IY=1 IZ=1 J=1 G=1e+10
+*TYPE,1
+*MAT,1
+*REAL,1
+*EN,1,1,2  K0Z=0.001
+*BOUNDARY
+1 1-6
+*END
