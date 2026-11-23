@@ -72,8 +72,18 @@
   B4 仍 `2D=Y / 3D=Y` 不升格，内核零改动。
 - **B3 非线性稳定全过程**：本轮未触碰；其 `Y` 边界（opt-in 默认关闭、
   λ 非 JTG 安全系数）以 README 第 22 次收口记录为准。
-- **2D 承载力 / 组合体系**：继续受 `RebarSpec2D`、B1「暂不做组合体系」等
+- **2D 承载力**：继续受 `RebarSpec2D`、B1「暂不做组合体系」等
   既有约束，不越线。
+- **斜拉-悬索协作体系（2026-11-23 阶段 D 已补真算例）**：新增 CB3D25
+  （`cases/run_cases_combo.py`，20 根斜拉索、120 m 量级）真跑 cable_solver
+  + ANSYS NLGEOM+LINK180：位移相对差 4.85e-4、索力 8.55e-5、反力 1.22e-4，
+  0 error、2 warning（KEYOPT(3)=1 已知）。斜拉恒载分担 35.23%（冻结算例
+  仅 0.13% 机制值），`verify_combo_cooperative.py` 用设计几何 D=[ERECTED]+[U]
+  独立重算分担比例与内核 [COOPERATIVE] 逐位一致（35.232729%）。
+  **诚实口径**：coop_ok=0 表示目标力未与 MINENERGY 成桥平衡索力对齐，
+  **非求解失败**（converged=1、索长迭代闭合）；不粉饰为协作收敛。
+  **边界**：双索面 plane_count=2 仍显式拒绝（需内核 benchmark），
+  能力矩阵组合体系格不升格，内核零改动。
 - **Pk 跨径口径（默认 + opt-in，2026-11-23 阶段 S 已补）**：内核
   `applyJtgD60LaneLoads2D` 以「车道首尾节点距离」作 JTG D60 Pk 的 L
   （Lane2D 覆盖全桥 → L=全桥长），多跨连续梁按此会高于「按主跨跨径内插」

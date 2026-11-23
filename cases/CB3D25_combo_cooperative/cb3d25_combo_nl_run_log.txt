@@ -1,0 +1,3 @@
+$ C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe -b -j cb3d25_combo_nl_ansys -i cb3d25_combo_nl.inp -o cb3d25_combo_nl_ansys.out
+[ANSYS-NLGEOM-COOP] exit=0
+[ANSYS-LOG] errors=0 warnings=2

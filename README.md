@@ -1086,6 +1086,24 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
 - **边界**：单元级常曲率悬臂；未接真实制造参数、未覆盖共转列式初曲率、未做全桥 My 对拍——B5 仍 `2D=N / 3D=P`，内核零改动。
 - **回归**：`run_all.py check --strict-hash` 37/37、2D 复算 12/12 + CB3D24 复算 1/1、计算书 192/192。
 
+### 阶段 D：斜拉-悬索协作体系真实分担 + ANSYS 对拍（2026-11-23，用户选 C+D）
+
+- **问题**：FEM 冻结算例 `combo_system_3d` 只挂 4 根塔附近斜拉索，恒载分担
+  `coop_stay_share_pct≈0.13%`，只验证 SYSTEM=COOP 机制，不是真实协作桥。
+- **实现（零内核改动）**：新增 `cases/run_cases_combo.py` + CB3D25 算例，
+  用 `combo_3d.build_combo_3d(stay_per_side=5)` 生成 20 根斜拉索（每塔每侧 5 根），
+  目标力按 120 m 量级标定，斜拉恒载分担 35.23%（悬索 64.77%），量级真实。
+- **ANSYS 对拍**：复用悬索 NLGEOM+LINK180 链路（`spec_nl_to_apdl` +
+  `compare_susp`），FEM 找形的设计几何 D=[ERECTED]+[U] 与绝对 L0 作初应变。
+  位移相对差 4.85e-4、索力 8.55e-5、反力 1.22e-4 全 PASS，0 error / 2 warning。
+- **独立锚点**：`verify_combo_cooperative.py` 29/29，从同一份 cable.txt 的索力
+  与设计几何方向余弦独立重算 stay_share=35.232729%，与内核 [COOPERATIVE]
+  的 35.2327% 逐位一致——证明分担是同批数字派生量，不另立口径。
+- **诚实口径**：`coop_ok=0` 表示斜拉索目标力未与 MINENERGY 成桥平衡索力对齐，
+  **非求解失败**（converged=1、索长迭代闭合、对拍 PASS）；报告如实登记四类残差，
+  不粉饰为协作收敛。双索面 plane_count=2 仍显式拒绝（需内核 benchmark）；
+  能力矩阵组合体系格不升格，FEM-Eigen 内核零改动。
+
 ### 阶段 C：σl2(x) 沿程分布表（2026-11-23，用户选 C+D）
 
 - **问题**：B4 的 σl2 附录 G 反摩擦只给张拉端 `x=0` 代表值，内核段已有

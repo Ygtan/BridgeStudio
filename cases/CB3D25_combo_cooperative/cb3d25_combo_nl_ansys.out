@@ -1,0 +1,6127 @@
+
+ ANSYS Multiphysics                                
+
+
+ *------------------------------------------------------------------*
+ |                                                                  |
+ |   W E L C O M E   T O   T H E   A N S Y S (R)  P R O G R A M     |
+ |                                                                  |
+ *------------------------------------------------------------------*
+
+
+
+
+ ***************************************************************
+ *            ANSYS Release 18.0     LEGAL NOTICES             *
+ ***************************************************************
+ *                                                             *
+ * Copyright 2016 SAS IP, Inc.  All rights reserved.           *
+ * Unauthorized use, distribution or duplication is            *
+ * prohibited.                                                 *
+ *                                                             *
+ * Ansys is a registered trademark of ANSYS, Inc. or its       *
+ * subsidiaries in the United States or other countries.       *
+ * See the ANSYS, Inc. online documentation or the ANSYS, Inc. *
+ * documentation CD or online help for the complete Legal      *
+ * Notice.                                                     *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * THIS ANSYS SOFTWARE PRODUCT AND PROGRAM DOCUMENTATION       *
+ * INCLUDE TRADE SECRETS AND CONFIDENTIAL AND PROPRIETARY      *
+ * PRODUCTS OF ANSYS, INC., ITS SUBSIDIARIES, OR LICENSORS.    *
+ * The software products and documentation are furnished by    *
+ * ANSYS, Inc. or its subsidiaries under a software license    *
+ * agreement that contains provisions concerning               *
+ * non-disclosure, copying, length and nature of use,          *
+ * compliance with exporting laws, warranties, disclaimers,    *
+ * limitations of liability, and remedies, and other           *
+ * provisions.  The software products and documentation may be *
+ * used, disclosed, transferred, or copied only in accordance  *
+ * with the terms and conditions of that software license      *
+ * agreement.                                                  *
+ *                                                             *
+ * ANSYS, Inc. is a UL registered                              *
+ * ISO 9001:2008 company.                                      *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * This product is subject to U.S. laws governing export and   *
+ * re-export.                                                  *
+ *                                                             *
+ * For U.S. Government users, except as specifically granted   *
+ * by the ANSYS, Inc. software license agreement, the use,     *
+ * duplication, or disclosure by the United States Government  *
+ * is subject to restrictions stated in the ANSYS, Inc.        *
+ * software license agreement and FAR 12.212 (for non-DOD      *
+ * licenses).                                                  *
+ *                                                             *
+ ***************************************************************
+
+ Release 18.0
+     
+ Point Releases and Patches installed:   
+     
+ ANSYS, Inc. Products Release 18.0   
+ ANSYS Mechanical Products Release 18.0  
+ ANSYS Autodyn Release 18.0  
+ ANSYS LS-DYNA Release 18.0  
+ ANSYS AIM Release 18.0  
+ ANSYS CFX (includes ANSYS CFD-Post) Release 18.0
+ ANSYS Fluent (includes ANSYS CFD-Post) Release 18.0 
+ ANSYS TurboGrid Release 18.0
+ ANSYS FENSAP-ICE Release 18.0   
+ ANSYS Polyflow (includes ANSYS CFD-Post) Release 18.0   
+ ANSYS Forte Release 18.0
+ ANSYS Chemkin Release 18.0  
+ ANSYS ICEM CFD Release 18.0 
+ ANSYS Aqwa Release 18.0 
+ ANSYS Icepak (includes ANSYS CFD-Post) Release 18.0 
+ AutoCAD Release 18.0
+ ACIS Release 18.0   
+ Catia, Version 4 Release 18.0   
+ Catia, Version 6 Release 18.0   
+ Creo Elements/Direct Modeling Release 18.0  
+ Inventor Release 18.0   
+ JTOpen Release 18.0 
+ NX Release 18.0 
+ Parasolid Release 18.0  
+ Creo Parametric (formerly Pro/ENGINEER) Release 18.0
+ Solid Edge Release 18.0 
+ SolidWorks Release 18.0 
+ ANSYS, Inc. License Manager Release 18.0
+
+
+          *****  ANSYS COMMAND LINE ARGUMENTS  *****
+  INITIAL JOBNAME              = cb3d25_combo_nl_ansys                                                                                                                                                                                                                                   
+  BATCH MODE REQUESTED (-b)    = LIST
+  INPUT FILE COPY MODE (-c)    = COPY
+
+ RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
+ CURRENT JOBNAME=cb3d25_combo_nl_ansys  17:29:54  NOV 23, 2026 CP=      0.219
+
+     1  /BATCH  
+     2  /TITLE,CB3D25 cable-stayed-suspension cooperative vs ANSYS NLGEOM - BEAM4+LINK180 NLGEOM
+     3  /PREP7  
+     4  ET,1,BEAM4  
+     5  ET,2,BEAM4  
+     6  ET,3,LINK180
+     7  KEYOPT,3,2,0
+     8  KEYOPT,3,3,1
+     9  ET,4,LINK180
+    10  KEYOPT,4,2,0
+    11  KEYOPT,4,3,1
+    12  R,1,0.78976,0.784502555307,1.56900511061,3,1,0.0
+    13  RMORE,0.0,4.32621641527,0.0,0.0,0.0,0.0 
+    14  R,2,4,1.33333333333,1.33333333333,1,1,0.0   
+    15  RMORE,0.0,2.13333333333,0.0,0.0,0.0,0.0 
+    16  R,3,0.03
+    17  R,4,0.005   
+    18  MP,EX,1,206000000000
+    19  MP,PRXY,1,0.3   
+    20  MP,EX,2,34500000000 
+    21  MP,PRXY,2,0.3   
+    22  MP,EX,3,195000000000
+    23  MP,PRXY,3,0.3   
+    24  MP,GXY,1,79230769230.8  
+    25  MP,GXY,2,14375000000
+    26  ! ---- Nodes: FEM [ERECTED] manufactured geometry ----  
+    27  N,1,0,0,0   
+    28  N,2,9.99999999951,0,0   
+    29  N,3,19.9999999994,0,0   
+    30  N,4,29.9999999984,0,0   
+    31  N,5,40.0000000007,0,0   
+    32  N,6,49.9999999993,0,0   
+    33  N,7,59.9999999999,0,0   
+    34  N,8,70.0000000039,0,0   
+    35  N,9,80.0000000049,0,0   
+    36  N,10,90.0000000044,0,0  
+    37  N,11,99.9999999935,0,0  
+    38  N,12,110.000000027,0,0  
+    39  N,13,119.999999982,0,0  
+    40  N,14,130.000000031,0,0  
+    41  N,15,140.000000046,0,0  
+    42  N,16,149.999999969,0,0  
+    43  N,17,159.999999978,0,0  
+    44  N,18,170.000000005,0,0  
+    45  N,19,179.999999992,0,0  
+    46  N,20,189.99999999,0,0   
+    47  N,21,199.999999986,0,0  
+    48  N,31,40,0,-6
+    49  N,32,40,0,-0.249999999981   
+    50  N,33,39.9999999971,0,5.50000000039  
+    51  N,34,39.9999999959,0,11.2499999984  
+    52  N,35,40.0000000027,0,17.0000000016  
+    53  N,41,160,0,-6   
+    54  N,42,159.999999992,0,-0.250000000028
+    55  N,43,159.999999965,0,5.49999999959  
+    56  N,44,160.000000045,0,11.250000002   
+    57  N,45,159.999999994,0,16.9999999965  
+    58  N,51,-8,0,0 
+    59  N,52,10.0000000001,0,4.87499999959  
+    60  N,53,20.0000000035,0,8.25000000011  
+    61  N,54,29.9999999977,0,12.2916666708  
+    62  N,55,49.9999999963,0,13.3333333319  
+    63  N,56,59.9999999966,0,10.3333333356  
+    64  N,57,69.9999999967,0,8.00000000047  
+    65  N,58,80.0000000005,0,6.33333333284  
+    66  N,59,89.9999999971,0,5.33333333308  
+    67  N,60,99.9999999546,0,5.00000000014  
+    68  N,61,109.999999953,0,5.33333333284  
+    69  N,62,120.000000046,0,6.33333333307  
+    70  N,63,130.000000016,0,8.00000000013  
+    71  N,64,139.999999973,0,10.3333333342  
+    72  N,65,150.000000024,0,13.3333333339  
+    73  N,66,170.000000018,0,12.2916666631  
+    74  N,67,180.000000044,0,8.24999999954  
+    75  N,68,190.000000029,0,4.8750000003   
+    76  N,69,208,0,-8.881784197e-16 
+    77  ! ---- Orientation nodes K (near-vertical BEAM4) ----   
+    78  N,70,40,1,-6
+    79  N,71,40,1,-0.249999999981   
+    80  N,72,39.9999999971,1,5.50000000039  
+    81  N,73,39.9999999959,1,11.2499999984  
+    82  N,74,160,1,-6   
+    83  N,75,159.999999992,1,-0.250000000028
+    84  N,76,159.999999965,1,5.49999999959  
+    85  N,77,160.000000045,1,11.250000002   
+    86  ! ---- Elements: ANSYS elem no. = creation order ----   
+    87  TYPE,1  
+    88  MAT,1   
+    89  REAL,1  
+    90  E,1,2   
+    91  TYPE,1  
+    92  MAT,1   
+    93  REAL,1  
+    94  E,2,3   
+    95  TYPE,1  
+    96  MAT,1   
+    97  REAL,1  
+    98  E,3,4   
+    99  TYPE,1  
+   100  MAT,1   
+   101  REAL,1  
+   102  E,4,5   
+   103  TYPE,1  
+   104  MAT,1   
+   105  REAL,1  
+   106  E,5,6   
+   107  TYPE,1  
+   108  MAT,1   
+   109  REAL,1  
+   110  E,6,7   
+   111  TYPE,1  
+   112  MAT,1   
+   113  REAL,1  
+   114  E,7,8   
+   115  TYPE,1  
+   116  MAT,1   
+   117  REAL,1  
+   118  E,8,9   
+   119  TYPE,1  
+   120  MAT,1   
+   121  REAL,1  
+   122  E,9,10  
+   123  TYPE,1  
+   124  MAT,1   
+   125  REAL,1  
+   126  E,10,11 
+   127  TYPE,1  
+   128  MAT,1   
+   129  REAL,1  
+   130  E,11,12 
+   131  TYPE,1  
+   132  MAT,1   
+   133  REAL,1  
+   134  E,12,13 
+   135  TYPE,1  
+   136  MAT,1   
+   137  REAL,1  
+   138  E,13,14 
+   139  TYPE,1  
+   140  MAT,1   
+   141  REAL,1  
+   142  E,14,15 
+   143  TYPE,1  
+   144  MAT,1   
+   145  REAL,1  
+   146  E,15,16 
+   147  TYPE,1  
+   148  MAT,1   
+   149  REAL,1  
+   150  E,16,17 
+   151  TYPE,1  
+   152  MAT,1   
+   153  REAL,1  
+   154  E,17,18 
+   155  TYPE,1  
+   156  MAT,1   
+   157  REAL,1  
+   158  E,18,19 
+   159  TYPE,1  
+   160  MAT,1   
+   161  REAL,1  
+   162  E,19,20 
+   163  TYPE,1  
+   164  MAT,1   
+   165  REAL,1  
+   166  E,20,21 
+   167  TYPE,2  
+   168  MAT,2   
+   169  REAL,2  
+   170  E,31,32,70  
+   171  TYPE,2  
+   172  MAT,2   
+   173  REAL,2  
+   174  E,32,33,71  
+   175  TYPE,2  
+   176  MAT,2   
+   177  REAL,2  
+   178  E,33,34,72  
+   179  TYPE,2  
+   180  MAT,2   
+   181  REAL,2  
+   182  E,34,35,73  
+   183  TYPE,2  
+   184  MAT,2   
+   185  REAL,2  
+   186  E,41,42,74  
+   187  TYPE,2  
+   188  MAT,2   
+   189  REAL,2  
+   190  E,42,43,75  
+   191  TYPE,2  
+   192  MAT,2   
+   193  REAL,2  
+   194  E,43,44,76  
+   195  TYPE,2  
+   196  MAT,2   
+   197  REAL,2  
+   198  E,44,45,77  
+   199  TYPE,3  
+   200  MAT,3   
+   201  REAL,3  
+   202  E,51,52 
+   203  TYPE,3  
+   204  MAT,3   
+   205  REAL,3  
+   206  E,52,53 
+   207  TYPE,3  
+   208  MAT,3   
+   209  REAL,3  
+   210  E,53,54 
+   211  TYPE,3  
+   212  MAT,3   
+   213  REAL,3  
+   214  E,54,35 
+   215  TYPE,3  
+   216  MAT,3   
+   217  REAL,3  
+   218  E,35,55 
+   219  TYPE,3  
+   220  MAT,3   
+   221  REAL,3  
+   222  E,55,56 
+   223  TYPE,3  
+   224  MAT,3   
+   225  REAL,3  
+   226  E,56,57 
+   227  TYPE,3  
+   228  MAT,3   
+   229  REAL,3  
+   230  E,57,58 
+   231  TYPE,3  
+   232  MAT,3   
+   233  REAL,3  
+   234  E,58,59 
+   235  TYPE,3  
+   236  MAT,3   
+   237  REAL,3  
+   238  E,59,60 
+   239  TYPE,3  
+   240  MAT,3   
+   241  REAL,3  
+   242  E,60,61 
+   243  TYPE,3  
+   244  MAT,3   
+   245  REAL,3  
+   246  E,61,62 
+   247  TYPE,3  
+   248  MAT,3   
+   249  REAL,3  
+   250  E,62,63 
+   251  TYPE,3  
+   252  MAT,3   
+   253  REAL,3  
+   254  E,63,64 
+   255  TYPE,3  
+   256  MAT,3   
+   257  REAL,3  
+   258  E,64,65 
+   259  TYPE,3  
+   260  MAT,3   
+   261  REAL,3  
+   262  E,65,45 
+   263  TYPE,3  
+   264  MAT,3   
+   265  REAL,3  
+   266  E,45,66 
+   267  TYPE,3  
+   268  MAT,3   
+   269  REAL,3  
+   270  E,66,67 
+   271  TYPE,3  
+   272  MAT,3   
+   273  REAL,3  
+   274  E,67,68 
+   275  TYPE,3  
+   276  MAT,3   
+   277  REAL,3  
+   278  E,68,69 
+   279  TYPE,4  
+   280  MAT,3   
+   281  REAL,4  
+   282  E,52,2  
+   283  TYPE,4  
+   284  MAT,3   
+   285  REAL,4  
+   286  E,53,3  
+   287  TYPE,4  
+   288  MAT,3   
+   289  REAL,4  
+   290  E,54,4  
+   291  TYPE,4  
+   292  MAT,3   
+   293  REAL,4  
+   294  E,55,6  
+   295  TYPE,4  
+   296  MAT,3   
+   297  REAL,4  
+   298  E,56,7  
+   299  TYPE,4  
+   300  MAT,3   
+   301  REAL,4  
+   302  E,57,8  
+   303  TYPE,4  
+   304  MAT,3   
+   305  REAL,4  
+   306  E,58,9  
+   307  TYPE,4  
+   308  MAT,3   
+   309  REAL,4  
+   310  E,59,10 
+   311  TYPE,4  
+   312  MAT,3   
+   313  REAL,4  
+   314  E,60,11 
+   315  TYPE,4  
+   316  MAT,3   
+   317  REAL,4  
+   318  E,61,12 
+   319  TYPE,4  
+   320  MAT,3   
+   321  REAL,4  
+   322  E,62,13 
+   323  TYPE,4  
+   324  MAT,3   
+   325  REAL,4  
+   326  E,63,14 
+   327  TYPE,4  
+   328  MAT,3   
+   329  REAL,4  
+   330  E,64,15 
+   331  TYPE,4  
+   332  MAT,3   
+   333  REAL,4  
+   334  E,65,16 
+   335  TYPE,4  
+   336  MAT,3   
+   337  REAL,4  
+   338  E,66,18 
+   339  TYPE,4  
+   340  MAT,3   
+   341  REAL,4  
+   342  E,67,19 
+   343  TYPE,4  
+   344  MAT,3   
+   345  REAL,4  
+   346  E,68,20 
+   347  TYPE,4  
+   348  MAT,3   
+   349  REAL,4  
+   350  E,35,5  
+   351  TYPE,4  
+   352  MAT,3   
+   353  REAL,4  
+   354  E,35,6  
+   355  TYPE,4  
+   356  MAT,3   
+   357  REAL,4  
+   358  E,35,6  
+   359  TYPE,4  
+   360  MAT,3   
+   361  REAL,4  
+   362  E,35,7  
+   363  TYPE,4  
+   364  MAT,3   
+   365  REAL,4  
+   366  E,35,8  
+   367  TYPE,4  
+   368  MAT,3   
+   369  REAL,4  
+   370  E,35,5  
+   371  TYPE,4  
+   372  MAT,3   
+   373  REAL,4  
+   374  E,35,5  
+   375  TYPE,4  
+   376  MAT,3   
+   377  REAL,4  
+   378  E,35,4  
+   379  TYPE,4  
+   380  MAT,3   
+   381  REAL,4  
+   382  E,35,4  
+   383  TYPE,4  
+   384  MAT,3   
+   385  REAL,4  
+   386  E,35,4  
+   387  TYPE,4  
+   388  MAT,3   
+   389  REAL,4  
+   390  E,45,17 
+   391  TYPE,4  
+   392  MAT,3   
+   393  REAL,4  
+   394  E,45,16 
+   395  TYPE,4  
+   396  MAT,3   
+   397  REAL,4  
+   398  E,45,15 
+   399  TYPE,4  
+   400  MAT,3   
+   401  REAL,4  
+   402  E,45,15 
+   403  TYPE,4  
+   404  MAT,3   
+   405  REAL,4  
+   406  E,45,14 
+   407  TYPE,4  
+   408  MAT,3   
+   409  REAL,4  
+   410  E,45,17 
+   411  TYPE,4  
+   412  MAT,3   
+   413  REAL,4  
+   414  E,45,17 
+   415  TYPE,4  
+   416  MAT,3   
+   417  REAL,4  
+   418  E,45,18 
+   419  TYPE,4  
+   420  MAT,3   
+   421  REAL,4  
+   422  E,45,18 
+   423  TYPE,4  
+   424  MAT,3   
+   425  REAL,4  
+   426  E,45,18 
+   427  ! ---- Cable initial strain from FEM unstrained length L0 ----  
+   428  INISTATE,SET,DTYP,EPEL  
+   429  INISTATE,DEFINE,29,,EPEL,X,0.000529258806801358 
+   430  INISTATE,DEFINE,30,,EPEL,X,0.000539195503747773 
+   431  INISTATE,DEFINE,31,,EPEL,X,0.000551124236030913 
+   432  INISTATE,DEFINE,32,,EPEL,X,0.000564983613378966 
+   433  INISTATE,DEFINE,33,,EPEL,X,0.000673441717189948 
+   434  INISTATE,DEFINE,34,,EPEL,X,0.000660073911237565 
+   435  INISTATE,DEFINE,35,,EPEL,X,0.000649060046825459 
+   436  INISTATE,DEFINE,36,,EPEL,X,0.000640609805692048 
+   437  INISTATE,DEFINE,37,,EPEL,X,0.000634907991121362 
+   438  INISTATE,DEFINE,38,,EPEL,X,0.000632046184324528 
+   439  INISTATE,DEFINE,39,,EPEL,X,0.000632085885351078 
+   440  INISTATE,DEFINE,40,,EPEL,X,0.000635022185830783 
+   441  INISTATE,DEFINE,41,,EPEL,X,0.000640779331750588 
+   442  INISTATE,DEFINE,42,,EPEL,X,0.00064929677959881  
+   443  INISTATE,DEFINE,43,,EPEL,X,0.000660380786477135 
+   444  INISTATE,DEFINE,44,,EPEL,X,0.000673744975566864 
+   445  INISTATE,DEFINE,45,,EPEL,X,0.00050589264494979  
+   446  INISTATE,DEFINE,46,,EPEL,X,0.000493430069180161 
+   447  INISTATE,DEFINE,47,,EPEL,X,0.000482743300964548 
+   448  INISTATE,DEFINE,48,,EPEL,X,0.000473854622993973 
+   449  INISTATE,DEFINE,49,,EPEL,X,0.000204572219506752 
+   450  INISTATE,DEFINE,50,,EPEL,X,0.00020554613270933  
+   451  INISTATE,DEFINE,51,,EPEL,X,0.000207043333689502 
+   452  INISTATE,DEFINE,52,,EPEL,X,0.000251887327524303 
+   453  INISTATE,DEFINE,53,,EPEL,X,0.000253892082804469 
+   454  INISTATE,DEFINE,54,,EPEL,X,0.000255277208557071 
+   455  INISTATE,DEFINE,55,,EPEL,X,0.000255322042198872 
+   456  INISTATE,DEFINE,56,,EPEL,X,0.00025520575337152  
+   457  INISTATE,DEFINE,57,,EPEL,X,0.000255227552474891 
+   458  INISTATE,DEFINE,58,,EPEL,X,0.000255402496303075 
+   459  INISTATE,DEFINE,59,,EPEL,X,0.000255712119877177 
+   460  INISTATE,DEFINE,60,,EPEL,X,0.000255862965357037 
+   461  INISTATE,DEFINE,61,,EPEL,X,0.000254370256944884 
+   462  INISTATE,DEFINE,62,,EPEL,X,0.000251392226381844 
+   463  INISTATE,DEFINE,63,,EPEL,X,0.000186328660766656 
+   464  INISTATE,DEFINE,64,,EPEL,X,0.000184298994586125 
+   465  INISTATE,DEFINE,65,,EPEL,X,0.000183204081514571 
+   466  INISTATE,DEFINE,66,,EPEL,X,0.000601147724066367 
+   467  INISTATE,DEFINE,67,,EPEL,X,0.000765561527009437 
+   468  INISTATE,DEFINE,68,,EPEL,X,0.000765561527009437 
+   469  INISTATE,DEFINE,69,,EPEL,X,0.0007993400167576   
+   470  INISTATE,DEFINE,70,,EPEL,X,0.000755730261568951 
+   471  INISTATE,DEFINE,71,,EPEL,X,0.000857580788979607 
+   472  INISTATE,DEFINE,72,,EPEL,X,0.000857580788979607 
+   473  INISTATE,DEFINE,73,,EPEL,X,0.000810416406244641 
+   474  INISTATE,DEFINE,74,,EPEL,X,0.000810416406244641 
+   475  INISTATE,DEFINE,75,,EPEL,X,0.000810416406244641 
+   476  INISTATE,DEFINE,76,,EPEL,X,0.000600269311503826 
+   477  INISTATE,DEFINE,77,,EPEL,X,0.000839539284263198 
+   478  INISTATE,DEFINE,78,,EPEL,X,0.000891186081936953 
+   479  INISTATE,DEFINE,79,,EPEL,X,0.000891186081936953 
+   480  INISTATE,DEFINE,80,,EPEL,X,0.000835446723964086 
+   481  INISTATE,DEFINE,81,,EPEL,X,0.000856701926198798 
+   482  INISTATE,DEFINE,82,,EPEL,X,0.000856701926198798 
+   483  INISTATE,DEFINE,83,,EPEL,X,0.000739591577986684 
+   484  INISTATE,DEFINE,84,,EPEL,X,0.000739591577986684 
+   485  INISTATE,DEFINE,85,,EPEL,X,0.000739591577986684 
+   486  ! ---- Boundary conditions ---- 
+   487  D,1,UY,0
+   488  D,1,UZ,0
+   489  D,21,UY,0   
+   490  D,21,UZ,0   
+   491  D,5,UY,0
+   492  D,5,UZ,0
+   493  D,17,UY,0   
+   494  D,17,UZ,0   
+   495  D,1,ROTX,0  
+   496  D,2,ROTX,0  
+   497  D,3,ROTX,0  
+   498  D,4,ROTX,0  
+   499  D,5,ROTX,0  
+   500  D,6,ROTX,0  
+   501  D,7,ROTX,0  
+   502  D,8,ROTX,0  
+   503  D,9,ROTX,0  
+   504  D,10,ROTX,0 
+   505  D,11,ROTX,0 
+   506  D,12,ROTX,0 
+   507  D,13,ROTX,0 
+   508  D,14,ROTX,0 
+   509  D,15,ROTX,0 
+   510  D,16,ROTX,0 
+   511  D,17,ROTX,0 
+   512  D,18,ROTX,0 
+   513  D,19,ROTX,0 
+   514  D,20,ROTX,0 
+   515  D,21,ROTX,0 
+   516  D,52,UY,0   
+   517  D,53,UY,0   
+   518  D,54,UY,0   
+   519  D,55,UY,0   
+   520  D,56,UY,0   
+   521  D,57,UY,0   
+   522  D,58,UY,0   
+   523  D,59,UY,0   
+   524  D,60,UY,0   
+   525  D,61,UY,0   
+   526  D,62,UY,0   
+   527  D,63,UY,0   
+   528  D,64,UY,0   
+   529  D,65,UY,0   
+   530  D,66,UY,0   
+   531  D,67,UY,0   
+   532  D,68,UY,0   
+   533  D,1,UX,0
+   534  D,51,UX,0   
+   535  D,51,UY,0   
+   536  D,51,UZ,0   
+   537  D,69,UX,0   
+   538  D,69,UY,0   
+   539  D,69,UZ,0   
+   540  D,31,UX,0   
+   541  D,31,UY,0   
+   542  D,31,UZ,0   
+   543  D,31,ROTX,0 
+   544  D,31,ROTY,0 
+   545  D,31,ROTZ,0 
+   546  D,41,UX,0   
+   547  D,41,UY,0   
+   548  D,41,UZ,0   
+   549  D,41,ROTX,0 
+   550  D,41,ROTY,0 
+   551  D,41,ROTZ,0 
+   552  ! ---- Nodal loads (merged *CLOAD; ANSYS F overwrites duplicates) ----  
+   553  F,1,FZ,-100000  
+   554  F,2,FZ,-200000  
+   555  F,3,FZ,-200000  
+   556  F,4,FZ,-200000  
+   557  F,5,FZ,-200000  
+   558  F,6,FZ,-200000  
+   559  F,7,FZ,-200000  
+   560  F,8,FZ,-200000  
+   561  F,9,FZ,-200000  
+   562  F,10,FZ,-200000 
+   563  F,11,FZ,-200000 
+   564  F,12,FZ,-200000 
+   565  F,13,FZ,-200000 
+   566  F,14,FZ,-200000 
+   567  F,15,FZ,-200000 
+   568  F,16,FZ,-200000 
+   569  F,17,FZ,-200000 
+   570  F,18,FZ,-200000 
+   571  F,19,FZ,-200000 
+   572  F,20,FZ,-200000 
+   573  F,21,FZ,-100000 
+   574  F,31,FZ,-282037.5   
+   575  F,32,FZ,-564075 
+   576  F,33,FZ,-564075 
+   577  F,34,FZ,-564075 
+   578  F,35,FZ,-282037.5   
+   579  F,41,FZ,-282037.5   
+   580  F,42,FZ,-564075 
+   581  F,43,FZ,-564075 
+   582  F,44,FZ,-564075 
+   583  F,45,FZ,-282037.5   
+   584  FINISH  
+   585  /SOLU   
+   586  ANTYPE,STATIC   
+   587  NLGEOM,ON   
+   588  NSUBST,20,100,10
+   589  NEQIT,50
+   590  OUTRES,ALL,LAST 
+   591  SOLVE   
+   592  FINISH  
+   593  ! ---- Machine-readable results (first column = FEM id) ----
+   594  /POST1  
+   595  SET,LAST
+   596  *DIM,ADSP,ARRAY,50,7
+   597  *DIM,ARCT,ARRAY,50,7
+   598   ADSP(1,1)=1
+   599   ARCT(1,1)=1
+   600   *GET,TMP,NODE,1,U,X
+   601   ADSP(1,2)=TMP  
+   602   *GET,TMP,NODE,1,U,Y
+   603   ADSP(1,3)=TMP  
+   604   *GET,TMP,NODE,1,U,Z
+   605   ADSP(1,4)=TMP  
+   606   *GET,TMP,NODE,1,ROT,X  
+   607   ADSP(1,5)=TMP  
+   608   *GET,TMP,NODE,1,ROT,Y  
+   609   ADSP(1,6)=TMP  
+   610   *GET,TMP,NODE,1,ROT,Z  
+   611   ADSP(1,7)=TMP  
+   612   *GET,TMP,NODE,1,RF,FX  
+   613   ARCT(1,2)=TMP  
+   614   *GET,TMP,NODE,1,RF,FY  
+   615   ARCT(1,3)=TMP  
+   616   *GET,TMP,NODE,1,RF,FZ  
+   617   ARCT(1,4)=TMP  
+   618   *GET,TMP,NODE,1,RF,MX  
+   619   ARCT(1,5)=TMP  
+   620   *GET,TMP,NODE,1,RF,MY  
+   621   ARCT(1,6)=TMP  
+   622   *GET,TMP,NODE,1,RF,MZ  
+   623   ARCT(1,7)=TMP  
+   624   ADSP(2,1)=2
+   625   ARCT(2,1)=2
+   626   *GET,TMP,NODE,2,U,X
+   627   ADSP(2,2)=TMP  
+   628   *GET,TMP,NODE,2,U,Y
+   629   ADSP(2,3)=TMP  
+   630   *GET,TMP,NODE,2,U,Z
+   631   ADSP(2,4)=TMP  
+   632   *GET,TMP,NODE,2,ROT,X  
+   633   ADSP(2,5)=TMP  
+   634   *GET,TMP,NODE,2,ROT,Y  
+   635   ADSP(2,6)=TMP  
+   636   *GET,TMP,NODE,2,ROT,Z  
+   637   ADSP(2,7)=TMP  
+   638   *GET,TMP,NODE,2,RF,FX  
+   639   ARCT(2,2)=TMP  
+   640   *GET,TMP,NODE,2,RF,FY  
+   641   ARCT(2,3)=TMP  
+   642   *GET,TMP,NODE,2,RF,FZ  
+   643   ARCT(2,4)=TMP  
+   644   *GET,TMP,NODE,2,RF,MX  
+   645   ARCT(2,5)=TMP  
+   646   *GET,TMP,NODE,2,RF,MY  
+   647   ARCT(2,6)=TMP  
+   648   *GET,TMP,NODE,2,RF,MZ  
+   649   ARCT(2,7)=TMP  
+   650   ADSP(3,1)=3
+   651   ARCT(3,1)=3
+   652   *GET,TMP,NODE,3,U,X
+   653   ADSP(3,2)=TMP  
+   654   *GET,TMP,NODE,3,U,Y
+   655   ADSP(3,3)=TMP  
+   656   *GET,TMP,NODE,3,U,Z
+   657   ADSP(3,4)=TMP  
+   658   *GET,TMP,NODE,3,ROT,X  
+   659   ADSP(3,5)=TMP  
+   660   *GET,TMP,NODE,3,ROT,Y  
+   661   ADSP(3,6)=TMP  
+   662   *GET,TMP,NODE,3,ROT,Z  
+   663   ADSP(3,7)=TMP  
+   664   *GET,TMP,NODE,3,RF,FX  
+   665   ARCT(3,2)=TMP  
+   666   *GET,TMP,NODE,3,RF,FY  
+   667   ARCT(3,3)=TMP  
+   668   *GET,TMP,NODE,3,RF,FZ  
+   669   ARCT(3,4)=TMP  
+   670   *GET,TMP,NODE,3,RF,MX  
+   671   ARCT(3,5)=TMP  
+   672   *GET,TMP,NODE,3,RF,MY  
+   673   ARCT(3,6)=TMP  
+   674   *GET,TMP,NODE,3,RF,MZ  
+   675   ARCT(3,7)=TMP  
+   676   ADSP(4,1)=4
+   677   ARCT(4,1)=4
+   678   *GET,TMP,NODE,4,U,X
+   679   ADSP(4,2)=TMP  
+   680   *GET,TMP,NODE,4,U,Y
+   681   ADSP(4,3)=TMP  
+   682   *GET,TMP,NODE,4,U,Z
+   683   ADSP(4,4)=TMP  
+   684   *GET,TMP,NODE,4,ROT,X  
+   685   ADSP(4,5)=TMP  
+   686   *GET,TMP,NODE,4,ROT,Y  
+   687   ADSP(4,6)=TMP  
+   688   *GET,TMP,NODE,4,ROT,Z  
+   689   ADSP(4,7)=TMP  
+   690   *GET,TMP,NODE,4,RF,FX  
+   691   ARCT(4,2)=TMP  
+   692   *GET,TMP,NODE,4,RF,FY  
+   693   ARCT(4,3)=TMP  
+   694   *GET,TMP,NODE,4,RF,FZ  
+   695   ARCT(4,4)=TMP  
+   696   *GET,TMP,NODE,4,RF,MX  
+   697   ARCT(4,5)=TMP  
+   698   *GET,TMP,NODE,4,RF,MY  
+   699   ARCT(4,6)=TMP  
+   700   *GET,TMP,NODE,4,RF,MZ  
+   701   ARCT(4,7)=TMP  
+   702   ADSP(5,1)=5
+   703   ARCT(5,1)=5
+   704   *GET,TMP,NODE,5,U,X
+   705   ADSP(5,2)=TMP  
+   706   *GET,TMP,NODE,5,U,Y
+   707   ADSP(5,3)=TMP  
+   708   *GET,TMP,NODE,5,U,Z
+   709   ADSP(5,4)=TMP  
+   710   *GET,TMP,NODE,5,ROT,X  
+   711   ADSP(5,5)=TMP  
+   712   *GET,TMP,NODE,5,ROT,Y  
+   713   ADSP(5,6)=TMP  
+   714   *GET,TMP,NODE,5,ROT,Z  
+   715   ADSP(5,7)=TMP  
+   716   *GET,TMP,NODE,5,RF,FX  
+   717   ARCT(5,2)=TMP  
+   718   *GET,TMP,NODE,5,RF,FY  
+   719   ARCT(5,3)=TMP  
+   720   *GET,TMP,NODE,5,RF,FZ  
+   721   ARCT(5,4)=TMP  
+   722   *GET,TMP,NODE,5,RF,MX  
+   723   ARCT(5,5)=TMP  
+   724   *GET,TMP,NODE,5,RF,MY  
+   725   ARCT(5,6)=TMP  
+   726   *GET,TMP,NODE,5,RF,MZ  
+   727   ARCT(5,7)=TMP  
+   728   ADSP(6,1)=6
+   729   ARCT(6,1)=6
+   730   *GET,TMP,NODE,6,U,X
+   731   ADSP(6,2)=TMP  
+   732   *GET,TMP,NODE,6,U,Y
+   733   ADSP(6,3)=TMP  
+   734   *GET,TMP,NODE,6,U,Z
+   735   ADSP(6,4)=TMP  
+   736   *GET,TMP,NODE,6,ROT,X  
+   737   ADSP(6,5)=TMP  
+   738   *GET,TMP,NODE,6,ROT,Y  
+   739   ADSP(6,6)=TMP  
+   740   *GET,TMP,NODE,6,ROT,Z  
+   741   ADSP(6,7)=TMP  
+   742   *GET,TMP,NODE,6,RF,FX  
+   743   ARCT(6,2)=TMP  
+   744   *GET,TMP,NODE,6,RF,FY  
+   745   ARCT(6,3)=TMP  
+   746   *GET,TMP,NODE,6,RF,FZ  
+   747   ARCT(6,4)=TMP  
+   748   *GET,TMP,NODE,6,RF,MX  
+   749   ARCT(6,5)=TMP  
+   750   *GET,TMP,NODE,6,RF,MY  
+   751   ARCT(6,6)=TMP  
+   752   *GET,TMP,NODE,6,RF,MZ  
+   753   ARCT(6,7)=TMP  
+   754   ADSP(7,1)=7
+   755   ARCT(7,1)=7
+   756   *GET,TMP,NODE,7,U,X
+   757   ADSP(7,2)=TMP  
+   758   *GET,TMP,NODE,7,U,Y
+   759   ADSP(7,3)=TMP  
+   760   *GET,TMP,NODE,7,U,Z
+   761   ADSP(7,4)=TMP  
+   762   *GET,TMP,NODE,7,ROT,X  
+   763   ADSP(7,5)=TMP  
+   764   *GET,TMP,NODE,7,ROT,Y  
+   765   ADSP(7,6)=TMP  
+   766   *GET,TMP,NODE,7,ROT,Z  
+   767   ADSP(7,7)=TMP  
+   768   *GET,TMP,NODE,7,RF,FX  
+   769   ARCT(7,2)=TMP  
+   770   *GET,TMP,NODE,7,RF,FY  
+   771   ARCT(7,3)=TMP  
+   772   *GET,TMP,NODE,7,RF,FZ  
+   773   ARCT(7,4)=TMP  
+   774   *GET,TMP,NODE,7,RF,MX  
+   775   ARCT(7,5)=TMP  
+   776   *GET,TMP,NODE,7,RF,MY  
+   777   ARCT(7,6)=TMP  
+   778   *GET,TMP,NODE,7,RF,MZ  
+   779   ARCT(7,7)=TMP  
+   780   ADSP(8,1)=8
+   781   ARCT(8,1)=8
+   782   *GET,TMP,NODE,8,U,X
+   783   ADSP(8,2)=TMP  
+   784   *GET,TMP,NODE,8,U,Y
+   785   ADSP(8,3)=TMP  
+   786   *GET,TMP,NODE,8,U,Z
+   787   ADSP(8,4)=TMP  
+   788   *GET,TMP,NODE,8,ROT,X  
+   789   ADSP(8,5)=TMP  
+   790   *GET,TMP,NODE,8,ROT,Y  
+   791   ADSP(8,6)=TMP  
+   792   *GET,TMP,NODE,8,ROT,Z  
+   793   ADSP(8,7)=TMP  
+   794   *GET,TMP,NODE,8,RF,FX  
+   795   ARCT(8,2)=TMP  
+   796   *GET,TMP,NODE,8,RF,FY  
+   797   ARCT(8,3)=TMP  
+   798   *GET,TMP,NODE,8,RF,FZ  
+   799   ARCT(8,4)=TMP  
+   800   *GET,TMP,NODE,8,RF,MX  
+   801   ARCT(8,5)=TMP  
+   802   *GET,TMP,NODE,8,RF,MY  
+   803   ARCT(8,6)=TMP  
+   804   *GET,TMP,NODE,8,RF,MZ  
+   805   ARCT(8,7)=TMP  
+   806   ADSP(9,1)=9
+   807   ARCT(9,1)=9
+   808   *GET,TMP,NODE,9,U,X
+   809   ADSP(9,2)=TMP  
+   810   *GET,TMP,NODE,9,U,Y
+   811   ADSP(9,3)=TMP  
+   812   *GET,TMP,NODE,9,U,Z
+   813   ADSP(9,4)=TMP  
+   814   *GET,TMP,NODE,9,ROT,X  
+   815   ADSP(9,5)=TMP  
+   816   *GET,TMP,NODE,9,ROT,Y  
+   817   ADSP(9,6)=TMP  
+   818   *GET,TMP,NODE,9,ROT,Z  
+   819   ADSP(9,7)=TMP  
+   820   *GET,TMP,NODE,9,RF,FX  
+   821   ARCT(9,2)=TMP  
+   822   *GET,TMP,NODE,9,RF,FY  
+   823   ARCT(9,3)=TMP  
+   824   *GET,TMP,NODE,9,RF,FZ  
+   825   ARCT(9,4)=TMP  
+   826   *GET,TMP,NODE,9,RF,MX  
+   827   ARCT(9,5)=TMP  
+   828   *GET,TMP,NODE,9,RF,MY  
+   829   ARCT(9,6)=TMP  
+   830   *GET,TMP,NODE,9,RF,MZ  
+   831   ARCT(9,7)=TMP  
+   832   ADSP(10,1)=10  
+   833   ARCT(10,1)=10  
+   834   *GET,TMP,NODE,10,U,X   
+   835   ADSP(10,2)=TMP 
+   836   *GET,TMP,NODE,10,U,Y   
+   837   ADSP(10,3)=TMP 
+   838   *GET,TMP,NODE,10,U,Z   
+   839   ADSP(10,4)=TMP 
+   840   *GET,TMP,NODE,10,ROT,X 
+   841   ADSP(10,5)=TMP 
+   842   *GET,TMP,NODE,10,ROT,Y 
+   843   ADSP(10,6)=TMP 
+   844   *GET,TMP,NODE,10,ROT,Z 
+   845   ADSP(10,7)=TMP 
+   846   *GET,TMP,NODE,10,RF,FX 
+   847   ARCT(10,2)=TMP 
+   848   *GET,TMP,NODE,10,RF,FY 
+   849   ARCT(10,3)=TMP 
+   850   *GET,TMP,NODE,10,RF,FZ 
+   851   ARCT(10,4)=TMP 
+   852   *GET,TMP,NODE,10,RF,MX 
+   853   ARCT(10,5)=TMP 
+   854   *GET,TMP,NODE,10,RF,MY 
+   855   ARCT(10,6)=TMP 
+   856   *GET,TMP,NODE,10,RF,MZ 
+   857   ARCT(10,7)=TMP 
+   858   ADSP(11,1)=11  
+   859   ARCT(11,1)=11  
+   860   *GET,TMP,NODE,11,U,X   
+   861   ADSP(11,2)=TMP 
+   862   *GET,TMP,NODE,11,U,Y   
+   863   ADSP(11,3)=TMP 
+   864   *GET,TMP,NODE,11,U,Z   
+   865   ADSP(11,4)=TMP 
+   866   *GET,TMP,NODE,11,ROT,X 
+   867   ADSP(11,5)=TMP 
+   868   *GET,TMP,NODE,11,ROT,Y 
+   869   ADSP(11,6)=TMP 
+   870   *GET,TMP,NODE,11,ROT,Z 
+   871   ADSP(11,7)=TMP 
+   872   *GET,TMP,NODE,11,RF,FX 
+   873   ARCT(11,2)=TMP 
+   874   *GET,TMP,NODE,11,RF,FY 
+   875   ARCT(11,3)=TMP 
+   876   *GET,TMP,NODE,11,RF,FZ 
+   877   ARCT(11,4)=TMP 
+   878   *GET,TMP,NODE,11,RF,MX 
+   879   ARCT(11,5)=TMP 
+   880   *GET,TMP,NODE,11,RF,MY 
+   881   ARCT(11,6)=TMP 
+   882   *GET,TMP,NODE,11,RF,MZ 
+   883   ARCT(11,7)=TMP 
+   884   ADSP(12,1)=12  
+   885   ARCT(12,1)=12  
+   886   *GET,TMP,NODE,12,U,X   
+   887   ADSP(12,2)=TMP 
+   888   *GET,TMP,NODE,12,U,Y   
+   889   ADSP(12,3)=TMP 
+   890   *GET,TMP,NODE,12,U,Z   
+   891   ADSP(12,4)=TMP 
+   892   *GET,TMP,NODE,12,ROT,X 
+   893   ADSP(12,5)=TMP 
+   894   *GET,TMP,NODE,12,ROT,Y 
+   895   ADSP(12,6)=TMP 
+   896   *GET,TMP,NODE,12,ROT,Z 
+   897   ADSP(12,7)=TMP 
+   898   *GET,TMP,NODE,12,RF,FX 
+   899   ARCT(12,2)=TMP 
+   900   *GET,TMP,NODE,12,RF,FY 
+   901   ARCT(12,3)=TMP 
+   902   *GET,TMP,NODE,12,RF,FZ 
+   903   ARCT(12,4)=TMP 
+   904   *GET,TMP,NODE,12,RF,MX 
+   905   ARCT(12,5)=TMP 
+   906   *GET,TMP,NODE,12,RF,MY 
+   907   ARCT(12,6)=TMP 
+   908   *GET,TMP,NODE,12,RF,MZ 
+   909   ARCT(12,7)=TMP 
+   910   ADSP(13,1)=13  
+   911   ARCT(13,1)=13  
+   912   *GET,TMP,NODE,13,U,X   
+   913   ADSP(13,2)=TMP 
+   914   *GET,TMP,NODE,13,U,Y   
+   915   ADSP(13,3)=TMP 
+   916   *GET,TMP,NODE,13,U,Z   
+   917   ADSP(13,4)=TMP 
+   918   *GET,TMP,NODE,13,ROT,X 
+   919   ADSP(13,5)=TMP 
+   920   *GET,TMP,NODE,13,ROT,Y 
+   921   ADSP(13,6)=TMP 
+   922   *GET,TMP,NODE,13,ROT,Z 
+   923   ADSP(13,7)=TMP 
+   924   *GET,TMP,NODE,13,RF,FX 
+   925   ARCT(13,2)=TMP 
+   926   *GET,TMP,NODE,13,RF,FY 
+   927   ARCT(13,3)=TMP 
+   928   *GET,TMP,NODE,13,RF,FZ 
+   929   ARCT(13,4)=TMP 
+   930   *GET,TMP,NODE,13,RF,MX 
+   931   ARCT(13,5)=TMP 
+   932   *GET,TMP,NODE,13,RF,MY 
+   933   ARCT(13,6)=TMP 
+   934   *GET,TMP,NODE,13,RF,MZ 
+   935   ARCT(13,7)=TMP 
+   936   ADSP(14,1)=14  
+   937   ARCT(14,1)=14  
+   938   *GET,TMP,NODE,14,U,X   
+   939   ADSP(14,2)=TMP 
+   940   *GET,TMP,NODE,14,U,Y   
+   941   ADSP(14,3)=TMP 
+   942   *GET,TMP,NODE,14,U,Z   
+   943   ADSP(14,4)=TMP 
+   944   *GET,TMP,NODE,14,ROT,X 
+   945   ADSP(14,5)=TMP 
+   946   *GET,TMP,NODE,14,ROT,Y 
+   947   ADSP(14,6)=TMP 
+   948   *GET,TMP,NODE,14,ROT,Z 
+   949   ADSP(14,7)=TMP 
+   950   *GET,TMP,NODE,14,RF,FX 
+   951   ARCT(14,2)=TMP 
+   952   *GET,TMP,NODE,14,RF,FY 
+   953   ARCT(14,3)=TMP 
+   954   *GET,TMP,NODE,14,RF,FZ 
+   955   ARCT(14,4)=TMP 
+   956   *GET,TMP,NODE,14,RF,MX 
+   957   ARCT(14,5)=TMP 
+   958   *GET,TMP,NODE,14,RF,MY 
+   959   ARCT(14,6)=TMP 
+   960   *GET,TMP,NODE,14,RF,MZ 
+   961   ARCT(14,7)=TMP 
+   962   ADSP(15,1)=15  
+   963   ARCT(15,1)=15  
+   964   *GET,TMP,NODE,15,U,X   
+   965   ADSP(15,2)=TMP 
+   966   *GET,TMP,NODE,15,U,Y   
+   967   ADSP(15,3)=TMP 
+   968   *GET,TMP,NODE,15,U,Z   
+   969   ADSP(15,4)=TMP 
+   970   *GET,TMP,NODE,15,ROT,X 
+   971   ADSP(15,5)=TMP 
+   972   *GET,TMP,NODE,15,ROT,Y 
+   973   ADSP(15,6)=TMP 
+   974   *GET,TMP,NODE,15,ROT,Z 
+   975   ADSP(15,7)=TMP 
+   976   *GET,TMP,NODE,15,RF,FX 
+   977   ARCT(15,2)=TMP 
+   978   *GET,TMP,NODE,15,RF,FY 
+   979   ARCT(15,3)=TMP 
+   980   *GET,TMP,NODE,15,RF,FZ 
+   981   ARCT(15,4)=TMP 
+   982   *GET,TMP,NODE,15,RF,MX 
+   983   ARCT(15,5)=TMP 
+   984   *GET,TMP,NODE,15,RF,MY 
+   985   ARCT(15,6)=TMP 
+   986   *GET,TMP,NODE,15,RF,MZ 
+   987   ARCT(15,7)=TMP 
+   988   ADSP(16,1)=16  
+   989   ARCT(16,1)=16  
+   990   *GET,TMP,NODE,16,U,X   
+   991   ADSP(16,2)=TMP 
+   992   *GET,TMP,NODE,16,U,Y   
+   993   ADSP(16,3)=TMP 
+   994   *GET,TMP,NODE,16,U,Z   
+   995   ADSP(16,4)=TMP 
+   996   *GET,TMP,NODE,16,ROT,X 
+   997   ADSP(16,5)=TMP 
+   998   *GET,TMP,NODE,16,ROT,Y 
+   999   ADSP(16,6)=TMP 
+  1000   *GET,TMP,NODE,16,ROT,Z 
+  1001   ADSP(16,7)=TMP 
+  1002   *GET,TMP,NODE,16,RF,FX 
+  1003   ARCT(16,2)=TMP 
+  1004   *GET,TMP,NODE,16,RF,FY 
+  1005   ARCT(16,3)=TMP 
+  1006   *GET,TMP,NODE,16,RF,FZ 
+  1007   ARCT(16,4)=TMP 
+  1008   *GET,TMP,NODE,16,RF,MX 
+  1009   ARCT(16,5)=TMP 
+  1010   *GET,TMP,NODE,16,RF,MY 
+  1011   ARCT(16,6)=TMP 
+  1012   *GET,TMP,NODE,16,RF,MZ 
+  1013   ARCT(16,7)=TMP 
+  1014   ADSP(17,1)=17  
+  1015   ARCT(17,1)=17  
+  1016   *GET,TMP,NODE,17,U,X   
+  1017   ADSP(17,2)=TMP 
+  1018   *GET,TMP,NODE,17,U,Y   
+  1019   ADSP(17,3)=TMP 
+  1020   *GET,TMP,NODE,17,U,Z   
+  1021   ADSP(17,4)=TMP 
+  1022   *GET,TMP,NODE,17,ROT,X 
+  1023   ADSP(17,5)=TMP 
+  1024   *GET,TMP,NODE,17,ROT,Y 
+  1025   ADSP(17,6)=TMP 
+  1026   *GET,TMP,NODE,17,ROT,Z 
+  1027   ADSP(17,7)=TMP 
+  1028   *GET,TMP,NODE,17,RF,FX 
+  1029   ARCT(17,2)=TMP 
+  1030   *GET,TMP,NODE,17,RF,FY 
+  1031   ARCT(17,3)=TMP 
+  1032   *GET,TMP,NODE,17,RF,FZ 
+  1033   ARCT(17,4)=TMP 
+  1034   *GET,TMP,NODE,17,RF,MX 
+  1035   ARCT(17,5)=TMP 
+  1036   *GET,TMP,NODE,17,RF,MY 
+  1037   ARCT(17,6)=TMP 
+  1038   *GET,TMP,NODE,17,RF,MZ 
+  1039   ARCT(17,7)=TMP 
+  1040   ADSP(18,1)=18  
+  1041   ARCT(18,1)=18  
+  1042   *GET,TMP,NODE,18,U,X   
+  1043   ADSP(18,2)=TMP 
+  1044   *GET,TMP,NODE,18,U,Y   
+  1045   ADSP(18,3)=TMP 
+  1046   *GET,TMP,NODE,18,U,Z   
+  1047   ADSP(18,4)=TMP 
+  1048   *GET,TMP,NODE,18,ROT,X 
+  1049   ADSP(18,5)=TMP 
+  1050   *GET,TMP,NODE,18,ROT,Y 
+  1051   ADSP(18,6)=TMP 
+  1052   *GET,TMP,NODE,18,ROT,Z 
+  1053   ADSP(18,7)=TMP 
+  1054   *GET,TMP,NODE,18,RF,FX 
+  1055   ARCT(18,2)=TMP 
+  1056   *GET,TMP,NODE,18,RF,FY 
+  1057   ARCT(18,3)=TMP 
+  1058   *GET,TMP,NODE,18,RF,FZ 
+  1059   ARCT(18,4)=TMP 
+  1060   *GET,TMP,NODE,18,RF,MX 
+  1061   ARCT(18,5)=TMP 
+  1062   *GET,TMP,NODE,18,RF,MY 
+  1063   ARCT(18,6)=TMP 
+  1064   *GET,TMP,NODE,18,RF,MZ 
+  1065   ARCT(18,7)=TMP 
+  1066   ADSP(19,1)=19  
+  1067   ARCT(19,1)=19  
+  1068   *GET,TMP,NODE,19,U,X   
+  1069   ADSP(19,2)=TMP 
+  1070   *GET,TMP,NODE,19,U,Y   
+  1071   ADSP(19,3)=TMP 
+  1072   *GET,TMP,NODE,19,U,Z   
+  1073   ADSP(19,4)=TMP 
+  1074   *GET,TMP,NODE,19,ROT,X 
+  1075   ADSP(19,5)=TMP 
+  1076   *GET,TMP,NODE,19,ROT,Y 
+  1077   ADSP(19,6)=TMP 
+  1078   *GET,TMP,NODE,19,ROT,Z 
+  1079   ADSP(19,7)=TMP 
+  1080   *GET,TMP,NODE,19,RF,FX 
+  1081   ARCT(19,2)=TMP 
+  1082   *GET,TMP,NODE,19,RF,FY 
+  1083   ARCT(19,3)=TMP 
+  1084   *GET,TMP,NODE,19,RF,FZ 
+  1085   ARCT(19,4)=TMP 
+  1086   *GET,TMP,NODE,19,RF,MX 
+  1087   ARCT(19,5)=TMP 
+  1088   *GET,TMP,NODE,19,RF,MY 
+  1089   ARCT(19,6)=TMP 
+  1090   *GET,TMP,NODE,19,RF,MZ 
+  1091   ARCT(19,7)=TMP 
+  1092   ADSP(20,1)=20  
+  1093   ARCT(20,1)=20  
+  1094   *GET,TMP,NODE,20,U,X   
+  1095   ADSP(20,2)=TMP 
+  1096   *GET,TMP,NODE,20,U,Y   
+  1097   ADSP(20,3)=TMP 
+  1098   *GET,TMP,NODE,20,U,Z   
+  1099   ADSP(20,4)=TMP 
+  1100   *GET,TMP,NODE,20,ROT,X 
+  1101   ADSP(20,5)=TMP 
+  1102   *GET,TMP,NODE,20,ROT,Y 
+  1103   ADSP(20,6)=TMP 
+  1104   *GET,TMP,NODE,20,ROT,Z 
+  1105   ADSP(20,7)=TMP 
+  1106   *GET,TMP,NODE,20,RF,FX 
+  1107   ARCT(20,2)=TMP 
+  1108   *GET,TMP,NODE,20,RF,FY 
+  1109   ARCT(20,3)=TMP 
+  1110   *GET,TMP,NODE,20,RF,FZ 
+  1111   ARCT(20,4)=TMP 
+  1112   *GET,TMP,NODE,20,RF,MX 
+  1113   ARCT(20,5)=TMP 
+  1114   *GET,TMP,NODE,20,RF,MY 
+  1115   ARCT(20,6)=TMP 
+  1116   *GET,TMP,NODE,20,RF,MZ 
+  1117   ARCT(20,7)=TMP 
+  1118   ADSP(21,1)=21  
+  1119   ARCT(21,1)=21  
+  1120   *GET,TMP,NODE,21,U,X   
+  1121   ADSP(21,2)=TMP 
+  1122   *GET,TMP,NODE,21,U,Y   
+  1123   ADSP(21,3)=TMP 
+  1124   *GET,TMP,NODE,21,U,Z   
+  1125   ADSP(21,4)=TMP 
+  1126   *GET,TMP,NODE,21,ROT,X 
+  1127   ADSP(21,5)=TMP 
+  1128   *GET,TMP,NODE,21,ROT,Y 
+  1129   ADSP(21,6)=TMP 
+  1130   *GET,TMP,NODE,21,ROT,Z 
+  1131   ADSP(21,7)=TMP 
+  1132   *GET,TMP,NODE,21,RF,FX 
+  1133   ARCT(21,2)=TMP 
+  1134   *GET,TMP,NODE,21,RF,FY 
+  1135   ARCT(21,3)=TMP 
+  1136   *GET,TMP,NODE,21,RF,FZ 
+  1137   ARCT(21,4)=TMP 
+  1138   *GET,TMP,NODE,21,RF,MX 
+  1139   ARCT(21,5)=TMP 
+  1140   *GET,TMP,NODE,21,RF,MY 
+  1141   ARCT(21,6)=TMP 
+  1142   *GET,TMP,NODE,21,RF,MZ 
+  1143   ARCT(21,7)=TMP 
+  1144   ADSP(22,1)=31  
+  1145   ARCT(22,1)=31  
+  1146   *GET,TMP,NODE,31,U,X   
+  1147   ADSP(22,2)=TMP 
+  1148   *GET,TMP,NODE,31,U,Y   
+  1149   ADSP(22,3)=TMP 
+  1150   *GET,TMP,NODE,31,U,Z   
+  1151   ADSP(22,4)=TMP 
+  1152   *GET,TMP,NODE,31,ROT,X 
+  1153   ADSP(22,5)=TMP 
+  1154   *GET,TMP,NODE,31,ROT,Y 
+  1155   ADSP(22,6)=TMP 
+  1156   *GET,TMP,NODE,31,ROT,Z 
+  1157   ADSP(22,7)=TMP 
+  1158   *GET,TMP,NODE,31,RF,FX 
+  1159   ARCT(22,2)=TMP 
+  1160   *GET,TMP,NODE,31,RF,FY 
+  1161   ARCT(22,3)=TMP 
+  1162   *GET,TMP,NODE,31,RF,FZ 
+  1163   ARCT(22,4)=TMP 
+  1164   *GET,TMP,NODE,31,RF,MX 
+  1165   ARCT(22,5)=TMP 
+  1166   *GET,TMP,NODE,31,RF,MY 
+  1167   ARCT(22,6)=TMP 
+  1168   *GET,TMP,NODE,31,RF,MZ 
+  1169   ARCT(22,7)=TMP 
+  1170   ADSP(23,1)=32  
+  1171   ARCT(23,1)=32  
+  1172   *GET,TMP,NODE,32,U,X   
+  1173   ADSP(23,2)=TMP 
+  1174   *GET,TMP,NODE,32,U,Y   
+  1175   ADSP(23,3)=TMP 
+  1176   *GET,TMP,NODE,32,U,Z   
+  1177   ADSP(23,4)=TMP 
+  1178   *GET,TMP,NODE,32,ROT,X 
+  1179   ADSP(23,5)=TMP 
+  1180   *GET,TMP,NODE,32,ROT,Y 
+  1181   ADSP(23,6)=TMP 
+  1182   *GET,TMP,NODE,32,ROT,Z 
+  1183   ADSP(23,7)=TMP 
+  1184   *GET,TMP,NODE,32,RF,FX 
+  1185   ARCT(23,2)=TMP 
+  1186   *GET,TMP,NODE,32,RF,FY 
+  1187   ARCT(23,3)=TMP 
+  1188   *GET,TMP,NODE,32,RF,FZ 
+  1189   ARCT(23,4)=TMP 
+  1190   *GET,TMP,NODE,32,RF,MX 
+  1191   ARCT(23,5)=TMP 
+  1192   *GET,TMP,NODE,32,RF,MY 
+  1193   ARCT(23,6)=TMP 
+  1194   *GET,TMP,NODE,32,RF,MZ 
+  1195   ARCT(23,7)=TMP 
+  1196   ADSP(24,1)=33  
+  1197   ARCT(24,1)=33  
+  1198   *GET,TMP,NODE,33,U,X   
+  1199   ADSP(24,2)=TMP 
+  1200   *GET,TMP,NODE,33,U,Y   
+  1201   ADSP(24,3)=TMP 
+  1202   *GET,TMP,NODE,33,U,Z   
+  1203   ADSP(24,4)=TMP 
+  1204   *GET,TMP,NODE,33,ROT,X 
+  1205   ADSP(24,5)=TMP 
+  1206   *GET,TMP,NODE,33,ROT,Y 
+  1207   ADSP(24,6)=TMP 
+  1208   *GET,TMP,NODE,33,ROT,Z 
+  1209   ADSP(24,7)=TMP 
+  1210   *GET,TMP,NODE,33,RF,FX 
+  1211   ARCT(24,2)=TMP 
+  1212   *GET,TMP,NODE,33,RF,FY 
+  1213   ARCT(24,3)=TMP 
+  1214   *GET,TMP,NODE,33,RF,FZ 
+  1215   ARCT(24,4)=TMP 
+  1216   *GET,TMP,NODE,33,RF,MX 
+  1217   ARCT(24,5)=TMP 
+  1218   *GET,TMP,NODE,33,RF,MY 
+  1219   ARCT(24,6)=TMP 
+  1220   *GET,TMP,NODE,33,RF,MZ 
+  1221   ARCT(24,7)=TMP 
+  1222   ADSP(25,1)=34  
+  1223   ARCT(25,1)=34  
+  1224   *GET,TMP,NODE,34,U,X   
+  1225   ADSP(25,2)=TMP 
+  1226   *GET,TMP,NODE,34,U,Y   
+  1227   ADSP(25,3)=TMP 
+  1228   *GET,TMP,NODE,34,U,Z   
+  1229   ADSP(25,4)=TMP 
+  1230   *GET,TMP,NODE,34,ROT,X 
+  1231   ADSP(25,5)=TMP 
+  1232   *GET,TMP,NODE,34,ROT,Y 
+  1233   ADSP(25,6)=TMP 
+  1234   *GET,TMP,NODE,34,ROT,Z 
+  1235   ADSP(25,7)=TMP 
+  1236   *GET,TMP,NODE,34,RF,FX 
+  1237   ARCT(25,2)=TMP 
+  1238   *GET,TMP,NODE,34,RF,FY 
+  1239   ARCT(25,3)=TMP 
+  1240   *GET,TMP,NODE,34,RF,FZ 
+  1241   ARCT(25,4)=TMP 
+  1242   *GET,TMP,NODE,34,RF,MX 
+  1243   ARCT(25,5)=TMP 
+  1244   *GET,TMP,NODE,34,RF,MY 
+  1245   ARCT(25,6)=TMP 
+  1246   *GET,TMP,NODE,34,RF,MZ 
+  1247   ARCT(25,7)=TMP 
+  1248   ADSP(26,1)=35  
+  1249   ARCT(26,1)=35  
+  1250   *GET,TMP,NODE,35,U,X   
+  1251   ADSP(26,2)=TMP 
+  1252   *GET,TMP,NODE,35,U,Y   
+  1253   ADSP(26,3)=TMP 
+  1254   *GET,TMP,NODE,35,U,Z   
+  1255   ADSP(26,4)=TMP 
+  1256   *GET,TMP,NODE,35,ROT,X 
+  1257   ADSP(26,5)=TMP 
+  1258   *GET,TMP,NODE,35,ROT,Y 
+  1259   ADSP(26,6)=TMP 
+  1260   *GET,TMP,NODE,35,ROT,Z 
+  1261   ADSP(26,7)=TMP 
+  1262   *GET,TMP,NODE,35,RF,FX 
+  1263   ARCT(26,2)=TMP 
+  1264   *GET,TMP,NODE,35,RF,FY 
+  1265   ARCT(26,3)=TMP 
+  1266   *GET,TMP,NODE,35,RF,FZ 
+  1267   ARCT(26,4)=TMP 
+  1268   *GET,TMP,NODE,35,RF,MX 
+  1269   ARCT(26,5)=TMP 
+  1270   *GET,TMP,NODE,35,RF,MY 
+  1271   ARCT(26,6)=TMP 
+  1272   *GET,TMP,NODE,35,RF,MZ 
+  1273   ARCT(26,7)=TMP 
+  1274   ADSP(27,1)=41  
+  1275   ARCT(27,1)=41  
+  1276   *GET,TMP,NODE,41,U,X   
+  1277   ADSP(27,2)=TMP 
+  1278   *GET,TMP,NODE,41,U,Y   
+  1279   ADSP(27,3)=TMP 
+  1280   *GET,TMP,NODE,41,U,Z   
+  1281   ADSP(27,4)=TMP 
+  1282   *GET,TMP,NODE,41,ROT,X 
+  1283   ADSP(27,5)=TMP 
+  1284   *GET,TMP,NODE,41,ROT,Y 
+  1285   ADSP(27,6)=TMP 
+  1286   *GET,TMP,NODE,41,ROT,Z 
+  1287   ADSP(27,7)=TMP 
+  1288   *GET,TMP,NODE,41,RF,FX 
+  1289   ARCT(27,2)=TMP 
+  1290   *GET,TMP,NODE,41,RF,FY 
+  1291   ARCT(27,3)=TMP 
+  1292   *GET,TMP,NODE,41,RF,FZ 
+  1293   ARCT(27,4)=TMP 
+  1294   *GET,TMP,NODE,41,RF,MX 
+  1295   ARCT(27,5)=TMP 
+  1296   *GET,TMP,NODE,41,RF,MY 
+  1297   ARCT(27,6)=TMP 
+  1298   *GET,TMP,NODE,41,RF,MZ 
+  1299   ARCT(27,7)=TMP 
+  1300   ADSP(28,1)=42  
+  1301   ARCT(28,1)=42  
+  1302   *GET,TMP,NODE,42,U,X   
+  1303   ADSP(28,2)=TMP 
+  1304   *GET,TMP,NODE,42,U,Y   
+  1305   ADSP(28,3)=TMP 
+  1306   *GET,TMP,NODE,42,U,Z   
+  1307   ADSP(28,4)=TMP 
+  1308   *GET,TMP,NODE,42,ROT,X 
+  1309   ADSP(28,5)=TMP 
+  1310   *GET,TMP,NODE,42,ROT,Y 
+  1311   ADSP(28,6)=TMP 
+  1312   *GET,TMP,NODE,42,ROT,Z 
+  1313   ADSP(28,7)=TMP 
+  1314   *GET,TMP,NODE,42,RF,FX 
+  1315   ARCT(28,2)=TMP 
+  1316   *GET,TMP,NODE,42,RF,FY 
+  1317   ARCT(28,3)=TMP 
+  1318   *GET,TMP,NODE,42,RF,FZ 
+  1319   ARCT(28,4)=TMP 
+  1320   *GET,TMP,NODE,42,RF,MX 
+  1321   ARCT(28,5)=TMP 
+  1322   *GET,TMP,NODE,42,RF,MY 
+  1323   ARCT(28,6)=TMP 
+  1324   *GET,TMP,NODE,42,RF,MZ 
+  1325   ARCT(28,7)=TMP 
+  1326   ADSP(29,1)=43  
+  1327   ARCT(29,1)=43  
+  1328   *GET,TMP,NODE,43,U,X   
+  1329   ADSP(29,2)=TMP 
+  1330   *GET,TMP,NODE,43,U,Y   
+  1331   ADSP(29,3)=TMP 
+  1332   *GET,TMP,NODE,43,U,Z   
+  1333   ADSP(29,4)=TMP 
+  1334   *GET,TMP,NODE,43,ROT,X 
+  1335   ADSP(29,5)=TMP 
+  1336   *GET,TMP,NODE,43,ROT,Y 
+  1337   ADSP(29,6)=TMP 
+  1338   *GET,TMP,NODE,43,ROT,Z 
+  1339   ADSP(29,7)=TMP 
+  1340   *GET,TMP,NODE,43,RF,FX 
+  1341   ARCT(29,2)=TMP 
+  1342   *GET,TMP,NODE,43,RF,FY 
+  1343   ARCT(29,3)=TMP 
+  1344   *GET,TMP,NODE,43,RF,FZ 
+  1345   ARCT(29,4)=TMP 
+  1346   *GET,TMP,NODE,43,RF,MX 
+  1347   ARCT(29,5)=TMP 
+  1348   *GET,TMP,NODE,43,RF,MY 
+  1349   ARCT(29,6)=TMP 
+  1350   *GET,TMP,NODE,43,RF,MZ 
+  1351   ARCT(29,7)=TMP 
+  1352   ADSP(30,1)=44  
+  1353   ARCT(30,1)=44  
+  1354   *GET,TMP,NODE,44,U,X   
+  1355   ADSP(30,2)=TMP 
+  1356   *GET,TMP,NODE,44,U,Y   
+  1357   ADSP(30,3)=TMP 
+  1358   *GET,TMP,NODE,44,U,Z   
+  1359   ADSP(30,4)=TMP 
+  1360   *GET,TMP,NODE,44,ROT,X 
+  1361   ADSP(30,5)=TMP 
+  1362   *GET,TMP,NODE,44,ROT,Y 
+  1363   ADSP(30,6)=TMP 
+  1364   *GET,TMP,NODE,44,ROT,Z 
+  1365   ADSP(30,7)=TMP 
+  1366   *GET,TMP,NODE,44,RF,FX 
+  1367   ARCT(30,2)=TMP 
+  1368   *GET,TMP,NODE,44,RF,FY 
+  1369   ARCT(30,3)=TMP 
+  1370   *GET,TMP,NODE,44,RF,FZ 
+  1371   ARCT(30,4)=TMP 
+  1372   *GET,TMP,NODE,44,RF,MX 
+  1373   ARCT(30,5)=TMP 
+  1374   *GET,TMP,NODE,44,RF,MY 
+  1375   ARCT(30,6)=TMP 
+  1376   *GET,TMP,NODE,44,RF,MZ 
+  1377   ARCT(30,7)=TMP 
+  1378   ADSP(31,1)=45  
+  1379   ARCT(31,1)=45  
+  1380   *GET,TMP,NODE,45,U,X   
+  1381   ADSP(31,2)=TMP 
+  1382   *GET,TMP,NODE,45,U,Y   
+  1383   ADSP(31,3)=TMP 
+  1384   *GET,TMP,NODE,45,U,Z   
+  1385   ADSP(31,4)=TMP 
+  1386   *GET,TMP,NODE,45,ROT,X 
+  1387   ADSP(31,5)=TMP 
+  1388   *GET,TMP,NODE,45,ROT,Y 
+  1389   ADSP(31,6)=TMP 
+  1390   *GET,TMP,NODE,45,ROT,Z 
+  1391   ADSP(31,7)=TMP 
+  1392   *GET,TMP,NODE,45,RF,FX 
+  1393   ARCT(31,2)=TMP 
+  1394   *GET,TMP,NODE,45,RF,FY 
+  1395   ARCT(31,3)=TMP 
+  1396   *GET,TMP,NODE,45,RF,FZ 
+  1397   ARCT(31,4)=TMP 
+  1398   *GET,TMP,NODE,45,RF,MX 
+  1399   ARCT(31,5)=TMP 
+  1400   *GET,TMP,NODE,45,RF,MY 
+  1401   ARCT(31,6)=TMP 
+  1402   *GET,TMP,NODE,45,RF,MZ 
+  1403   ARCT(31,7)=TMP 
+  1404   ADSP(32,1)=51  
+  1405   ARCT(32,1)=51  
+  1406   *GET,TMP,NODE,51,U,X   
+  1407   ADSP(32,2)=TMP 
+  1408   *GET,TMP,NODE,51,U,Y   
+  1409   ADSP(32,3)=TMP 
+  1410   *GET,TMP,NODE,51,U,Z   
+  1411   ADSP(32,4)=TMP 
+  1412   ADSP(32,5)=0.0 
+  1413   ADSP(32,6)=0.0 
+  1414   ADSP(32,7)=0.0 
+  1415   *GET,TMP,NODE,51,RF,FX 
+  1416   ARCT(32,2)=TMP 
+  1417   *GET,TMP,NODE,51,RF,FY 
+  1418   ARCT(32,3)=TMP 
+  1419   *GET,TMP,NODE,51,RF,FZ 
+  1420   ARCT(32,4)=TMP 
+  1421   ARCT(32,5)=0.0 
+  1422   ARCT(32,6)=0.0 
+  1423   ARCT(32,7)=0.0 
+  1424   ADSP(33,1)=52  
+  1425   ARCT(33,1)=52  
+  1426   *GET,TMP,NODE,52,U,X   
+  1427   ADSP(33,2)=TMP 
+  1428   *GET,TMP,NODE,52,U,Y   
+  1429   ADSP(33,3)=TMP 
+  1430   *GET,TMP,NODE,52,U,Z   
+  1431   ADSP(33,4)=TMP 
+  1432   ADSP(33,5)=0.0 
+  1433   ADSP(33,6)=0.0 
+  1434   ADSP(33,7)=0.0 
+  1435   *GET,TMP,NODE,52,RF,FX 
+  1436   ARCT(33,2)=TMP 
+  1437   *GET,TMP,NODE,52,RF,FY 
+  1438   ARCT(33,3)=TMP 
+  1439   *GET,TMP,NODE,52,RF,FZ 
+  1440   ARCT(33,4)=TMP 
+  1441   ARCT(33,5)=0.0 
+  1442   ARCT(33,6)=0.0 
+  1443   ARCT(33,7)=0.0 
+  1444   ADSP(34,1)=53  
+  1445   ARCT(34,1)=53  
+  1446   *GET,TMP,NODE,53,U,X   
+  1447   ADSP(34,2)=TMP 
+  1448   *GET,TMP,NODE,53,U,Y   
+  1449   ADSP(34,3)=TMP 
+  1450   *GET,TMP,NODE,53,U,Z   
+  1451   ADSP(34,4)=TMP 
+  1452   ADSP(34,5)=0.0 
+  1453   ADSP(34,6)=0.0 
+  1454   ADSP(34,7)=0.0 
+  1455   *GET,TMP,NODE,53,RF,FX 
+  1456   ARCT(34,2)=TMP 
+  1457   *GET,TMP,NODE,53,RF,FY 
+  1458   ARCT(34,3)=TMP 
+  1459   *GET,TMP,NODE,53,RF,FZ 
+  1460   ARCT(34,4)=TMP 
+  1461   ARCT(34,5)=0.0 
+  1462   ARCT(34,6)=0.0 
+  1463   ARCT(34,7)=0.0 
+  1464   ADSP(35,1)=54  
+  1465   ARCT(35,1)=54  
+  1466   *GET,TMP,NODE,54,U,X   
+  1467   ADSP(35,2)=TMP 
+  1468   *GET,TMP,NODE,54,U,Y   
+  1469   ADSP(35,3)=TMP 
+  1470   *GET,TMP,NODE,54,U,Z   
+  1471   ADSP(35,4)=TMP 
+  1472   ADSP(35,5)=0.0 
+  1473   ADSP(35,6)=0.0 
+  1474   ADSP(35,7)=0.0 
+  1475   *GET,TMP,NODE,54,RF,FX 
+  1476   ARCT(35,2)=TMP 
+  1477   *GET,TMP,NODE,54,RF,FY 
+  1478   ARCT(35,3)=TMP 
+  1479   *GET,TMP,NODE,54,RF,FZ 
+  1480   ARCT(35,4)=TMP 
+  1481   ARCT(35,5)=0.0 
+  1482   ARCT(35,6)=0.0 
+  1483   ARCT(35,7)=0.0 
+  1484   ADSP(36,1)=55  
+  1485   ARCT(36,1)=55  
+  1486   *GET,TMP,NODE,55,U,X   
+  1487   ADSP(36,2)=TMP 
+  1488   *GET,TMP,NODE,55,U,Y   
+  1489   ADSP(36,3)=TMP 
+  1490   *GET,TMP,NODE,55,U,Z   
+  1491   ADSP(36,4)=TMP 
+  1492   ADSP(36,5)=0.0 
+  1493   ADSP(36,6)=0.0 
+  1494   ADSP(36,7)=0.0 
+  1495   *GET,TMP,NODE,55,RF,FX 
+  1496   ARCT(36,2)=TMP 
+  1497   *GET,TMP,NODE,55,RF,FY 
+  1498   ARCT(36,3)=TMP 
+  1499   *GET,TMP,NODE,55,RF,FZ 
+  1500   ARCT(36,4)=TMP 
+  1501   ARCT(36,5)=0.0 
+  1502   ARCT(36,6)=0.0 
+  1503   ARCT(36,7)=0.0 
+  1504   ADSP(37,1)=56  
+  1505   ARCT(37,1)=56  
+  1506   *GET,TMP,NODE,56,U,X   
+  1507   ADSP(37,2)=TMP 
+  1508   *GET,TMP,NODE,56,U,Y   
+  1509   ADSP(37,3)=TMP 
+  1510   *GET,TMP,NODE,56,U,Z   
+  1511   ADSP(37,4)=TMP 
+  1512   ADSP(37,5)=0.0 
+  1513   ADSP(37,6)=0.0 
+  1514   ADSP(37,7)=0.0 
+  1515   *GET,TMP,NODE,56,RF,FX 
+  1516   ARCT(37,2)=TMP 
+  1517   *GET,TMP,NODE,56,RF,FY 
+  1518   ARCT(37,3)=TMP 
+  1519   *GET,TMP,NODE,56,RF,FZ 
+  1520   ARCT(37,4)=TMP 
+  1521   ARCT(37,5)=0.0 
+  1522   ARCT(37,6)=0.0 
+  1523   ARCT(37,7)=0.0 
+  1524   ADSP(38,1)=57  
+  1525   ARCT(38,1)=57  
+  1526   *GET,TMP,NODE,57,U,X   
+  1527   ADSP(38,2)=TMP 
+  1528   *GET,TMP,NODE,57,U,Y   
+  1529   ADSP(38,3)=TMP 
+  1530   *GET,TMP,NODE,57,U,Z   
+  1531   ADSP(38,4)=TMP 
+  1532   ADSP(38,5)=0.0 
+  1533   ADSP(38,6)=0.0 
+  1534   ADSP(38,7)=0.0 
+  1535   *GET,TMP,NODE,57,RF,FX 
+  1536   ARCT(38,2)=TMP 
+  1537   *GET,TMP,NODE,57,RF,FY 
+  1538   ARCT(38,3)=TMP 
+  1539   *GET,TMP,NODE,57,RF,FZ 
+  1540   ARCT(38,4)=TMP 
+  1541   ARCT(38,5)=0.0 
+  1542   ARCT(38,6)=0.0 
+  1543   ARCT(38,7)=0.0 
+  1544   ADSP(39,1)=58  
+  1545   ARCT(39,1)=58  
+  1546   *GET,TMP,NODE,58,U,X   
+  1547   ADSP(39,2)=TMP 
+  1548   *GET,TMP,NODE,58,U,Y   
+  1549   ADSP(39,3)=TMP 
+  1550   *GET,TMP,NODE,58,U,Z   
+  1551   ADSP(39,4)=TMP 
+  1552   ADSP(39,5)=0.0 
+  1553   ADSP(39,6)=0.0 
+  1554   ADSP(39,7)=0.0 
+  1555   *GET,TMP,NODE,58,RF,FX 
+  1556   ARCT(39,2)=TMP 
+  1557   *GET,TMP,NODE,58,RF,FY 
+  1558   ARCT(39,3)=TMP 
+  1559   *GET,TMP,NODE,58,RF,FZ 
+  1560   ARCT(39,4)=TMP 
+  1561   ARCT(39,5)=0.0 
+  1562   ARCT(39,6)=0.0 
+  1563   ARCT(39,7)=0.0 
+  1564   ADSP(40,1)=59  
+  1565   ARCT(40,1)=59  
+  1566   *GET,TMP,NODE,59,U,X   
+  1567   ADSP(40,2)=TMP 
+  1568   *GET,TMP,NODE,59,U,Y   
+  1569   ADSP(40,3)=TMP 
+  1570   *GET,TMP,NODE,59,U,Z   
+  1571   ADSP(40,4)=TMP 
+  1572   ADSP(40,5)=0.0 
+  1573   ADSP(40,6)=0.0 
+  1574   ADSP(40,7)=0.0 
+  1575   *GET,TMP,NODE,59,RF,FX 
+  1576   ARCT(40,2)=TMP 
+  1577   *GET,TMP,NODE,59,RF,FY 
+  1578   ARCT(40,3)=TMP 
+  1579   *GET,TMP,NODE,59,RF,FZ 
+  1580   ARCT(40,4)=TMP 
+  1581   ARCT(40,5)=0.0 
+  1582   ARCT(40,6)=0.0 
+  1583   ARCT(40,7)=0.0 
+  1584   ADSP(41,1)=60  
+  1585   ARCT(41,1)=60  
+  1586   *GET,TMP,NODE,60,U,X   
+  1587   ADSP(41,2)=TMP 
+  1588   *GET,TMP,NODE,60,U,Y   
+  1589   ADSP(41,3)=TMP 
+  1590   *GET,TMP,NODE,60,U,Z   
+  1591   ADSP(41,4)=TMP 
+  1592   ADSP(41,5)=0.0 
+  1593   ADSP(41,6)=0.0 
+  1594   ADSP(41,7)=0.0 
+  1595   *GET,TMP,NODE,60,RF,FX 
+  1596   ARCT(41,2)=TMP 
+  1597   *GET,TMP,NODE,60,RF,FY 
+  1598   ARCT(41,3)=TMP 
+  1599   *GET,TMP,NODE,60,RF,FZ 
+  1600   ARCT(41,4)=TMP 
+  1601   ARCT(41,5)=0.0 
+  1602   ARCT(41,6)=0.0 
+  1603   ARCT(41,7)=0.0 
+  1604   ADSP(42,1)=61  
+  1605   ARCT(42,1)=61  
+  1606   *GET,TMP,NODE,61,U,X   
+  1607   ADSP(42,2)=TMP 
+  1608   *GET,TMP,NODE,61,U,Y   
+  1609   ADSP(42,3)=TMP 
+  1610   *GET,TMP,NODE,61,U,Z   
+  1611   ADSP(42,4)=TMP 
+  1612   ADSP(42,5)=0.0 
+  1613   ADSP(42,6)=0.0 
+  1614   ADSP(42,7)=0.0 
+  1615   *GET,TMP,NODE,61,RF,FX 
+  1616   ARCT(42,2)=TMP 
+  1617   *GET,TMP,NODE,61,RF,FY 
+  1618   ARCT(42,3)=TMP 
+  1619   *GET,TMP,NODE,61,RF,FZ 
+  1620   ARCT(42,4)=TMP 
+  1621   ARCT(42,5)=0.0 
+  1622   ARCT(42,6)=0.0 
+  1623   ARCT(42,7)=0.0 
+  1624   ADSP(43,1)=62  
+  1625   ARCT(43,1)=62  
+  1626   *GET,TMP,NODE,62,U,X   
+  1627   ADSP(43,2)=TMP 
+  1628   *GET,TMP,NODE,62,U,Y   
+  1629   ADSP(43,3)=TMP 
+  1630   *GET,TMP,NODE,62,U,Z   
+  1631   ADSP(43,4)=TMP 
+  1632   ADSP(43,5)=0.0 
+  1633   ADSP(43,6)=0.0 
+  1634   ADSP(43,7)=0.0 
+  1635   *GET,TMP,NODE,62,RF,FX 
+  1636   ARCT(43,2)=TMP 
+  1637   *GET,TMP,NODE,62,RF,FY 
+  1638   ARCT(43,3)=TMP 
+  1639   *GET,TMP,NODE,62,RF,FZ 
+  1640   ARCT(43,4)=TMP 
+  1641   ARCT(43,5)=0.0 
+  1642   ARCT(43,6)=0.0 
+  1643   ARCT(43,7)=0.0 
+  1644   ADSP(44,1)=63  
+  1645   ARCT(44,1)=63  
+  1646   *GET,TMP,NODE,63,U,X   
+  1647   ADSP(44,2)=TMP 
+  1648   *GET,TMP,NODE,63,U,Y   
+  1649   ADSP(44,3)=TMP 
+  1650   *GET,TMP,NODE,63,U,Z   
+  1651   ADSP(44,4)=TMP 
+  1652   ADSP(44,5)=0.0 
+  1653   ADSP(44,6)=0.0 
+  1654   ADSP(44,7)=0.0 
+  1655   *GET,TMP,NODE,63,RF,FX 
+  1656   ARCT(44,2)=TMP 
+  1657   *GET,TMP,NODE,63,RF,FY 
+  1658   ARCT(44,3)=TMP 
+  1659   *GET,TMP,NODE,63,RF,FZ 
+  1660   ARCT(44,4)=TMP 
+  1661   ARCT(44,5)=0.0 
+  1662   ARCT(44,6)=0.0 
+  1663   ARCT(44,7)=0.0 
+  1664   ADSP(45,1)=64  
+  1665   ARCT(45,1)=64  
+  1666   *GET,TMP,NODE,64,U,X   
+  1667   ADSP(45,2)=TMP 
+  1668   *GET,TMP,NODE,64,U,Y   
+  1669   ADSP(45,3)=TMP 
+  1670   *GET,TMP,NODE,64,U,Z   
+  1671   ADSP(45,4)=TMP 
+  1672   ADSP(45,5)=0.0 
+  1673   ADSP(45,6)=0.0 
+  1674   ADSP(45,7)=0.0 
+  1675   *GET,TMP,NODE,64,RF,FX 
+  1676   ARCT(45,2)=TMP 
+  1677   *GET,TMP,NODE,64,RF,FY 
+  1678   ARCT(45,3)=TMP 
+  1679   *GET,TMP,NODE,64,RF,FZ 
+  1680   ARCT(45,4)=TMP 
+  1681   ARCT(45,5)=0.0 
+  1682   ARCT(45,6)=0.0 
+  1683   ARCT(45,7)=0.0 
+  1684   ADSP(46,1)=65  
+  1685   ARCT(46,1)=65  
+  1686   *GET,TMP,NODE,65,U,X   
+  1687   ADSP(46,2)=TMP 
+  1688   *GET,TMP,NODE,65,U,Y   
+  1689   ADSP(46,3)=TMP 
+  1690   *GET,TMP,NODE,65,U,Z   
+  1691   ADSP(46,4)=TMP 
+  1692   ADSP(46,5)=0.0 
+  1693   ADSP(46,6)=0.0 
+  1694   ADSP(46,7)=0.0 
+  1695   *GET,TMP,NODE,65,RF,FX 
+  1696   ARCT(46,2)=TMP 
+  1697   *GET,TMP,NODE,65,RF,FY 
+  1698   ARCT(46,3)=TMP 
+  1699   *GET,TMP,NODE,65,RF,FZ 
+  1700   ARCT(46,4)=TMP 
+  1701   ARCT(46,5)=0.0 
+  1702   ARCT(46,6)=0.0 
+  1703   ARCT(46,7)=0.0 
+  1704   ADSP(47,1)=66  
+  1705   ARCT(47,1)=66  
+  1706   *GET,TMP,NODE,66,U,X   
+  1707   ADSP(47,2)=TMP 
+  1708   *GET,TMP,NODE,66,U,Y   
+  1709   ADSP(47,3)=TMP 
+  1710   *GET,TMP,NODE,66,U,Z   
+  1711   ADSP(47,4)=TMP 
+  1712   ADSP(47,5)=0.0 
+  1713   ADSP(47,6)=0.0 
+  1714   ADSP(47,7)=0.0 
+  1715   *GET,TMP,NODE,66,RF,FX 
+  1716   ARCT(47,2)=TMP 
+  1717   *GET,TMP,NODE,66,RF,FY 
+  1718   ARCT(47,3)=TMP 
+  1719   *GET,TMP,NODE,66,RF,FZ 
+  1720   ARCT(47,4)=TMP 
+  1721   ARCT(47,5)=0.0 
+  1722   ARCT(47,6)=0.0 
+  1723   ARCT(47,7)=0.0 
+  1724   ADSP(48,1)=67  
+  1725   ARCT(48,1)=67  
+  1726   *GET,TMP,NODE,67,U,X   
+  1727   ADSP(48,2)=TMP 
+  1728   *GET,TMP,NODE,67,U,Y   
+  1729   ADSP(48,3)=TMP 
+  1730   *GET,TMP,NODE,67,U,Z   
+  1731   ADSP(48,4)=TMP 
+  1732   ADSP(48,5)=0.0 
+  1733   ADSP(48,6)=0.0 
+  1734   ADSP(48,7)=0.0 
+  1735   *GET,TMP,NODE,67,RF,FX 
+  1736   ARCT(48,2)=TMP 
+  1737   *GET,TMP,NODE,67,RF,FY 
+  1738   ARCT(48,3)=TMP 
+  1739   *GET,TMP,NODE,67,RF,FZ 
+  1740   ARCT(48,4)=TMP 
+  1741   ARCT(48,5)=0.0 
+  1742   ARCT(48,6)=0.0 
+  1743   ARCT(48,7)=0.0 
+  1744   ADSP(49,1)=68  
+  1745   ARCT(49,1)=68  
+  1746   *GET,TMP,NODE,68,U,X   
+  1747   ADSP(49,2)=TMP 
+  1748   *GET,TMP,NODE,68,U,Y   
+  1749   ADSP(49,3)=TMP 
+  1750   *GET,TMP,NODE,68,U,Z   
+  1751   ADSP(49,4)=TMP 
+  1752   ADSP(49,5)=0.0 
+  1753   ADSP(49,6)=0.0 
+  1754   ADSP(49,7)=0.0 
+  1755   *GET,TMP,NODE,68,RF,FX 
+  1756   ARCT(49,2)=TMP 
+  1757   *GET,TMP,NODE,68,RF,FY 
+  1758   ARCT(49,3)=TMP 
+  1759   *GET,TMP,NODE,68,RF,FZ 
+  1760   ARCT(49,4)=TMP 
+  1761   ARCT(49,5)=0.0 
+  1762   ARCT(49,6)=0.0 
+  1763   ARCT(49,7)=0.0 
+  1764   ADSP(50,1)=69  
+  1765   ARCT(50,1)=69  
+  1766   *GET,TMP,NODE,69,U,X   
+  1767   ADSP(50,2)=TMP 
+  1768   *GET,TMP,NODE,69,U,Y   
+  1769   ADSP(50,3)=TMP 
+  1770   *GET,TMP,NODE,69,U,Z   
+  1771   ADSP(50,4)=TMP 
+  1772   ADSP(50,5)=0.0 
+  1773   ADSP(50,6)=0.0 
+  1774   ADSP(50,7)=0.0 
+  1775   *GET,TMP,NODE,69,RF,FX 
+  1776   ARCT(50,2)=TMP 
+  1777   *GET,TMP,NODE,69,RF,FY 
+  1778   ARCT(50,3)=TMP 
+  1779   *GET,TMP,NODE,69,RF,FZ 
+  1780   ARCT(50,4)=TMP 
+  1781   ARCT(50,5)=0.0 
+  1782   ARCT(50,6)=0.0 
+  1783   ARCT(50,7)=0.0 
+  1784  *CFOPEN,cb3d25_combo_nl_ansys_disp,csv  
+  1785  *VWRITE,ADSP(1,1),ADSP(1,2),ADSP(1,3),ADSP(1,4),ADSP(1,5),ADSP(1,6),ADSP(1,7)   
+  1786   (1X,F8.0,6(1X,E18.10)) 
+  1787  *CFCLOS 
+  1788  *CFOPEN,cb3d25_combo_nl_ansys_reac,csv  
+  1789  *VWRITE,ARCT(1,1),ARCT(1,2),ARCT(1,3),ARCT(1,4),ARCT(1,5),ARCT(1,6),ARCT(1,7)   
+  1790   (1X,F8.0,6(1X,E18.10)) 
+  1791  *CFCLOS 
+  1792  ! ---- LINK180 cable axial force (SMISC 1) ---- 
+  1793  ESEL,S,TYPE,,3  
+  1794  ESEL,A,TYPE,,4  
+  1795  ETABLE,LKN,SMISC,1  
+  1796  *DIM,ALK,ARRAY,57,2 
+  1797   ALK(1,1)=51
+  1798   *GET,TMP,ELEM,29,ETAB,LKN  
+  1799   ALK(1,2)=TMP   
+  1800   ALK(2,1)=52
+  1801   *GET,TMP,ELEM,30,ETAB,LKN  
+  1802   ALK(2,2)=TMP   
+  1803   ALK(3,1)=53
+  1804   *GET,TMP,ELEM,31,ETAB,LKN  
+  1805   ALK(3,2)=TMP   
+  1806   ALK(4,1)=54
+  1807   *GET,TMP,ELEM,32,ETAB,LKN  
+  1808   ALK(4,2)=TMP   
+  1809   ALK(5,1)=55
+  1810   *GET,TMP,ELEM,33,ETAB,LKN  
+  1811   ALK(5,2)=TMP   
+  1812   ALK(6,1)=56
+  1813   *GET,TMP,ELEM,34,ETAB,LKN  
+  1814   ALK(6,2)=TMP   
+  1815   ALK(7,1)=57
+  1816   *GET,TMP,ELEM,35,ETAB,LKN  
+  1817   ALK(7,2)=TMP   
+  1818   ALK(8,1)=58
+  1819   *GET,TMP,ELEM,36,ETAB,LKN  
+  1820   ALK(8,2)=TMP   
+  1821   ALK(9,1)=59
+  1822   *GET,TMP,ELEM,37,ETAB,LKN  
+  1823   ALK(9,2)=TMP   
+  1824   ALK(10,1)=60   
+  1825   *GET,TMP,ELEM,38,ETAB,LKN  
+  1826   ALK(10,2)=TMP  
+  1827   ALK(11,1)=61   
+  1828   *GET,TMP,ELEM,39,ETAB,LKN  
+  1829   ALK(11,2)=TMP  
+  1830   ALK(12,1)=62   
+  1831   *GET,TMP,ELEM,40,ETAB,LKN  
+  1832   ALK(12,2)=TMP  
+  1833   ALK(13,1)=63   
+  1834   *GET,TMP,ELEM,41,ETAB,LKN  
+  1835   ALK(13,2)=TMP  
+  1836   ALK(14,1)=64   
+  1837   *GET,TMP,ELEM,42,ETAB,LKN  
+  1838   ALK(14,2)=TMP  
+  1839   ALK(15,1)=65   
+  1840   *GET,TMP,ELEM,43,ETAB,LKN  
+  1841   ALK(15,2)=TMP  
+  1842   ALK(16,1)=66   
+  1843   *GET,TMP,ELEM,44,ETAB,LKN  
+  1844   ALK(16,2)=TMP  
+  1845   ALK(17,1)=67   
+  1846   *GET,TMP,ELEM,45,ETAB,LKN  
+  1847   ALK(17,2)=TMP  
+  1848   ALK(18,1)=68   
+  1849   *GET,TMP,ELEM,46,ETAB,LKN  
+  1850   ALK(18,2)=TMP  
+  1851   ALK(19,1)=69   
+  1852   *GET,TMP,ELEM,47,ETAB,LKN  
+  1853   ALK(19,2)=TMP  
+  1854   ALK(20,1)=70   
+  1855   *GET,TMP,ELEM,48,ETAB,LKN  
+  1856   ALK(20,2)=TMP  
+  1857   ALK(21,1)=81   
+  1858   *GET,TMP,ELEM,49,ETAB,LKN  
+  1859   ALK(21,2)=TMP  
+  1860   ALK(22,1)=82   
+  1861   *GET,TMP,ELEM,50,ETAB,LKN  
+  1862   ALK(22,2)=TMP  
+  1863   ALK(23,1)=83   
+  1864   *GET,TMP,ELEM,51,ETAB,LKN  
+  1865   ALK(23,2)=TMP  
+  1866   ALK(24,1)=84   
+  1867   *GET,TMP,ELEM,52,ETAB,LKN  
+  1868   ALK(24,2)=TMP  
+  1869   ALK(25,1)=85   
+  1870   *GET,TMP,ELEM,53,ETAB,LKN  
+  1871   ALK(25,2)=TMP  
+  1872   ALK(26,1)=86   
+  1873   *GET,TMP,ELEM,54,ETAB,LKN  
+  1874   ALK(26,2)=TMP  
+  1875   ALK(27,1)=87   
+  1876   *GET,TMP,ELEM,55,ETAB,LKN  
+  1877   ALK(27,2)=TMP  
+  1878   ALK(28,1)=88   
+  1879   *GET,TMP,ELEM,56,ETAB,LKN  
+  1880   ALK(28,2)=TMP  
+  1881   ALK(29,1)=89   
+  1882   *GET,TMP,ELEM,57,ETAB,LKN  
+  1883   ALK(29,2)=TMP  
+  1884   ALK(30,1)=90   
+  1885   *GET,TMP,ELEM,58,ETAB,LKN  
+  1886   ALK(30,2)=TMP  
+  1887   ALK(31,1)=91   
+  1888   *GET,TMP,ELEM,59,ETAB,LKN  
+  1889   ALK(31,2)=TMP  
+  1890   ALK(32,1)=92   
+  1891   *GET,TMP,ELEM,60,ETAB,LKN  
+  1892   ALK(32,2)=TMP  
+  1893   ALK(33,1)=93   
+  1894   *GET,TMP,ELEM,61,ETAB,LKN  
+  1895   ALK(33,2)=TMP  
+  1896   ALK(34,1)=94   
+  1897   *GET,TMP,ELEM,62,ETAB,LKN  
+  1898   ALK(34,2)=TMP  
+  1899   ALK(35,1)=95   
+  1900   *GET,TMP,ELEM,63,ETAB,LKN  
+  1901   ALK(35,2)=TMP  
+  1902   ALK(36,1)=96   
+  1903   *GET,TMP,ELEM,64,ETAB,LKN  
+  1904   ALK(36,2)=TMP  
+  1905   ALK(37,1)=97   
+  1906   *GET,TMP,ELEM,65,ETAB,LKN  
+  1907   ALK(37,2)=TMP  
+  1908   ALK(38,1)=101  
+  1909   *GET,TMP,ELEM,66,ETAB,LKN  
+  1910   ALK(38,2)=TMP  
+  1911   ALK(39,1)=102  
+  1912   *GET,TMP,ELEM,67,ETAB,LKN  
+  1913   ALK(39,2)=TMP  
+  1914   ALK(40,1)=103  
+  1915   *GET,TMP,ELEM,68,ETAB,LKN  
+  1916   ALK(40,2)=TMP  
+  1917   ALK(41,1)=104  
+  1918   *GET,TMP,ELEM,69,ETAB,LKN  
+  1919   ALK(41,2)=TMP  
+  1920   ALK(42,1)=105  
+  1921   *GET,TMP,ELEM,70,ETAB,LKN  
+  1922   ALK(42,2)=TMP  
+  1923   ALK(43,1)=106  
+  1924   *GET,TMP,ELEM,71,ETAB,LKN  
+  1925   ALK(43,2)=TMP  
+  1926   ALK(44,1)=107  
+  1927   *GET,TMP,ELEM,72,ETAB,LKN  
+  1928   ALK(44,2)=TMP  
+  1929   ALK(45,1)=108  
+  1930   *GET,TMP,ELEM,73,ETAB,LKN  
+  1931   ALK(45,2)=TMP  
+  1932   ALK(46,1)=109  
+  1933   *GET,TMP,ELEM,74,ETAB,LKN  
+  1934   ALK(46,2)=TMP  
+  1935   ALK(47,1)=110  
+  1936   *GET,TMP,ELEM,75,ETAB,LKN  
+  1937   ALK(47,2)=TMP  
+  1938   ALK(48,1)=111  
+  1939   *GET,TMP,ELEM,76,ETAB,LKN  
+  1940   ALK(48,2)=TMP  
+  1941   ALK(49,1)=112  
+  1942   *GET,TMP,ELEM,77,ETAB,LKN  
+  1943   ALK(49,2)=TMP  
+  1944   ALK(50,1)=113  
+  1945   *GET,TMP,ELEM,78,ETAB,LKN  
+  1946   ALK(50,2)=TMP  
+  1947   ALK(51,1)=114  
+  1948   *GET,TMP,ELEM,79,ETAB,LKN  
+  1949   ALK(51,2)=TMP  
+  1950   ALK(52,1)=115  
+  1951   *GET,TMP,ELEM,80,ETAB,LKN  
+  1952   ALK(52,2)=TMP  
+  1953   ALK(53,1)=116  
+  1954   *GET,TMP,ELEM,81,ETAB,LKN  
+  1955   ALK(53,2)=TMP  
+  1956   ALK(54,1)=117  
+  1957   *GET,TMP,ELEM,82,ETAB,LKN  
+  1958   ALK(54,2)=TMP  
+  1959   ALK(55,1)=118  
+  1960   *GET,TMP,ELEM,83,ETAB,LKN  
+  1961   ALK(55,2)=TMP  
+  1962   ALK(56,1)=119  
+  1963   *GET,TMP,ELEM,84,ETAB,LKN  
+  1964   ALK(56,2)=TMP  
+  1965   ALK(57,1)=120  
+  1966   *GET,TMP,ELEM,85,ETAB,LKN  
+  1967   ALK(57,2)=TMP  
+  1968  *CFOPEN,cb3d25_combo_nl_ansys_link,csv  
+  1969  *VWRITE,ALK(1,1),ALK(1,2)   
+  1970   (1X,F8.0,1(1X,E18.10)) 
+  1971  *CFCLOS 
+  1972  ESEL,ALL
+  1973  FINISH  
+  1974  /EXIT,NOSAVE
+
+ RUN SETUP PROCEDURE FROM FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans
+
+ /INPUT FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans  LINE=       0
+
+ TITLE= 
+ CB3D25 cable-stayed-suspension cooperative vs ANSYS NLGEOM - BEAM4+LINK180 NLG
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   17:29:55  NOV 23, 2026 CP=      0.328
+
+ CB3D25 cable-stayed-suspension cooperative vs ANSYS NLGEOM - BEAM4+LINK180 NLG
+
+
+
+          ***** ANSYS ANALYSIS DEFINITION (PREP7) *****
+
+ ELEMENT TYPE       1 IS BEAM4        3-D ELASTIC BEAM            
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       2 IS BEAM4        3-D ELASTIC BEAM            
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       3 IS LINK180      3-D SPAR                    
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       3 IS LINK180      3-D SPAR                    
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ *** WARNING ***                         CP =       0.328   TIME= 17:29:55
+ For element type = 3 (LINK180), KEYOPT(3) = 1 is an undocumented        
+ option.                                                                 
+
+ ELEMENT TYPE       3 IS LINK180      3-D TENSION-ONLY SPAR       
+  KEYOPT( 1- 6)=        0      0      1        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       4 IS LINK180      3-D SPAR                    
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       4 IS LINK180      3-D SPAR                    
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ *** WARNING ***                         CP =       0.328   TIME= 17:29:55
+ For element type = 4 (LINK180), KEYOPT(3) = 1 is an undocumented        
+ option.                                                                 
+
+ ELEMENT TYPE       4 IS LINK180      3-D TENSION-ONLY SPAR       
+  KEYOPT( 1- 6)=        0      0      1        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ REAL CONSTANT SET       1  ITEMS   1 TO   6
+   0.78976      0.78450       1.5690       3.0000       1.0000       0.0000    
+
+ REAL CONSTANT SET       1  ITEMS   7 TO  12
+    0.0000       4.3262       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       2  ITEMS   1 TO   6
+    4.0000       1.3333       1.3333       1.0000       1.0000       0.0000    
+
+ REAL CONSTANT SET       2  ITEMS   7 TO  12
+    0.0000       2.1333       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       3  ITEMS   1 TO   6
+   0.30000E-01   0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       4  ITEMS   1 TO   6
+   0.50000E-02   0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ MATERIAL         1     EX   =  0.2060000E+12  
+
+ MATERIAL         1     PRXY =  0.3000000      
+
+ MATERIAL         2     EX   =  0.3450000E+11  
+
+ MATERIAL         2     PRXY =  0.3000000      
+
+ MATERIAL         3     EX   =  0.1950000E+12  
+
+ MATERIAL         3     PRXY =  0.3000000      
+
+ MATERIAL         1     GXY  =  0.7923077E+11  
+
+ MATERIAL         2     GXY  =  0.1437500E+11  
+
+ NODE         1  KCS=      0  X,Y,Z=  0.0000       0.0000       0.0000     
+
+ NODE         2  KCS=      0  X,Y,Z=  10.000       0.0000       0.0000     
+
+ NODE         3  KCS=      0  X,Y,Z=  20.000       0.0000       0.0000     
+
+ NODE         4  KCS=      0  X,Y,Z=  30.000       0.0000       0.0000     
+
+ NODE         5  KCS=      0  X,Y,Z=  40.000       0.0000       0.0000     
+
+ NODE         6  KCS=      0  X,Y,Z=  50.000       0.0000       0.0000     
+
+ NODE         7  KCS=      0  X,Y,Z=  60.000       0.0000       0.0000     
+
+ NODE         8  KCS=      0  X,Y,Z=  70.000       0.0000       0.0000     
+
+ NODE         9  KCS=      0  X,Y,Z=  80.000       0.0000       0.0000     
+
+ NODE        10  KCS=      0  X,Y,Z=  90.000       0.0000       0.0000     
+
+ NODE        11  KCS=      0  X,Y,Z=  100.00       0.0000       0.0000     
+
+ NODE        12  KCS=      0  X,Y,Z=  110.00       0.0000       0.0000     
+
+ NODE        13  KCS=      0  X,Y,Z=  120.00       0.0000       0.0000     
+
+ NODE        14  KCS=      0  X,Y,Z=  130.00       0.0000       0.0000     
+
+ NODE        15  KCS=      0  X,Y,Z=  140.00       0.0000       0.0000     
+
+ NODE        16  KCS=      0  X,Y,Z=  150.00       0.0000       0.0000     
+
+ NODE        17  KCS=      0  X,Y,Z=  160.00       0.0000       0.0000     
+
+ NODE        18  KCS=      0  X,Y,Z=  170.00       0.0000       0.0000     
+
+ NODE        19  KCS=      0  X,Y,Z=  180.00       0.0000       0.0000     
+
+ NODE        20  KCS=      0  X,Y,Z=  190.00       0.0000       0.0000     
+
+ NODE        21  KCS=      0  X,Y,Z=  200.00       0.0000       0.0000     
+
+ NODE        31  KCS=      0  X,Y,Z=  40.000       0.0000      -6.0000     
+
+ NODE        32  KCS=      0  X,Y,Z=  40.000       0.0000     -0.25000     
+
+ NODE        33  KCS=      0  X,Y,Z=  40.000       0.0000       5.5000     
+
+ NODE        34  KCS=      0  X,Y,Z=  40.000       0.0000       11.250     
+
+ NODE        35  KCS=      0  X,Y,Z=  40.000       0.0000       17.000     
+
+ NODE        41  KCS=      0  X,Y,Z=  160.00       0.0000      -6.0000     
+
+ NODE        42  KCS=      0  X,Y,Z=  160.00       0.0000     -0.25000     
+
+ NODE        43  KCS=      0  X,Y,Z=  160.00       0.0000       5.5000     
+
+ NODE        44  KCS=      0  X,Y,Z=  160.00       0.0000       11.250     
+
+ NODE        45  KCS=      0  X,Y,Z=  160.00       0.0000       17.000     
+
+ NODE        51  KCS=      0  X,Y,Z= -8.0000       0.0000       0.0000     
+
+ NODE        52  KCS=      0  X,Y,Z=  10.000       0.0000       4.8750     
+
+ NODE        53  KCS=      0  X,Y,Z=  20.000       0.0000       8.2500     
+
+ NODE        54  KCS=      0  X,Y,Z=  30.000       0.0000       12.292     
+
+ NODE        55  KCS=      0  X,Y,Z=  50.000       0.0000       13.333     
+
+ NODE        56  KCS=      0  X,Y,Z=  60.000       0.0000       10.333     
+
+ NODE        57  KCS=      0  X,Y,Z=  70.000       0.0000       8.0000     
+
+ NODE        58  KCS=      0  X,Y,Z=  80.000       0.0000       6.3333     
+
+ NODE        59  KCS=      0  X,Y,Z=  90.000       0.0000       5.3333     
+
+ NODE        60  KCS=      0  X,Y,Z=  100.00       0.0000       5.0000     
+
+ NODE        61  KCS=      0  X,Y,Z=  110.00       0.0000       5.3333     
+
+ NODE        62  KCS=      0  X,Y,Z=  120.00       0.0000       6.3333     
+
+ NODE        63  KCS=      0  X,Y,Z=  130.00       0.0000       8.0000     
+
+ NODE        64  KCS=      0  X,Y,Z=  140.00       0.0000       10.333     
+
+ NODE        65  KCS=      0  X,Y,Z=  150.00       0.0000       13.333     
+
+ NODE        66  KCS=      0  X,Y,Z=  170.00       0.0000       12.292     
+
+ NODE        67  KCS=      0  X,Y,Z=  180.00       0.0000       8.2500     
+
+ NODE        68  KCS=      0  X,Y,Z=  190.00       0.0000       4.8750     
+
+ NODE        69  KCS=      0  X,Y,Z=  208.00       0.0000     -0.88818E-015
+
+ NODE        70  KCS=      0  X,Y,Z=  40.000       1.0000      -6.0000     
+
+ NODE        71  KCS=      0  X,Y,Z=  40.000       1.0000     -0.25000     
+
+ NODE        72  KCS=      0  X,Y,Z=  40.000       1.0000       5.5000     
+
+ NODE        73  KCS=      0  X,Y,Z=  40.000       1.0000       11.250     
+
+ NODE        74  KCS=      0  X,Y,Z=  160.00       1.0000      -6.0000     
+
+ NODE        75  KCS=      0  X,Y,Z=  160.00       1.0000     -0.25000     
+
+ NODE        76  KCS=      0  X,Y,Z=  160.00       1.0000       5.5000     
+
+ NODE        77  KCS=      0  X,Y,Z=  160.00       1.0000       11.250     
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      1       1      2      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      2       2      3      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      3       3      4      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      4       4      5      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      5       5      6      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      6       6      7      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      7       7      8      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      8       8      9      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      9       9     10      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     10      10     11      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     11      11     12      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     12      12     13      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     13      13     14      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     14      14     15      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     15      15     16      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     16      16     17      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     17      17     18      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     18      18     19      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     19      19     20      0
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT     20      20     21      0
+
+ ELEMENT TYPE SET TO         2
+
+ MATERIAL NUMBER SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT     21      31     32     70
+
+ ELEMENT TYPE SET TO         2
+
+ MATERIAL NUMBER SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT     22      32     33     71
+
+ ELEMENT TYPE SET TO         2
+
+ MATERIAL NUMBER SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT     23      33     34     72
+
+ ELEMENT TYPE SET TO         2
+
+ MATERIAL NUMBER SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT     24      34     35     73
+
+ ELEMENT TYPE SET TO         2
+
+ MATERIAL NUMBER SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT     25      41     42     74
+
+ ELEMENT TYPE SET TO         2
+
+ MATERIAL NUMBER SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT     26      42     43     75
+
+ ELEMENT TYPE SET TO         2
+
+ MATERIAL NUMBER SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT     27      43     44     76
+
+ ELEMENT TYPE SET TO         2
+
+ MATERIAL NUMBER SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT     28      44     45     77
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     29      51     52
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     30      52     53
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     31      53     54
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     32      54     35
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     33      35     55
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     34      55     56
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     35      56     57
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     36      57     58
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     37      58     59
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     38      59     60
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     39      60     61
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     40      61     62
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     41      62     63
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     42      63     64
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     43      64     65
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     44      65     45
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     45      45     66
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     46      66     67
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     47      67     68
+
+ ELEMENT TYPE SET TO         3
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT     48      68     69
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     49      52      2
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     50      53      3
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     51      54      4
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     52      55      6
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     53      56      7
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     54      57      8
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     55      58      9
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     56      59     10
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     57      60     11
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     58      61     12
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     59      62     13
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     60      63     14
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     61      64     15
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     62      65     16
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     63      66     18
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     64      67     19
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     65      68     20
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     66      35      5
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     67      35      6
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     68      35      6
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     69      35      7
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     70      35      8
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     71      35      5
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     72      35      5
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     73      35      4
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     74      35      4
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     75      35      4
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     76      45     17
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     77      45     16
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     78      45     15
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     79      45     15
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     80      45     14
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     81      45     17
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     82      45     17
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     83      45     18
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     84      45     18
+
+ ELEMENT TYPE SET TO         4
+
+ MATERIAL NUMBER SET TO         3
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT     85      45     18
+ The INISTATE,SET command was successfully executed.
+ The INISTATE,DEFINE command successfully executed for element          29
+ The INISTATE,DEFINE command successfully executed for element          30
+ The INISTATE,DEFINE command successfully executed for element          31
+ The INISTATE,DEFINE command successfully executed for element          32
+ The INISTATE,DEFINE command successfully executed for element          33
+ The INISTATE,DEFINE command successfully executed for element          34
+ The INISTATE,DEFINE command successfully executed for element          35
+ The INISTATE,DEFINE command successfully executed for element          36
+ The INISTATE,DEFINE command successfully executed for element          37
+ The INISTATE,DEFINE command successfully executed for element          38
+ The INISTATE,DEFINE command successfully executed for element          39
+ The INISTATE,DEFINE command successfully executed for element          40
+ The INISTATE,DEFINE command successfully executed for element          41
+ The INISTATE,DEFINE command successfully executed for element          42
+ The INISTATE,DEFINE command successfully executed for element          43
+ The INISTATE,DEFINE command successfully executed for element          44
+ The INISTATE,DEFINE command successfully executed for element          45
+ The INISTATE,DEFINE command successfully executed for element          46
+ The INISTATE,DEFINE command successfully executed for element          47
+ The INISTATE,DEFINE command successfully executed for element          48
+ The INISTATE,DEFINE command successfully executed for element          49
+ The INISTATE,DEFINE command successfully executed for element          50
+ The INISTATE,DEFINE command successfully executed for element          51
+ The INISTATE,DEFINE command successfully executed for element          52
+ The INISTATE,DEFINE command successfully executed for element          53
+ The INISTATE,DEFINE command successfully executed for element          54
+ The INISTATE,DEFINE command successfully executed for element          55
+ The INISTATE,DEFINE command successfully executed for element          56
+ The INISTATE,DEFINE command successfully executed for element          57
+ The INISTATE,DEFINE command successfully executed for element          58
+ The INISTATE,DEFINE command successfully executed for element          59
+ The INISTATE,DEFINE command successfully executed for element          60
+ The INISTATE,DEFINE command successfully executed for element          61
+ The INISTATE,DEFINE command successfully executed for element          62
+ The INISTATE,DEFINE command successfully executed for element          63
+ The INISTATE,DEFINE command successfully executed for element          64
+ The INISTATE,DEFINE command successfully executed for element          65
+ The INISTATE,DEFINE command successfully executed for element          66
+ The INISTATE,DEFINE command successfully executed for element          67
+ The INISTATE,DEFINE command successfully executed for element          68
+ The INISTATE,DEFINE command successfully executed for element          69
+ The INISTATE,DEFINE command successfully executed for element          70
+ The INISTATE,DEFINE command successfully executed for element          71
+ The INISTATE,DEFINE command successfully executed for element          72
+ The INISTATE,DEFINE command successfully executed for element          73
+ The INISTATE,DEFINE command successfully executed for element          74
+ The INISTATE,DEFINE command successfully executed for element          75
+ The INISTATE,DEFINE command successfully executed for element          76
+ The INISTATE,DEFINE command successfully executed for element          77
+ The INISTATE,DEFINE command successfully executed for element          78
+ The INISTATE,DEFINE command successfully executed for element          79
+ The INISTATE,DEFINE command successfully executed for element          80
+ The INISTATE,DEFINE command successfully executed for element          81
+ The INISTATE,DEFINE command successfully executed for element          82
+ The INISTATE,DEFINE command successfully executed for element          83
+ The INISTATE,DEFINE command successfully executed for element          84
+ The INISTATE,DEFINE command successfully executed for element          85
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           21 TO          21 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           21 TO          21 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           17 TO          17 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           17 TO          17 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            6 TO           6 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            7 TO           7 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            8 TO           8 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            9 TO           9 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           10 TO          10 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           11 TO          11 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           12 TO          12 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           13 TO          13 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           14 TO          14 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           15 TO          15 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           16 TO          16 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           17 TO          17 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           18 TO          18 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           19 TO          19 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           20 TO          20 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           21 TO          21 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           52 TO          52 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           53 TO          53 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           54 TO          54 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           55 TO          55 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           56 TO          56 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           57 TO          57 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           58 TO          58 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           59 TO          59 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           60 TO          60 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           61 TO          61 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           62 TO          62 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           63 TO          63 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           64 TO          64 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           65 TO          65 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           66 TO          66 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           67 TO          67 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           68 TO          68 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES           51 TO          51 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           51 TO          51 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           51 TO          51 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES           69 TO          69 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           69 TO          69 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           69 TO          69 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES           31 TO          31 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           31 TO          31 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           31 TO          31 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           31 TO          31 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES           31 TO          31 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES           31 TO          31 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES           41 TO          41 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           41 TO          41 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           41 TO          41 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           41 TO          41 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES           41 TO          41 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES           41 TO          41 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         1 TO        1 BY        1
+  REAL= -100000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         2 TO        2 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         3 TO        3 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         4 TO        4 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         5 TO        5 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         6 TO        6 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         7 TO        7 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         8 TO        8 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES         9 TO        9 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        10 TO       10 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        11 TO       11 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        12 TO       12 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        13 TO       13 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        14 TO       14 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        15 TO       15 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        16 TO       16 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        17 TO       17 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        18 TO       18 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        19 TO       19 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        20 TO       20 BY        1
+  REAL= -200000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        21 TO       21 BY        1
+  REAL= -100000.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        31 TO       31 BY        1
+  REAL= -282037.500       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        32 TO       32 BY        1
+  REAL= -564075.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        33 TO       33 BY        1
+  REAL= -564075.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        34 TO       34 BY        1
+  REAL= -564075.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        35 TO       35 BY        1
+  REAL= -282037.500       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        41 TO       41 BY        1
+  REAL= -282037.500       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        42 TO       42 BY        1
+  REAL= -564075.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        43 TO       43 BY        1
+  REAL= -564075.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        44 TO       44 BY        1
+  REAL= -564075.000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        45 TO       45 BY        1
+  REAL= -282037.500       IMAG=  0.00000000    
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.359
+
+
+
+ *****  ANSYS SOLUTION ROUTINE  *****
+
+
+ PERFORM A STATIC ANALYSIS
+  THIS WILL BE A NEW ANALYSIS
+
+ LARGE DEFORMATION ANALYSIS
+
+ USE      20 SUBSTEPS INITIALLY THIS LOAD STEP FOR ALL  DEGREES OF FREEDOM
+ FOR AUTOMATIC TIME STEPPING:
+   USE    100 SUBSTEPS AS A MAXIMUM
+   USE     10 SUBSTEPS AS A MINIMUM
+
+ USE A MAXIMUM OF    50 EQUILIBRIUM ITERATIONS EACH SUBSTEP
+
+ WRITE ALL  ITEMS TO THE DATABASE WITH A FREQUENCY OF LAST
+   FOR ALL APPLICABLE ENTITIES
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   17:29:55  NOV 23, 2026 CP=      0.359
+
+ CB3D25 cable-stayed-suspension cooperative vs ANSYS NLGEOM - BEAM4+LINK180 NLG
+
+
+
+                       S O L U T I O N   O P T I O N S
+
+   PROBLEM DIMENSIONALITY. . . . . . . . . . . . .3-D                  
+   DEGREES OF FREEDOM. . . . . . UX   UY   UZ   ROTX ROTY ROTZ
+   ANALYSIS TYPE . . . . . . . . . . . . . . . . .STATIC (STEADY-STATE)
+   NONLINEAR GEOMETRIC EFFECTS . . . . . . . . . .ON
+   NEWTON-RAPHSON OPTION . . . . . . . . . . . . .PROGRAM CHOSEN   
+   GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
+
+ *** NOTE ***                            CP =       0.359   TIME= 17:29:55
+ Present time 0 is less than or equal to the previous time.  Time will   
+ default to 1.                                                           
+
+ *** NOTE ***                            CP =       0.359   TIME= 17:29:55
+ This nonlinear analysis defaults to using the full Newton-Raphson       
+ solution procedure.  This can be modified using the NROPT command.      
+
+ SOLCONTROL,ON uses sparse matrix direct solver
+
+                      L O A D   S T E P   O P T I O N S
+
+   LOAD STEP NUMBER. . . . . . . . . . . . . . . .     1
+   TIME AT END OF THE LOAD STEP. . . . . . . . . .  1.0000    
+   AUTOMATIC TIME STEPPING . . . . . . . . . . . .    ON
+      INITIAL NUMBER OF SUBSTEPS . . . . . . . . .    20
+      MAXIMUM NUMBER OF SUBSTEPS . . . . . . . . .   100
+      MINIMUM NUMBER OF SUBSTEPS . . . . . . . . .    10
+   MAXIMUM NUMBER OF EQUILIBRIUM ITERATIONS. . . .    50
+   STEP CHANGE BOUNDARY CONDITIONS . . . . . . . .    NO
+   STRESS-STIFFENING . . . . . . . . . . . . . . .    ON
+   TERMINATE ANALYSIS IF NOT CONVERGED . . . . . .YES (EXIT)  
+   CONVERGENCE CONTROLS. . . . . . . . . . . . . .USE DEFAULTS
+   PRINT OUTPUT CONTROLS . . . . . . . . . . . . .NO PRINTOUT
+   DATABASE OUTPUT CONTROLS
+      ITEM     FREQUENCY   COMPONENT
+       ALL       LAST               
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= cb3d25_combo_nl_ansys.mntr                                                                                                                                                                                                                                          
+
+
+ Range of element maximum matrix coefficients in global coordinates
+ Maximum = 1.292860221E+11 at element 15.                                
+ Minimum = 21408178.7 at element 70.                                     
+
+   *** ELEMENT MATRIX FORMULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        20  BEAM4         0.000   0.000000
+        2         8  BEAM4         0.000   0.000000
+        3        20  LINK180       0.000   0.000000
+        4        37  LINK180       0.000   0.000000
+ Time at end of element matrix formulation CP = 0.484375.                
+
+ ALL CURRENT ANSYS DATA WRITTEN TO FILE NAME= cb3d25_combo_nl_ansys.rdb
+  FOR POSSIBLE RESUME FROM THIS POINT
+     FORCE CONVERGENCE VALUE  =  0.1401E+08  CRITERION=  0.2674E+05
+     MOMENT CONVERGENCE VALUE =   0.000      CRITERION=  0.5102E-04
+
+ SPARSE MATRIX DIRECT SOLVER.
+  Number of equations =         178,    Maximum wavefront =     36
+  Memory allocated for solver              =     7.787 MB
+  Memory required for in-core solution     =     0.152 MB
+  Memory required for out-of-core solution =     0.128 MB
+
+ *** NOTE ***                            CP =       0.578   TIME= 17:29:55
+ The Sparse Matrix Solver is currently running in the in-core memory     
+ mode.  This memory mode uses the most amount of memory in order to      
+ avoid using the hard drive as much as possible, which most often        
+ results in the fastest solution time.  This mode is recommended if      
+ enough physical memory is present to accommodate all of the solver      
+ data.                                                                   
+ Sparse solver maximum pivot= 2.58572043E+11 at node 15 ROTY.            
+ Sparse solver minimum pivot= 11862735.2 at node 11 UY.                  
+ Sparse solver minimum pivot in absolute value= 11862735.2 at node 11    
+ UY.                                                                     
+     DISP CONVERGENCE VALUE   =  0.5718E-01  CRITERION=  0.2917E-02
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC=  0.5718E-01
+     FORCE CONVERGENCE VALUE  =  0.1840E+06  CRITERION=  0.7359E+05
+     MOMENT CONVERGENCE VALUE =   5206.      CRITERION=   6049.     <<< CONVERGED
+     DISP CONVERGENCE VALUE   =  0.1822E-03  CRITERION=  0.2986E-02 <<< CONVERGED
+    EQUIL ITER   2 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC=  0.1822E-03
+     FORCE CONVERGENCE VALUE  =   5.100      CRITERION=  0.7509E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   3.061      CRITERION=   6185.     <<< CONVERGED
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   2
+
+   *** ELEMENT RESULT CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        20  BEAM4         0.000   0.000000
+        2         8  BEAM4         0.000   0.000000
+        3        20  LINK180       0.000   0.000000
+        4        37  LINK180       0.000   0.000000
+
+   *** NODAL LOAD CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        20  BEAM4         0.000   0.000000
+        2         8  BEAM4         0.000   0.000000
+        3        20  LINK180       0.000   0.000000
+        4        37  LINK180       0.000   0.000000
+ *** LOAD STEP     1   SUBSTEP     1  COMPLETED.    CUM ITER =      2
+ *** TIME =  0.500000E-01     TIME INC =  0.500000E-01
+ *** AUTO STEP TIME:  NEXT TIME INC = 0.50000E-01  UNCHANGED
+
+     FORCE CONVERGENCE VALUE  =  0.8289E+05  CRITERION=  0.7212E+05
+     MOMENT CONVERGENCE VALUE =   3.061      CRITERION=   5940.    
+     DISP CONVERGENCE VALUE   =  0.1948E-02  CRITERION=  0.2926E-02 <<< CONVERGED
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.1948E-02
+     FORCE CONVERGENCE VALUE  =   194.1      CRITERION=  0.7410E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   4.072      CRITERION=   5577.     <<< CONVERGED
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   1
+ *** LOAD STEP     1   SUBSTEP     2  COMPLETED.    CUM ITER =      3
+ *** TIME =  0.100000         TIME INC =  0.500000E-01
+ *** AUTO TIME STEP:  NEXT TIME INC = 0.75000E-01  INCREASED (FACTOR = 1.5000)
+
+     FORCE CONVERGENCE VALUE  =  0.1243E+06  CRITERION=  0.7262E+05
+     MOMENT CONVERGENCE VALUE =   4.072      CRITERION=   5466.    
+     DISP CONVERGENCE VALUE   =  0.2921E-02  CRITERION=  0.2926E-02 <<< CONVERGED
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.2921E-02
+     FORCE CONVERGENCE VALUE  =   437.9      CRITERION=  0.7488E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   9.145      CRITERION=   4892.     <<< CONVERGED
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   1
+ *** LOAD STEP     1   SUBSTEP     3  COMPLETED.    CUM ITER =      4
+ *** TIME =  0.175000         TIME INC =  0.750000E-01
+ *** AUTO TIME STEP:  NEXT TIME INC = 0.10000      INCREASED (FACTOR = 1.3333)
+
+     FORCE CONVERGENCE VALUE  =  0.1658E+06  CRITERION=  0.7341E+05
+     MOMENT CONVERGENCE VALUE =   9.145      CRITERION=   4794.    
+     DISP CONVERGENCE VALUE   =  0.3894E-02  CRITERION=  0.2926E-02
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.3894E-02
+     FORCE CONVERGENCE VALUE  =   779.8      CRITERION=  0.7598E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   16.25      CRITERION=   4093.     <<< CONVERGED
+     DISP CONVERGENCE VALUE   =  0.2931E-06  CRITERION=  0.2986E-02 <<< CONVERGED
+    EQUIL ITER   2 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC = -0.2931E-06
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   2
+ *** LOAD STEP     1   SUBSTEP     4  COMPLETED.    CUM ITER =      6
+ *** TIME =  0.275000         TIME INC =  0.100000    
+ *** AUTO STEP TIME:  NEXT TIME INC = 0.10000      UNCHANGED
+
+     FORCE CONVERGENCE VALUE  =  0.1658E+06  CRITERION=  0.7449E+05
+     MOMENT CONVERGENCE VALUE =  0.4052E-05  CRITERION=   4011.    
+     DISP CONVERGENCE VALUE   =  0.3894E-02  CRITERION=  0.2926E-02
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.3894E-02
+     FORCE CONVERGENCE VALUE  =   779.3      CRITERION=  0.7714E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   16.36      CRITERION=   3507.     <<< CONVERGED
+     DISP CONVERGENCE VALUE   =  0.2931E-06  CRITERION=  0.2986E-02 <<< CONVERGED
+    EQUIL ITER   2 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC = -0.2931E-06
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   2
+ *** LOAD STEP     1   SUBSTEP     5  COMPLETED.    CUM ITER =      8
+ *** TIME =  0.375000         TIME INC =  0.100000    
+ *** AUTO STEP TIME:  NEXT TIME INC = 0.10000      UNCHANGED
+
+     FORCE CONVERGENCE VALUE  =  0.1658E+06  CRITERION=  0.7564E+05
+     MOMENT CONVERGENCE VALUE =  0.4182E-05  CRITERION=   3437.    
+     DISP CONVERGENCE VALUE   =  0.3893E-02  CRITERION=  0.2926E-02
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.3893E-02
+     FORCE CONVERGENCE VALUE  =   778.8      CRITERION=  0.7836E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   16.37      CRITERION=   3251.     <<< CONVERGED
+     DISP CONVERGENCE VALUE   =  0.2932E-06  CRITERION=  0.2986E-02 <<< CONVERGED
+    EQUIL ITER   2 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC = -0.2932E-06
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   2
+ *** LOAD STEP     1   SUBSTEP     6  COMPLETED.    CUM ITER =     10
+ *** TIME =  0.475000         TIME INC =  0.100000    
+ *** AUTO STEP TIME:  NEXT TIME INC = 0.10000      UNCHANGED
+
+     FORCE CONVERGENCE VALUE  =  0.1658E+06  CRITERION=  0.7684E+05
+     MOMENT CONVERGENCE VALUE =  0.4725E-05  CRITERION=   3186.    
+     DISP CONVERGENCE VALUE   =  0.3892E-02  CRITERION=  0.2926E-02
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.3892E-02
+     FORCE CONVERGENCE VALUE  =   778.4      CRITERION=  0.7963E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   16.37      CRITERION=   3401.     <<< CONVERGED
+     DISP CONVERGENCE VALUE   =  0.2932E-06  CRITERION=  0.2986E-02 <<< CONVERGED
+    EQUIL ITER   2 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC = -0.2932E-06
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   2
+ *** LOAD STEP     1   SUBSTEP     7  COMPLETED.    CUM ITER =     12
+ *** TIME =  0.575000         TIME INC =  0.100000    
+ *** AUTO STEP TIME:  NEXT TIME INC = 0.10000      UNCHANGED
+
+     FORCE CONVERGENCE VALUE  =  0.1658E+06  CRITERION=  0.7809E+05
+     MOMENT CONVERGENCE VALUE =  0.5424E-05  CRITERION=   3333.    
+     DISP CONVERGENCE VALUE   =  0.3891E-02  CRITERION=  0.2926E-02
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.3891E-02
+     FORCE CONVERGENCE VALUE  =   777.9      CRITERION=  0.8095E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   16.38      CRITERION=   3910.     <<< CONVERGED
+     DISP CONVERGENCE VALUE   =  0.2933E-06  CRITERION=  0.2986E-02 <<< CONVERGED
+    EQUIL ITER   2 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC = -0.2933E-06
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   2
+ *** LOAD STEP     1   SUBSTEP     8  COMPLETED.    CUM ITER =     14
+ *** TIME =  0.675000         TIME INC =  0.100000    
+ *** AUTO STEP TIME:  NEXT TIME INC = 0.10000      UNCHANGED
+
+     FORCE CONVERGENCE VALUE  =  0.1658E+06  CRITERION=  0.7939E+05
+     MOMENT CONVERGENCE VALUE =  0.6008E-05  CRITERION=   3832.    
+     DISP CONVERGENCE VALUE   =  0.3890E-02  CRITERION=  0.2926E-02
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.3890E-02
+     FORCE CONVERGENCE VALUE  =   777.4      CRITERION=  0.8231E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   16.38      CRITERION=   4662.     <<< CONVERGED
+     DISP CONVERGENCE VALUE   =  0.2934E-06  CRITERION=  0.2986E-02 <<< CONVERGED
+    EQUIL ITER   2 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC = -0.2934E-06
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   2
+ *** LOAD STEP     1   SUBSTEP     9  COMPLETED.    CUM ITER =     16
+ *** TIME =  0.775000         TIME INC =  0.100000    
+ *** AUTO STEP TIME:  NEXT TIME INC = 0.10000      UNCHANGED
+
+     FORCE CONVERGENCE VALUE  =  0.1658E+06  CRITERION=  0.8074E+05
+     MOMENT CONVERGENCE VALUE =  0.6821E-05  CRITERION=   4569.    
+     DISP CONVERGENCE VALUE   =  0.3890E-02  CRITERION=  0.2926E-02
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.3890E-02
+     FORCE CONVERGENCE VALUE  =   777.0      CRITERION=  0.8373E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   16.39      CRITERION=   5560.     <<< CONVERGED
+     DISP CONVERGENCE VALUE   =  0.2935E-06  CRITERION=  0.2986E-02 <<< CONVERGED
+    EQUIL ITER   2 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC = -0.2935E-06
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   2
+ *** LOAD STEP     1   SUBSTEP    10  COMPLETED.    CUM ITER =     18
+ *** TIME =  0.875000         TIME INC =  0.100000    
+ *** AUTO TIME STEP:  NEXT TIME INC = 0.62500E-01  DECREASED (FACTOR = 0.6250)
+
+     FORCE CONVERGENCE VALUE  =  0.1036E+06  CRITERION=  0.8210E+05
+     MOMENT CONVERGENCE VALUE =  0.7632E-05  CRITERION=   5449.    
+     DISP CONVERGENCE VALUE   =  0.2430E-02  CRITERION=  0.2926E-02 <<< CONVERGED
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.2430E-02
+     FORCE CONVERGENCE VALUE  =   302.2      CRITERION=  0.8464E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   6.384      CRITERION=   6167.     <<< CONVERGED
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   1
+ *** LOAD STEP     1   SUBSTEP    11  COMPLETED.    CUM ITER =     19
+ *** TIME =  0.937500         TIME INC =  0.625000E-01
+ *** AUTO STEP TIME:  NEXT TIME INC = 0.62500E-01  UNCHANGED
+
+     FORCE CONVERGENCE VALUE  =  0.1036E+06  CRITERION=  0.8300E+05
+     MOMENT CONVERGENCE VALUE =   6.384      CRITERION=   6043.    
+     DISP CONVERGENCE VALUE   =  0.2430E-02  CRITERION=  0.2926E-02 <<< CONVERGED
+    EQUIL ITER   1 COMPLETED.  NEW TRIANG MATRIX.  MAX DOF INC= -0.2430E-02
+     FORCE CONVERGENCE VALUE  =   302.1      CRITERION=  0.8556E+05 <<< CONVERGED
+     MOMENT CONVERGENCE VALUE =   6.338      CRITERION=   6798.     <<< CONVERGED
+    >>> SOLUTION CONVERGED AFTER EQUILIBRIUM ITERATION   1
+ *** LOAD STEP     1   SUBSTEP    12  COMPLETED.    CUM ITER =     20
+ *** TIME =   1.00000         TIME INC =  0.625000E-01
+
+
+ *** ANSYS BINARY FILE STATISTICS
+  BUFFER SIZE USED= 16384
+        0.062 MB WRITTEN ON ELEMENT MATRIX FILE: cb3d25_combo_nl_ansys.emat
+        0.125 MB WRITTEN ON ELEMENT SAVED DATA FILE: cb3d25_combo_nl_ansys.esav
+        0.062 MB WRITTEN ON ASSEMBLED MATRIX FILE: cb3d25_combo_nl_ansys.full
+        0.375 MB WRITTEN ON RESULTS FILE: cb3d25_combo_nl_ansys.rst
+
+ FINISH SOLUTION PROCESSING
+
+
+ ***** ROUTINE COMPLETED *****  CP =         2.234
+
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   17:29:56  NOV 23, 2026 CP=      2.266
+
+ CB3D25 cable-stayed-suspension cooperative vs ANSYS NLGEOM - BEAM4+LINK180 NLG
+
+
+
+          ***** ANSYS RESULTS INTERPRETATION (POST1) *****
+
+ *** NOTE ***                            CP =       2.266   TIME= 17:29:56
+ Reading results into the database (SET command) will update the current 
+ displacement and force boundary conditions in the database with the     
+ values from the results file for that load set.  Note that any          
+ subsequent solutions will use these values unless action is taken to    
+ either SAVE the current values or not overwrite them (/EXIT,NOSAVE).    
+
+
+ USE LAST SUBSTEP ON RESULT FILE  FOR LOAD CASE 0 
+
+ SET COMMAND GOT LOAD STEP=     1  SUBSTEP=    12  CUMULATIVE ITERATION=    20
+   TIME/FREQUENCY=  1.0000    
+ TITLE= CB3D25 cable-stayed-suspension cooperative vs ANSYS NLGEOM - BEAM4+LINK1
+
+ SET PARAMETER DIMENSIONS ON  ADSP TYPE=ARRA  DIMENSIONS=    50     7     1
+
+ SET PARAMETER DIMENSIONS ON  ARCT TYPE=ARRA  DIMENSIONS=    50     7     1
+
+ PARAMETER ADSP(1,1) =     1.000000000    
+
+ PARAMETER ARCT(1,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(1,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(1,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(1,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(1,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Y     VALUE=-0.270967004E-04
+
+ PARAMETER ADSP(1,6) =   -0.2709670039E-04
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(1,7) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FX    VALUE= -76312.4978     
+
+ PARAMETER ARCT(1,2) =    -76312.49783    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(1,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FZ    VALUE=  34506.8940     
+
+ PARAMETER ARCT(1,4) =     34506.89397    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(1,5) =     0.000000000    
+
+ PARAMETER ARCT(1,6) =     0.000000000    
+
+ PARAMETER ARCT(1,7) =     0.000000000    
+
+ PARAMETER ADSP(2,1) =     2.000000000    
+
+ PARAMETER ARCT(2,1) =     2.000000000    
+
+ *GET  TMP       FROM  NODE      2  ITEM=U    X     VALUE= 0.468793547E-05
+
+ PARAMETER ADSP(2,2) =    0.4687935473E-05
+
+ *GET  TMP       FROM  NODE      2  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(2,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      2  ITEM=U    Z     VALUE= 0.237196343E-03
+
+ PARAMETER ADSP(2,4) =    0.2371963426E-03
+
+ *GET  TMP       FROM  NODE      2  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(2,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      2  ITEM=ROT  Y     VALUE=-0.169654689E-04
+
+ PARAMETER ADSP(2,6) =   -0.1696546891E-04
+
+ *GET  TMP       FROM  NODE      2  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(2,7) =     0.000000000    
+
+ PARAMETER ARCT(2,2) =     0.000000000    
+
+ PARAMETER ARCT(2,3) =     0.000000000    
+
+ PARAMETER ARCT(2,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       2  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(2,5) =     0.000000000    
+
+ PARAMETER ARCT(2,6) =     0.000000000    
+
+ PARAMETER ARCT(2,7) =     0.000000000    
+
+ PARAMETER ADSP(3,1) =     3.000000000    
+
+ PARAMETER ARCT(3,1) =     3.000000000    
+
+ *GET  TMP       FROM  NODE      3  ITEM=U    X     VALUE= 0.937795933E-05
+
+ PARAMETER ADSP(3,2) =    0.9377959334E-05
+
+ *GET  TMP       FROM  NODE      3  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(3,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      3  ITEM=U    Z     VALUE= 0.273458445E-03
+
+ PARAMETER ADSP(3,4) =    0.2734584453E-03
+
+ *GET  TMP       FROM  NODE      3  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(3,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      3  ITEM=ROT  Y     VALUE= 0.129210804E-04
+
+ PARAMETER ADSP(3,6) =    0.1292108042E-04
+
+ *GET  TMP       FROM  NODE      3  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(3,7) =     0.000000000    
+
+ PARAMETER ARCT(3,2) =     0.000000000    
+
+ PARAMETER ARCT(3,3) =     0.000000000    
+
+ PARAMETER ARCT(3,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       3  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(3,5) =     0.000000000    
+
+ PARAMETER ARCT(3,6) =     0.000000000    
+
+ PARAMETER ARCT(3,7) =     0.000000000    
+
+ PARAMETER ADSP(4,1) =     4.000000000    
+
+ PARAMETER ARCT(4,1) =     4.000000000    
+
+ *GET  TMP       FROM  NODE      4  ITEM=U    X     VALUE= 0.140609043E-04
+
+ PARAMETER ADSP(4,2) =    0.1406090430E-04
+
+ *GET  TMP       FROM  NODE      4  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(4,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      4  ITEM=U    Z     VALUE=-0.837531837E-04
+
+ PARAMETER ADSP(4,4) =   -0.8375318367E-04
+
+ *GET  TMP       FROM  NODE      4  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(4,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      4  ITEM=ROT  Y     VALUE= 0.615659598E-04
+
+ PARAMETER ADSP(4,6) =    0.6156595980E-04
+
+ *GET  TMP       FROM  NODE      4  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(4,7) =     0.000000000    
+
+ PARAMETER ARCT(4,2) =     0.000000000    
+
+ PARAMETER ARCT(4,3) =     0.000000000    
+
+ PARAMETER ARCT(4,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       4  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(4,5) =     0.000000000    
+
+ PARAMETER ARCT(4,6) =     0.000000000    
+
+ PARAMETER ARCT(4,7) =     0.000000000    
+
+ PARAMETER ADSP(5,1) =     5.000000000    
+
+ PARAMETER ARCT(5,1) =     5.000000000    
+
+ *GET  TMP       FROM  NODE      5  ITEM=U    X     VALUE=-0.525942898E-04
+
+ PARAMETER ADSP(5,2) =   -0.5259428984E-04
+
+ *GET  TMP       FROM  NODE      5  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(5,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      5  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(5,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      5  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(5,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      5  ITEM=ROT  Y     VALUE=-0.177147604E-03
+
+ PARAMETER ADSP(5,6) =   -0.1771476041E-03
+
+ *GET  TMP       FROM  NODE      5  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(5,7) =     0.000000000    
+
+ PARAMETER ARCT(5,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       5  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(5,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       5  ITEM=RF   FZ    VALUE= -5098532.18     
+
+ PARAMETER ARCT(5,4) =    -5098532.178    
+
+ *GET  TMP       FROM  NODE       5  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(5,5) =     0.000000000    
+
+ PARAMETER ARCT(5,6) =     0.000000000    
+
+ PARAMETER ARCT(5,7) =     0.000000000    
+
+ PARAMETER ADSP(6,1) =     6.000000000    
+
+ PARAMETER ARCT(6,1) =     6.000000000    
+
+ *GET  TMP       FROM  NODE      6  ITEM=U    X     VALUE=-0.119917707E-03
+
+ PARAMETER ADSP(6,2) =   -0.1199177075E-03
+
+ *GET  TMP       FROM  NODE      6  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(6,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      6  ITEM=U    Z     VALUE= 0.373486400E-02
+
+ PARAMETER ADSP(6,4) =    0.3734863999E-02
+
+ *GET  TMP       FROM  NODE      6  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(6,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      6  ITEM=ROT  Y     VALUE=-0.498568358E-03
+
+ PARAMETER ADSP(6,6) =   -0.4985683578E-03
+
+ *GET  TMP       FROM  NODE      6  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(6,7) =     0.000000000    
+
+ PARAMETER ARCT(6,2) =     0.000000000    
+
+ PARAMETER ARCT(6,3) =     0.000000000    
+
+ PARAMETER ARCT(6,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       6  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(6,5) =     0.000000000    
+
+ PARAMETER ARCT(6,6) =     0.000000000    
+
+ PARAMETER ARCT(6,7) =     0.000000000    
+
+ PARAMETER ADSP(7,1) =     7.000000000    
+
+ PARAMETER ARCT(7,1) =     7.000000000    
+
+ *GET  TMP       FROM  NODE      7  ITEM=U    X     VALUE=-0.157574816E-03
+
+ PARAMETER ADSP(7,2) =   -0.1575748158E-03
+
+ *GET  TMP       FROM  NODE      7  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(7,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      7  ITEM=U    Z     VALUE= 0.897690669E-02
+
+ PARAMETER ADSP(7,4) =    0.8976906693E-02
+
+ *GET  TMP       FROM  NODE      7  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(7,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      7  ITEM=ROT  Y     VALUE=-0.521664237E-03
+
+ PARAMETER ADSP(7,6) =   -0.5216642366E-03
+
+ *GET  TMP       FROM  NODE      7  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(7,7) =     0.000000000    
+
+ PARAMETER ARCT(7,2) =     0.000000000    
+
+ PARAMETER ARCT(7,3) =     0.000000000    
+
+ PARAMETER ARCT(7,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       7  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(7,5) =     0.000000000    
+
+ PARAMETER ARCT(7,6) =     0.000000000    
+
+ PARAMETER ARCT(7,7) =     0.000000000    
+
+ PARAMETER ADSP(8,1) =     8.000000000    
+
+ PARAMETER ARCT(8,1) =     8.000000000    
+
+ *GET  TMP       FROM  NODE      8  ITEM=U    X     VALUE=-0.172289911E-03
+
+ PARAMETER ADSP(8,2) =   -0.1722899106E-03
+
+ *GET  TMP       FROM  NODE      8  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(8,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      8  ITEM=U    Z     VALUE= 0.137643654E-01
+
+ PARAMETER ADSP(8,4) =    0.1376436538E-01
+
+ *GET  TMP       FROM  NODE      8  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(8,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      8  ITEM=ROT  Y     VALUE=-0.423632870E-03
+
+ PARAMETER ADSP(8,6) =   -0.4236328699E-03
+
+ *GET  TMP       FROM  NODE      8  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(8,7) =     0.000000000    
+
+ PARAMETER ARCT(8,2) =     0.000000000    
+
+ PARAMETER ARCT(8,3) =     0.000000000    
+
+ PARAMETER ARCT(8,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       8  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(8,5) =     0.000000000    
+
+ PARAMETER ARCT(8,6) =     0.000000000    
+
+ PARAMETER ARCT(8,7) =     0.000000000    
+
+ PARAMETER ADSP(9,1) =     9.000000000    
+
+ PARAMETER ARCT(9,1) =     9.000000000    
+
+ *GET  TMP       FROM  NODE      9  ITEM=U    X     VALUE=-0.160455326E-03
+
+ PARAMETER ADSP(9,2) =   -0.1604553255E-03
+
+ *GET  TMP       FROM  NODE      9  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(9,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      9  ITEM=U    Z     VALUE= 0.173271388E-01
+
+ PARAMETER ADSP(9,4) =    0.1732713876E-01
+
+ *GET  TMP       FROM  NODE      9  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(9,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      9  ITEM=ROT  Y     VALUE=-0.288874558E-03
+
+ PARAMETER ADSP(9,6) =   -0.2888745582E-03
+
+ *GET  TMP       FROM  NODE      9  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(9,7) =     0.000000000    
+
+ PARAMETER ARCT(9,2) =     0.000000000    
+
+ PARAMETER ARCT(9,3) =     0.000000000    
+
+ PARAMETER ARCT(9,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       9  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(9,5) =     0.000000000    
+
+ PARAMETER ARCT(9,6) =     0.000000000    
+
+ PARAMETER ARCT(9,7) =     0.000000000    
+
+ PARAMETER ADSP(10,1) =     10.00000000    
+
+ PARAMETER ARCT(10,1) =     10.00000000    
+
+ *GET  TMP       FROM  NODE     10  ITEM=U    X     VALUE=-0.148238478E-03
+
+ PARAMETER ADSP(10,2) =   -0.1482384779E-03
+
+ *GET  TMP       FROM  NODE     10  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(10,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     10  ITEM=U    Z     VALUE= 0.195385793E-01
+
+ PARAMETER ADSP(10,4) =    0.1953857928E-01
+
+ *GET  TMP       FROM  NODE     10  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(10,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     10  ITEM=ROT  Y     VALUE=-0.153130898E-03
+
+ PARAMETER ADSP(10,6) =   -0.1531308976E-03
+
+ *GET  TMP       FROM  NODE     10  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(10,7) =     0.000000000    
+
+ PARAMETER ARCT(10,2) =     0.000000000    
+
+ PARAMETER ARCT(10,3) =     0.000000000    
+
+ PARAMETER ARCT(10,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      10  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(10,5) =     0.000000000    
+
+ PARAMETER ARCT(10,6) =     0.000000000    
+
+ PARAMETER ARCT(10,7) =     0.000000000    
+
+ PARAMETER ADSP(11,1) =     11.00000000    
+
+ PARAMETER ARCT(11,1) =     11.00000000    
+
+ *GET  TMP       FROM  NODE     11  ITEM=U    X     VALUE=-0.135816500E-03
+
+ PARAMETER ADSP(11,2) =   -0.1358165001E-03
+
+ *GET  TMP       FROM  NODE     11  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(11,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     11  ITEM=U    Z     VALUE= 0.203817682E-01
+
+ PARAMETER ADSP(11,4) =    0.2038176818E-01
+
+ *GET  TMP       FROM  NODE     11  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(11,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     11  ITEM=ROT  Y     VALUE=-0.149895228E-04
+
+ PARAMETER ADSP(11,6) =   -0.1498952283E-04
+
+ *GET  TMP       FROM  NODE     11  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(11,7) =     0.000000000    
+
+ PARAMETER ARCT(11,2) =     0.000000000    
+
+ PARAMETER ARCT(11,3) =     0.000000000    
+
+ PARAMETER ARCT(11,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      11  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(11,5) =     0.000000000    
+
+ PARAMETER ARCT(11,6) =     0.000000000    
+
+ PARAMETER ARCT(11,7) =     0.000000000    
+
+ PARAMETER ADSP(12,1) =     12.00000000    
+
+ PARAMETER ARCT(12,1) =     12.00000000    
+
+ *GET  TMP       FROM  NODE     12  ITEM=U    X     VALUE=-0.123370453E-03
+
+ PARAMETER ADSP(12,2) =   -0.1233704530E-03
+
+ *GET  TMP       FROM  NODE     12  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(12,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     12  ITEM=U    Z     VALUE= 0.198256724E-01
+
+ PARAMETER ADSP(12,4) =    0.1982567242E-01
+
+ *GET  TMP       FROM  NODE     12  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(12,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     12  ITEM=ROT  Y     VALUE= 0.126961150E-03
+
+ PARAMETER ADSP(12,6) =    0.1269611505E-03
+
+ *GET  TMP       FROM  NODE     12  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(12,7) =     0.000000000    
+
+ PARAMETER ARCT(12,2) =     0.000000000    
+
+ PARAMETER ARCT(12,3) =     0.000000000    
+
+ PARAMETER ARCT(12,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      12  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(12,5) =     0.000000000    
+
+ PARAMETER ARCT(12,6) =     0.000000000    
+
+ PARAMETER ARCT(12,7) =     0.000000000    
+
+ PARAMETER ADSP(13,1) =     13.00000000    
+
+ PARAMETER ARCT(13,1) =     13.00000000    
+
+ *GET  TMP       FROM  NODE     13  ITEM=U    X     VALUE=-0.111097791E-03
+
+ PARAMETER ADSP(13,2) =   -0.1110977907E-03
+
+ *GET  TMP       FROM  NODE     13  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(13,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     13  ITEM=U    Z     VALUE= 0.178251184E-01
+
+ PARAMETER ADSP(13,4) =    0.1782511837E-01
+
+ *GET  TMP       FROM  NODE     13  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(13,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     13  ITEM=ROT  Y     VALUE= 0.274138895E-03
+
+ PARAMETER ADSP(13,6) =    0.2741388955E-03
+
+ *GET  TMP       FROM  NODE     13  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(13,7) =     0.000000000    
+
+ PARAMETER ARCT(13,2) =     0.000000000    
+
+ PARAMETER ARCT(13,3) =     0.000000000    
+
+ PARAMETER ARCT(13,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      13  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(13,5) =     0.000000000    
+
+ PARAMETER ARCT(13,6) =     0.000000000    
+
+ PARAMETER ARCT(13,7) =     0.000000000    
+
+ PARAMETER ADSP(14,1) =     14.00000000    
+
+ PARAMETER ARCT(14,1) =     14.00000000    
+
+ *GET  TMP       FROM  NODE     14  ITEM=U    X     VALUE=-0.992250912E-04
+
+ PARAMETER ADSP(14,2) =   -0.9922509118E-04
+
+ *GET  TMP       FROM  NODE     14  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(14,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     14  ITEM=U    Z     VALUE= 0.143206953E-01
+
+ PARAMETER ADSP(14,4) =    0.1432069527E-01
+
+ *GET  TMP       FROM  NODE     14  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(14,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     14  ITEM=ROT  Y     VALUE= 0.427974336E-03
+
+ PARAMETER ADSP(14,6) =    0.4279743362E-03
+
+ *GET  TMP       FROM  NODE     14  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(14,7) =     0.000000000    
+
+ PARAMETER ARCT(14,2) =     0.000000000    
+
+ PARAMETER ARCT(14,3) =     0.000000000    
+
+ PARAMETER ARCT(14,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      14  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(14,5) =     0.000000000    
+
+ PARAMETER ARCT(14,6) =     0.000000000    
+
+ PARAMETER ARCT(14,7) =     0.000000000    
+
+ PARAMETER ADSP(15,1) =     15.00000000    
+
+ PARAMETER ARCT(15,1) =     15.00000000    
+
+ *GET  TMP       FROM  NODE     15  ITEM=U    X     VALUE=-0.113488903E-03
+
+ PARAMETER ADSP(15,2) =   -0.1134889025E-03
+
+ *GET  TMP       FROM  NODE     15  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(15,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     15  ITEM=U    Z     VALUE= 0.936005319E-02
+
+ PARAMETER ADSP(15,4) =    0.9360053186E-02
+
+ *GET  TMP       FROM  NODE     15  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(15,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     15  ITEM=ROT  Y     VALUE= 0.553483978E-03
+
+ PARAMETER ADSP(15,6) =    0.5534839778E-03
+
+ *GET  TMP       FROM  NODE     15  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(15,7) =     0.000000000    
+
+ PARAMETER ARCT(15,2) =     0.000000000    
+
+ PARAMETER ARCT(15,3) =     0.000000000    
+
+ PARAMETER ARCT(15,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      15  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(15,5) =     0.000000000    
+
+ PARAMETER ARCT(15,6) =     0.000000000    
+
+ PARAMETER ARCT(15,7) =     0.000000000    
+
+ PARAMETER ADSP(16,1) =     16.00000000    
+
+ PARAMETER ARCT(16,1) =     16.00000000    
+
+ *GET  TMP       FROM  NODE     16  ITEM=U    X     VALUE=-0.172461371E-03
+
+ PARAMETER ADSP(16,2) =   -0.1724613708E-03
+
+ *GET  TMP       FROM  NODE     16  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(16,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     16  ITEM=U    Z     VALUE= 0.377895402E-02
+
+ PARAMETER ADSP(16,4) =    0.3778954021E-02
+
+ *GET  TMP       FROM  NODE     16  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(16,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     16  ITEM=ROT  Y     VALUE= 0.520623825E-03
+
+ PARAMETER ADSP(16,6) =    0.5206238247E-03
+
+ *GET  TMP       FROM  NODE     16  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(16,7) =     0.000000000    
+
+ PARAMETER ARCT(16,2) =     0.000000000    
+
+ PARAMETER ARCT(16,3) =     0.000000000    
+
+ PARAMETER ARCT(16,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      16  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(16,5) =     0.000000000    
+
+ PARAMETER ARCT(16,6) =     0.000000000    
+
+ PARAMETER ARCT(16,7) =     0.000000000    
+
+ PARAMETER ADSP(17,1) =     17.00000000    
+
+ PARAMETER ARCT(17,1) =     17.00000000    
+
+ *GET  TMP       FROM  NODE     17  ITEM=U    X     VALUE=-0.245456902E-03
+
+ PARAMETER ADSP(17,2) =   -0.2454569022E-03
+
+ *GET  TMP       FROM  NODE     17  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(17,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     17  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(17,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     17  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(17,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     17  ITEM=ROT  Y     VALUE= 0.172054616E-03
+
+ PARAMETER ADSP(17,6) =    0.1720546160E-03
+
+ *GET  TMP       FROM  NODE     17  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(17,7) =     0.000000000    
+
+ PARAMETER ARCT(17,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      17  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(17,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      17  ITEM=RF   FZ    VALUE= -4965290.84     
+
+ PARAMETER ARCT(17,4) =    -4965290.841    
+
+ *GET  TMP       FROM  NODE      17  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(17,5) =     0.000000000    
+
+ PARAMETER ARCT(17,6) =     0.000000000    
+
+ PARAMETER ARCT(17,7) =     0.000000000    
+
+ PARAMETER ADSP(18,1) =     18.00000000    
+
+ PARAMETER ARCT(18,1) =     18.00000000    
+
+ *GET  TMP       FROM  NODE     18  ITEM=U    X     VALUE=-0.317740059E-03
+
+ PARAMETER ADSP(18,2) =   -0.3177400585E-03
+
+ *GET  TMP       FROM  NODE     18  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(18,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     18  ITEM=U    Z     VALUE=-0.319856684E-04
+
+ PARAMETER ADSP(18,4) =   -0.3198566841E-04
+
+ *GET  TMP       FROM  NODE     18  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(18,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     18  ITEM=ROT  Y     VALUE=-0.655520882E-04
+
+ PARAMETER ADSP(18,6) =   -0.6555208819E-04
+
+ *GET  TMP       FROM  NODE     18  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(18,7) =     0.000000000    
+
+ PARAMETER ARCT(18,2) =     0.000000000    
+
+ PARAMETER ARCT(18,3) =     0.000000000    
+
+ PARAMETER ARCT(18,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      18  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(18,5) =     0.000000000    
+
+ PARAMETER ARCT(18,6) =     0.000000000    
+
+ PARAMETER ARCT(18,7) =     0.000000000    
+
+ PARAMETER ADSP(19,1) =     19.00000000    
+
+ PARAMETER ARCT(19,1) =     19.00000000    
+
+ *GET  TMP       FROM  NODE     19  ITEM=U    X     VALUE=-0.317752418E-03
+
+ PARAMETER ADSP(19,2) =   -0.3177524181E-03
+
+ *GET  TMP       FROM  NODE     19  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(19,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     19  ITEM=U    Z     VALUE= 0.341873203E-03
+
+ PARAMETER ADSP(19,4) =    0.3418732028E-03
+
+ *GET  TMP       FROM  NODE     19  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(19,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     19  ITEM=ROT  Y     VALUE=-0.124081536E-04
+
+ PARAMETER ADSP(19,6) =   -0.1240815358E-04
+
+ *GET  TMP       FROM  NODE     19  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(19,7) =     0.000000000    
+
+ PARAMETER ARCT(19,2) =     0.000000000    
+
+ PARAMETER ARCT(19,3) =     0.000000000    
+
+ PARAMETER ARCT(19,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      19  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(19,5) =     0.000000000    
+
+ PARAMETER ARCT(19,6) =     0.000000000    
+
+ PARAMETER ARCT(19,7) =     0.000000000    
+
+ PARAMETER ADSP(20,1) =     20.00000000    
+
+ PARAMETER ARCT(20,1) =     20.00000000    
+
+ *GET  TMP       FROM  NODE     20  ITEM=U    X     VALUE=-0.317754840E-03
+
+ PARAMETER ADSP(20,2) =   -0.3177548396E-03
+
+ *GET  TMP       FROM  NODE     20  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(20,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     20  ITEM=U    Z     VALUE= 0.282879324E-03
+
+ PARAMETER ADSP(20,4) =    0.2828793240E-03
+
+ *GET  TMP       FROM  NODE     20  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(20,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     20  ITEM=ROT  Y     VALUE= 0.207252045E-04
+
+ PARAMETER ADSP(20,6) =    0.2072520452E-04
+
+ *GET  TMP       FROM  NODE     20  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(20,7) =     0.000000000    
+
+ PARAMETER ARCT(20,2) =     0.000000000    
+
+ PARAMETER ARCT(20,3) =     0.000000000    
+
+ PARAMETER ARCT(20,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      20  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(20,5) =     0.000000000    
+
+ PARAMETER ARCT(20,6) =     0.000000000    
+
+ PARAMETER ARCT(20,7) =     0.000000000    
+
+ PARAMETER ADSP(21,1) =     21.00000000    
+
+ PARAMETER ARCT(21,1) =     21.00000000    
+
+ *GET  TMP       FROM  NODE     21  ITEM=U    X     VALUE=-0.317758206E-03
+
+ PARAMETER ADSP(21,2) =   -0.3177582061E-03
+
+ *GET  TMP       FROM  NODE     21  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(21,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     21  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(21,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     21  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(21,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     21  ITEM=ROT  Y     VALUE= 0.320692964E-04
+
+ PARAMETER ADSP(21,6) =    0.3206929636E-04
+
+ *GET  TMP       FROM  NODE     21  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(21,7) =     0.000000000    
+
+ PARAMETER ARCT(21,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      21  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(21,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      21  ITEM=RF   FZ    VALUE=  26668.3748     
+
+ PARAMETER ARCT(21,4) =     26668.37482    
+
+ *GET  TMP       FROM  NODE      21  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(21,5) =     0.000000000    
+
+ PARAMETER ARCT(21,6) =     0.000000000    
+
+ PARAMETER ARCT(21,7) =     0.000000000    
+
+ PARAMETER ADSP(22,1) =     31.00000000    
+
+ PARAMETER ARCT(22,1) =     31.00000000    
+
+ *GET  TMP       FROM  NODE     31  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(22,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     31  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(22,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     31  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(22,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     31  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(22,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     31  ITEM=ROT  Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(22,6) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     31  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(22,7) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      31  ITEM=RF   FX    VALUE= -14581.3284     
+
+ PARAMETER ARCT(22,2) =    -14581.32843    
+
+ *GET  TMP       FROM  NODE      31  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(22,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      31  ITEM=RF   FZ    VALUE=  10133963.7     
+
+ PARAMETER ARCT(22,4) =     10133963.69    
+
+ *GET  TMP       FROM  NODE      31  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(22,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      31  ITEM=RF   MY    VALUE= -347021.682     
+
+ PARAMETER ARCT(22,6) =    -347021.6825    
+
+ *GET  TMP       FROM  NODE      31  ITEM=RF   MZ    VALUE=  0.00000000     
+
+ PARAMETER ARCT(22,7) =     0.000000000    
+
+ PARAMETER ADSP(23,1) =     32.00000000    
+
+ PARAMETER ARCT(23,1) =     32.00000000    
+
+ *GET  TMP       FROM  NODE     32  ITEM=U    X     VALUE= 0.114524649E-03
+
+ PARAMETER ADSP(23,2) =    0.1145246486E-03
+
+ *GET  TMP       FROM  NODE     32  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(23,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     32  ITEM=U    Z     VALUE=-0.410498053E-03
+
+ PARAMETER ADSP(23,4) =   -0.4104980531E-03
+
+ *GET  TMP       FROM  NODE     32  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(23,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     32  ITEM=ROT  Y     VALUE= 0.380674015E-04
+
+ PARAMETER ADSP(23,6) =    0.3806740148E-04
+
+ *GET  TMP       FROM  NODE     32  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(23,7) =     0.000000000    
+
+ PARAMETER ARCT(23,2) =     0.000000000    
+
+ PARAMETER ARCT(23,3) =     0.000000000    
+
+ PARAMETER ARCT(23,4) =     0.000000000    
+
+ PARAMETER ARCT(23,5) =     0.000000000    
+
+ PARAMETER ARCT(23,6) =     0.000000000    
+
+ PARAMETER ARCT(23,7) =     0.000000000    
+
+ PARAMETER ADSP(24,1) =     33.00000000    
+
+ PARAMETER ARCT(24,1) =     33.00000000    
+
+ *GET  TMP       FROM  NODE     33  ITEM=U    X     VALUE= 0.417189750E-03
+
+ PARAMETER ADSP(24,2) =    0.4171897500E-03
+
+ *GET  TMP       FROM  NODE     33  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(24,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     33  ITEM=U    Z     VALUE=-0.797499253E-03
+
+ PARAMETER ADSP(24,4) =   -0.7974992525E-03
+
+ *GET  TMP       FROM  NODE     33  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(24,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     33  ITEM=ROT  Y     VALUE= 0.654094427E-04
+
+ PARAMETER ADSP(24,6) =    0.6540944272E-04
+
+ *GET  TMP       FROM  NODE     33  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(24,7) =     0.000000000    
+
+ PARAMETER ARCT(24,2) =     0.000000000    
+
+ PARAMETER ARCT(24,3) =     0.000000000    
+
+ PARAMETER ARCT(24,4) =     0.000000000    
+
+ PARAMETER ARCT(24,5) =     0.000000000    
+
+ PARAMETER ARCT(24,6) =     0.000000000    
+
+ PARAMETER ARCT(24,7) =     0.000000000    
+
+ PARAMETER ADSP(25,1) =     34.00000000    
+
+ PARAMETER ARCT(25,1) =     34.00000000    
+
+ *GET  TMP       FROM  NODE     34  ITEM=U    X     VALUE= 0.845816918E-03
+
+ PARAMETER ADSP(25,2) =    0.8458169181E-03
+
+ *GET  TMP       FROM  NODE     34  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(25,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     34  ITEM=U    Z     VALUE=-0.116100470E-02
+
+ PARAMETER ADSP(25,4) =   -0.1161004696E-02
+
+ *GET  TMP       FROM  NODE     34  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(25,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     34  ITEM=ROT  Y     VALUE= 0.818632994E-04
+
+ PARAMETER ADSP(25,6) =    0.8186329942E-04
+
+ *GET  TMP       FROM  NODE     34  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(25,7) =     0.000000000    
+
+ PARAMETER ARCT(25,2) =     0.000000000    
+
+ PARAMETER ARCT(25,3) =     0.000000000    
+
+ PARAMETER ARCT(25,4) =     0.000000000    
+
+ PARAMETER ARCT(25,5) =     0.000000000    
+
+ PARAMETER ARCT(25,6) =     0.000000000    
+
+ PARAMETER ARCT(25,7) =     0.000000000    
+
+ PARAMETER ADSP(26,1) =     35.00000000    
+
+ PARAMETER ARCT(26,1) =     35.00000000    
+
+ *GET  TMP       FROM  NODE     35  ITEM=U    X     VALUE= 0.133754834E-02
+
+ PARAMETER ADSP(26,2) =    0.1337548341E-02
+
+ *GET  TMP       FROM  NODE     35  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(26,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     35  ITEM=U    Z     VALUE=-0.150101166E-02
+
+ PARAMETER ADSP(26,4) =   -0.1501011664E-02
+
+ *GET  TMP       FROM  NODE     35  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(26,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     35  ITEM=ROT  Y     VALUE= 0.873536818E-04
+
+ PARAMETER ADSP(26,6) =    0.8735368175E-04
+
+ *GET  TMP       FROM  NODE     35  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(26,7) =     0.000000000    
+
+ PARAMETER ARCT(26,2) =     0.000000000    
+
+ PARAMETER ARCT(26,3) =     0.000000000    
+
+ PARAMETER ARCT(26,4) =     0.000000000    
+
+ PARAMETER ARCT(26,5) =     0.000000000    
+
+ PARAMETER ARCT(26,6) =     0.000000000    
+
+ PARAMETER ARCT(26,7) =     0.000000000    
+
+ PARAMETER ADSP(27,1) =     41.00000000    
+
+ PARAMETER ARCT(27,1) =     41.00000000    
+
+ *GET  TMP       FROM  NODE     41  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(27,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     41  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(27,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     41  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(27,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     41  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(27,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     41  ITEM=ROT  Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(27,6) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     41  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(27,7) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      41  ITEM=RF   FX    VALUE=  52908.4424     
+
+ PARAMETER ARCT(27,2) =     52908.44238    
+
+ *GET  TMP       FROM  NODE      41  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(27,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      41  ITEM=RF   FZ    VALUE=  10043532.5     
+
+ PARAMETER ARCT(27,4) =     10043532.50    
+
+ *GET  TMP       FROM  NODE      41  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(27,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      41  ITEM=RF   MY    VALUE=  1258762.55     
+
+ PARAMETER ARCT(27,6) =     1258762.546    
+
+ *GET  TMP       FROM  NODE      41  ITEM=RF   MZ    VALUE=  0.00000000     
+
+ PARAMETER ARCT(27,7) =     0.000000000    
+
+ PARAMETER ADSP(28,1) =     42.00000000    
+
+ PARAMETER ARCT(28,1) =     42.00000000    
+
+ *GET  TMP       FROM  NODE     42  ITEM=U    X     VALUE=-0.415411766E-03
+
+ PARAMETER ADSP(28,2) =   -0.4154117661E-03
+
+ *GET  TMP       FROM  NODE     42  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(28,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     42  ITEM=U    Z     VALUE=-0.406743805E-03
+
+ PARAMETER ADSP(28,4) =   -0.4067438054E-03
+
+ *GET  TMP       FROM  NODE     42  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(28,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     42  ITEM=ROT  Y     VALUE=-0.138079247E-03
+
+ PARAMETER ADSP(28,6) =   -0.1380792470E-03
+
+ *GET  TMP       FROM  NODE     42  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(28,7) =     0.000000000    
+
+ PARAMETER ARCT(28,2) =     0.000000000    
+
+ PARAMETER ARCT(28,3) =     0.000000000    
+
+ PARAMETER ARCT(28,4) =     0.000000000    
+
+ PARAMETER ARCT(28,5) =     0.000000000    
+
+ PARAMETER ARCT(28,6) =     0.000000000    
+
+ PARAMETER ARCT(28,7) =     0.000000000    
+
+ PARAMETER ADSP(29,1) =     43.00000000    
+
+ PARAMETER ARCT(29,1) =     43.00000000    
+
+ *GET  TMP       FROM  NODE     43  ITEM=U    X     VALUE=-0.151323258E-02
+
+ PARAMETER ADSP(29,2) =   -0.1513232580E-02
+
+ *GET  TMP       FROM  NODE     43  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(29,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     43  ITEM=U    Z     VALUE=-0.790073448E-03
+
+ PARAMETER ADSP(29,4) =   -0.7900734478E-03
+
+ *GET  TMP       FROM  NODE     43  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(29,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     43  ITEM=ROT  Y     VALUE=-0.237249110E-03
+
+ PARAMETER ADSP(29,6) =   -0.2372491098E-03
+
+ *GET  TMP       FROM  NODE     43  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(29,7) =     0.000000000    
+
+ PARAMETER ARCT(29,2) =     0.000000000    
+
+ PARAMETER ARCT(29,3) =     0.000000000    
+
+ PARAMETER ARCT(29,4) =     0.000000000    
+
+ PARAMETER ARCT(29,5) =     0.000000000    
+
+ PARAMETER ARCT(29,6) =     0.000000000    
+
+ PARAMETER ARCT(29,7) =     0.000000000    
+
+ PARAMETER ADSP(30,1) =     44.00000000    
+
+ PARAMETER ARCT(30,1) =     44.00000000    
+
+ *GET  TMP       FROM  NODE     44  ITEM=U    X     VALUE=-0.306790845E-02
+
+ PARAMETER ADSP(30,2) =   -0.3067908449E-02
+
+ *GET  TMP       FROM  NODE     44  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(30,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     44  ITEM=U    Z     VALUE=-0.115000446E-02
+
+ PARAMETER ADSP(30,4) =   -0.1150004461E-02
+
+ *GET  TMP       FROM  NODE     44  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(30,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     44  ITEM=ROT  Y     VALUE=-0.296924470E-03
+
+ PARAMETER ADSP(30,6) =   -0.2969244701E-03
+
+ *GET  TMP       FROM  NODE     44  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(30,7) =     0.000000000    
+
+ PARAMETER ARCT(30,2) =     0.000000000    
+
+ PARAMETER ARCT(30,3) =     0.000000000    
+
+ PARAMETER ARCT(30,4) =     0.000000000    
+
+ PARAMETER ARCT(30,5) =     0.000000000    
+
+ PARAMETER ARCT(30,6) =     0.000000000    
+
+ PARAMETER ARCT(30,7) =     0.000000000    
+
+ PARAMETER ADSP(31,1) =     45.00000000    
+
+ PARAMETER ARCT(31,1) =     45.00000000    
+
+ *GET  TMP       FROM  NODE     45  ITEM=U    X     VALUE=-0.485144963E-02
+
+ PARAMETER ADSP(31,2) =   -0.4851449635E-02
+
+ *GET  TMP       FROM  NODE     45  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(31,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     45  ITEM=U    Z     VALUE=-0.148649831E-02
+
+ PARAMETER ADSP(31,4) =   -0.1486498307E-02
+
+ *GET  TMP       FROM  NODE     45  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(31,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     45  ITEM=ROT  Y     VALUE=-0.316836577E-03
+
+ PARAMETER ADSP(31,6) =   -0.3168365769E-03
+
+ *GET  TMP       FROM  NODE     45  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(31,7) =     0.000000000    
+
+ PARAMETER ARCT(31,2) =     0.000000000    
+
+ PARAMETER ARCT(31,3) =     0.000000000    
+
+ PARAMETER ARCT(31,4) =     0.000000000    
+
+ PARAMETER ARCT(31,5) =     0.000000000    
+
+ PARAMETER ARCT(31,6) =     0.000000000    
+
+ PARAMETER ARCT(31,7) =     0.000000000    
+
+ PARAMETER ADSP(32,1) =     51.00000000    
+
+ PARAMETER ARCT(32,1) =     51.00000000    
+
+ *GET  TMP       FROM  NODE     51  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(32,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     51  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(32,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     51  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(32,4) =     0.000000000    
+
+ PARAMETER ADSP(32,5) =     0.000000000    
+
+ PARAMETER ADSP(32,6) =     0.000000000    
+
+ PARAMETER ADSP(32,7) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      51  ITEM=RF   FX    VALUE= -3049690.22     
+
+ PARAMETER ARCT(32,2) =    -3049690.215    
+
+ *GET  TMP       FROM  NODE      51  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(32,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      51  ITEM=RF   FZ    VALUE= -825994.763     
+
+ PARAMETER ARCT(32,4) =    -825994.7629    
+
+ PARAMETER ARCT(32,5) =     0.000000000    
+
+ PARAMETER ARCT(32,6) =     0.000000000    
+
+ PARAMETER ARCT(32,7) =     0.000000000    
+
+ PARAMETER ADSP(33,1) =     52.00000000    
+
+ PARAMETER ARCT(33,1) =     52.00000000    
+
+ *GET  TMP       FROM  NODE     52  ITEM=U    X     VALUE= 0.140099862E-03
+
+ PARAMETER ADSP(33,2) =    0.1400998619E-03
+
+ *GET  TMP       FROM  NODE     52  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(33,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     52  ITEM=U    Z     VALUE= 0.256306627E-03
+
+ PARAMETER ADSP(33,4) =    0.2563066273E-03
+
+ PARAMETER ADSP(33,5) =     0.000000000    
+
+ PARAMETER ADSP(33,6) =     0.000000000    
+
+ PARAMETER ADSP(33,7) =     0.000000000    
+
+ PARAMETER ARCT(33,2) =    0.2563066273E-03
+
+ *GET  TMP       FROM  NODE      52  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(33,3) =     0.000000000    
+
+ PARAMETER ARCT(33,4) =     0.000000000    
+
+ PARAMETER ARCT(33,5) =     0.000000000    
+
+ PARAMETER ARCT(33,6) =     0.000000000    
+
+ PARAMETER ARCT(33,7) =     0.000000000    
+
+ PARAMETER ADSP(34,1) =     53.00000000    
+
+ PARAMETER ARCT(34,1) =     53.00000000    
+
+ *GET  TMP       FROM  NODE     53  ITEM=U    X     VALUE= 0.249134001E-03
+
+ PARAMETER ADSP(34,2) =    0.2491340012E-03
+
+ *GET  TMP       FROM  NODE     53  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(34,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     53  ITEM=U    Z     VALUE= 0.296827656E-03
+
+ PARAMETER ADSP(34,4) =    0.2968276561E-03
+
+ PARAMETER ADSP(34,5) =     0.000000000    
+
+ PARAMETER ADSP(34,6) =     0.000000000    
+
+ PARAMETER ADSP(34,7) =     0.000000000    
+
+ PARAMETER ARCT(34,2) =    0.2968276561E-03
+
+ *GET  TMP       FROM  NODE      53  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(34,3) =     0.000000000    
+
+ PARAMETER ARCT(34,4) =     0.000000000    
+
+ PARAMETER ARCT(34,5) =     0.000000000    
+
+ PARAMETER ARCT(34,6) =     0.000000000    
+
+ PARAMETER ARCT(34,7) =     0.000000000    
+
+ PARAMETER ADSP(35,1) =     54.00000000    
+
+ PARAMETER ARCT(35,1) =     54.00000000    
+
+ *GET  TMP       FROM  NODE     54  ITEM=U    X     VALUE= 0.527423648E-03
+
+ PARAMETER ADSP(35,2) =    0.5274236477E-03
+
+ *GET  TMP       FROM  NODE     54  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(35,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     54  ITEM=U    Z     VALUE=-0.705770441E-04
+
+ PARAMETER ADSP(35,4) =   -0.7057704410E-04
+
+ PARAMETER ADSP(35,5) =     0.000000000    
+
+ PARAMETER ADSP(35,6) =     0.000000000    
+
+ PARAMETER ADSP(35,7) =     0.000000000    
+
+ PARAMETER ARCT(35,2) =   -0.7057704410E-04
+
+ *GET  TMP       FROM  NODE      54  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(35,3) =     0.000000000    
+
+ PARAMETER ARCT(35,4) =     0.000000000    
+
+ PARAMETER ARCT(35,5) =     0.000000000    
+
+ PARAMETER ARCT(35,6) =     0.000000000    
+
+ PARAMETER ARCT(35,7) =     0.000000000    
+
+ PARAMETER ADSP(36,1) =     55.00000000    
+
+ PARAMETER ARCT(36,1) =     55.00000000    
+
+ *GET  TMP       FROM  NODE     55  ITEM=U    X     VALUE= 0.143469281E-02
+
+ PARAMETER ADSP(36,2) =    0.1434692813E-02
+
+ *GET  TMP       FROM  NODE     55  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(36,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     55  ITEM=U    Z     VALUE= 0.305770275E-02
+
+ PARAMETER ADSP(36,4) =    0.3057702746E-02
+
+ PARAMETER ADSP(36,5) =     0.000000000    
+
+ PARAMETER ADSP(36,6) =     0.000000000    
+
+ PARAMETER ADSP(36,7) =     0.000000000    
+
+ PARAMETER ARCT(36,2) =    0.3057702746E-02
+
+ *GET  TMP       FROM  NODE      55  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(36,3) =     0.000000000    
+
+ PARAMETER ARCT(36,4) =     0.000000000    
+
+ PARAMETER ARCT(36,5) =     0.000000000    
+
+ PARAMETER ARCT(36,6) =     0.000000000    
+
+ PARAMETER ARCT(36,7) =     0.000000000    
+
+ PARAMETER ADSP(37,1) =     56.00000000    
+
+ PARAMETER ARCT(37,1) =     56.00000000    
+
+ *GET  TMP       FROM  NODE     56  ITEM=U    X     VALUE= 0.156279063E-02
+
+ PARAMETER ADSP(37,2) =    0.1562790634E-02
+
+ *GET  TMP       FROM  NODE     56  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(37,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     56  ITEM=U    Z     VALUE= 0.842700917E-02
+
+ PARAMETER ADSP(37,4) =    0.8427009170E-02
+
+ PARAMETER ADSP(37,5) =     0.000000000    
+
+ PARAMETER ADSP(37,6) =     0.000000000    
+
+ PARAMETER ADSP(37,7) =     0.000000000    
+
+ PARAMETER ARCT(37,2) =    0.8427009170E-02
+
+ *GET  TMP       FROM  NODE      56  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(37,3) =     0.000000000    
+
+ PARAMETER ARCT(37,4) =     0.000000000    
+
+ PARAMETER ARCT(37,5) =     0.000000000    
+
+ PARAMETER ARCT(37,6) =     0.000000000    
+
+ PARAMETER ARCT(37,7) =     0.000000000    
+
+ PARAMETER ADSP(38,1) =     57.00000000    
+
+ PARAMETER ARCT(38,1) =     57.00000000    
+
+ *GET  TMP       FROM  NODE     57  ITEM=U    X     VALUE= 0.129724066E-02
+
+ PARAMETER ADSP(38,2) =    0.1297240658E-02
+
+ *GET  TMP       FROM  NODE     57  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(38,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     57  ITEM=U    Z     VALUE= 0.133257861E-01
+
+ PARAMETER ADSP(38,4) =    0.1332578608E-01
+
+ PARAMETER ADSP(38,5) =     0.000000000    
+
+ PARAMETER ADSP(38,6) =     0.000000000    
+
+ PARAMETER ADSP(38,7) =     0.000000000    
+
+ PARAMETER ARCT(38,2) =    0.1332578608E-01
+
+ *GET  TMP       FROM  NODE      57  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(38,3) =     0.000000000    
+
+ PARAMETER ARCT(38,4) =     0.000000000    
+
+ PARAMETER ARCT(38,5) =     0.000000000    
+
+ PARAMETER ARCT(38,6) =     0.000000000    
+
+ PARAMETER ARCT(38,7) =     0.000000000    
+
+ PARAMETER ADSP(39,1) =     58.00000000    
+
+ PARAMETER ARCT(39,1) =     58.00000000    
+
+ *GET  TMP       FROM  NODE     58  ITEM=U    X     VALUE= 0.553459247E-03
+
+ PARAMETER ADSP(39,2) =    0.5534592465E-03
+
+ *GET  TMP       FROM  NODE     58  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(39,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     58  ITEM=U    Z     VALUE= 0.169796280E-01
+
+ PARAMETER ADSP(39,4) =    0.1697962798E-01
+
+ PARAMETER ADSP(39,5) =     0.000000000    
+
+ PARAMETER ADSP(39,6) =     0.000000000    
+
+ PARAMETER ADSP(39,7) =     0.000000000    
+
+ PARAMETER ARCT(39,2) =    0.1697962798E-01
+
+ *GET  TMP       FROM  NODE      58  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(39,3) =     0.000000000    
+
+ PARAMETER ARCT(39,4) =     0.000000000    
+
+ PARAMETER ARCT(39,5) =     0.000000000    
+
+ PARAMETER ARCT(39,6) =     0.000000000    
+
+ PARAMETER ARCT(39,7) =     0.000000000    
+
+ PARAMETER ADSP(40,1) =     59.00000000    
+
+ PARAMETER ARCT(40,1) =     59.00000000    
+
+ *GET  TMP       FROM  NODE     59  ITEM=U    X     VALUE=-0.535680627E-03
+
+ PARAMETER ADSP(40,2) =   -0.5356806268E-03
+
+ *GET  TMP       FROM  NODE     59  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(40,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     59  ITEM=U    Z     VALUE= 0.192466529E-01
+
+ PARAMETER ADSP(40,4) =    0.1924665293E-01
+
+ PARAMETER ADSP(40,5) =     0.000000000    
+
+ PARAMETER ADSP(40,6) =     0.000000000    
+
+ PARAMETER ADSP(40,7) =     0.000000000    
+
+ PARAMETER ARCT(40,2) =    0.1924665293E-01
+
+ *GET  TMP       FROM  NODE      59  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(40,3) =     0.000000000    
+
+ PARAMETER ARCT(40,4) =     0.000000000    
+
+ PARAMETER ARCT(40,5) =     0.000000000    
+
+ PARAMETER ARCT(40,6) =     0.000000000    
+
+ PARAMETER ARCT(40,7) =     0.000000000    
+
+ PARAMETER ADSP(41,1) =     60.00000000    
+
+ PARAMETER ARCT(41,1) =     60.00000000    
+
+ *GET  TMP       FROM  NODE     60  ITEM=U    X     VALUE=-0.180460971E-02
+
+ PARAMETER ADSP(41,2) =   -0.1804609705E-02
+
+ *GET  TMP       FROM  NODE     60  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(41,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     60  ITEM=U    Z     VALUE= 0.201076752E-01
+
+ PARAMETER ADSP(41,4) =    0.2010767516E-01
+
+ PARAMETER ADSP(41,5) =     0.000000000    
+
+ PARAMETER ADSP(41,6) =     0.000000000    
+
+ PARAMETER ADSP(41,7) =     0.000000000    
+
+ PARAMETER ARCT(41,2) =    0.2010767516E-01
+
+ *GET  TMP       FROM  NODE      60  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(41,3) =     0.000000000    
+
+ PARAMETER ARCT(41,4) =     0.000000000    
+
+ PARAMETER ARCT(41,5) =     0.000000000    
+
+ PARAMETER ARCT(41,6) =     0.000000000    
+
+ PARAMETER ARCT(41,7) =     0.000000000    
+
+ PARAMETER ADSP(42,1) =     61.00000000    
+
+ PARAMETER ARCT(42,1) =     61.00000000    
+
+ *GET  TMP       FROM  NODE     61  ITEM=U    X     VALUE=-0.308352486E-02
+
+ PARAMETER ADSP(42,2) =   -0.3083524865E-02
+
+ *GET  TMP       FROM  NODE     61  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(42,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     61  ITEM=U    Z     VALUE= 0.195316788E-01
+
+ PARAMETER ADSP(42,4) =    0.1953167884E-01
+
+ PARAMETER ADSP(42,5) =     0.000000000    
+
+ PARAMETER ADSP(42,6) =     0.000000000    
+
+ PARAMETER ADSP(42,7) =     0.000000000    
+
+ PARAMETER ARCT(42,2) =    0.1953167884E-01
+
+ *GET  TMP       FROM  NODE      61  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(42,3) =     0.000000000    
+
+ PARAMETER ARCT(42,4) =     0.000000000    
+
+ PARAMETER ARCT(42,5) =     0.000000000    
+
+ PARAMETER ARCT(42,6) =     0.000000000    
+
+ PARAMETER ARCT(42,7) =     0.000000000    
+
+ PARAMETER ADSP(43,1) =     62.00000000    
+
+ PARAMETER ARCT(43,1) =     62.00000000    
+
+ *GET  TMP       FROM  NODE     62  ITEM=U    X     VALUE=-0.419496304E-02
+
+ PARAMETER ADSP(43,2) =   -0.4194963039E-02
+
+ *GET  TMP       FROM  NODE     62  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(43,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     62  ITEM=U    Z     VALUE= 0.174733743E-01
+
+ PARAMETER ADSP(43,4) =    0.1747337427E-01
+
+ PARAMETER ADSP(43,5) =     0.000000000    
+
+ PARAMETER ADSP(43,6) =     0.000000000    
+
+ PARAMETER ADSP(43,7) =     0.000000000    
+
+ PARAMETER ARCT(43,2) =    0.1747337427E-01
+
+ *GET  TMP       FROM  NODE      62  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(43,3) =     0.000000000    
+
+ PARAMETER ARCT(43,4) =     0.000000000    
+
+ PARAMETER ARCT(43,5) =     0.000000000    
+
+ PARAMETER ARCT(43,6) =     0.000000000    
+
+ PARAMETER ARCT(43,7) =     0.000000000    
+
+ PARAMETER ADSP(44,1) =     63.00000000    
+
+ PARAMETER ARCT(44,1) =     63.00000000    
+
+ *GET  TMP       FROM  NODE     63  ITEM=U    X     VALUE=-0.495026064E-02
+
+ PARAMETER ADSP(44,2) =   -0.4950260636E-02
+
+ *GET  TMP       FROM  NODE     63  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(44,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     63  ITEM=U    Z     VALUE= 0.138751994E-01
+
+ PARAMETER ADSP(44,4) =    0.1387519935E-01
+
+ PARAMETER ADSP(44,5) =     0.000000000    
+
+ PARAMETER ADSP(44,6) =     0.000000000    
+
+ PARAMETER ADSP(44,7) =     0.000000000    
+
+ PARAMETER ARCT(44,2) =    0.1387519935E-01
+
+ *GET  TMP       FROM  NODE      63  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(44,3) =     0.000000000    
+
+ PARAMETER ARCT(44,4) =     0.000000000    
+
+ PARAMETER ARCT(44,5) =     0.000000000    
+
+ PARAMETER ARCT(44,6) =     0.000000000    
+
+ PARAMETER ARCT(44,7) =     0.000000000    
+
+ PARAMETER ADSP(45,1) =     64.00000000    
+
+ PARAMETER ARCT(45,1) =     64.00000000    
+
+ *GET  TMP       FROM  NODE     64  ITEM=U    X     VALUE=-0.517867002E-02
+
+ PARAMETER ADSP(45,2) =   -0.5178670019E-02
+
+ *GET  TMP       FROM  NODE     64  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(45,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     64  ITEM=U    Z     VALUE= 0.880311698E-02
+
+ PARAMETER ADSP(45,4) =    0.8803116977E-02
+
+ PARAMETER ADSP(45,5) =     0.000000000    
+
+ PARAMETER ADSP(45,6) =     0.000000000    
+
+ PARAMETER ADSP(45,7) =     0.000000000    
+
+ PARAMETER ARCT(45,2) =    0.8803116977E-02
+
+ *GET  TMP       FROM  NODE      64  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(45,3) =     0.000000000    
+
+ PARAMETER ARCT(45,4) =     0.000000000    
+
+ PARAMETER ARCT(45,5) =     0.000000000    
+
+ PARAMETER ARCT(45,6) =     0.000000000    
+
+ PARAMETER ARCT(45,7) =     0.000000000    
+
+ PARAMETER ADSP(46,1) =     65.00000000    
+
+ PARAMETER ARCT(46,1) =     65.00000000    
+
+ *GET  TMP       FROM  NODE     65  ITEM=U    X     VALUE=-0.495733975E-02
+
+ PARAMETER ADSP(46,2) =   -0.4957339746E-02
+
+ *GET  TMP       FROM  NODE     65  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(46,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     65  ITEM=U    Z     VALUE= 0.310825268E-02
+
+ PARAMETER ADSP(46,4) =    0.3108252681E-02
+
+ PARAMETER ADSP(46,5) =     0.000000000    
+
+ PARAMETER ADSP(46,6) =     0.000000000    
+
+ PARAMETER ADSP(46,7) =     0.000000000    
+
+ PARAMETER ARCT(46,2) =    0.3108252681E-02
+
+ *GET  TMP       FROM  NODE      65  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(46,3) =     0.000000000    
+
+ PARAMETER ARCT(46,4) =     0.000000000    
+
+ PARAMETER ARCT(46,5) =     0.000000000    
+
+ PARAMETER ARCT(46,6) =     0.000000000    
+
+ PARAMETER ARCT(46,7) =     0.000000000    
+
+ PARAMETER ADSP(47,1) =     66.00000000    
+
+ PARAMETER ARCT(47,1) =     66.00000000    
+
+ *GET  TMP       FROM  NODE     66  ITEM=U    X     VALUE=-0.307992095E-02
+
+ PARAMETER ADSP(47,2) =   -0.3079920949E-02
+
+ *GET  TMP       FROM  NODE     66  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(47,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     66  ITEM=U    Z     VALUE= 0.265561846E-03
+
+ PARAMETER ADSP(47,4) =    0.2655618455E-03
+
+ PARAMETER ADSP(47,5) =     0.000000000    
+
+ PARAMETER ADSP(47,6) =     0.000000000    
+
+ PARAMETER ADSP(47,7) =     0.000000000    
+
+ PARAMETER ARCT(47,2) =    0.2655618455E-03
+
+ *GET  TMP       FROM  NODE      66  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(47,3) =     0.000000000    
+
+ PARAMETER ARCT(47,4) =     0.000000000    
+
+ PARAMETER ARCT(47,5) =     0.000000000    
+
+ PARAMETER ARCT(47,6) =     0.000000000    
+
+ PARAMETER ARCT(47,7) =     0.000000000    
+
+ PARAMETER ADSP(48,1) =     67.00000000    
+
+ PARAMETER ARCT(48,1) =     67.00000000    
+
+ *GET  TMP       FROM  NODE     67  ITEM=U    X     VALUE=-0.207723877E-02
+
+ PARAMETER ADSP(48,2) =   -0.2077238770E-02
+
+ *GET  TMP       FROM  NODE     67  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(48,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     67  ITEM=U    Z     VALUE= 0.561694802E-03
+
+ PARAMETER ADSP(48,4) =    0.5616948023E-03
+
+ PARAMETER ADSP(48,5) =     0.000000000    
+
+ PARAMETER ADSP(48,6) =     0.000000000    
+
+ PARAMETER ADSP(48,7) =     0.000000000    
+
+ PARAMETER ARCT(48,2) =    0.5616948023E-03
+
+ *GET  TMP       FROM  NODE      67  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(48,3) =     0.000000000    
+
+ PARAMETER ARCT(48,4) =     0.000000000    
+
+ PARAMETER ARCT(48,5) =     0.000000000    
+
+ PARAMETER ARCT(48,6) =     0.000000000    
+
+ PARAMETER ARCT(48,7) =     0.000000000    
+
+ PARAMETER ADSP(49,1) =     68.00000000    
+
+ PARAMETER ARCT(49,1) =     68.00000000    
+
+ *GET  TMP       FROM  NODE     68  ITEM=U    X     VALUE=-0.129715966E-02
+
+ PARAMETER ADSP(49,2) =   -0.1297159659E-02
+
+ *GET  TMP       FROM  NODE     68  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(49,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     68  ITEM=U    Z     VALUE= 0.418744628E-03
+
+ PARAMETER ADSP(49,4) =    0.4187446280E-03
+
+ PARAMETER ADSP(49,5) =     0.000000000    
+
+ PARAMETER ADSP(49,6) =     0.000000000    
+
+ PARAMETER ADSP(49,7) =     0.000000000    
+
+ PARAMETER ARCT(49,2) =    0.4187446280E-03
+
+ *GET  TMP       FROM  NODE      68  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(49,3) =     0.000000000    
+
+ PARAMETER ARCT(49,4) =     0.000000000    
+
+ PARAMETER ARCT(49,5) =     0.000000000    
+
+ PARAMETER ARCT(49,6) =     0.000000000    
+
+ PARAMETER ARCT(49,7) =     0.000000000    
+
+ PARAMETER ADSP(50,1) =     69.00000000    
+
+ PARAMETER ARCT(50,1) =     69.00000000    
+
+ *GET  TMP       FROM  NODE     69  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(50,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     69  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(50,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE     69  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(50,4) =     0.000000000    
+
+ PARAMETER ADSP(50,5) =     0.000000000    
+
+ PARAMETER ADSP(50,6) =     0.000000000    
+
+ PARAMETER ADSP(50,7) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      69  ITEM=RF   FX    VALUE=  3087666.49     
+
+ PARAMETER ARCT(50,2) =     3087666.494    
+
+ *GET  TMP       FROM  NODE      69  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(50,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      69  ITEM=RF   FZ    VALUE= -836254.576     
+
+ PARAMETER ARCT(50,4) =    -836254.5761    
+
+ PARAMETER ARCT(50,5) =     0.000000000    
+
+ PARAMETER ARCT(50,6) =     0.000000000    
+
+ PARAMETER ARCT(50,7) =     0.000000000    
+
+ OPENED FILE= cb3d25_combo_nl_ansys_disp.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ OPENED FILE= cb3d25_combo_nl_ansys_reac.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ SELECT       FOR ITEM=TYPE COMPONENT=    
+  IN RANGE         3 TO          3 STEP          1
+
+         20  ELEMENTS (OF         85  DEFINED) SELECTED BY  ESEL  COMMAND.
+
+ ALSO SELECT  FOR ITEM=TYPE COMPONENT=    
+  IN RANGE         4 TO          4 STEP          1
+
+         57  ELEMENTS (OF         85  DEFINED) SELECTED BY  ESEL  COMMAND.
+
+ STORE LKN      FROM ITEM=SMIS COMP=   1  FOR ALL SELECTED ELEMENTS
+
+ SET PARAMETER DIMENSIONS ON  ALK TYPE=ARRA  DIMENSIONS=    57     2     1
+
+ PARAMETER ALK(1,1) =     51.00000000    
+
+ *GET  TMP       FROM  ELEM      29  ITEM=ETAB LKN       VALUE=  3159569.25    
+
+ PARAMETER ALK(1,2) =     3159569.250    
+
+ PARAMETER ALK(2,1) =     52.00000000    
+
+ *GET  TMP       FROM  ELEM      30  ITEM=ETAB LKN       VALUE=  3218702.50    
+
+ PARAMETER ALK(2,2) =     3218702.500    
+
+ PARAMETER ALK(3,1) =     53.00000000    
+
+ *GET  TMP       FROM  ELEM      31  ITEM=ETAB LKN       VALUE=  3289314.00    
+
+ PARAMETER ALK(3,2) =     3289314.000    
+
+ PARAMETER ALK(4,1) =     54.00000000    
+
+ *GET  TMP       FROM  ELEM      32  ITEM=ETAB LKN       VALUE=  3370604.50    
+
+ PARAMETER ALK(4,2) =     3370604.500    
+
+ PARAMETER ALK(5,1) =     55.00000000    
+
+ *GET  TMP       FROM  ELEM      33  ITEM=ETAB LKN       VALUE=  3128627.50    
+
+ PARAMETER ALK(5,2) =     3128627.500    
+
+ PARAMETER ALK(6,1) =     56.00000000    
+
+ *GET  TMP       FROM  ELEM      34  ITEM=ETAB LKN       VALUE=  3066757.25    
+
+ PARAMETER ALK(6,2) =     3066757.250    
+
+ PARAMETER ALK(7,1) =     57.00000000    
+
+ *GET  TMP       FROM  ELEM      35  ITEM=ETAB LKN       VALUE=  3016485.00    
+
+ PARAMETER ALK(7,2) =     3016485.000    
+
+ PARAMETER ALK(8,1) =     58.00000000    
+
+ *GET  TMP       FROM  ELEM      36  ITEM=ETAB LKN       VALUE=  2978280.00    
+
+ PARAMETER ALK(8,2) =     2978280.000    
+
+ PARAMETER ALK(9,1) =     59.00000000    
+
+ *GET  TMP       FROM  ELEM      37  ITEM=ETAB LKN       VALUE=  2952534.00    
+
+ PARAMETER ALK(9,2) =     2952534.000    
+
+ PARAMETER ALK(10,1) =     60.00000000    
+
+ *GET  TMP       FROM  ELEM      38  ITEM=ETAB LKN       VALUE=  2939550.75    
+
+ PARAMETER ALK(10,2) =     2939550.750    
+
+ PARAMETER ALK(11,1) =     61.00000000    
+
+ *GET  TMP       FROM  ELEM      39  ITEM=ETAB LKN       VALUE=  2939488.25    
+
+ PARAMETER ALK(11,2) =     2939488.250    
+
+ PARAMETER ALK(12,1) =     62.00000000    
+
+ *GET  TMP       FROM  ELEM      40  ITEM=ETAB LKN       VALUE=  2952351.25    
+
+ PARAMETER ALK(12,2) =     2952351.250    
+
+ PARAMETER ALK(13,1) =     63.00000000    
+
+ *GET  TMP       FROM  ELEM      41  ITEM=ETAB LKN       VALUE=  2977987.00    
+
+ PARAMETER ALK(13,2) =     2977987.000    
+
+ PARAMETER ALK(14,1) =     64.00000000    
+
+ *GET  TMP       FROM  ELEM      42  ITEM=ETAB LKN       VALUE=  3016088.25    
+
+ PARAMETER ALK(14,2) =     3016088.250    
+
+ PARAMETER ALK(15,1) =     65.00000000    
+
+ *GET  TMP       FROM  ELEM      43  ITEM=ETAB LKN       VALUE=  3066270.50    
+
+ PARAMETER ALK(15,2) =     3066270.500    
+
+ PARAMETER ALK(16,1) =     66.00000000    
+
+ *GET  TMP       FROM  ELEM      44  ITEM=ETAB LKN       VALUE=  3128106.75    
+
+ PARAMETER ALK(16,2) =     3128106.750    
+
+ PARAMETER ALK(17,1) =     67.00000000    
+
+ *GET  TMP       FROM  ELEM      45  ITEM=ETAB LKN       VALUE=  3412598.00    
+
+ PARAMETER ALK(17,2) =     3412598.000    
+
+ PARAMETER ALK(18,1) =     68.00000000    
+
+ *GET  TMP       FROM  ELEM      46  ITEM=ETAB LKN       VALUE=  3330328.00    
+
+ PARAMETER ALK(18,2) =     3330328.000    
+
+ PARAMETER ALK(19,1) =     69.00000000    
+
+ *GET  TMP       FROM  ELEM      47  ITEM=ETAB LKN       VALUE=  3258808.75    
+
+ PARAMETER ALK(19,2) =     3258808.750    
+
+ PARAMETER ALK(20,1) =     70.00000000    
+
+ *GET  TMP       FROM  ELEM      48  ITEM=ETAB LKN       VALUE=  3198907.00    
+
+ PARAMETER ALK(20,2) =     3198907.000    
+
+ PARAMETER ALK(21,1) =     81.00000000    
+
+ *GET  TMP       FROM  ELEM      49  ITEM=ETAB LKN       VALUE=  203279.547    
+
+ PARAMETER ALK(21,2) =     203279.5469    
+
+ PARAMETER ALK(22,1) =     82.00000000    
+
+ *GET  TMP       FROM  ELEM      50  ITEM=ETAB LKN       VALUE=  203169.125    
+
+ PARAMETER ALK(22,2) =     203169.1250    
+
+ PARAMETER ALK(23,1) =     83.00000000    
+
+ *GET  TMP       FROM  ELEM      51  ITEM=ETAB LKN       VALUE=  202913.047    
+
+ PARAMETER ALK(23,2) =     202913.0469    
+
+ PARAMETER ALK(24,1) =     84.00000000    
+
+ *GET  TMP       FROM  ELEM      52  ITEM=ETAB LKN       VALUE=  196088.062    
+
+ PARAMETER ALK(24,2) =     196088.0625    
+
+ PARAMETER ALK(25,1) =     85.00000000    
+
+ *GET  TMP       FROM  ELEM      53  ITEM=ETAB LKN       VALUE=  195681.828    
+
+ PARAMETER ALK(25,2) =     195681.8281    
+
+ PARAMETER ALK(26,1) =     86.00000000    
+
+ *GET  TMP       FROM  ELEM      54  ITEM=ETAB LKN       VALUE=  195469.125    
+
+ PARAMETER ALK(26,2) =     195469.1250    
+
+ PARAMETER ALK(27,1) =     87.00000000    
+
+ *GET  TMP       FROM  ELEM      55  ITEM=ETAB LKN       VALUE=  195456.078    
+
+ PARAMETER ALK(27,2) =     195456.0781    
+
+ PARAMETER ALK(28,1) =     88.00000000    
+
+ *GET  TMP       FROM  ELEM      56  ITEM=ETAB LKN       VALUE=  195469.641    
+
+ PARAMETER ALK(28,2) =     195469.6406    
+
+ PARAMETER ALK(29,1) =     89.00000000    
+
+ *GET  TMP       FROM  ELEM      57  ITEM=ETAB LKN       VALUE=  195462.281    
+
+ PARAMETER ALK(29,2) =     195462.2812    
+
+ PARAMETER ALK(30,1) =     90.00000000    
+
+ *GET  TMP       FROM  ELEM      58  ITEM=ETAB LKN       VALUE=  195431.188    
+
+ PARAMETER ALK(30,2) =     195431.1875    
+
+ PARAMETER ALK(31,1) =     91.00000000    
+
+ *GET  TMP       FROM  ELEM      59  ITEM=ETAB LKN       VALUE=  195381.266    
+
+ PARAMETER ALK(31,2) =     195381.2656    
+
+ PARAMETER ALK(32,1) =     92.00000000    
+
+ *GET  TMP       FROM  ELEM      60  ITEM=ETAB LKN       VALUE=  195360.188    
+
+ PARAMETER ALK(32,2) =     195360.1875    
+
+ PARAMETER ALK(33,1) =     93.00000000    
+
+ *GET  TMP       FROM  ELEM      61  ITEM=ETAB LKN       VALUE=  195587.625    
+
+ PARAMETER ALK(33,2) =     195587.6250    
+
+ PARAMETER ALK(34,1) =     94.00000000    
+
+ *GET  TMP       FROM  ELEM      62  ITEM=ETAB LKN       VALUE=  196133.797    
+
+ PARAMETER ALK(34,2) =     196133.7969    
+
+ PARAMETER ALK(35,1) =     95.00000000    
+
+ *GET  TMP       FROM  ELEM      63  ITEM=ETAB LKN       VALUE=  205291.875    
+
+ PARAMETER ALK(35,2) =     205291.8750    
+
+ PARAMETER ALK(36,1) =     96.00000000    
+
+ *GET  TMP       FROM  ELEM      64  ITEM=ETAB LKN       VALUE=  205686.781    
+
+ PARAMETER ALK(36,2) =     205686.7812    
+
+ PARAMETER ALK(37,1) =     97.00000000    
+
+ *GET  TMP       FROM  ELEM      65  ITEM=ETAB LKN       VALUE=  205810.594    
+
+ PARAMETER ALK(37,2) =     205810.5938    
+
+ PARAMETER ALK(38,1) =     101.0000000    
+
+ *GET  TMP       FROM  ELEM      66  ITEM=ETAB LKN       VALUE=  500075.219    
+
+ PARAMETER ALK(38,2) =     500075.2188    
+
+ PARAMETER ALK(39,1) =     102.0000000    
+
+ *GET  TMP       FROM  ELEM      67  ITEM=ETAB LKN       VALUE=  486892.938    
+
+ PARAMETER ALK(39,2) =     486892.9375    
+
+ PARAMETER ALK(40,1) =     103.0000000    
+
+ *GET  TMP       FROM  ELEM      68  ITEM=ETAB LKN       VALUE=  486892.938    
+
+ PARAMETER ALK(40,2) =     486892.9375    
+
+ PARAMETER ALK(41,1) =     104.0000000    
+
+ *GET  TMP       FROM  ELEM      69  ITEM=ETAB LKN       VALUE=  485115.438    
+
+ PARAMETER ALK(41,2) =     485115.4375    
+
+ PARAMETER ALK(42,1) =     105.0000000    
+
+ *GET  TMP       FROM  ELEM      70  ITEM=ETAB LKN       VALUE=  487047.750    
+
+ PARAMETER ALK(42,2) =     487047.7500    
+
+ PARAMETER ALK(43,1) =     106.0000000    
+
+ *GET  TMP       FROM  ELEM      71  ITEM=ETAB LKN       VALUE=  750119.500    
+
+ PARAMETER ALK(43,2) =     750119.5000    
+
+ PARAMETER ALK(44,1) =     107.0000000    
+
+ *GET  TMP       FROM  ELEM      72  ITEM=ETAB LKN       VALUE=  750119.500    
+
+ PARAMETER ALK(44,2) =     750119.5000    
+
+ PARAMETER ALK(45,1) =     108.0000000    
+
+ *GET  TMP       FROM  ELEM      73  ITEM=ETAB LKN       VALUE=  762965.188    
+
+ PARAMETER ALK(45,2) =     762965.1875    
+
+ PARAMETER ALK(46,1) =     109.0000000    
+
+ *GET  TMP       FROM  ELEM      74  ITEM=ETAB LKN       VALUE=  762965.188    
+
+ PARAMETER ALK(46,2) =     762965.1875    
+
+ PARAMETER ALK(47,1) =     110.0000000    
+
+ *GET  TMP       FROM  ELEM      75  ITEM=ETAB LKN       VALUE=  762965.188    
+
+ PARAMETER ALK(47,2) =     762965.1875    
+
+ PARAMETER ALK(48,1) =     111.0000000    
+
+ *GET  TMP       FROM  ELEM      76  ITEM=ETAB LKN       VALUE=  500083.312    
+
+ PARAMETER ALK(48,2) =     500083.3125    
+
+ PARAMETER ALK(49,1) =     112.0000000    
+
+ *GET  TMP       FROM  ELEM      77  ITEM=ETAB LKN       VALUE=  477028.000    
+
+ PARAMETER ALK(49,2) =     477028.0000    
+
+ PARAMETER ALK(50,1) =     113.0000000    
+
+ *GET  TMP       FROM  ELEM      78  ITEM=ETAB LKN       VALUE=  474013.125    
+
+ PARAMETER ALK(50,2) =     474013.1250    
+
+ PARAMETER ALK(51,1) =     114.0000000    
+
+ *GET  TMP       FROM  ELEM      79  ITEM=ETAB LKN       VALUE=  474013.125    
+
+ PARAMETER ALK(51,2) =     474013.1250    
+
+ PARAMETER ALK(52,1) =     115.0000000    
+
+ *GET  TMP       FROM  ELEM      80  ITEM=ETAB LKN       VALUE=  477456.844    
+
+ PARAMETER ALK(52,2) =     477456.8438    
+
+ PARAMETER ALK(53,1) =     116.0000000    
+
+ *GET  TMP       FROM  ELEM      81  ITEM=ETAB LKN       VALUE=  750126.938    
+
+ PARAMETER ALK(53,2) =     750126.9375    
+
+ PARAMETER ALK(54,1) =     117.0000000    
+
+ *GET  TMP       FROM  ELEM      82  ITEM=ETAB LKN       VALUE=  750126.938    
+
+ PARAMETER ALK(54,2) =     750126.9375    
+
+ PARAMETER ALK(55,1) =     118.0000000    
+
+ *GET  TMP       FROM  ELEM      83  ITEM=ETAB LKN       VALUE=  772744.875    
+
+ PARAMETER ALK(55,2) =     772744.8750    
+
+ PARAMETER ALK(56,1) =     119.0000000    
+
+ *GET  TMP       FROM  ELEM      84  ITEM=ETAB LKN       VALUE=  772744.875    
+
+ PARAMETER ALK(56,2) =     772744.8750    
+
+ PARAMETER ALK(57,1) =     120.0000000    
+
+ *GET  TMP       FROM  ELEM      85  ITEM=ETAB LKN       VALUE=  772744.875    
+
+ PARAMETER ALK(57,2) =     772744.8750    
+
+ OPENED FILE= cb3d25_combo_nl_ansys_link.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ ALL SELECT   FOR ITEM=ELEM COMPONENT=    
+  IN RANGE         1 TO         85 STEP          1
+
+         85  ELEMENTS (OF         85  DEFINED) SELECTED BY  ESEL  COMMAND.
+
+ EXIT THE ANSYS POST1 DATABASE PROCESSOR
+
+
+ ***** ROUTINE COMPLETED *****  CP =         2.453
+
+
+
+ EXIT ANSYS WITHOUT SAVING DATABASE
+
+
+ NUMBER OF WARNING MESSAGES ENCOUNTERED=          2
+ NUMBER OF ERROR   MESSAGES ENCOUNTERED=          0
+
++--------------------- A N S Y S   S T A T I S T I C S ------------------------+
+
+Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
+Date Run: 11/23/2026   Time: 17:29     Process ID: 3756
+Operating System: Windows 10  (Build: 19045)
+
+Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
+
+Compiler: Intel(R) FORTRAN Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) C/C++ Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) Math Kernel Library Version 11.3.3 Product Build 20160413
+
+Number of machines requested            :    1
+Total number of cores available         :    8
+Number of physical cores available      :    4
+Number of processes requested           :    1
+Number of threads per process requested :    2
+Total number of cores requested         :    2 (Shared Memory Parallel)                    
+
+GPU Acceleration: Not Requested
+
+Job Name: cb3d25_combo_nl_ansys
+Working Directory: D:\AI-work\BridgeStudio\cases\CB3D25_combo_cooperative
+
+Total CPU time for main thread                    :        1.5 seconds
+Total CPU time summed for all threads             :        2.5 seconds
+
+Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
+Elapsed time spent solution - preprocessing       :        0.0 seconds
+Elapsed time spent computing solution             :        1.0 seconds
+Elapsed time spent solution - postprocessing      :        0.0 seconds
+Elapsed time spent post-processing model (/POST1) :        0.1 seconds
+ 
+Equation solver used                              :            Sparse (symmetric)
+
+Maximum total memory used                         :       14.0 MB
+Maximum total memory allocated                    :     2112.0 MB
+Total physical memory available                   :         16 GB
+
++------------------ E N D   A N S Y S   S T A T I S T I C S -------------------+
+
+
+ *---------------------------------------------------------------------------*
+ |                                                                           |
+ |                            ANSYS RUN COMPLETED                            |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Ansys Release 18.0          Build 18.0         UP20161219     WINDOWS x64 |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Database Requested(-db)  1024 MB    Scratch Memory Requested      1024 MB |
+ | Maximum Database Used       1 MB    Maximum Scratch Memory Used     13 MB |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ |        CP Time      (sec) =          2.516       Time  =  17:29:56        |
+ |        Elapsed Time (sec) =         15.000       Date  =  11/23/2026      |
+ |                                                                           |
+ *---------------------------------------------------------------------------*
