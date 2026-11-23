@@ -18,7 +18,7 @@ pydantic 也不够；本合流器只吃报告**文本**，用纯标准库渲染�
 
 用法::
 
-    python cases/merge_calcbook.py --all            # 生成全部 34 算例计算书
+    python cases/merge_calcbook.py --all            # 生成全部 40 算例计算书
     python cases/merge_calcbook.py --case CB01      # 单个算例（短码或目录名）
     python cases/merge_calcbook.py --all --json     # 机器可读结果
     python cases/merge_calcbook.py --all --check    # 只校验既有计算书，不写
@@ -55,7 +55,7 @@ TIER_MAP: dict[str, str] = {
     "CB3D10": "B", "CB3D11": "B", "CB3D12": "B", "CB3D13": "B",
     "CB3D14": "B", "CB3D16": "B", "CB3D17": "B", "CB3D18": "B", "CB3D19": "B",
     "CB3D21": "B", "CB3D22": "B", "CB3D23": "B", "CB3D24": "A",
-    "CB3D25": "B",
+    "CB3D25": "B", "CB3D26": "B", "CB3D27": "B",
 }
 
 TIER_INFO = {

@@ -103,8 +103,22 @@
   独立重算分担比例与内核 [COOPERATIVE] 逐位一致（35.232729%）。
   **诚实口径**：coop_ok=0 表示目标力未与 MINENERGY 成桥平衡索力对齐，
   **非求解失败**（converged=1、索长迭代闭合）；不粉饰为协作收敛。
-  **边界**：双索面 plane_count=2 仍显式拒绝（需内核 benchmark），
-  能力矩阵组合体系格不升格，内核零改动。
+  **阶段 3A（2026-11-23）**：双索面 `plane_count=2` 已放行——先
+  `mirror_to_dual_plane()` 镜像完整悬索主体，再给两片索面各铺一套斜拉索；
+  `stay_tension_main/side` 仍按两索面合计输入，每根索按 `1/plane_count`
+  分摊。新增 CB3D27（同参单索面 4 根 → 双索面 8 根，每根 250/375 kN），
+  真跑 `cable_solver` 报 `susp_planes=2` / `stay_cables=8`，ANSYS
+  NLGEOM+LINK180 位移/索力/反力逐值 PASS（3.97e-4 / 3.19e-5 / 3.14e-5），
+  0 error / 2 warning；`verify_combo_cooperative.py` 独立重算双索面分担
+  9.511411% 与内核逐位一致，`coop_ok=0` 仍如实登记为目标力未对齐。
+  **边界**：3A 只放行双索面几何与目标力口径，不等于 3B 成桥态找形更高阶
+  版本；能力矩阵组合体系格不升格，FEM-Eigen 内核零改动。
+- **历史守卫口径同步（随 3A 验收）**：`verify_combo_system.py` 由旧「规格未实现」
+  改为「阶段二已放行、§5 仅对未知 `combo_kind` 兜底」115/115；
+  `verify_completion_stability_3d.py` 保留 23/25/26 项历史锚点，按当前
+  FEM 基准索引 45 个 CTest 复核 100/100，不删断言、不放宽冻结证据。
+- **独立包一致性**：同步 `BridgeStudio-App/app/model_spec_3d.py` 到主线
+  （B5 `k0y/k0z` 与 stage 荷载双写口径），`verify_saddle_ce.py` 43/43。
 - **Pk 跨径口径（默认 + opt-in，2026-11-23 阶段 S 已补）**：内核
   `applyJtgD60LaneLoads2D` 以「车道首尾节点距离」作 JTG D60 Pk 的 L
   （Lane2D 覆盖全桥 → L=全桥长），多跨连续梁按此会高于「按主跨跨径内插」

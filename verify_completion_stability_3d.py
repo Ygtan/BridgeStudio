@@ -277,8 +277,9 @@ def stage2_contract() -> None:
               "无极限点" in read(bench / "README.md")
               and "仍 `P` 不标 `Y`" in read(bench / "README.md"))
         fe_idx = read(root / "tests" / "benchmark" / "README.md")
-        check("② FE 总索引登记 23 个 CTest（③a 后合计 25 个）",
-              "23 个 CTest" in fe_idx and "25 个 CTest" in fe_idx)
+        check("② FE 总索引保留 23/25 历史锚点并同步当前 45 项",
+              "② 阶段 23 项" in fe_idx and "③a 25 项" in fe_idx
+              and "45 个 CTest" in fe_idx)
     check("② 算例索引登记 CB3D21 / completion_bridge_3d",
           "CB3D21" in cases_idx and "completion_bridge_3d" in cases_idx
           and "CB3D01~CB3D21" in cases_idx)
@@ -374,7 +375,7 @@ def stage3_contract() -> None:
           (bench / "replay_tolerance.py").is_file()
           and "TOL_REL = 1.0e-9" in read(bench / "replay_tolerance.py")
           and "TOL_RES_ABS = 0.1" in read(bench / "replay_tolerance.py")
-          and "25 个 CTest" in read(bench / "README.md")
+          and "③a 实测 `ctest` 25/25" in read(bench / "README.md")
           and "mingw64/bin/g++.exe" in read(bench / "README.md"))
     check("③a 编号不复用：CB3D22 只属极限点算例",
           "CB3D22" in read(b25 / "README.md")
@@ -520,8 +521,8 @@ def stage4_contract() -> None:
           "stage_stability_3d_benchmark" in read(root / "CMakeLists.txt")
           and "stage_stability_3d" in read(root / "run_tests.ps1")
           and "-BuildDir" in read(root / "run_tests.ps1")
-          and "26 个 CTest" in read(bench / "README.md")
-          and "25 个 CTest" in read(bench / "README.md")
+          and "③b 26 项" in read(bench / "README.md")
+          and "③a 25 项" in read(bench / "README.md")
           and "mingw64/bin/g++.exe" in read(bench / "README.md"))
     check("③b 算例索引登记 CB3D23 / stage_stability_3d 且不复用旧编号",
           "CB3D23" in cases_idx

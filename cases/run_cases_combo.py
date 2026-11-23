@@ -26,8 +26,14 @@ FEM cable_solver 找形 → [ERECTED]+[U] 设计几何 D、[CABLE] 绝对 L0
 → `spec_nl_to_apdl` 写 BEAM4 + LINK180(tension-only) + NLGEOM + INISTATE
 → ANSYS 位移/索力/反力逐值对拍（`compare_susp`）；协作段的分担比例另附。
 
+3A 双索面算例 CB3D27
+---------------------
+`plane_count=2` 先镜像完整悬索主体，再给两片索面各铺一套斜拉索；
+目标力按两索面合计口径填写，每根索自动取一半。`[COOPERATIVE]` 段必须
+报 `susp_planes=2`，`stay_cables` 翻倍；单索面 CB3D25 归档逐字不变。
+
 用法：
-    C:\\Users\\user/anaconda3/python.exe cases\\run_cases_combo.py [--generate-only] [--case CB3D25]
+    C:\\Users\\user/anaconda3/python.exe cases\\run_cases_combo.py [--generate-only] [--case CB3D25|CB3D27|all]
 """
 from __future__ import annotations
 
@@ -71,6 +77,20 @@ CFG = dict(
     stay_per_side=5, stay_tension_main=0.5e6, stay_tension_side=0.75e6,
     susp_fraction=0.5, side_stay_ratio=0.5, plane_count=1,
 )
+
+#: 3A 双索面简化算例：同样的 120 m 量级主体，每塔每侧 1 根斜拉索，
+#: 两索面合计 8 根。目标力仍按合计口径填写，内核每根索自动取一半。
+CASE_SPECS: dict[str, dict] = {
+    "CB3D25": {
+        "case_name": CASE_NAME, "stem": STEM, "title": TITLE, "cfg": CFG,
+    },
+    "CB3D27": {
+        "case_name": "CB3D27_combo_dual_plane",
+        "stem": "cb3d27_combo_dual",
+        "title": "CB3D27 dual-plane cooperative vs ANSYS NLGEOM",
+        "cfg": dict(CFG, plane_count=2, stay_per_side=1),
+    },
+}
 
 _KV = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)=([^\s]+)")
 
@@ -124,14 +144,61 @@ def read_cooperative(cable_txt: str) -> dict[str, float | int]:
     return out
 
 
+def combo_report_text(text: str, model, coop: dict, meta: dict) -> str:
+    """把通用悬索模板的索数量口径改成协作体系实际口径。
+
+    `compare_susp()` 原本按单索面纯悬索写「主缆 N 段 + 吊索 M 根 =
+    K 根 CABLE」；协作体系还含斜拉索，双索面还要按索面翻倍。这里从
+    `ModelSpec3D.cable_bridge` 的主索面 + 附加索面计数，并用
+    `[COOPERATIVE]` 的 stay_cables 重写这一行，不改任何数值。
+    """
+    cb = model.cable_bridge
+    n_main = len(getattr(cb, "main_cable", []) or [])
+    n_hanger = len(getattr(cb, "hangers", []) or [])
+    for plane in getattr(cb, "planes", []) or []:
+        n_main += len(getattr(plane, "main_cable", []) or [])
+        n_hanger += len(getattr(plane, "hangers", []) or [])
+    n_stay = int(coop["stay_cables"])
+    planes = int(meta.get("plane_count", 1))
+    if planes == 2:
+        if n_main % planes or n_hanger % planes:
+            raise ValueError("双索面主缆/吊索计数不能整除索面数，拒绝写含糊报告")
+        model_line = (
+            "模型: {} 节点 / {} 单元；主缆 {} 段×{} + 吊索 {} 根×{} "
+            "+ 斜拉索 {} 根 = {} 根 CABLE".format(
+                len(model.nodes), len(model.elements),
+                n_main // planes, planes, n_hanger // planes, planes,
+                n_stay, n_main + n_hanger + n_stay))
+    else:
+        model_line = (
+            "模型: {} 节点 / {} 单元；主缆 {} 段 + 吊索 {} 根 "
+            "+ 斜拉索 {} 根 = {} 根 CABLE".format(
+                len(model.nodes), len(model.elements), n_main, n_hanger,
+                n_stay, n_main + n_hanger + n_stay))
+    text = re.sub(r"^模型: .*$", model_line, text, count=1, flags=re.M)
+    text = text.replace(
+        "[2] 成桥索力（主缆分段 + 吊索，LINK180 SMISC 1）",
+        "[2] 成桥索力（主缆分段 + 吊索 + 斜拉索，LINK180 SMISC 1）")
+    text = text.replace(
+        "FEM: cable_solver.exe FormFinding 分支（*SUSP_BRIDGE SYSTEM=EARTH）",
+        "FEM: cable_solver.exe FormFinding 分支（*SUSP_BRIDGE SYSTEM=COOP）")
+    return text
+
+
 def cooperative_note(coop: dict, meta: dict) -> str:
     ok = int(coop["coop_ok"])
+    # CB3D25 的归档文字逐字保留；3A 双索面另写自己的索面口径。
+    if int(meta.get("plane_count", 1)) == 1:
+        plane_note = "单索面"
+    else:
+        plane_note = ("双索面（susp_planes=2；每根斜拉/悬索目标力按两索面分摊）")
     return "\n".join([
         "=" * 96,
         "协作体系专属段 [COOPERATIVE]（SYSTEM=COOP）",
         "=" * 96,
-        "斜拉索 {} 根（每塔每侧 {} 根）；悬索段占比 {:.0%}；单索面（双索面需内核放行）".format(
-            meta["stay_count"], meta["stay_per_side"], meta["susp_fraction"]),
+        "斜拉索 {} 根（每塔每侧 {} 根）；悬索段占比 {:.0%}；{}".format(
+            meta["stay_count"], meta["stay_per_side"],
+            meta["susp_fraction"], plane_note),
         "恒载竖向分担: 悬索 {:.4f}% / 斜拉 {:.4f}%（分母=索竖向分量合计）".format(
             float(coop["coop_susp_share_pct"]), float(coop["coop_stay_share_pct"])),
         "四类残差: r_main={:.3e} r_stay={:.3e} r_girder={:.3e} r_tower={:.3e}".format(
@@ -148,23 +215,26 @@ def cooperative_note(coop: dict, meta: dict) -> str:
     ])
 
 
-def run_case(generate_only: bool = False) -> bool:
-    OUT = HERE / CASE_NAME
+def run_case(generate_only: bool = False, case: str = "CB3D25") -> bool:
+    spec = CASE_SPECS[case]
+    case_name, stem, title, cfg = (
+        spec["case_name"], spec["stem"], spec["title"], spec["cfg"])
+    OUT = HERE / case_name
     OUT.mkdir(parents=True, exist_ok=True)
-    job = STEM + "_nl_ansys"
-    inp_name = STEM + "_nl.inp"
+    job = stem + "_nl_ansys"
+    inp_name = stem + "_nl.inp"
 
-    model, meta = build_combo_3d(**CFG)
+    model, meta = build_combo_3d(**cfg)
     model.lanes = []                     # 静力成桥态对标，不引车道
-    (OUT / (STEM + ".model.json")).write_text(
+    (OUT / (stem + ".model.json")).write_text(
         model.model_dump_json(indent=2), encoding="utf-8")
 
     res = solve_cable_bridge(model, out_dir=OUT,
-                             dat_name=STEM + ".dat", timeout=900)
+                             dat_name=stem + ".dat", timeout=900)
     if not res["converged"]:
-        print("[FAIL] {} cable_solver not converged".format(STEM))
+        print("[FAIL] {} cable_solver not converged".format(stem))
         return False
-    cable_txt = (OUT / (STEM + "_cable.txt")).read_text(
+    cable_txt = (OUT / (stem + "_cable.txt")).read_text(
         encoding="utf-8", errors="replace")
     coop = read_cooperative(cable_txt)
 
@@ -172,18 +242,18 @@ def run_case(generate_only: bool = False) -> bool:
     l0 = unstrained_lengths(res)
     eps_range = strain_range(model, coords, l0)
     apdl, apdl_info = spec_nl_to_apdl(
-        model, jobname=job, coords=coords, l0=l0, title=TITLE)
+        model, jobname=job, coords=coords, l0=l0, title=title)
     (OUT / inp_name).write_text(apdl, encoding="ascii")
     print("[FEM ] {}  {} nodes / {} elems / {} stay cables; "
           "stay share {:.4f}% coop_ok={}".format(
-              STEM, len(model.nodes), len(model.elements), meta["stay_count"],
+              stem, len(model.nodes), len(model.elements), meta["stay_count"],
               float(coop["coop_stay_share_pct"]), int(coop["coop_ok"])))
     print("[GEN ] APDL {} bytes, eps {:.6g}..{:.6g}, {} orient nodes".format(
         len(apdl), eps_range[0], eps_range[1], apdl_info["orient_nodes"]))
 
     log: list[str] = []
     if generate_only:
-        (OUT / (STEM + "_nl_run_log.txt")).write_text("[generate-only]\n",
+        (OUT / (stem + "_nl_run_log.txt")).write_text("[generate-only]\n",
                                                       encoding="utf-8")
         return True
 
@@ -195,10 +265,10 @@ def run_case(generate_only: bool = False) -> bool:
     nerr = nwarn = -1
     if out_path.exists():
         nerr, nwarn = _log_summary(out_path, log)
-    (OUT / (STEM + "_nl_run_log.txt")).write_text("\n".join(log) + "\n",
+    (OUT / (stem + "_nl_run_log.txt")).write_text("\n".join(log) + "\n",
                                                   encoding="utf-8")
     if rc != 0 or nerr != 0:
-        print("[FAIL] {} ANSYS exit={} errors={}".format(STEM, rc, nerr))
+        print("[FAIL] {} ANSYS exit={} errors={}".format(stem, rc, nerr))
         return False
 
     files = {k: OUT / (job + s) for k, s in (
@@ -210,7 +280,7 @@ def run_case(generate_only: bool = False) -> bool:
     adisp = parse_ansys_csv_3d(files["disp"])
     areac = parse_ansys_csv_3d(files["reac"])
     alink = parse_ansys_csv_3d(files["link"])
-    text, ok = compare_susp(res, adisp, areac, alink, stem=STEM,
+    text, ok = compare_susp(res, adisp, areac, alink, stem=stem,
                             system="EARTH", model=model, coords=coords,
                             eps_range=eps_range)
     # 覆盖通用悬索模板里的体系字样，避免把协作体系写成纯悬索桥。
@@ -220,12 +290,13 @@ def run_case(generate_only: bool = False) -> bool:
     text = text.replace(
         "总判定: PASS —— 地锚式悬索桥成桥态与 ANSYS NLGEOM+LINK180 对标通过",
         "总判定: PASS —— 斜拉-悬索协作体系成桥态与 ANSYS NLGEOM+LINK180 对标通过")
+    text = combo_report_text(text, model, coop, meta)
     text += "\n" + cooperative_note(coop, meta)
-    (OUT / (STEM + "_nl_compare_report.txt")).write_text(text, encoding="utf-8")
-    (OUT / (STEM + "_nl_manifest.txt")).write_text(
+    (OUT / (stem + "_nl_compare_report.txt")).write_text(text, encoding="utf-8")
+    (OUT / (stem + "_nl_manifest.txt")).write_text(
         "\n".join([
-            "=" * 80, CASE_NAME + "  算例归档", "=" * 80, "",
-            "唯一数据源: combo_3d.build_combo_3d(" + repr(CFG) + ")",
+            "=" * 80, case_name + "  算例归档", "=" * 80, "",
+            "唯一数据源: combo_3d.build_combo_3d(" + repr(cfg) + ")",
             "  SYSTEM=COOP（斜拉-悬索协作），MODE=COMPLETION / METHOD=MINENERGY",
             "FEM: cable_solver.exe 找形 -> [ERECTED]+[U] / [CABLE] L0 / [COOPERATIVE]",
             "ANSYS: BEAM4 + LINK180(tension-only) + NLGEOM + INISTATE",
@@ -236,21 +307,30 @@ def run_case(generate_only: bool = False) -> bool:
             "",
         ]), encoding="utf-8")
     print("[{}] {} disp {} / link {} / ANSYS warnings {}".format(
-        "PASS" if ok else "FAIL", STEM, len(adisp), len(alink), nwarn))
+        "PASS" if ok else "FAIL", stem, len(adisp), len(alink), nwarn))
     return ok
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--generate-only", action="store_true")
-    ap.add_argument("--case", default="", help="仅 CB3D25，默认全部")
+    ap.add_argument("--case", default="CB3D25",
+                    help="CB3D25 / CB3D27 / all（默认 CB3D25）")
     a = ap.parse_args()
-    if a.case.strip() and a.case.strip().upper() != "CB3D25":
+    sel = a.case.strip().upper()
+    if sel in ("ALL", ""):
+        cases = list(CASE_SPECS)
+    elif sel in CASE_SPECS:
+        cases = [sel]
+    else:
         print("未知 case: " + a.case)
         return 2
-    ok = run_case(a.generate_only)
-    print("CB3D25 COMBO CASE " + ("PASSED" if ok else "FAILED"))
-    return 0 if ok else 1
+    ok_all = True
+    for case in cases:
+        ok = run_case(a.generate_only, case)
+        ok_all = ok_all and ok
+        print(case + " COMBO CASE " + ("PASSED" if ok else "FAILED"))
+    return 0 if ok_all else 1
 
 
 if __name__ == "__main__":

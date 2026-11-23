@@ -31,9 +31,11 @@
                        （主跨锚点 129 m / 边跨 63.5 m）同一量级。
 ``tower_height_ratio`` 塔高 / 主跨；``None`` = 沿用悬索自动塔高（= 矢高 +
                        净空），显式给值时按 0.10~0.25 校验并覆盖。
-``plane_count``        索面数。当前仅 ``1`` 放行——与阶段一内核冻结算例
-                       ``susp_planes=1`` 一致；``2`` 需先扩 mirror 与内核
-                       benchmark，显式拒绝而非静默降级成单索面。
+``plane_count``        索面数。``1`` 为阶段一冻结算例（``susp_planes=1``）；
+                       ``2`` 为 3A 放行的双索面第一版：先镜像完整悬索主体，
+                       再向两片索面各铺一套斜拉索。``stay_tension_*`` 仍是
+                       **两索面合计的目标量级**，每根索按索面数分摊，避免
+                       双索面把总目标力悄悄翻倍。其他值显式拒绝。
 ``coop_boundary_node`` 协作分界梁节点；0 = 自动取主跨斜拉段末端节点。
                        非 0 时必须是实际梁节点，且落在主跨内——分界必须与
                        索锚点离散对齐，不得静默取整到别的节点。
@@ -49,6 +51,7 @@
 
 from __future__ import annotations
 
+from dual_plane_3d import mirror_to_dual_plane
 from model_spec_3d import CableSpec3D, Element3D, ModelSpec3D
 from suspension_3d import build_suspension_3d
 
@@ -88,11 +91,9 @@ def build_combo_3d(
         raise ValueError(
             f"tower_height_ratio 应介于 0.08~0.30（约 1/10~1/4），"
             f"收到 {tower_height_ratio}")
-    if plane_count != 1:
-        raise NotImplementedError(
-            f"plane_count={plane_count} 尚未放行：阶段一内核冻结算例为单索面"
-            "（susp_planes=1）；双索面需先扩展镜像建造与内核 benchmark，"
-            "不静默降级成单索面")
+    if plane_count not in (1, 2):
+        raise ValueError(
+            f"plane_count 只能是 1（单索面）或 2（双索面），收到 {plane_count}")
     if stay_per_side < 1:
         raise ValueError(f"stay_per_side 至少为 1，收到 {stay_per_side}")
     if stay_tension_main <= 0.0 or stay_tension_side <= 0.0:
@@ -109,6 +110,16 @@ def build_combo_3d(
         sk["tower_height"] = float(tower_height_ratio) * main_span + below
     model, smeta = build_suspension_3d(main_span=main_span, **sk)
 
+    # 双索面先镜像**完整悬索主体**，再在其上追加两片斜拉索。
+    # 顺序不能反：mirror_to_dual_plane 负责主梁分半、横梁、荷载/阶段/索面
+    # 映射与 SUSP_BRIDGE_PLANE_2；斜拉索若先建好也会被镜像一次，编号与
+    # 目标力口径更难核对。这里镜像后统一铺两套斜拉索，语义更直白。
+    if plane_count == 2:
+        model, smeta = mirror_to_dual_plane(
+            model, smeta, B=float(sk.get("B", 12.0)),
+            kind="suspension", half_real_ids=(1, 2),
+        )
+
     L_main = float(smeta["main_span"])
     L_side = float(smeta["side_span"])
     L_tot = float(smeta["total_length"])
@@ -116,27 +127,56 @@ def build_combo_3d(
     if cb is None or not cb.system:
         raise RuntimeError("悬索主体未生成 *CABLE_BRIDGE 悬索工况，无法建协作体系")
 
-    # ---------------------------------------------------------- 梁节点序列
-    # 梁节点：y≈0、z≈0、0<=x<=L_tot。锚碇在 x<0 / x>L_tot，塔底 z<0，
-    # 塔顶与主缆自建节点 z>0，均被过滤掉。
-    deck = sorted(
-        (n for n in model.nodes
-         if abs(n.y) < 1e-9 and abs(n.z) < 1e-9
-         and -1e-9 <= n.x <= L_tot + 1e-9),
-        key=lambda n: n.x,
-    )
-    if len(deck) < 5:
-        raise RuntimeError("悬索主体的梁节点不足，无法离散斜拉索锚点")
-    deck_ids = [n.id for n in deck]
-    deck_x = [n.x for n in deck]
+    # ---------------------------------------------------------- 每索面梁节点
+    # 梁节点：z≈0、0<=x<=L_tot；锚碇在 x<0/x>L_tot，塔底 z<0，塔顶与主缆
+    # 自建节点 z>0，均被过滤掉。双索面时按 y=±B/2 分成两组，斜拉索只连
+    # 同一索面的塔顶与梁节点，不跨面斜拉（跨面应由横梁传力）。
+    if plane_count == 1:
+        y_targets = [0.0]
+        towers_by_plane = [list(smeta["tower_nodes"])]
+    else:
+        half_b = 0.5 * float(sk.get("B", 12.0))
+        y_targets = [-half_b, half_b]
+        extra = cb.planes[0] if cb.planes else None
+        if extra is None:
+            raise RuntimeError("双索面悬索主体未生成 *SUSP_BRIDGE_PLANE_2")
+        towers_by_plane = [
+            [cb.tower1, cb.tower2],
+            [extra.tower1, extra.tower2],
+        ]
+
+    plane_defs: list[dict] = []
+    for pi, y_target in enumerate(y_targets):
+        deck = sorted(
+            (n for n in model.nodes
+             if abs(n.y - y_target) < 1e-6 and abs(n.z) < 1e-9
+             and -1e-9 <= n.x <= L_tot + 1e-9),
+            key=lambda n: n.x,
+        )
+        if len(deck) < 5:
+            raise RuntimeError("悬索主体的梁节点不足，无法离散斜拉索锚点")
+        p = {
+            "plane": pi + 1,
+            "y": y_target,
+            "towers": towers_by_plane[pi],
+            "deck_ids": [n.id for n in deck],
+            "deck_x": [n.x for n in deck],
+            "anchors": set(),
+        }
+        p["nearest"] = (lambda ids, xs: (
+            lambda x: (ids[min(range(len(xs)),
+                               key=lambda i: abs(xs[i] - x))],
+                       xs[min(range(len(xs)),
+                              key=lambda i: abs(xs[i] - x))])
+        ))(p["deck_ids"], p["deck_x"])
+        plane_defs.append(p)
+
+    deck_ids = plane_defs[0]["deck_ids"]
+    deck_x = plane_defs[0]["deck_x"]
+    nearest_deck = plane_defs[0]["nearest"]
 
     x_t1 = L_side                 # 塔1 在梁上的 x
     x_t2 = L_side + L_main        # 塔2
-    tower_nodes = list(smeta["tower_nodes"])   # 主缆端塔顶节点（斜拉索塔上端）
-
-    def nearest_deck(x: float) -> tuple[int, float]:
-        idx = min(range(len(deck_x)), key=lambda i: abs(deck_x[i] - x))
-        return deck_ids[idx], deck_x[idx]
 
     # ---------------------------------------------------------- 分界节点
     # 主跨单侧斜拉段长度、边跨斜拉段长度（§3.7 口径）
@@ -150,71 +190,88 @@ def build_combo_3d(
         return span * (k - 0.5) / stay_per_side
 
     if coop_boundary_node:
-        if coop_boundary_node not in deck_ids:
+        hit = next((p for p in plane_defs
+                    if coop_boundary_node in p["deck_ids"]), None)
+        if hit is None:
             raise ValueError(
                 f"coop_boundary_node={coop_boundary_node} 不是梁节点（须与索锚点离散对齐）")
-        bx = deck_x[deck_ids.index(coop_boundary_node)]
+        bx = hit["deck_x"][hit["deck_ids"].index(coop_boundary_node)]
         if not (x_t1 + 1e-9 < bx < x_t2 - 1e-9):
             raise ValueError(
                 f"coop_boundary_node={coop_boundary_node} (x={bx:.3f}) 不在主跨内"
                 f" ({x_t1:.3f}, {x_t2:.3f})")
+        # 显式给的可能是第二索面的节点；meta 仍以第一索面编号为兼容主键。
+        coop_boundary_node = plane_defs[0]["nearest"](bx)[0]
     else:
         # 自动分界 = 最远的主跨斜拉锚点（保证分界与索锚点离散对齐）
         boundary_node, bx = nearest_deck(
             x_t1 + anchor_offset(L_stay_main_one, stay_per_side))
         coop_boundary_node = boundary_node
+    coop_boundary_nodes = [p["nearest"](bx)[0] for p in plane_defs]
 
     # ---------------------------------------------------------- 斜拉索布设
     # 每塔每侧 stay_per_side 根：主跨侧朝跨中、边跨侧朝桥台。
     # 锚点按斜拉段长度等分，离散到最近梁节点；同一侧不重复用节点。
     # 4 组：塔1主跨侧、塔1边跨侧、塔2主跨侧、塔2边跨侧；每组 stay_per_side 根。
-    # 斜拉索数少（<50），按 §5.1 非主要构件十位跳转到既有最大单元号之后。
+    # 双索面时在两组索面各重复一次；总单元数仍远少于主体，按 §5.1 非主要
+    # 构件十位跳转到既有最大单元号之后，单索面编号从 next_start 起逐位不变。
     max_eid = max((e.id for e in model.elements), default=0)
     next_start = (max_eid // 10 + 1) * 10 + 1
-    stay_eids = list(range(next_start, next_start + 4 * stay_per_side))
+    stay_n = 4 * stay_per_side * plane_count
+    stay_eids = list(range(next_start, next_start + stay_n))
 
     stay_cables: list[CableSpec3D] = []
     stay_main_elems: list[int] = []
     stay_side_elems: list[int] = []
     stay_detail: list[dict] = []
     eid_iter = iter(stay_eids)
+    # stay_tension_* 是两索面合计的目标量级；单索面 factor=1 保持旧口径。
+    tension_factor = 1.0 / plane_count
 
-    for ti, x_t in enumerate((x_t1, x_t2)):
-        tower_node = tower_nodes[ti]
-        sign_main = 1.0 if ti == 0 else -1.0     # 主跨侧朝向跨中
-        # 主跨侧锚点：距塔 (k/stay_per_side)·L_stay_main_one
-        for k in range(1, stay_per_side + 1):
-            x_anchor = x_t + sign_main * anchor_offset(L_stay_main_one, k)
-            nid, ax = nearest_deck(x_anchor)
-            eid = next(eid_iter)
-            model.elements.append(
-                Element3D(id=eid, etype=4, n1=tower_node, n2=nid))
-            stay_cables.append(CableSpec3D(
-                elem=eid, anchor=nid, tension=float(stay_tension_main)))
-            stay_main_elems.append(eid)
-            stay_detail.append({"tower": ti + 1, "side": "main", "elem": eid,
-                                "anchor": nid, "x": round(ax, 3),
-                                "tension_N": float(stay_tension_main)})
-        # 边跨侧锚点：距塔 (k/stay_per_side)·L_stay_side，朝桥台
-        sign_side = -1.0 if ti == 0 else 1.0
-        for k in range(1, stay_per_side + 1):
-            x_anchor = x_t + sign_side * anchor_offset(L_stay_side, k)
-            nid, ax = nearest_deck(x_anchor)
-            eid = next(eid_iter)
-            model.elements.append(
-                Element3D(id=eid, etype=4, n1=tower_node, n2=nid))
-            stay_cables.append(CableSpec3D(
-                elem=eid, anchor=nid, tension=float(stay_tension_side)))
-            stay_side_elems.append(eid)
-            stay_detail.append({"tower": ti + 1, "side": "side", "elem": eid,
-                                "anchor": nid, "x": round(ax, 3),
-                                "tension_N": float(stay_tension_side)})
+    for p in plane_defs:
+        for ti, x_t in enumerate((x_t1, x_t2)):
+            tower_node = p["towers"][ti]
+            sign_main = 1.0 if ti == 0 else -1.0   # 主跨侧朝向跨中
+            # 主跨侧锚点：距塔 (k/stay_per_side)·L_stay_main_one
+            for k in range(1, stay_per_side + 1):
+                x_anchor = x_t + sign_main * anchor_offset(L_stay_main_one, k)
+                nid, ax = p["nearest"](x_anchor)
+                p["anchors"].add(nid)
+                eid = next(eid_iter)
+                model.elements.append(
+                    Element3D(id=eid, etype=4, n1=tower_node, n2=nid))
+                ten = float(stay_tension_main) * tension_factor
+                stay_cables.append(CableSpec3D(
+                    elem=eid, anchor=nid, tension=ten))
+                stay_main_elems.append(eid)
+                stay_detail.append({"plane": p["plane"], "tower": ti + 1,
+                                    "side": "main", "elem": eid,
+                                    "anchor": nid, "x": round(ax, 3),
+                                    "tension_N": ten})
+            # 边跨侧锚点：距塔 (k/stay_per_side)·L_stay_side，朝桥台
+            sign_side = -1.0 if ti == 0 else 1.0
+            for k in range(1, stay_per_side + 1):
+                x_anchor = x_t + sign_side * anchor_offset(L_stay_side, k)
+                nid, ax = p["nearest"](x_anchor)
+                p["anchors"].add(nid)
+                eid = next(eid_iter)
+                model.elements.append(
+                    Element3D(id=eid, etype=4, n1=tower_node, n2=nid))
+                ten = float(stay_tension_side) * tension_factor
+                stay_cables.append(CableSpec3D(
+                    elem=eid, anchor=nid, tension=ten))
+                stay_side_elems.append(eid)
+                stay_detail.append({"plane": p["plane"], "tower": ti + 1,
+                                    "side": "side", "elem": eid,
+                                    "anchor": nid, "x": round(ax, 3),
+                                    "tension_N": ten})
 
     # 分界节点必须与实际斜拉锚点离散对齐（不能静默取整到别的节点）
-    stay_anchors = {d["anchor"] for d in stay_detail if d["side"] == "main"}
-    if coop_boundary_node not in stay_anchors and stay_per_side > 1:
-        raise ValueError(
-            f"coop_boundary_node={coop_boundary_node} 未命中主跨斜拉锚点集合")
+    if stay_per_side > 1:
+        for p, bid in zip(plane_defs, coop_boundary_nodes):
+            if bid not in p["anchors"]:
+                raise ValueError(
+                    f"索面 {p['plane']} 的 coop_boundary_node={bid} 未命中主跨斜拉锚点集合")
 
     # ---------------------------------------------------------- 协作标记
     cb.cables = list(cb.cables) + stay_cables
@@ -236,16 +293,24 @@ def build_combo_3d(
             tower_height_ratio if tower_height_ratio is not None
             else (smeta["tower_top_z"] - smeta["tower_base_z"]) / L_main),
         "plane_count": plane_count,
+        "cable_planes": plane_count,
+        "susp_planes": plane_count,
         "coop_boundary_node": coop_boundary_node,
+        "coop_boundary_nodes": list(coop_boundary_nodes),
         "coop_boundary_x": round(bx, 3),
         # 斜拉索派生量
         "stay_per_side": stay_per_side,
         "stay_count": len(stay_cables),
+        "stay_count_per_plane": 4 * stay_per_side,
         "stay_elems": stay_eids,
         "stay_main_elems": stay_main_elems,
         "stay_side_elems": stay_side_elems,
+        # 输入仍是两索面合计目标量级；每根索按索面数分摊。
         "stay_tension_main": float(stay_tension_main),
         "stay_tension_side": float(stay_tension_side),
+        "stay_tension_factor": tension_factor,
+        "stay_tension_main_per_cable": float(stay_tension_main) * tension_factor,
+        "stay_tension_side_per_cable": float(stay_tension_side) * tension_factor,
         "stay_detail": stay_detail,
         "L_stay_main_one": L_stay_main_one,
         "L_stay_side": L_stay_side,

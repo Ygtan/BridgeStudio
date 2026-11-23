@@ -23,6 +23,8 @@
     逐元素 ``abs(a-b) <= atol + rtol*max(|a|,|b|)``。
   * 报告文本（compare_report.txt）不作为数值源（含时间戳/措辞），
     仅用于确认重跑退出后判定仍为 PASS。
+  * ANSYS 近零反力/位移分量会有 ±1e-8 量级浮点噪声；两侧都落在
+    「该文件最大量级 × 1e-12」零带内的项按数值零处理，非零项不放宽。
 
 用法::
 
@@ -82,7 +84,7 @@ _DRIVER_MAP = [
     ("run_cases_cable.py", ["CB3D03", "CB3D04"]),
     ("run_cases_truss.py", ["CB3D18"]),
     ("run_cases_curvature.py", ["CB3D24"]),
-    ("run_cases_combo.py", ["CB3D25"]),
+    ("run_cases_combo.py", ["CB3D25", "CB3D27"]),
     ("run_cases_curvature_cr.py", ["CB3D26"]),
     ("run_cable_solver_smoke.py", ["CB3D05"]),
     ("run_cases_3d_loads.py", ["CB3D06", "CB3D07", "CB3D08"]),
@@ -173,11 +175,17 @@ def compare_numbers(old: dict[str, list[float]], new: dict[str, list[float]],
             details.append(dict(file=name, status="LEN_DIFF",
                                 n_old=len(a), n_new=len(b)))
             continue
+        # 只在「两侧都处于文件量级的数值零带」时忽略 ANSYS 近零噪声。
+        # 非零项仍走原来的 atol + rtol 判据，不放宽任何物理量。
+        mag = max((abs(v) for v in a + b), default=0.0)
+        zero_band = 1e-12 * mag
         worst_rel = 0.0
         worst_abs = 0.0
         bad = 0
         first_bad = None
         for i, (x, y) in enumerate(zip(a, b)):
+            if abs(x) <= zero_band and abs(y) <= zero_band:
+                continue
             d = abs(x - y)
             scale = atol + rtol * max(abs(x), abs(y))
             worst_abs = max(worst_abs, d)

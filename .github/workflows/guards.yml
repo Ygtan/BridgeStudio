@@ -77,7 +77,7 @@ jobs:
       - name: 7/9 独立 APDL 对拍守卫（两条生成路径 + 闭式解，只读归档 CSV）
         run: python cases/verify_independent_apdl.py
 
-      - name: 8/9 分档计算书合流守卫（纯标准库，156 项）
+      - name: 8/9 分档计算书合流守卫（纯标准库，40 份报告 / 207 项）
         run: python cases/verify_calcbook.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）

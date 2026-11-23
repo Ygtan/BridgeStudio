@@ -52,7 +52,7 @@ SECTIONS = (
     "## 2. 内核侧现状",
     "## 3. 阶段一：内核侧规格",
     "## 4. 阶段二：Python 侧规格",
-    "## 5. 未实现期的程序行为",
+    "## 5. 无法识别描述的兜底行为（原标题：未实现期的程序行为）",
     "## 6. 验收断言",
 )
 
@@ -82,7 +82,9 @@ def spec_doc() -> None:
     text = SPEC.read_text(encoding="utf-8") if SPEC.is_file() else ""
     for i, sec in enumerate(SECTIONS, 1):
         check(f"规格含 §{i}：{sec[3:]}", sec in text)
-    check("规格写明未实现", "**未实现**" in text)
+    check("规格写明阶段二已放行且 §5 仅对未知 combo_kind 兜底",
+          "**阶段二 Python 侧已放行**" in text
+          and "无法识别的 `combo_kind`" in text)
     check("规格写明未实现期显式拒绝",
           "不得降级成斜拉 / 悬索单体系结果" in text)
     check("规格登记阶段一后的额外断言（不许提前写成跳过）",

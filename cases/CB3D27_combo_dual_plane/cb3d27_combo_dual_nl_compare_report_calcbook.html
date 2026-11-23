@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D27_combo_dual_plane · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D27_combo_dual_plane <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D27_combo_dual_plane</div>
+<div><span class="k">校核报告</span>cb3d27_combo_dual_nl_compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>70e97530b1b6fc5f6b6f8b0a98aa16ee93f8585d51deeb141f313effd8ab3f91</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 斜拉-悬索协作体系成桥态与 ANSYS NLGEOM+LINK180 对标通过</div>
+<div><span class="k">冻结时间</span>2026-11-23 19:04:10</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 1 / FEM 1 / ANSYS 4 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>当作 ANSYS 初始几何，实测位移相对差 0.25（FAIL）。</td><td class='fail'>FAIL</td></tr><tr><td>位移                     486 项; 最大绝对差 1.655833e-06, 量级 4.170431e-03, 相对 3.970e-04  PASS</td><td class='pass'>PASS</td></tr><tr><td>索力                     82 项; 最大绝对差 5.304240e+01, 量级 1.665479e+06, 相对 3.185e-05  PASS</td><td class='pass'>PASS</td></tr><tr><td>反力                     26 项; 最大绝对差 9.141200e+01, 量级 2.913003e+06, 相对 3.138e-05  PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 斜拉-悬索协作体系成桥态与 ANSYS NLGEOM+LINK180 对标通过</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul><li>[1] 节点位移（相对设计几何 D，FEM [U] vs ANSYS U）</li><li>[2] 成桥索力（主缆分段 + 吊索 + 斜拉索，LINK180 SMISC 1）</li><li>[3] 支座反力（FEM [REACTION]）</li></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>================================================================================================
+斜拉-悬索协作体系成桥态对标: cb3d27_combo_dual  (斜拉-悬索协作 SYSTEM=COOP，地锚式悬索主体)
+================================================================================================
+模型: 100 节点 / 159 单元；主缆 20 段×2 + 吊索 17 根×2 + 斜拉索 8 根 = 82 根 CABLE
+FEM: cable_solver.exe FormFinding 分支（*SUSP_BRIDGE SYSTEM=COOP）
+  converged=True, iterations=10, H=1500.0 kN, 主跨矢高=12 m, 目标矢高=12 m
+  closure_err=4.487e-03 m（= max|[U]|，位移量级而非迭代残差）, tension_err=2.949e-02
+
+ANSYS: BEAM4 + LINK180(KEYOPT(3)=1 tension only) + NLGEOM,ON；
+  初始几何 = 设计几何 D = [ERECTED] + [U]（**不是** [ERECTED]）；
+  索下料长度 = FEM [CABLE] 的绝对 L0，初应变 eps=(L_D-L0)/L0
+  由 INISTATE,SET,DTYP,EPEL + INISTATE,DEFINE,&lt;e&gt;,,EPEL,X,eps 逐索注入。
+  eps 范围 0.000102519 .. 0.000497865（控制在 1e-3 量级以压住应变度量二阶差）
+  索自重 W=0 -&gt; 关闭垂度/Ernst（ANSYS LINK180 无垂度模型）；
+  竖直塔柱 BEAM4 由方向节点 K(+Y) 对齐 FEM 局部轴 ey=+X/ez=+Y。
+本构口径: FEM 共转列式索 N=EA/L0*(Ln-L0)（Lagrangian 工程应变）；
+          ANSYS NLGEOM 用 Almansi 应变，两者一阶一致、差异 O(eps^2)。
+判据: 每组取 scale=max(|FEM|,|ANSYS|)，逐项 |got-ref| &lt;= scale*2.0e-03
+ANSYS 提示 KEYOPT(3)=1 为 undocumented option：实测压缩时轴力归零，
+       行为确为 tension-only；两处 CABLE 单元类型各一条 warning，如实保留。
+
+口径提示: 悬索桥 FormFinding 不是斜拉桥的制造线形闭环；[CAMBER]/
+          [ERECTED] 只是预拱度建议，不参与 L0 反算。若误把 [ERECTED]
+          当作 ANSYS 初始几何，实测位移相对差 0.25（FAIL）。
+
+[1] 节点位移（相对设计几何 D，FEM [U] vs ANSYS U）
+  位移                     486 项; 最大绝对差 1.655833e-06, 量级 4.170431e-03, 相对 3.970e-04  PASS
+    最大差项: n35_d1  FEM=-0.0030292044  ANSYS=-0.0030308602
+
+[2] 成桥索力（主缆分段 + 吊索 + 斜拉索，LINK180 SMISC 1）
+  索力                     82 项; 最大绝对差 5.304240e+01, 量级 1.665479e+06, 相对 3.185e-05  PASS
+    最大差项: e222  FEM=367648.21  ANSYS=367701.25
+  FEM 索力范围 98.0 .. 1665.4 kN
+  ANSYS 索力范围 98.0 .. 1665.5 kN
+  吊索力 98.0 .. 100.7 kN（FEM [HANGER]）
+
+[3] 支座反力（FEM [REACTION]）
+  反力                     26 项; 最大绝对差 9.141200e+01, 量级 2.913003e+06, 相对 3.138e-05  PASS
+    最大差项: n31_d3  FEM=2912911.8  ANSYS=2913003.2
+  地锚式：锚碇节点全约束，主缆水平力 H 由锚碇传给地基。
+
+================================================================================================
+总判定: PASS —— 斜拉-悬索协作体系成桥态与 ANSYS NLGEOM+LINK180 对标通过
+================================================================================================
+
+================================================================================================
+协作体系专属段 [COOPERATIVE]（SYSTEM=COOP）
+================================================================================================
+斜拉索 8 根（每塔每侧 1 根）；悬索段占比 50%；双索面（susp_planes=2；每根斜拉/悬索目标力按两索面分摊）
+恒载竖向分担: 悬索 90.4886% / 斜拉 9.5114%（分母=索竖向分量合计）
+四类残差: r_main=1.480e-16 r_stay=2.949e-02 r_girder=3.739e-05 r_tower=1.534e-01
+coop_ok=0  目标力未与 MINENERGY 成桥平衡索力对齐（非求解失败）
+口径: coop_ok=0 仅表示 r_stay（或 r_girder/r_tower）未命中各自容差；
+      索长迭代与共转列式成桥平衡已收敛（见 [LENGTH]/[NEWTON]），
+      本算例不把「目标力未对齐」粉饰为「协作收敛」。
+分担比例是内核同批索力 / 几何方向余弦的派生量，本算例只读取、不重算；
+独立闭式锚定见 verify_combo_cooperative.py。
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

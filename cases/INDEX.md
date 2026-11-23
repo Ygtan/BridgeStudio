@@ -1,11 +1,11 @@
 # CB / NL 算例索引与归档分层
 
-> 33 个算例目录（27 CB + 6 NL）/ 35 份校核报告 / 19 个驱动脚本。全局入口见 `run_all.py`，
+> 38 个算例目录（32 CB + 6 NL）/ 40 份校核报告 / 22 个驱动脚本。全局入口见 `run_all.py`，
 > 环境配置见 `env_config.py` + `REPRODUCE.md`，冻结基线见 `.regression/golden.csv`。
 > 本索引是人工可读口径表；机器判定以 `run_all.py check` 为准。
 >
-> **分档计算书**（阶段 I，阶段 N 扩至 34 份，CB3D18 加入后 35 份）：`python cases/merge_calcbook.py --all`
-> 把 35 份冻结报告转成本目录 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字
+> **分档计算书**（阶段 I，阶段 N 扩至 34 份，CB3D18 / CB3D26 / CB3D27 加入后 40 份）：`python cases/merge_calcbook.py --all`
+> 把 40 份冻结报告转成本目录 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字
 > 搬运、不重算力学），`python cases/verify_calcbook.py` 176/176 校验零污染与档位正确。合流计算书**不在
 > golden 指纹内**、不被 `run_all.py` 当校核报告；档位口径仍以本文 §1 为准。
 >
@@ -26,7 +26,7 @@
 | 档 | 含义 | 算例 |
 |---|---|---|
 | **A** | 有独立闭式解 + ANSYS 对标 | CB01 / CB02 / NL01 / NL03 / NL04 / NL05 / NL06 |
-| **B** | ANSYS 商业软件对标（无闭式解，含 NLGEOM / ARCLEN） | CB03–CB05、CB3D01–04、06–14、16–18、19、21–23 |
+| **B** | ANSYS 商业软件对标（无闭式解，含 NLGEOM / ARCLEN） | CB03–CB05、CB3D01–04、06–14、16–19、21–23、25–27 |
 | **B\*** | 规范解析锚点 + 内核实证，**无 ANSYS 通道**（车道影响线） | NL02 |
 | **C** | 内核自洽，**不参与 FEM-vs-ANSYS 数值对比** | CB3D05 / CB3D15 |
 
@@ -78,6 +78,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB3D24 | B5 无应力曲率 κ0 vs ANSYS BEAM4 等效节点力矩（12 逐值 + 2 解析锚点） | run_cases_curvature.py | compare_report.txt | A |
 | CB3D25 | 斜拉-悬索协作体系真实分担 35%（20 根斜拉索）vs ANSYS NLGEOM+LINK180；coop_ok=0 如实登记 | run_cases_combo.py | cb3d25_combo_nl_compare_report.txt | B |
 | CB3D26 | B5 共转列式 κ0 小转角交叉核对 vs ANSYS BEAM188+NLGEOM 等效端弯矩（大转动只认闭式圆弧） | run_cases_curvature_cr.py | compare_report.txt | B |
+| CB3D27 | 3A 双索面斜拉-悬索协作体系（`susp_planes=2`/8 根斜拉索）vs ANSYS NLGEOM+LINK180；coop_ok=0 如实登记 | run_cases_combo.py | cb3d27_combo_dual_nl_compare_report.txt | B |
 
 **编号跳空**：CB3D20 为预留未立项（阶段态起点已由 CB3D23 覆盖）；CB3D18 已于
 2026-11-20 立项为空间钢桁架 vs ANSYS LINK180 对拍算例（补 truss 一格）。

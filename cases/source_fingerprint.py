@@ -47,7 +47,8 @@ SOURCE_GROUPS = {
     "studio_py": ("*.py",),
     # cases 下的驱动与守卫脚本（生成逻辑变化会改变归档）
     "cases_driver": ("run*.py", "verify*.py", "analytic_anchors.py",
-                     "emit_combo_section.py", "env_config.py", "merge_calcbook.py"),
+                     "emit_combo_section.py", "env_config.py", "merge_calcbook.py",
+                     "recompute.py"),
 }
 
 
