@@ -1131,6 +1131,13 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
 - **证据**：NL07 真跑 PASS（生效 Pk=300 kN @ 主跨 20 m，qk/μ/组合全过，冲击系数与 NL02 同源）；NL02 的 `.dat` 与 Pk=340 kN 逐位不变；`verify_pk_span_basis.py` 30/30；`verify_lane_load.py` 20/20；2D 复算 12/12（含 NL07）；`run_all.py check --strict-hash` 36/36；计算书 187/187。
 - **边界**：只是口径选择，不是新力学；能力矩阵 Y/P/N 不升格，不修改 FEM-Eigen，同一报告仍并列车道长口径供对照。
 
+### 阶段 ①A：B5 共转列式 κ0 解禁内核（2026-11-23，用户选 1a）
+
+- **内核**：`fem_3d_nl.hpp::CRElemData` 增 `k0y/k0z`，`crMakeElemData()` 从 `Element3D` 拷贝；`crElementInternal()` 在局部端力 `q` 追加与线性链同式的固端矩，含 κ0 的 `q` 同时进解析几何刚度。非 BEAM 与 K0+纤维材料非线性显式拒绝。χφ 第一版只按「总 χφ 同源」：`Eeff=E/(1+χφ)` 同时进刚度与固端矩。
+- **基准**：新增第 45 项 CTest `curvature_cr_3d`（52/52）与 `curvature_cr_probe.exe`：10 单元离散在 `κ0L=0.5 rad` 对齐圆弧闭式解（平动 rtol 5e-3、转角 1e-9），χφ 自由弯曲消去、端弯矩工况 `κ=κ0+M/(Eeff·Iz)=0.03`，`κ0=0` 零污染，非 BEAM 硬负例；既有 44 项 CTest 全绿。
+- **ANSYS**：CB3D26 真跑 BEAM188+NLGEOM 等效端弯矩，小转角 `κ0L=0.01 rad` 交叉核对 UY/ROTZ 相对差 6.2e-7、0 error/0 warning；`verify_curvature_cr_ansys.py` 31/31。ANSYS 端弯矩是全局恒向力矩，不是 FEM 局部随动初弯矩，大转动只认闭式圆弧。
+- **边界**：龄期增量 `dphi` 与 κ0 耦合未研究；真实制造参数、全桥 `My` 的 ANSYS 非线性对拍未做。B5 仍 `2D=N / 3D=P` 不升格，12 格默认 `.dat` 哈希逐位不变。
+
 ### 第二十八次：组合体系阶段一内核规格先行（2026-11-18，用户选 A）
 
 用户从「组合体系 / B5 五项边界 / CE 小边界」三方向中选组合体系，再从切入点

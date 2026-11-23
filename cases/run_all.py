@@ -74,6 +74,8 @@ DRIVERS: list[dict] = [
          arg=True, note="B5 无应力曲率 κ0 vs ANSYS BEAM4 等效节点力矩（单元级）"),
     dict(script="run_cases_combo.py", cases=["CB3D25"],
          arg=True, note="斜拉-悬索协作体系真实分担 35% vs ANSYS NLGEOM+LINK180"),
+    dict(script="run_cases_curvature_cr.py", cases=["CB3D26"],
+         arg=False, note="B5 共转列式 κ0 小转角 vs ANSYS BEAM188+NLGEOM 等效端弯矩"),
     dict(script="run_cable_solver_smoke.py", cases=["CB3D05"],
          arg=False, note="非线性成桥态内核自洽（无 ANSYS 基准）"),
     dict(script="run_cases_3d_loads.py", cases=["CB3D06", "CB3D07", "CB3D08"],

@@ -893,6 +893,7 @@ opt-in，默认 `REFERENCE` / `STABILITY=0` 输出逐位不变；② CB3D23
     - **输出**：opt-in 独立文件 `<stem>.curvature.txt`（`example_3d_report --curvature-detail`，`[UNSTRESSED_CURVATURE]` 段），默认不写，不动既有报告段与解析器。
     - **验收**：第 37 项 CTest `unstressed_curvature_3d_benchmark`（独立闭式 oracle、负例、默认逐位零污染、`L0/J` 不变、既有 3D 报告哈希不变）；干净构建 `ctest 37/37`、`run_tests.ps1 ALL TESTS PASSED`、BridgeStudio 全守卫全绿。
     - **未覆盖（如实登记）**：共转列式 `CRElemData` 初曲率；真实制造参数；成桥态 `My` 全桥 ANSYS 对拍；徐变折减与 κ0 的耦合。以上不因本条涂改。
+    - **2026-11-23 ①A 更新（用户放行内核）**：共转列式 `CRElemData` 初曲率已覆盖——`fem_3d_nl.hpp` 增 `k0y/k0z`，`crElementInternal()` 局部端力加同式固端矩并送进解析几何刚度；第 45 项 CTest 52/52（κ0L=0.5 rad 圆弧、χφ 同源、零污染、硬负例），CB3D26 BEAM188+NLGEOM 小转角交叉核对 0 error/0 warning。**仍未覆盖**：真实制造参数、全桥 `My` ANSYS 非线性对拍、龄期增量 `dphi` 与 κ0 耦合；χφ 只按「总 χφ 同源」第一版处理。B5 仍 `2D=N / 3D=P`，不因本条升格。
 
 29. 第二十七次 **B4 收口：2D 阶段有效预加力输出段 + `Y` 口径定稿**（2026-11-17，用户「继续」，任务 #196–#200）。承接第 25 条：那一条把 2D 的阶段**分项损失**补齐后，矩阵仍差一项「2D 缺 3D `stage prestress force` 结果段」，本条把它补完，并把 `Y` 的口径写成可核对的定义，之后才动矩阵。
     - **补的是什么能力**：2D 阶段每束的**有效预加力** `Pe = P·loss`。力学上 2D 一直在算（`processPrestress` 内 `const double Pe = ps.P * loss;`，`loss` 已含 `LOSSREF` 解析出的 `σpe/σcon`，并经 `processPrestress → mc.loads → cumulativeLoads` 跨阶段累积），缺的只是**结果段**，前端拿不到「分阶段看哪批束何时张拉、有效预应力相对控制应力还剩多少」。

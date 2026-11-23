@@ -83,6 +83,7 @@ _DRIVER_MAP = [
     ("run_cases_truss.py", ["CB3D18"]),
     ("run_cases_curvature.py", ["CB3D24"]),
     ("run_cases_combo.py", ["CB3D25"]),
+    ("run_cases_curvature_cr.py", ["CB3D26"]),
     ("run_cable_solver_smoke.py", ["CB3D05"]),
     ("run_cases_3d_loads.py", ["CB3D06", "CB3D07", "CB3D08"]),
     ("run_cases_tower.py", ["CB3D09"]),

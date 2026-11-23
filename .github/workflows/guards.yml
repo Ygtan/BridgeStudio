@@ -61,6 +61,7 @@ jobs:
         run: |
           python verify_curvature_3d.py
           python verify_curvature_ansys.py
+          python verify_curvature_cr_ansys.py
 
       - name: 5c/9 σl2(x) 沿程分布守卫（纯离线，真 benchmark + 负例）
         run: python verify_prestress_loss_profile_2d.py

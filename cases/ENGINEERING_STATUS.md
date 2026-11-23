@@ -63,6 +63,19 @@
   `verify_curvature_ansys.py` 17/17、`verify_curvature_3d.py` 67/67。
   **边界**：单元级常曲率悬臂，非全桥 My 对拍；未接真实制造参数、未覆盖
   共转列式初曲率、未研究 χφ 耦合——能力矩阵 `3D=P` 不变，内核零改动。
+- **B5 共转列式 κ0（2026-11-23 ①A 已解禁并完成）**：用户放行内核后，
+  `fem_3d_nl.hpp::CRElemData` 增 `k0y/k0z`，`crMakeElemData()` 从
+  `Element3D` 拷贝；`crElementInternal()` 在局部端力 `q` 追加与线性链同式
+  的固端矩，并把含 κ0 的 `q` 送进解析几何刚度。χφ 第一版只按
+  「总 χφ 同源」：`Eeff=E/(1+χφ)` 同时进刚度与初曲率固端矩。
+  新增第 45 项 CTest `curvature_cr_3d`（52/52）与 `curvature_cr_probe.exe`：
+  10 单元离散在 `κ0L=0.5 rad` 对齐圆弧闭式解，χφ 自由弯曲消去、端弯矩工况
+  κ=κ0+M/(Eeff·Iz)=0.03，`κ0=0` 零污染、非 BEAM/材料非线性组合显式拒绝。
+  CB3D26 真跑 ANSYS 18.0 BEAM188+NLGEOM 小转角交叉核对，UY/ROTZ 相对差
+  6.2e-7、0 error/0 warning；`verify_curvature_cr_ansys.py` 31/31。
+  **边界**：龄期增量 `dphi` 与 κ0 耦合未研究；ANSYS 为全局恒向等效端弯矩，
+  非局部随动初弯矩，大转动只认闭式圆弧；真实制造参数与全桥 My 对拍未做，
+  能力矩阵 `3D=P` 不升格。既有 44 项 CTest 与 12 格默认哈希逐位不变。
 - **σl2 沿程分布（2026-11-23 阶段 C 已补为 opt-in 设计辅助）**：默认仍只给
   代表截面标量；显式请求时 `prestress_loss_profile_2d.py` 只读内核段
   `LF/DSL2D/DSL2PEAK/BRANCH`、束长 L 由模型录入值传入（不反算），按附录 G
