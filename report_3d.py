@@ -1791,7 +1791,8 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                    params: dict[str, Any] | None = None,
                    kind_label: str | None = None,
                    opt: dict[str, Any] | None = None,
-                   curvature_txt: str | None = None) -> Report:
+                   curvature_txt: str | None = None,
+                   l2_profile: dict[str, Any] | None = None) -> Report:
     """把 SolveResult 拼成与排版无关的报告结构。
 
     `kind_label` 可覆盖「桥型」标签：大跨拱桥（arch_3d）走线性阶段内核，
@@ -1802,6 +1803,12 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     原文才出「成桥态无应力曲率」章；默认 ``None`` 时无任何块/表，既有报告
     逐位不变。只解析不重算（``curvature_3d.py`` 唯一口径层），状态非 ``ok``
     显式写中文，不摆空表。
+
+    `l2_profile` 是 3D σl2(x) 沿程分布的 opt-in 入参（由
+    ``prestress_loss_profile_3d.parse_stage_profile()`` 从
+    `res.stage_prestress_loss` 与模型束长解析）。默认 ``None``
+    时无任何块/表，既有报告逐位不变；传入后只展开内核同批中间量，
+    不重算、不接进 σpe / Pe，状态非 ok 显式写中文。
     """
     out_dir = Path(out_dir or "out") / f"report_{res.kind}"
     figs = figures(res, model, out_dir)
@@ -2061,6 +2068,14 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
 
     # 预应力分项损失单列一章：只在 LOSSREF 路径有结果时出现。
     # 只给 LOSS= 的束内核没有算过分项，不给空表也不给一章空话。
+    # 2A：只有显式传 l2_profile 时才改表注口径；默认报告逐位不变。
+    if l2_profile is not None and "prestress_loss_table" in tabs:
+        _pl_tab = dict(tabs["prestress_loss_table"])
+        _pl_note = str(_pl_tab.get("note", ""))
+        _pl_tab["note"] = _pl_note.replace(
+            "不输出沿程分布",
+            "默认不出沿程分布；本次已按同批中间量另列 σl2(x) 设计辅助表")
+        tabs["prestress_loss_table"] = _pl_tab
     if "prestress_loss_table" in tabs:
         blocks.append({"type": "h1", "text": "预应力分项损失"})
         blocks.append({"type": "p", "text": (
@@ -2077,6 +2092,31 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         blocks.append({"type": "table", "key": "prestress_loss_table"})
         blocks.append({"type": "note",
                        "text": tabs["prestress_loss_table"]["note"]})
+
+    # 2A：3D σl2(x) 沿程分布。仅显式传入解析结果时出章；
+    # 只展开 FEM 同批 LF/DSL2D/DSL2PEAK/BRANCH + 模型 L，
+    # 不重算、不反推、不接进 σpe/Pe；非 ok 只给中文状态。
+    if l2_profile is not None:
+        from prestress_loss_profile_3d import (
+            profile_table_3d, status_text as profile_status_text)
+
+        blocks.append({"type": "h1",
+                       "text": "σl2(x) 沿程分布（附录 G，设计辅助）"})
+        _l2_tab = profile_table_3d(l2_profile)
+        if _l2_tab:
+            tabs["l2_profile_table"] = _l2_tab
+            blocks.append({"type": "p", "text": (
+                "本章把 3D `stage prestress loss` 行的 LF/DSL2D/DSL2PEAK/"
+                "BRANCH 与模型 *PRESTRESS_LOSS 的束长 L 按附录 G 两支展开。"
+                "三项互核（峰值=SL2、σl2(0)=峰值、积分=Δσd·lf²）通过后出表；"
+                "表只描述锚具回缩损失沿管道的分布形状，代表值仍取张拉端 "
+                "x=0，不参与 σpe 与 Pe。")})
+            blocks.append({"type": "table", "key": "l2_profile_table"})
+            blocks.append({"type": "note", "text": _l2_tab["note"]})
+        else:
+            blocks.append({"type": "p", "text": (
+                profile_status_text(l2_profile) + " 本次不出沿程表；"
+                "这不表示 σl2 为零，只表示没有可解析的同批中间量与束长。")})
 
     # 成桥态无应力曲率（B5）：仅显式传入 curvature_txt 时才解析出章。
     # 只解析不重算；状态非 ok 给中文说明，不出空表、不把 κ0 当 0。
@@ -2142,6 +2182,7 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     rest.pop("monitor_plan", None)
     rest.pop("opt_round", None)
     rest.pop("prestress_loss_table", None)   # 已跟着「预应力分项损失」章走
+    rest.pop("l2_profile_table", None)       # 已跟着「σl2(x) 沿程分布」章走
     rest.pop("curvature_table", None)        # 已跟着「成桥态无应力曲率」章走
     rest.pop("stage_prestress_table", None)  # 已跟着「施工阶段预应力」章走
     rest.pop(ENVELOPE_PEAK_KEY, None)       # 已跟着「3D 包络视图」章走

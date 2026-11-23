@@ -83,6 +83,14 @@
   两份 FEM 反摩擦真实 `.loss.txt` 做正例、`verify_prestress_loss_profile_2d.py`
   72/72（含负例与四出口渲染）。**边界**：设计辅助表，不接 σpe/Pe、不进求解，
   B4 仍 `2D=Y / 3D=Y` 不升格，内核零改动。
+- **σl2 3D 中间量（2026-11-23 阶段 2A 已完成）**：`example_3d_grillage.cpp`
+  在 `L2ANTI=1` 且存在摩擦时于 `stage prestress loss` 行尾同源追加
+  `LF/DSL2D/DSL2PEAK/BRANCH`；第 36 项 CTest 真跑 3D 完整求解器，
+  四中间量与 2D 反摩擦 benchmark 同参同值，默认路径逐位不变。
+  BridgeStudio 新增 `prestress_loss_profile_3d.py`，按
+  `(阶段号, 束号)` 从模型取 L 并复用 2D 唯一展开层出沿程设计辅助表；
+  `verify_prestress_loss_profile_3d.py` 60/60（含负例与四出口渲染）。
+  **边界**：表不接 σpe/Pe、不参与求解，B4 仍 `2D=Y / 3D=Y` 不升格。
 - **B3 非线性稳定全过程**：本轮未触碰；其 `Y` 边界（opt-in 默认关闭、
   λ 非 JTG 安全系数）以 README 第 22 次收口记录为准。
 - **2D 承载力**：继续受 `RebarSpec2D`、B1「暂不做组合体系」等

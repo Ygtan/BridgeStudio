@@ -1124,6 +1124,21 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
 - **边界**：设计辅助表，不接 σpe / Pe、不参与求解；B4 仍 `2D=Y / 3D=Y`，
   不升格；FEM-Eigen 内核零改动。
 
+### 阶段 2A：3D σl2 中间量与沿程表同源补齐（2026-11-23，用户选 2a）
+
+- **问题**：2D 已能从 `LF/DSL2D/DSL2PEAK/BRANCH` 出沿程设计辅助表，但 3D
+  `example_3d_grillage.cpp` 的 `stage prestress loss` 行仍丢弃这四个中间量。
+- **实现**：3D 结果行在 `L2ANTI=1` 且存在摩擦时同源追加四字段（12 位有效数字、
+  `BRANCH>=1` 才写），默认路径与无摩擦退化逐位不变；新增
+  `prestress_loss_profile_3d.py`，按 `(阶段号, 束号)` 从 `*PRESTRESS_LOSS`
+  取 L（不反算），复用 2D 唯一展开层，表多一列阶段号。
+- **证据**：FEM 第 36 项 CTest 真跑完整 3D 求解器，四中间量与 2D 反摩擦
+  benchmark 同参同值；`verify_prestress_loss_profile_3d.py` 60/60，
+  `verify_prestress_loss_profile_2d.py` 72/72；报告 opt-in 章四出口同源，
+  默认报告零污染。
+- **边界**：只解析、不重算，不接 σpe / Pe、不参与求解；B4 仍
+  `2D=Y / 3D=Y`，不升格。
+
 ### 阶段 S：Pk 按主跨跨径口径 opt-in（2026-11-23，用户选 A+B）
 
 - **问题**：内核 `applyJtgD60LaneLoads2D` 按车道首尾节点距取 Pk 的 L，多跨连续梁即全桥长，高于「按主跨跨径内插」的工程惯例；NL02 此前仅并列两种口径。

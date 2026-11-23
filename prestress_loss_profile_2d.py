@@ -76,11 +76,80 @@ def status_text(d: dict[str, Any] | None) -> str:
     return text + (" 内核/模型信息：" + str(reason)[-200:] if reason else "")
 
 
-def _fail(status: str, reason: str = "") -> dict[str, Any]:
-    out: dict[str, Any] = {"status": status, "source": SOURCE, "profiles": []}
+def _fail(status: str, reason: str = "",
+          source: str = SOURCE) -> dict[str, Any]:
+    out: dict[str, Any] = {"status": status, "source": source, "profiles": []}
     if reason:
         out["reason"] = reason
     return out
+
+
+def _expand_rows(rows: list[dict[str, Any]],
+                 lengths: dict[Any, float] | None,
+                 n_samples: int,
+                 source: str) -> dict[str, Any]:
+    """把同批内核行展开为 σl2(x) 采样。
+
+    2D 入口按 ``id`` 查束长；3D 入口按 ``key=(阶段号, 束号)`` 查束长，
+    避免同束号跨阶段对应不同损失表时串值。其余口径（三项互核、采样、
+    状态文本）两维共用，公式仍只有附录 G 两支这一份。
+    """
+    profiles: list[dict[str, Any]] = []
+    for r in rows:
+        pid = r["id"]
+        lf, dsd, peak, branch = (r["LF"], r["DSL2D"], r["DSL2PEAK"],
+                                 r["BRANCH"])
+        if branch not in (1.0, 2.0):
+            return _fail("profile_bad_row", f"P{pid} BRANCH={branch} 非法", source)
+        if not (lf > 0.0 and dsd > 0.0 and peak > 0.0):
+            return _fail("profile_bad_row", f"P{pid} LF/DSL2D/DSL2PEAK 非正", source)
+        # 峰值互核：同一行 DSL2PEAK 必须就是代表值 SL2。
+        if abs(peak - r["SL2"]) > 1e-9 * max(1.0, abs(peak)):
+            return _fail("profile_bad_peak",
+                         f"P{pid} DSL2PEAK={peak} 与 SL2={r['SL2']} 不符", source)
+        key = r.get("key", pid)
+        L = (lengths or {}).get(key)
+        if L is None and key != pid:
+            L = (lengths or {}).get(pid)
+        if L is None:
+            return _fail("profile_no_length", f"P{pid} 缺 L", source)
+        try:
+            L = float(L)
+        except (ValueError, TypeError):
+            return _fail("profile_bad_length", f"P{pid} L 非数值", source)
+        if not (L > 0.0):
+            return _fail("profile_bad_length", f"P{pid} L={L} 非正", source)
+        if branch == 1.0 and lf > L * (1.0 + 1e-9):
+            return _fail("profile_bad_length",
+                         f"P{pid} BRANCH=1 但 LF={lf}>L={L}", source)
+        if branch == 2.0 and lf < L * (1.0 - 1e-9):
+            return _fail("profile_bad_length",
+                         f"P{pid} BRANCH=2 但 LF={lf}<L={L}", source)
+
+        def sigma(x: float) -> float:
+            if branch == 1.0:
+                return 2.0 * dsd * (lf - x) if x <= lf else 0.0
+            return peak - 2.0 * dsd * x  # 梯形；x∈[0,L] 恒为正
+
+        # 锚点互核：σl2(0) == 峰值。
+        if abs(sigma(0.0) - peak) > 1e-9 * max(1.0, abs(peak)):
+            return _fail("profile_bad_anchor", f"P{pid} σl2(0) 与峰值不符", source)
+        # 面积互核：梯形数值积分 == Δσd · LF²（附录 G 两支恒等式）。
+        xs = [L * i / (n_samples - 1) for i in range(n_samples)]
+        area = sum(0.5 * (sigma(xs[i]) + sigma(xs[i + 1]))
+                   * (xs[i + 1] - xs[i]) for i in range(n_samples - 1))
+        want_area = dsd * lf * lf
+        # 21 点等距采样一般不恰好落在支1拐点 lf 上，容差只抓同批数字自相矛盾。
+        if abs(area - want_area) > 2e-3 * max(1.0, abs(want_area)):
+            return _fail("profile_bad_area",
+                         f"P{pid} 积分={area} 与 Δσd·LF²={want_area} 不符", source)
+        profiles.append({
+            "id": pid, "stage": r.get("stage"), "branch": int(branch),
+            "lf": lf, "delta_sigma_d": dsd, "peak": peak, "length": L,
+            "samples": [[x, sigma(x)] for x in xs],
+        })
+    return {"status": "profile_ok", "source": source,
+            "profiles": profiles, "n_samples": n_samples}
 
 
 def parse_profile(txt: str | None, lengths: dict[int, float] | None,
@@ -138,63 +207,7 @@ def parse_profile(txt: str | None, lengths: dict[int, float] | None,
     if not rows:
         return _fail("profile_no_l2anti", "段内没有带反摩擦中间量的束")
 
-    profiles: list[dict[str, Any]] = []
-    for r in rows:
-        pid = r["id"]
-        lf, dsd, peak, branch = (r["LF"], r["DSL2D"], r["DSL2PEAK"],
-                                 r["BRANCH"])
-        if branch not in (1.0, 2.0):
-            return _fail("profile_bad_row", f"P{pid} BRANCH={branch} 非法")
-        if not (lf > 0.0 and dsd > 0.0 and peak > 0.0):
-            return _fail("profile_bad_row", f"P{pid} LF/DSL2D/DSL2PEAK 非正")
-        # 峰值互核：同一行 DSL2PEAK 必须就是代表值 SL2。
-        if abs(peak - r["SL2"]) > 1e-9 * max(1.0, abs(peak)):
-            return _fail("profile_bad_peak",
-                         f"P{pid} DSL2PEAK={peak} 与 SL2={r['SL2']} 不符")
-        L = lengths.get(pid)
-        if L is None:
-            return _fail("profile_no_length", f"P{pid} 缺 L")
-        try:
-            L = float(L)
-        except (ValueError, TypeError):
-            return _fail("profile_bad_length", f"P{pid} L 非数值")
-        if not (L > 0.0):
-            return _fail("profile_bad_length", f"P{pid} L={L} 非正")
-        if branch == 1.0 and lf > L * (1.0 + 1e-9):
-            return _fail("profile_bad_length",
-                         f"P{pid} BRANCH=1 但 LF={lf}>L={L}")
-        if branch == 2.0 and lf < L * (1.0 - 1e-9):
-            return _fail("profile_bad_length",
-                         f"P{pid} BRANCH=2 但 LF={lf}<L={L}")
-
-        def sigma(x: float) -> float:
-            if branch == 1.0:
-                return 2.0 * dsd * (lf - x) if x <= lf else 0.0
-            return peak - 2.0 * dsd * x  # 梯形；x∈[0,L] 恒为正
-
-        # 锚点互核：σl2(0) == 峰值。
-        if abs(sigma(0.0) - peak) > 1e-9 * max(1.0, abs(peak)):
-            return _fail("profile_bad_anchor", f"P{pid} σl2(0) 与峰值不符")
-        # 面积互核：梯形数值积分 == Δσd · LF²（附录 G 两支恒等式）。
-        xs = [L * i / (n_samples - 1) for i in range(n_samples)]
-        area = sum(0.5 * (sigma(xs[i]) + sigma(xs[i + 1]))
-                   * (xs[i + 1] - xs[i]) for i in range(n_samples - 1))
-        want_area = dsd * lf * lf
-        # 梯形数值积分的离散误差：21 点等距采样一般不恰好落在 lf（支1 拐点）
-        # 上，会把拐点后一小段线性化，相对偏差约 O((L/n)·lf/len)。真样本
-        # anti_le 偏差约 2e-4，故容差取 2e-3，只用于抓「同批数字自相矛盾」，
-        # 不作为高精度求积器（沿程表本身是设计辅助）。
-        if abs(area - want_area) > 2e-3 * max(1.0, abs(want_area)):
-            return _fail("profile_bad_area",
-                         f"P{pid} 积分={area} 与 Δσd·LF²={want_area} 不符")
-        profiles.append({
-            "id": pid, "branch": int(branch), "lf": lf,
-            "delta_sigma_d": dsd, "peak": peak, "length": L,
-            "samples": [[x, sigma(x)] for x in xs],
-        })
-
-    return {"status": "profile_ok", "source": SOURCE,
-            "profiles": profiles, "n_samples": n_samples}
+    return _expand_rows(rows, lengths, n_samples, SOURCE)
 
 
 def profile_table(d: dict[str, Any] | None) -> dict[str, Any] | None:
