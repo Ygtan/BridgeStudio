@@ -1,0 +1,42 @@
+{
+  "case": "NL07",
+  "desc": "Pk 主跨口径 opt-in：显式 Q/P + 影响线包络 + 三组合，零内核改动",
+  "text": "40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 车道荷载，按主跨跨径取 Pk",
+  "has_live": true,
+  "impact_factor": 1.32735063383,
+  "f1": 6.96870724252,
+  "qk_kn_m": 10.5,
+  "pk_kn": 300.0,
+  "pk_basis": "main_span",
+  "n_live_entries": 40,
+  "live_disp_min_mm": -0.00287332709682,
+  "combos": [
+    {
+      "name": "基本组合（承载力）",
+      "expr": "1.2·S_G + 1.4·S_Q",
+      "control_my": 3044716.7044,
+      "elem": 4,
+      "end": "j",
+      "has_live": true,
+      "lane_defined": true
+    },
+    {
+      "name": "频遇组合（正常使用）",
+      "expr": "S_G + 0.7·S_Q",
+      "control_my": 1522358.3522,
+      "elem": 4,
+      "end": "j",
+      "has_live": true,
+      "lane_defined": true
+    },
+    {
+      "name": "准永久组合",
+      "expr": "S_G + 0.4·S_Q",
+      "control_my": 869919.0584000001,
+      "elem": 4,
+      "end": "j",
+      "has_live": true,
+      "lane_defined": true
+    }
+  ]
+}

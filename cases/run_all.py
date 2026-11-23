@@ -61,8 +61,9 @@ DRIVERS: list[dict] = [
     dict(script="run_nl_cases.py", cases=["NL01", "NL03", "NL04", "NL05", "NL06"],
          arg=True, note="自然语言驱动（ModelSpec->BridgeSpec）端到端：NL01 同 CB01 / "
                         "NL03 多集中力 / NL04 混合支座 / NL05 非等跨支座 / NL06 局部 UDL"),
-    dict(script="run_lane_cases.py", cases=["NL02"],
-         arg=True, note="JTG D60 车道荷载端到端（影响线包络 S_Q + 三组合，档 B 无 ANSYS）"),
+    dict(script="run_lane_cases.py", cases=["NL02", "NL07"],
+         arg=True, note="JTG D60 车道荷载端到端（NL02 车道长口径 / NL07 Pk 主跨口径 opt-in；"
+                        "影响线包络 S_Q + 三组合，档 B 无 ANSYS）"),
     dict(script="run_cases_3d.py", cases=["CB3D01", "CB3D02"],
          arg=True, note="3D 三跨箱梁 / 空间效应 (BEAM4 vs BEAM188)"),
     dict(script="run_cases_cable.py", cases=["CB3D03", "CB3D04"],

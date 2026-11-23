@@ -347,6 +347,24 @@ class Stage2D(BaseModel):
     time: float = 0.0
 
 
+JTG_D60_QK_KN_M = 10.5
+
+
+def jtg_d60_pk_kn(span_m: float) -> float:
+    """JTG D60 汽车荷载集中力 Pk (kN)，与内核 code_loads.hpp 同式。
+
+    L<=5 m -> 270 kN；L>=50 m -> 360 kN；中间线性内插。
+    仅在用户显式选主跨口径时由映射层调用；默认路径仍由内核按车道长填，
+    Python 不重复实现规范参数。
+    """
+    L = max(0.0, float(span_m))
+    if L <= 5.0:
+        return 270.0
+    if L >= 50.0:
+        return 360.0
+    return 270.0 + (360.0 - 270.0) / (50.0 - 5.0) * (L - 5.0)
+
+
 class Lane2D(BaseModel):
     """车道荷载（`*LANE_LOAD`）。按 JTG D60 影响线最不利布载取包络。
 

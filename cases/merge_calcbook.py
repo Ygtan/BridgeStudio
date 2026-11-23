@@ -47,7 +47,7 @@ GOLDEN = HERE / ".regression" / "golden.csv"
 TIER_MAP: dict[str, str] = {
     "CB01": "A", "CB02": "A", "NL01": "A", "NL03": "A", "NL04": "A",
     "NL05": "A", "NL06": "A",
-    "NL02": "B*",
+    "NL02": "B*", "NL07": "B*",
     "CB3D05": "C", "CB3D15": "C",
     "CB03": "B", "CB04": "B", "CB05": "B",
     "CB3D01": "B", "CB3D02": "B", "CB3D03": "B", "CB3D04": "B",

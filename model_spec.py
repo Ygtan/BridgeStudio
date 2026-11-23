@@ -97,6 +97,19 @@ class ModelSpec(BaseModel):
     # qk=10.5 kN/m、Pk 随跨径内插、冲击系数由内核按规范填，Python 侧不重复实现。
     # 默认 False，保证未提车道的既有模型 .dat 逐位不变。
     lane: bool = False
+    # Pk 跨径口径 opt-in（阶段 S）：True = 按主跨跨径内插 Pk，由映射层
+    # 写显式 Q/P（code=""），内核不再按车道首尾节点距覆盖；冲击系数 μ
+    # 仍由内核按竖向一阶频率自动算（resolveLaneImpact2D 与 autoCode 无关）。
+    # 默认 False 保持既有内核口径，所有既有模型 .dat 逐位不变。
+    lane_pk_main: bool = False
+
+    @property
+    def main_span_m(self) -> float:
+        """主跨跨径（m）：显式支座取最大相邻间距，否则等跨 length/n_spans。"""
+        if len(self.supports) >= 2:
+            xs = sorted(s.position for s in self.supports)
+            return max(b - a for a, b in zip(xs, xs[1:]))
+        return self.length / self.n_spans
 
     @model_validator(mode="after")
     def _check_consistency(self) -> "ModelSpec":

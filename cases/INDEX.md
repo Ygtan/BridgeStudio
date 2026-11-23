@@ -48,6 +48,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | NL04 | 混合支座：一端固支一端铰支，验证 2D 竖向弯曲下 fixed 退化为 pinned；简支梁闭式解锚定 | run_nl_cases.py | compare_report.txt | A |
 | NL05 | 非等跨支座：支座 0/15/40 m，15 m 按分数精确落 node10（不就近到 16 m）；三弯矩闭式解 M_B=−q(a³+b³)/[8(a+b)] | run_nl_cases.py | compare_report.txt | A |
 | NL06 | 局部 UDL：仅首跨 0~20 m 满布 20 kN/m，落地为单元区间 1-10（非全跨）；闭式解 R_C=−qL/16 上拔、次跨上拱 | run_nl_cases.py | compare_report.txt | A |
+| NL07 | Pk 按主跨跨径内插（opt-in）：显式 Q/P + 影响线包络 + 三组合；默认车道长口径仍走 NL02 | run_lane_cases.py | compare_report.txt | **B\*** |
 | CB02 | 三跨箱梁 3×30 m，UDL 20 kN/m，闭式解支座弯矩（腹板/翼缘厚显式写出） | run_cases.py（自然语言→映射层） | compare_report.txt | A |
 | CB03 | 两跨连续梁 + 自重（DENS + ACEL，自重由算例开关显式开启） | run_cases.py（自然语言→映射层） | compare_report.txt | B |
 | CB04 | 两跨连续梁 + 双 200 kN 集中力（按位置落节点6/16） | run_cases.py（自然语言→映射层） | compare_report.txt | B |

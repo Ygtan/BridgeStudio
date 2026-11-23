@@ -1078,6 +1078,13 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
   i 阶段 constant 尚未接入 stage，当前为成桥态单次顶推；独立包已同步
   3 个核心 `.py` 与重编译的 `cable_solver.exe`。
 
+### 阶段 S：Pk 按主跨跨径口径 opt-in（2026-11-23，用户选 A+B）
+
+- **问题**：内核 `applyJtgD60LaneLoads2D` 按车道首尾节点距取 Pk 的 L，多跨连续梁即全桥长，高于「按主跨跨径内插」的工程惯例；NL02 此前仅并列两种口径。
+- **实现（零内核改动）**：`ModelSpec.lane_pk_main` opt-in（默认 False，自然语言命中「按主跨跨径取 Pk / Pk 按主跨」才 True）→ `nl_to_bridge` 按与内核同式的 `bridge_spec.py::jtg_d60_pk_kn` 算主跨 Pk，写显式 `Q=-10500 N/m` / `P`，`code=""` 令 `autoCode=false`，内核不覆盖；μ 仍由内核 `resolveLaneImpact2D` 按频率自动算。
+- **证据**：NL07 真跑 PASS（生效 Pk=300 kN @ 主跨 20 m，qk/μ/组合全过，冲击系数与 NL02 同源）；NL02 的 `.dat` 与 Pk=340 kN 逐位不变；`verify_pk_span_basis.py` 30/30；`verify_lane_load.py` 20/20；2D 复算 12/12（含 NL07）；`run_all.py check --strict-hash` 36/36；计算书 187/187。
+- **边界**：只是口径选择，不是新力学；能力矩阵 Y/P/N 不升格，不修改 FEM-Eigen，同一报告仍并列车道长口径供对照。
+
 ### 第二十八次：组合体系阶段一内核规格先行（2026-11-18，用户选 A）
 
 用户从「组合体系 / B5 五项边界 / CE 小边界」三方向中选组合体系，再从切入点

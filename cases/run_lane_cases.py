@@ -46,6 +46,13 @@ CASES = {
         title="NL02 NL-driven 2x20m beam with JTG D60 lane load",
         desc="自然语言驱动车道荷载：影响线包络 S_Q + 恒载 S_G + 三种 JTG D60 组合",
     ),
+    "NL07": dict(
+        folder="NL07_pk_main_span",
+        stem="nl07_pk_main",
+        text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 车道荷载，按主跨跨径取 Pk",
+        title="NL07 Pk by main span (opt-in) with JTG D60 lane load",
+        desc="Pk 主跨口径 opt-in：显式 Q/P + 影响线包络 + 三组合，零内核改动",
+    ),
 }
 
 
@@ -70,7 +77,8 @@ def run_case(name: str) -> bool:
     d.mkdir(parents=True, exist_ok=True)
     stem = cfg["stem"]
     notes: list[str] = []
-    spec, notes = model_spec_to_bridge(parse_full(cfg["text"], notes), notes=notes)
+    ms = parse_full(cfg["text"], notes)
+    spec, notes = model_spec_to_bridge(ms, notes=notes)
     if not spec.lanes:
         raise RuntimeError("{} 未生成车道，检查 nl_parser.extract_lane".format(name))
     errs = list(spec.validate_model() or [])
@@ -102,6 +110,16 @@ def run_case(name: str) -> bool:
     print("  活载包络 : {} 个 (单元,端) 条目".format(len(res.live_beam)))
     print("  活载位移 : {} 个节点".format(len(res.live_disp)))
 
+    # ---- Pk 口径：默认车道长（NL02）/ opt-in 主跨（NL07） ----
+    pk_main = bool(getattr(ms, "lane_pk_main", False))
+    effective_span = span_single if pk_main else lane_span
+    pk_ref = pk_expected(effective_span)
+    if pk_main:
+        check_dat = (d / (stem + ".dat")).read_text(encoding="utf-8")
+        if ("CODE=JTG_D60" in check_dat
+                or "P=-{:g}".format(pk_ref * 1000) not in check_dat):
+            raise RuntimeError("{} 主跨口径未落地为显式 Q/P".format(name))
+
     # ---- 规范解析锚点：从内核 envelope 文本读回 qk / Pk / 冲击，逐项核对 ----
     env_path = d / (stem + "_envelope_lane1.txt")
     lines: list[str] = []
@@ -116,8 +134,9 @@ def run_case(name: str) -> bool:
             checks.append(("qk 均布车道荷载 (kN/m)", qk / 1000.0, 10.5, 1e-6))
         if mp:
             pk = abs(float(mp.group(1))) / 1000.0
-            checks.append(("Pk 集中车道荷载 (kN, 内核车道长口径)",
-                           pk, pk_expected(lane_span), 1e-6))
+            checks.append(("Pk 集中车道荷载 (kN, {})".format(
+                               "主跨口径" if pk_main else "内核车道长口径"),
+                           pk, pk_ref, 1e-6))
         if mf:
             f1, mu, fac = float(mf.group(1)), float(mf.group(2)), float(mf.group(3))
             checks.append(("μ 冲击系数", mu, impact_mu_expected(f1), 2e-3))
@@ -167,7 +186,8 @@ def run_case(name: str) -> bool:
             has_live=bool(combos and combos[0].has_live),
             impact_factor=res.impact_factor,
             f1=res.stats.get("f1_vertical"),
-            qk_kn_m=10.5, pk_kn=pk_expected(lane_span),
+            qk_kn_m=10.5, pk_kn=pk_ref,
+            pk_basis=("main_span" if pk_main else "lane_length"),
             n_live_entries=len(res.live_beam),
             live_disp_min_mm=min((v[1] for v in res.live_disp.values()), default=None),
             combos=combo_json,
@@ -188,12 +208,18 @@ def run_case(name: str) -> bool:
         "",
         "【1】JTG D60 规范参数核对（内核 envelope 文本 vs 规范公式）",
         "  Pk(L) = 270 + (360-270)/45·(L-5) kN",
-        "  内核口径 L = 车道首尾节点距离 = {:.0f} m（Lane2D 覆盖全桥）→ Pk={:.0f} kN".format(
+        "  生效口径 L = {:.0f} m（{}）→ Pk={:.0f} kN".format(
+            effective_span,
+            "主跨跨径（显式 Q/P）" if pk_main else "车道首尾节点距离（内核口径）",
+            pk_ref),
+        "  内核车道长口径 L = {:.0f} m → Pk={:.0f} kN".format(
             lane_span, pk_expected(lane_span)),
-        "  工程主跨口径 L = {:.0f} m → Pk={:.0f} kN（此处仅并列，不用于判分）".format(
+        "  工程主跨口径 L = {:.0f} m → Pk={:.0f} kN".format(
             span_single, pk_expected(span_single)),
-        "  ⚠ 多跨连续梁：内核按全桥长取 Pk 会高于「按主跨跨径」惯例，属既定口径差异，",
-        "    需要按主跨取值时应用显式 Q/P 车道（code=\"\"），本次不改内核。",
+        ("  ✓ opt-in 主跨口径：显式 Q=-10500 N/m 与 P=-{:g} N，code=\"\"；"
+         "μ 仍由内核按频率自动算，未改内核。".format(pk_ref * 1000)
+         if pk_main else
+         "  ⚠ 多跨连续梁：内核按全桥长取 Pk 高于「按主跨跨径」惯例，属既定口径差异"),
         "  μ(f1) = 0.05 (f1<1.5) / 0.1767·ln(f1)-0.0157 (1.5~14) / 0.45 (f1>14)",
     ]
     for label, got, ref, rtol in checks:

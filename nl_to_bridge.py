@@ -177,7 +177,11 @@ def model_spec_to_kwargs(ms: ModelSpec, *, n_elem: Optional[int] = None,
         lane=bool(getattr(ms, "lane", False)),
     )
     if kw["lane"]:
-        nt.append("已启用 JTG D60 车道荷载（qk/Pk/冲击由内核按规范填）")
+        if getattr(ms, "lane_pk_main", False):
+            nt.append("已启用 JTG D60 车道荷载，Pk 按主跨跨径内插"
+                      "（显式 Q/P，冲击系数仍由内核按频率自动算）")
+        else:
+            nt.append("已启用 JTG D60 车道荷载（qk/Pk/冲击由内核按规范填）")
     if sec.tw is not None:
         kw["tw"] = float(sec.tw)
     if sec.tf is not None:
@@ -200,6 +204,23 @@ def model_spec_to_bridge(ms: ModelSpec, *, n_elem: Optional[int] = None,
                                   self_weight=self_weight, notes=nt)
     spec = build_beam_bridge(**kw)
     ne = int(kw["n_elem"])
+
+    # ---- 阶段 S：Pk 按主跨跨径内插（opt-in，默认关，零污染） ----
+    # 内核 applyJtgD60LaneLoads2D 用车道首尾节点距作 Pk 的 L；多跨连续梁
+    # 按主跨取值是工程惯例。开启后由 BridgeStudio 按与内核同式的 JTG D60
+    # 公式算出 Pk，写显式 Q/P 且 code=""（autoCode=false，内核不覆盖）。
+    # μ 仍由内核 resolveLaneImpact2D 按竖向一阶频率自动算，Python 不重算。
+    if getattr(ms, "lane_pk_main", False) and spec.lanes:
+        from bridge_spec import JTG_D60_QK_KN_M, jtg_d60_pk_kn
+        main_span = float(ms.main_span_m)
+        pk_kn = jtg_d60_pk_kn(main_span)
+        for ln in spec.lanes:
+            ln.code = ""
+            ln.q = -JTG_D60_QK_KN_M * 1000.0
+            ln.p = -pk_kn * 1000.0
+        nt.append(
+            f"Pk 主跨口径生效：主跨 {main_span:g} m -> Pk {pk_kn:g} kN"
+            "（显式 Q=-10500 N/m 与 P，code=\"\"；μ 仍由内核自动算）")
 
     # ---- 阶段 N：非等跨支座落地（覆盖 build 的等跨 boundaries） ----
     if _positions_need_landing(ms) and len(ms.supports) == ms.n_spans + 1:

@@ -41,6 +41,7 @@ BRIDGE = {
     "NL04": ("beam_bridge", "自然语言混合支座"),
     "NL05": ("beam_bridge", "自然语言非等跨支座"),
     "NL06": ("beam_bridge", "自然语言局部 UDL"),
+    "NL07": ("beam_bridge", "JTG D60 车道荷载 Pk 主跨口径 opt-in（显式 Q/P）"),
     "CB3D01": ("beam_bridge", "三跨 3D 箱梁（梁格）"),
     "CB3D02": ("beam_bridge", "3D 空间效应"),
     "CB3D03": ("cable_stayed", "3D 斜拉桥 BEAM4+LINK180"),

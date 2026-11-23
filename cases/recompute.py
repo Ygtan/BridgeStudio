@@ -70,14 +70,14 @@ if hasattr(sys.stdout, "reconfigure"):
 # 本机 ANSYS 许可下可全量复算。3D 弧长/索非线性算例不在此集合
 # （慢且属内核自洽，另有报告）。
 CASES_2D = ("CB01", "CB02", "CB03", "CB04", "CB05",
-            "NL01", "NL02", "NL03", "NL04", "NL05", "NL06")
+            "NL01", "NL02", "NL07", "NL03", "NL04", "NL05", "NL06")
 
 # 算例 -> 驱动脚本（与 run_all.py DRIVERS 一致，此处只登记可安全复算的）
 CASE_TO_SCRIPT: dict[str, str] = {}
 _DRIVER_MAP = [
     ("run_cases.py", ["CB01", "CB02", "CB03", "CB04", "CB05"]),
     ("run_nl_cases.py", ["NL01", "NL03", "NL04", "NL05", "NL06"]),
-    ("run_lane_cases.py", ["NL02"]),
+    ("run_lane_cases.py", ["NL02", "NL07"]),
     ("run_cases_3d.py", ["CB3D01", "CB3D02"]),
     ("run_cases_cable.py", ["CB3D03", "CB3D04"]),
     ("run_cases_truss.py", ["CB3D18"]),

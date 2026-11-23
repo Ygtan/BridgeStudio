@@ -202,11 +202,27 @@ def extract_lane(text: str) -> bool:
 
     命中「车道 / 活载 / 影响线 / 汽车荷载 / 公路-I级」即为 True；
     但「不计 / 不考虑 / 不含 / 无车道活载」等否定式优先，返回 False。
-    规范参数（qk / Pk / 冲击系数）由内核填，Python 侧不重复实现。
+    规范参数（qk / Pk / 冲击系数）默认由内核填，Python 侧不重复实现；
+    仅当用户显式要求「Pk 按主跨跨径」时由映射层写同式显式 Q/P。
     """
     if re.search(r"(?:不计|不考虑|不含|不考虑|无|去掉|排除)[^。；;]{0,6}(?:" + _LANE_WORDS + r")", text):
         return False
     return bool(re.search(_LANE_WORDS, text, re.I))
+
+
+_LANE_PK_MAIN_WORDS = (
+    r"按主跨(?:跨径)?(?:内插|取|取值)?|主跨跨径[^。；;]{0,6}Pk|"
+    r"Pk[^。；;]{0,8}按主跨|主跨[^。；;]{0,4}Pk[^。；;]{0,4}(?:内插|取)"
+)
+
+
+def extract_lane_pk_main(text: str) -> bool:
+    """Pk 是否按主跨跨径内插（opt-in，默认 False）。
+
+    命中「按主跨 / 主跨跨径取 Pk / Pk 按主跨」等显式表述才 True；
+    未提主跨或只说「车道荷载」时 False，保持内核车道长口径零污染。
+    """
+    return bool(re.search(_LANE_PK_MAIN_WORDS, text, re.I))
 
 
 # ---------- 无法精确表达的工况：显式降级登记（正向解析失败时的兜底） ----------
@@ -273,6 +289,7 @@ def parse_full(text: str, notes: list[str] | None = None) -> ModelSpec:
         E=mat[1],
         rho=mat[2],
         lane=extract_lane(text),
+        lane_pk_main=extract_lane_pk_main(text),
     )
     sup = extract_supports(text, length)
     if sup is not None:
