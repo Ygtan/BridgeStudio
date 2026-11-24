@@ -334,6 +334,8 @@ class Element3D(BaseModel):
     # 只在 BEAM 单元有效；非有限值或写在非 BEAM 上由内核拒绝。
     k0y: float = 0.0
     k0z: float = 0.0
+    # B2c opt-in：该单元 κ0 的施加龄期 tκ（天）。0 = 跟随模型 k0_creep_t/creep_t0。
+    k0_age: float = 0.0
 
 
 class Boundary3D(BaseModel):
@@ -670,6 +672,11 @@ class ModelSpec3D(BaseModel):
     # 这不是按龄期分阶段的 AEMM。
     creep_phi: float = 0.0
     creep_chi: float = 0.8
+    # B2c opt-in：κ0 与龄期徐变耦合。默认 False → 不写 K0COUPLE，旧行为逐位不变。
+    # 开启后 Eeff(t)=E/(1+χ·φκ(t)) 同时进装配刚度与 κ0 等效固端矩；旧 DPHI
+    # 等效荷载在耦合下关闭，避免同一份应力被 χφ 与 Δφ 各松弛一次。
+    k0_creep_couple: bool = False
+    k0_creep_t: float = 0.0
     # 徐变曲线 φ=φ0·[(t−t0)/(βH+t−t0)]^power。φ0=0 表示不按龄期。
     # 阶段 TIME 给出后，增量是相邻龄期的 φ 差，后加的荷载不从第一天起徐变。
     creep_phi0: float = 0.0
@@ -716,6 +723,11 @@ class ModelSpec3D(BaseModel):
             for nd in (e.n1, e.n2):
                 if nd not in node_ids:
                     raise ValueError(f"单元 {e.id} 引用了不存在的节点 {nd}")
+            if e.k0_age < 0.0:
+                raise ValueError(f"单元 {e.id} 的 k0_age/tκ 必须非负")
+        if self.k0_creep_couple and not any(
+                e.k0y != 0.0 or e.k0z != 0.0 for e in self.elements):
+            raise ValueError("k0_creep_couple=True 至少需要一条 BEAM 单元给出 k0y/k0z")
 
         kind_of = {t.id: t.kind for t in self.etypes}
         real_of = {r.id: r for r in self.reals}
@@ -926,7 +938,7 @@ class ModelSpec3D(BaseModel):
         has_member_h = any(r.HTH > 0.0 for r in self.reals)
         code_creep = (self.creep_rh > 0.0 and self.creep_fcm > 0.0
                       and (self.creep_h > 0.0 or has_member_h))
-        if self.creep_phi or self.creep_phi0 or code_creep:
+        if self.creep_phi or self.creep_phi0 or code_creep or self.k0_creep_couple:
             bits = ["*CREEP"]
             if self.creep_phi:
                 bits.append(f"PHI={fmt(self.creep_phi)}")
@@ -944,6 +956,10 @@ class ModelSpec3D(BaseModel):
                 bits.append(f"BETAH={fmt(self.creep_beta_h)}")
                 bits.append(f"POWER={fmt(self.creep_power)}")
             bits.append(f"CHI={fmt(self.creep_chi)}")
+            if self.k0_creep_couple:
+                bits.append("K0COUPLE=1")
+                if self.k0_creep_t > 0.0:
+                    bits.append(f"K0T={fmt(self.k0_creep_t)}")
             L.append(" ".join(bits))
         if self.shrinkage_ecs:
             L.append(f"*SHRINKAGE ECS={fmt(self.shrinkage_ecs)}")
@@ -1002,6 +1018,8 @@ class ModelSpec3D(BaseModel):
                 extra += f" K0Y={e.k0y:.12g}"
             if e.k0z != 0.0:
                 extra += f" K0Z={e.k0z:.12g}"
+            if e.k0_age != 0.0:
+                extra += f" K0T={e.k0_age:.12g}"
             groups.setdefault(key, []).append((e.id, e.n1, e.n2, extra))
 
         for (tid, mat, real), items in groups.items():

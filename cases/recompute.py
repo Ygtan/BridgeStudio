@@ -87,6 +87,7 @@ _DRIVER_MAP = [
     ("run_cases_curvature_fullbridge.py", ["CB3D30"]),
     ("run_cases_combo.py", ["CB3D25", "CB3D27", "CB3D28"]),
     ("run_cases_combo_find.py", ["CB3D29"]),
+    ("run_cases_creep_kappa.py", ["CB3D31"]),
     ("run_cases_timoshenko.py", ["CB3D32"]),
     ("run_cases_curvature_cr.py", ["CB3D26"]),
     ("run_cable_solver_smoke.py", ["CB3D05"]),

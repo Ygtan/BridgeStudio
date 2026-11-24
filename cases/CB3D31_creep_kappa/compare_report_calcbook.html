@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D31_creep_kappa · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D31_creep_kappa <span class="badge" style="background:#cf222e">C 档 · 内核自洽（不参与 FEM-vs-ANSYS 数值对比）</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#cf222e">C</span></h2>
+<p>本报告只做内核自洽校核，无对应 ANSYS 基准；「PASS」**不是**「已通过商业软件校核」，不得据此判断工程精度。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（C 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D31_creep_kappa</div>
+<div><span class="k">校核报告</span>compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>7f9d59597f03d361e18a5b063a924ebf5e66bfd0a4b18731a7973c368e2478e8</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 8 项逐值对拍</div>
+<div><span class="k">冻结时间</span>2026-11-24 23:42:50</div>
+<div><span class="k">产物计数</span>前处理 3 / APDL 0 / FEM 0 / ANSYS 0 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（C 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>耦合阶段1端转角 θ=κ0L+ML/EI                   FEM     0.21111111  ref     0.21111111  rel=5.26e-11 PASS</td><td class='pass'>PASS</td></tr><tr><td>耦合阶段2端转角（两步解析解）                        FEM      0.2926502  ref      0.2926502  rel=6.58e-11 PASS</td><td class='pass'>PASS</td></tr><tr><td>阶段2 φκ 龄期闭式                            FEM     0.91731475  ref     0.91731475  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>阶段2 Eeff=E/(1+χφκ)                     FEM      1153501.1  ref      1153501.1  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>仅 κ0 自平衡：Eeff 变而 θ 不漂                  FEM            0.1  ref            0.1  rel=1.93e-10 PASS</td><td class='pass'>PASS</td></tr><tr><td>默认口径阶段2仍走旧 Δφ                          FEM     0.31303497  ref     0.31303497  rel=6.81e-11 PASS</td><td class='pass'>PASS</td></tr><tr><td>默认口径 Eeff 未随龄期改写                       FEM        2000000  ref        2000000  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>两工况两阶段均收敛                              FEM              1  ref              1  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 8 项逐值对拍</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（C 档）</h2>
+<ul><li>【1】逐值锚点</li><li>【2】口径边界（能力矩阵不升 Y）</li><li>【3】链路</li></ul>
+
+<h2>五、校核报告原文（C 档，逐字搬运）</h2>
+<pre>========================================================================================
+CB3D31 B2c dφ-κ0 龄期松弛耦合：前处理 → FEM 真跑 → 两步解析解
+========================================================================================
+确定性报告（无墙上时钟）
+模型: 10m 悬臂单 BEAM，K0Z=0.01，tκ=7d；t=7d 端弯矩 M，t=28d 无新增荷载
+闭式: φκ(28)=0.917314754642；Eeff(28)=1153501.12144 Pa
+口径: K0COUPLE=1 只走 Eeff(φκ)，旧 DPHI 荷载关闭；默认口径另跑作 opt-in 边界
+
+【1】逐值锚点
+  耦合阶段1端转角 θ=κ0L+ML/EI                   FEM     0.21111111  ref     0.21111111  rel=5.26e-11 PASS
+  耦合阶段2端转角（两步解析解）                        FEM      0.2926502  ref      0.2926502  rel=6.58e-11 PASS
+  阶段2 φκ 龄期闭式                            FEM     0.91731475  ref     0.91731475  rel=0.00e+00 PASS
+  阶段2 Eeff=E/(1+χφκ)                     FEM      1153501.1  ref      1153501.1  rel=0.00e+00 PASS
+  仅 κ0 自平衡：Eeff 变而 θ 不漂                  FEM            0.1  ref            0.1  rel=1.93e-10 PASS
+  默认口径阶段2仍走旧 Δφ                          FEM     0.31303497  ref     0.31303497  rel=6.81e-11 PASS
+  默认口径 Eeff 未随龄期改写                       FEM        2000000  ref        2000000  rel=0.00e+00 PASS
+  两工况两阶段均收敛                              FEM              1  ref              1  rel=0.00e+00 PASS
+
+【2】口径边界（能力矩阵不升 Y）
+  本算例是龄期耦合的两步解析锚点，不覆盖全桥/索/非线性大转动；
+  K0COUPLE 默认关时 .dat 不写开关，旧 Δφ 结果逐值复现。
+
+【3】链路
+  FEM 探针 exit=0；两工况各 2 阶段；8 项逐值
+
+总判定: PASS —— 8 项逐值对拍
+========================================================================================
+</pre>
+
+<h2>六、口径边界声明（C 档）</h2>
+<p>本报告只做内核自洽校核，无对应 ANSYS 基准；「PASS」**不是**「已通过商业软件校核」，不得据此判断工程精度。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 C ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

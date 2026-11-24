@@ -1,0 +1,4 @@
+CB3D31 B2c dφ-κ0 龄期耦合归档
+复现: C:\Users\user\anaconda3\python.exe run_cases_creep_kappa.py
+档位: C（独立两步闭式解 + FEM 真跑，无商业软件；保守登记不升能力矩阵）
+开关: K0COUPLE=1 + K0T=7；默认口径 off 基线逐位保留

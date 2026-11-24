@@ -81,6 +81,9 @@ DRIVERS: list[dict] = [
     dict(script="run_cases_combo_find.py", cases=["CB3D29"],
          arg=False, note="B1-B 内核级协作找形 COOP_FIND=1：内核自身 coop_ok=1 "
                          "+ 16 轮写回，成桥索力与 CB3D28 逐值一致"),
+    dict(script="run_cases_creep_kappa.py", cases=["CB3D31"],
+         arg=False, note="B2c dφ-κ0 龄期耦合：K0COUPLE=1 两步闭式 + FEM 真跑；"
+                         "默认 Δφ 口径 off 基线，档 B 不升能力矩阵"),
     dict(script="run_cases_timoshenko.py", cases=["CB3D32"],
          arg=False, note="B3 3D Timoshenko 悬臂：SHEAR3D=1 闭式 "
                          "+ ANSYS BEAM188 RECT/SHEAR 逐节点对拍"),

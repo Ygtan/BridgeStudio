@@ -84,7 +84,7 @@ def main() -> int:
           "CI 守卫已登记")
     guard = (ROOT / "verify_completion_stability_3d.py").read_text(
         encoding="utf-8", errors="replace")
-    check("47 个 CTest" in guard, "完成稳定性守卫同步 47 项 CTest")
+    check("48 个 CTest" in guard, "完成稳定性守卫同步 48 项 CTest")
 
     fe_cml = (FE_ROOT / "CMakeLists.txt").read_text(
         encoding="utf-8", errors="replace")

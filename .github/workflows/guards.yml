@@ -100,6 +100,9 @@ jobs:
       - name: 5m/9 B3 3D Timoshenko 归档守卫（闭式 + BEAM188 真对拍）
         run: python verify_timoshenko_3d.py
 
+      - name: 5n/9 B2c dφ-κ0 龄期耦合归档守卫（两步闭式 + 默认口径边界）
+        run: python verify_creep_kappa_3d.py
+
       - name: 6/9 统一自然语言入口守卫（CB01~CB05 逐位复现冻结归档）
         run: |
           python cases/verify_unified_entry.py
@@ -108,7 +111,7 @@ jobs:
       - name: 7/9 独立 APDL 对拍守卫（两条生成路径 + 闭式解，只读归档 CSV）
         run: python cases/verify_independent_apdl.py
 
-      - name: 8/9 分档计算书合流守卫（纯标准库，44 份报告 / 232 项）
+      - name: 8/9 分档计算书合流守卫（纯标准库，45 份报告 / 238 项）
         run: python cases/verify_calcbook.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）

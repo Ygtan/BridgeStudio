@@ -68,7 +68,16 @@
 - 验收：`verify_curvature_fullbridge_ansys.py` 逐单元逐值 PASS、0 error/0 warning、默认路径逐位不变。
 - 边界：阶梯近似误差需显式量化；ANSYS 全局恒向等效端弯矩≠FEM 局部随动初弯矩，大转动仍只认闭式圆弧。
 
-### B2c. dφ 与 κ0 松弛耦合 — **需改内核，风险最高**
+### B2c. dφ 与 κ0 松弛耦合 — **需改内核，2026-11-24 已完成**
+
+已新增 opt-in `K0COUPLE` / `K0T`（模型级 + 单元级），默认全关。耦合律
+`φκ(t)=φ0·((t−tκ)/(βH+t−tκ))^power`、`Eeff(t)=E/(1+χ·φκ(t))` 同时进入
+线性装配、共转链与 κ0 等效固端矩；自由弯曲仍消去 χφ。开启耦合后旧
+`DPHI` 等效荷载关闭，避免同一应力被 χφ 与 Δφ 各松弛一次（静定悬臂
+会多出 `Δφ·ML/EI` 项）。第 48 项 CTest `creep_kappa_3d_benchmark`
+36/36，全量 CTest 48/48；BridgeStudio CB3D31 两步解析 + FEM 真跑
+8/8 PASS，`verify_creep_kappa_3d.py` 守卫全绿；能力矩阵仍 P 不升 Y。
+以下为原始规格，保留供核对：
 
 - 现状：χφ 经 `Eeff` 同时进刚度与固端矩；`prestress_loss.hpp` 的龄期量（`phi/eps0/phi0/cRh/...` 与结果 `phiDev/betaC/betaH`）与 `creepPhi` 是两条**独立通道**；阶段循环已有 `dphi`（`fem_3d_nl.hpp:2930-2978`）但只松弛已积累应力，`mc.creepPhi=m.creepPhi` 固定（`:2871`），未回灌 Eeff。
 - 改动面：让 `crMakeElemData`/`assembleModel3D` 的 Eeff 用随阶段 φ(t)；需定义 dφ 与 κ0 的耦合律与数值稳定性策略。
@@ -114,7 +123,7 @@ RECT + 显式剪切修正逐节点 UZ/ROTY 对拍 48 项 PASS（端挠度 rel 1.
 | 2 | B1-A Python 加固 | 否 | 消除静默落单，低风险高价值 |
 | 3 | B2a κ0 反算 + B2b 全桥 My 对拍 | 否 | 两项都是新增 opt-in 层/算例，互不依赖 |
 | 4 | B1-B 内核级找形 | **是** | 用户放行后单独一期 |
-| 5 | B2c dφ-κ0 耦合 | **是** | 风险最高，单独放行、单独提交 |
+| 5 | B2c dφ-κ0 耦合 | 已完成 | 用户放行内核后单独一期；K0COUPLE opt-in，CB3D31 + 第 48 项 CTest，仍 P 不升 Y |
 | 6 | B3 3D Timoshenko | 已完成 | 用户放行内核；CB3D32 + 第 47 项 CTest，仍 P 不升 Y |
 
 每完成一项且守卫全绿即按项目约定提交，不问。

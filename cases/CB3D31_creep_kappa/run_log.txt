@@ -1,0 +1,5 @@
+$ D:\AI-work\FEM-Eigen\build\creep_kappa_probe.exe D:\AI-work\BridgeStudio\cases\CB3D31_creep_kappa\cb3d31_creep_kappa.dat D:\AI-work\BridgeStudio\cases\CB3D31_creep_kappa\cb3d31_creep_kappa.probe.txt
+exit=0 
+$ D:\AI-work\FEM-Eigen\build\creep_kappa_probe.exe D:\AI-work\BridgeStudio\cases\CB3D31_creep_kappa\cb3d31_creep_kappa_off.dat D:\AI-work\BridgeStudio\cases\CB3D31_creep_kappa\cb3d31_creep_kappa_off.probe.txt
+exit=0 
+总判定: PASS
