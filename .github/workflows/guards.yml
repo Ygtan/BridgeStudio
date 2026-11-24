@@ -76,6 +76,9 @@ jobs:
       - name: 5e/9 箱梁截面特性守卫（纯离线，闭式解 + 独立 Cramer + 负例）
         run: python verify_box_section_3d.py
 
+      - name: 5f/9 箱梁截面交互图守卫（Node 交叉执行 JS↔Python + 自包含 + 负例）
+        run: python verify_section_diagram.py
+
       - name: 6/9 统一自然语言入口守卫（CB01~CB04 逐位复现冻结归档）
         run: python cases/verify_unified_entry.py
 

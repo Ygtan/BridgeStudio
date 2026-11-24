@@ -131,6 +131,18 @@
   登记 CI `5e/9`。**边界**：矩形截面+竖直腹板，梯形腹板/畸变扭转/剪力滞沿宽
   分布不在本层；多室效应只折算进 `J` 与有效翼缘，梁单元仍是等效梁；
   App 副本 `BridgeStudio-App/app/box_section_3d.py` 同步。
+- **阶段 P2（2026-11-24）参数化箱梁截面交互图（交互层）**：新增
+  `section_diagram.py`，把 P1 核心层做成单文件离线 HTML（内嵌 CSS/JS/SVG，
+  无 CDN / `<script src>` / `fetch`，双击即开）。滑块改 `h/tf/tw/B/tw_mid/n_cells`，
+  二维截面 SVG 与 `A/IY/IZ/J(It)/G/WT/WY/AW` 实时联动；页面 JS 引擎与 Python
+  `box_section_properties` 逐式同构（含多室 Bredt 剪流 + 高斯消元），载页时用
+  Python 核心生成的 ANCHOR 自检（阈值 1e-9）。CLI 支持 `single/twin/triple`
+  预设与逐参数覆盖。`verify_section_diagram.py` 57/57：Node 真跑页面 JS 引擎，
+  6 组截面（单室/对称双室/不对称/三室/四室/非默认材料）× 10 量与 Python 核心
+  交叉比对（最坏相对差 2.19e-15），另验自包含、ANCHOR 同源、负例拒绝、默认
+  零污染、CLI 三预设；Node 缺失时交叉项 SKIP 不误报。CI 登记 `5f/9`。
+  **边界**：图形交互层，不改力学口径、不写 `.dat`、不进求解；诚实边界同 P1；
+  App 副本 `BridgeStudio-App/app/section_diagram.py` 同步。能力矩阵各格不升格。
 - **历史守卫口径同步（随 3A 验收）**：`verify_combo_system.py` 由旧「规格未实现」
   改为「阶段二已放行、§5 仅对未知 `combo_kind` 兜底」115/115；
   `verify_completion_stability_3d.py` 保留 23/25/26 项历史锚点，按当前

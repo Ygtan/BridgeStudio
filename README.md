@@ -1159,6 +1159,13 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
 - **实现（零内核改动、默认不写 .dat）**：新增 `box_section_3d.py`（纯标准库 + pydantic）。`BoxSection3D` 支持单箱单室/单箱多室：`A/IY/IZ` 用外减内精确算（多室按各室水平位置平行移轴到 `IZ`），`It` 用 `4·A_mᵀB⁻¹A_m`（柔度矩阵对角为各室壁的 `∫ds/t`、非对角为共享壁负值，高斯消元解环流，尺度取壁厚中线）。开口/含糊输入显式 `ValueError` 拒绝。
 - **证据**：`verify_box_section_3d.py` 43/43——单室分支与既有冻结函数 `ansys_bridge_3d.box_section_3d` 逐位一致；对称双室三算法互证 `44.689655 m⁴`、三室 `71.454545 m⁴`，与独立手写 Cramer 求解器同源；不对称共享壁净剪流非零；负例 + 端到端 `ModelSpec3D`/`to_dat` smoke。CI 登记 `5e/9`。
 - **边界**：矩形截面 + 竖直腹板；梯形腹板、畸变扭转、剪力滞沿宽度分布不在本层，多室效应只折算进 `J` 与有效翼缘宽度，梁单元仍是等效梁。App 副本 `BridgeStudio-App/app/box_section_3d.py` 同步。
+### 阶段 P2：参数化箱梁截面交互图（2026-11-24，用户选交互层）
+
+- **问题**：核心层 `BoxSection3D` 只出字典，审图/调参不直观；需要所见即所得的二维截面结构图，拖参数即看几何与特性联动。
+- **实现（零内核改动、单文件离线）**：新增 `section_diagram.py`，生成内嵌 CSS/JS/SVG 的 HTML——无 CDN、无 `<script src>`、无 `fetch`，双击即开。滑块改 `h/tf/tw/B/tw_mid/n_cells`，截面 SVG 与 `A/IY/IZ/J(It)/G/WT/WY/AW` 实时联动。页面内 JS 引擎与 Python 核心逐式同构（含多室 Bredt 剪流与高斯消元）；生成器 CLI 支持 `single/twin/triple` 预设。
+- **证据**：`verify_section_diagram.py` 57/57——Node 真跑页面 JS 引擎，6 组截面（单室/对称双室/不对称/三室/四室/非默认材料）× 10 量交叉比对 Python 核心，最坏相对差 2.19e-15；页面 ANCHOR 与核心逐位一致、自检阈值 1e-9、自包含/负例/默认零污染/CLI 三预设全过；Node 检查内嵌脚本语法 OK。CI 登记 `5f/9`。
+- **边界**：图形交互层，不改力学口径、不写 `.dat`；诚实边界同 P1（矩形+竖直腹板、等效梁、开口拒绝）。App 副本 `BridgeStudio-App/app/section_diagram.py` 同步。生成命令 `python section_diagram.py --preset twin --out xxx.html`。
+
 
 ### 阶段 S：Pk 按主跨跨径口径 opt-in（2026-11-23，用户选 A+B）
 
