@@ -120,6 +120,17 @@
   ANSYS NLGEOM+LINK180 位移/索力/反力 PASS、0 error / 2 warning。双索面目标
   总量差 0.016%，单索面 1.04%；不冒充严格守恒、不宣称规范成桥优化。
   CB3D25/CB3D27 归档目标力与 `coop_ok=0` 逐位不变。
+- **阶段 P1（2026-11-24）参数化箱梁截面核心层**：新增 `box_section_3d.py`
+  （纯标准库 + pydantic，零内核改动、默认不写 `.dat`）。`BoxSection3D` 支持
+  单箱单室/单箱多室，几何用外减内精确算 `A/IY/IZ`（多室按各室水平位置平行移轴），
+  扭转用薄壁闭口 Bredt 多室剪流 `It=4·AᵀB⁻¹A`（高斯消元解环流，中线尺寸），
+  并提供 `to_real_const_kwargs()` / `to_material_kwargs()` 直接构造 3D 单元。
+  单室分支与既有冻结函数 `ansys_bridge_3d.box_section_3d` 逐位一致；
+  对称双室三算法互证 44.689655 m⁴、三室 71.454545 m⁴；开口/含糊输入显式拒绝。
+  新增 `verify_box_section_3d.py` 43/43（独立 Cramer 求解器对拍 + 负例 + 端到端），
+  登记 CI `5e/9`。**边界**：矩形截面+竖直腹板，梯形腹板/畸变扭转/剪力滞沿宽
+  分布不在本层；多室效应只折算进 `J` 与有效翼缘，梁单元仍是等效梁；
+  App 副本 `BridgeStudio-App/app/box_section_3d.py` 同步。
 - **历史守卫口径同步（随 3A 验收）**：`verify_combo_system.py` 由旧「规格未实现」
   改为「阶段二已放行、§5 仅对未知 `combo_kind` 兜底」115/115；
   `verify_completion_stability_3d.py` 保留 23/25/26 项历史锚点，按当前
