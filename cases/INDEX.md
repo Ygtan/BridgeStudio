@@ -1,12 +1,12 @@
 # CB / NL 算例索引与归档分层
 
-> 38 个算例目录（32 CB + 6 NL）/ 40 份校核报告 / 22 个驱动脚本。全局入口见 `run_all.py`，
+> 39 个算例目录（33 CB + 6 NL）/ 41 份校核报告 / 22 个驱动脚本。全局入口见 `run_all.py`，
 > 环境配置见 `env_config.py` + `REPRODUCE.md`，冻结基线见 `.regression/golden.csv`。
 > 本索引是人工可读口径表；机器判定以 `run_all.py check` 为准。
 >
-> **分档计算书**（阶段 I，阶段 N 扩至 34 份，CB3D18 / CB3D26 / CB3D27 加入后 40 份）：`python cases/merge_calcbook.py --all`
-> 把 40 份冻结报告转成本目录 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字
-> 搬运、不重算力学），`python cases/verify_calcbook.py` 176/176 校验零污染与档位正确。合流计算书**不在
+> **分档计算书**（阶段 I，阶段 N 扩至 34 份，CB3D18 / CB3D26 / CB3D27 / CB3D28 加入后 41 份）：`python cases/merge_calcbook.py --all`
+> 把 41 份冻结报告转成本目录 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字
+> 搬运、不重算力学），`python cases/verify_calcbook.py` 212/212 校验零污染与档位正确。合流计算书**不在
 > golden 指纹内**、不被 `run_all.py` 当校核报告；档位口径仍以本文 §1 为准。
 >
 > **回归可信度三层**（2026-11-19 H 阶段）：归档指纹 `run_all.py check` 只证「归档未被删改」；
@@ -79,6 +79,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB3D25 | 斜拉-悬索协作体系真实分担 35%（20 根斜拉索）vs ANSYS NLGEOM+LINK180；coop_ok=0 如实登记 | run_cases_combo.py | cb3d25_combo_nl_compare_report.txt | B |
 | CB3D26 | B5 共转列式 κ0 小转角交叉核对 vs ANSYS BEAM188+NLGEOM 等效端弯矩（大转动只认闭式圆弧） | run_cases_curvature_cr.py | compare_report.txt | B |
 | CB3D27 | 3A 双索面斜拉-悬索协作体系（`susp_planes=2`/8 根斜拉索）vs ANSYS NLGEOM+LINK180；coop_ok=0 如实登记 | run_cases_combo.py | cb3d27_combo_dual_nl_compare_report.txt | B |
+| CB3D28 | 3B 双索面协作体系成桥态自洽目标力（16 轮定点迭代）coop_ok=1 vs ANSYS NLGEOM+LINK180 | run_cases_combo.py | cb3d28_combo_state_nl_compare_report.txt | B |
 
 **编号跳空**：CB3D20 为预留未立项（阶段态起点已由 CB3D23 覆盖）；CB3D18 已于
 2026-11-20 立项为空间钢桁架 vs ANSYS LINK180 对拍算例（补 truss 一格）。

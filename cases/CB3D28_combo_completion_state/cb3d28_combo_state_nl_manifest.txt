@@ -1,0 +1,12 @@
+================================================================================
+CB3D28_combo_completion_state  算例归档
+================================================================================
+
+唯一数据源: combo_3d.build_combo_3d({'main_span': 120.0, 'side_span': 40.0, 'sag_ratio': 0.1, 'panel': 10.0, 'clearance': 5.0, 'tower_below': 6.0, 'n_tower_seg': 4, 'B': 12.0, 'h': 3.0, 'tf': 0.028, 'tw': 0.02, 'q_deck': 20000.0, 'cable_dens': 0.0, 'tower_dens': 2500.0, 'side_hangers': True, 'anchor_offset': 8.0, 'main_area_mm2': 30000.0, 'hanger_area_mm2': 5000.0, 'tower_b': 2.0, 'tower_h': 2.0, 'stay_per_side': 1, 'stay_tension_main': 500000.0, 'stay_tension_side': 750000.0, 'susp_fraction': 0.5, 'side_stay_ratio': 0.5, 'plane_count': 2})
+  SYSTEM=COOP（斜拉-悬索协作），MODE=COMPLETION / METHOD=MINENERGY
+3B 成桥态自洽目标力: 逐轮写回 16 轮（见 *_completion_trace.txt）；
+  初始 Σtarget=2500000.0000 N -> 终值 2499596.4610 N；只改 *CABLE 目标力数字
+FEM: cable_solver.exe 找形 -> [ERECTED]+[U] / [CABLE] L0 / [COOPERATIVE]
+ANSYS: BEAM4 + LINK180(tension-only) + NLGEOM + INISTATE
+  eps 0.000106974..0.000449634, 16 orient nodes, 0 error / 2 warning
+coop_ok=1（四类残差全命中，成桥态自洽目标力；见 compare_report）

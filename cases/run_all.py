@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """CB 系列算例统一入口 / 端到端回归基线。
 
-背景：cases/ 下有 22 个驱动脚本、38 个算例目录（32 CB + 6 NL）、
-40 份冻结报告（CB3D13 含 3 份），彼此独立、没有总入口，也没有「结果是
+背景：cases/ 下有 22 个驱动脚本、39 个算例目录（33 CB + 6 NL）、
+41 份冻结报告（CB3D13 含 3 份），彼此独立、没有总入口，也没有「结果是
 否被后续内核/导出改动悄悄弄绿」的守卫。本模块只新增入口，不改任何既有
 算例产物、不动黄金基线（冻结值只在显式 freeze 时更新）。
 
@@ -72,9 +72,10 @@ DRIVERS: list[dict] = [
          arg=True, note="60m 空间钢桁架全 TRUSS vs ANSYS LINK180（无阶段线性口径）"),
     dict(script="run_cases_curvature.py", cases=["CB3D24"],
          arg=True, note="B5 无应力曲率 κ0 vs ANSYS BEAM4 等效节点力矩（单元级）"),
-    dict(script="run_cases_combo.py", cases=["CB3D25", "CB3D27"],
+    dict(script="run_cases_combo.py", cases=["CB3D25", "CB3D27", "CB3D28"],
          arg=True, note="斜拉-悬索协作体系：CB3D25 单索面真实分担 35%；"
-                        "3A CB3D27 双索面 susp_planes=2 vs ANSYS NLGEOM+LINK180"),
+                        "3A CB3D27 双索面 susp_planes=2；"
+                        "3B CB3D28 成桥态自洽目标力 coop_ok=1"),
     dict(script="run_cases_curvature_cr.py", cases=["CB3D26"],
          arg=False, note="B5 共转列式 κ0 小转角 vs ANSYS BEAM188+NLGEOM 等效端弯矩"),
     dict(script="run_cable_solver_smoke.py", cases=["CB3D05"],

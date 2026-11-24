@@ -32,8 +32,15 @@ FEM cable_solver 找形 → [ERECTED]+[U] 设计几何 D、[CABLE] 绝对 L0
 目标力按两索面合计口径填写，每根索自动取一半。`[COOPERATIVE]` 段必须
 报 `susp_planes=2`，`stay_cables` 翻倍；单索面 CB3D25 归档逐字不变。
 
+3B 成桥态自洽目标力算例 CB3D28
+-------------------------------
+`completion_iter=True` 时调用 `coop_completion_3d.iterate_completion_targets()`：
+把内核当黑箱，逐轮把成桥实际索力写回目标力，直到 `[COOPERATIVE] coop_ok=1`
+（四类残差同时命中）。双索面实测 16 轮收敛、目标总量差 0.016%，分担比例
+不变；迭代在临时目录做，CB3D25/CB3D27 归档逐字不变。
+
 用法：
-    C:\\Users\\user/anaconda3/python.exe cases\\run_cases_combo.py [--generate-only] [--case CB3D25|CB3D27|all]
+    C:\\Users\\user/anaconda3/python.exe cases\\run_cases_combo.py [--generate-only] [--case CB3D25|CB3D27|CB3D28|all]
 """
 from __future__ import annotations
 
@@ -53,6 +60,9 @@ os.environ["PATH"] = ENV.env()["PATH"]
 
 from combo_3d import build_combo_3d  # noqa: E402
 from fem_eigen_cable import solve_cable_bridge  # noqa: E402
+from coop_completion_3d import (  # noqa: E402
+    iterate_completion_targets, trace_text,
+)
 from ansys_bridge_nl import spec_nl_to_apdl  # noqa: E402
 from ansys_bridge_3d import parse_ansys_csv_3d  # noqa: E402
 from ansys_bridge_susp import (  # noqa: E402
@@ -89,6 +99,13 @@ CASE_SPECS: dict[str, dict] = {
         "stem": "cb3d27_combo_dual",
         "title": "CB3D27 dual-plane cooperative vs ANSYS NLGEOM",
         "cfg": dict(CFG, plane_count=2, stay_per_side=1),
+    },
+    "CB3D28": {
+        "case_name": "CB3D28_combo_completion_state",
+        "stem": "cb3d28_combo_state",
+        "title": "CB3D28 dual-plane cooperative completion state vs ANSYS NLGEOM",
+        "cfg": dict(CFG, plane_count=2, stay_per_side=1),
+        "completion_iter": True,           # 3B：成桥态自洽目标力迭代
     },
 }
 
@@ -206,9 +223,15 @@ def cooperative_note(coop: dict, meta: dict) -> str:
             float(coop["r_girder"]), float(coop["r_tower"])),
         "coop_ok={}  {}".format(ok, "四类全命中" if ok else
                                "目标力未与 MINENERGY 成桥平衡索力对齐（非求解失败）"),
-        "口径: coop_ok=0 仅表示 r_stay（或 r_girder/r_tower）未命中各自容差；",
-        "      索长迭代与共转列式成桥平衡已收敛（见 [LENGTH]/[NEWTON]），",
-        "      本算例不把「目标力未对齐」粉饰为「协作收敛」。",
+        *(([
+            "口径: 成桥态自洽目标力由逐轮写回得到（见 *_completion_trace.txt）；",
+            "      四类残差同时命中，r_stay 是目标力与成桥实际索力的相对差；",
+            "      不把「目标力命中」扩大解释为规范意义上的成桥优化。",
+        ] if ok else [
+            "口径: coop_ok=0 仅表示 r_stay（或 r_girder/r_tower）未命中各自容差；",
+            "      索长迭代与共转列式成桥平衡已收敛（见 [LENGTH]/[NEWTON]），",
+            "      本算例不把「目标力未对齐」粉饰为「协作收敛」。",
+        ])),
         "分担比例是内核同批索力 / 几何方向余弦的派生量，本算例只读取、不重算；",
         "独立闭式锚定见 verify_combo_cooperative.py。",
         "",
@@ -226,6 +249,23 @@ def run_case(generate_only: bool = False, case: str = "CB3D25") -> bool:
 
     model, meta = build_combo_3d(**cfg)
     model.lanes = []                     # 静力成桥态对标，不引车道
+    completion: dict | None = None
+    if spec.get("completion_iter"):
+        # 3B：把成桥实际索力写回目标力，直到四类残差同时命中。
+        completion = iterate_completion_targets(model, max_iter=40)
+        if not completion["converged"]:
+            print("[FAIL] {} completion target iteration: {}".format(
+                stem, completion["reason"]))
+            return False
+        model = completion["model"]
+        (OUT / (stem + "_completion_trace.txt")).write_text(
+            trace_text(completion["trace"],
+                       sum0=completion["sum_target_initial_N"],
+                       sum1=completion["sum_target_final_N"],
+                       converged=True), encoding="utf-8")
+        print("[ITER] {} {} rounds -> coop_ok=1, r_stay={:.5f} r_tower={:.5f}".format(
+            stem, completion["iterations"], completion["coop"]["r_stay"],
+            completion["coop"]["r_tower"]))
     (OUT / (stem + ".model.json")).write_text(
         model.model_dump_json(indent=2), encoding="utf-8")
 
@@ -298,11 +338,18 @@ def run_case(generate_only: bool = False, case: str = "CB3D25") -> bool:
             "=" * 80, case_name + "  算例归档", "=" * 80, "",
             "唯一数据源: combo_3d.build_combo_3d(" + repr(cfg) + ")",
             "  SYSTEM=COOP（斜拉-悬索协作），MODE=COMPLETION / METHOD=MINENERGY",
+            *((["3B 成桥态自洽目标力: 逐轮写回 {} 轮（见 *_completion_trace.txt）；".format(
+                 completion["iterations"]),
+                "  初始 Σtarget={:.4f} N -> 终值 {:.4f} N；只改 *CABLE 目标力数字".format(
+                    completion["sum_target_initial_N"],
+                    completion["sum_target_final_N"])] if completion else [])),
             "FEM: cable_solver.exe 找形 -> [ERECTED]+[U] / [CABLE] L0 / [COOPERATIVE]",
             "ANSYS: BEAM4 + LINK180(tension-only) + NLGEOM + INISTATE",
             "  eps {:.6g}..{:.6g}, {} orient nodes, {} error / {} warning".format(
                 eps_range[0], eps_range[1], apdl_info["orient_nodes"], nerr, nwarn),
-            "coop_ok={}（目标力未对齐，非求解失败；详见 compare_report）".format(
+            ("coop_ok={}（四类残差全命中，成桥态自洽目标力；见 compare_report）"
+             if int(coop["coop_ok"]) else
+             "coop_ok={}（目标力未对齐，非求解失败；详见 compare_report）").format(
                 int(coop["coop_ok"])),
             "",
         ]), encoding="utf-8")
@@ -315,7 +362,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--generate-only", action="store_true")
     ap.add_argument("--case", default="CB3D25",
-                    help="CB3D25 / CB3D27 / all（默认 CB3D25）")
+                    help="CB3D25 / CB3D27 / CB3D28 / all（默认 CB3D25）")
     a = ap.parse_args()
     sel = a.case.strip().upper()
     if sel in ("ALL", ""):

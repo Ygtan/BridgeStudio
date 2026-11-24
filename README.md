@@ -1146,6 +1146,13 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
 - **证据**：CB3D27 真跑 `cable_solver` 报 `susp_planes=2` / `stay_cables=8`，同参单索面 4 根 → 双索面 8 根；ANSYS BEAM4+LINK180+NLGEOM 位移/索力/反力相对差 3.97e-4 / 3.19e-5 / 3.14e-5 全 PASS，0 error / 2 warning；`verify_combo_cooperative.py` 独立重算双索面分担 9.511411% 与内核逐位一致，`coop_ok=0` 仍如实登记。
 - **边界**：只放行双索面几何/目标力口径，3B 成桥态找形更高阶版本未做；能力矩阵组合体系格不升格，FEM-Eigen 内核零改动。
 
+### 阶段 3B：成桥态自洽目标力迭代（2026-11-23，用户续 3B）
+
+- **问题**：CB3D25/CB3D27 虽真实分担，`coop_ok=0` 卡在 `r_stay`（目标力≠成桥实际索力）与 `r_tower`（塔两侧水平力不平衡）；冻结算例 `coop_ok=1` 只是 0.13% 机制值。
+- **实现（零内核改动）**：`coop_completion_3d.iterate_completion_targets()` 把内核当黑箱做定点迭代——每轮把 `[CABLE]` 成桥实际索力写回下一轮目标力，直到 `[COOPERATIVE] coop_ok=1`；只改 `*CABLE` 目标力数字，深拷贝入参模型，迭代在临时目录做。
+- **证据**：单索面 6 轮、双索面 16 轮收敛（双索面 `r_stay=3.37e-3` / `r_tower=4.76e-2`，四类比同时命中）；CB3D28 归档真跑 `coop_ok=1`、ANSYS BEAM4+LINK180+NLGEOM 位移/索力/反力 PASS、0 error / 2 warning；双索面目标总量差 0.016%（单索面 1.04%，如实登记非严格守恒）。
+- **边界**：只做目标力自洽标定，不等于规范意义上的成桥优化或真实制造参数；能力矩阵组合体系格不升格，FEM-Eigen 内核零改动。CB3D25/CB3D27 归档目标力与 `coop_ok=0` 逐位不变。
+
 ### 阶段 S：Pk 按主跨跨径口径 opt-in（2026-11-23，用户选 A+B）
 
 - **问题**：内核 `applyJtgD60LaneLoads2D` 按车道首尾节点距取 Pk 的 L，多跨连续梁即全桥长，高于「按主跨跨径内插」的工程惯例；NL02 此前仅并列两种口径。
