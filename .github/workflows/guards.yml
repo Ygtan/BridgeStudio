@@ -88,6 +88,9 @@ jobs:
       - name: 5i/9 真实箱梁截面+钢筋派生守卫（悬挑斜腹板 + 三角扇/闭式对拍 + 验算链贯通 + Node↔Python）
         run: python verify_box_section_girder.py
 
+      - name: 5j/9 B2a 制造线形反算 κ0 守卫（抛物线闭式锚点 + 负例 + 深拷贝零污染）
+        run: python verify_curvature_from_profile.py
+
       - name: 6/9 统一自然语言入口守卫（CB01~CB05 逐位复现冻结归档）
         run: |
           python cases/verify_unified_entry.py
