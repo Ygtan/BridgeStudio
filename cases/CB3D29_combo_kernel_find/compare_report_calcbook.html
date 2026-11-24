@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D29_combo_kernel_find · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D29_combo_kernel_find <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D29_combo_kernel_find</div>
+<div><span class="k">校核报告</span>compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>02e7b3fa50607c79f1c22d1fb43c123189f112008d28d2b54170726f8390205f</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS</div>
+<div><span class="k">冻结时间</span>2026-11-24 21:15:39</div>
+<div><span class="k">产物计数</span>前处理 1 / APDL 0 / FEM 1 / ANSYS 0 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>判定: PASS</td><td class='pass'>PASS</td></tr><tr><td>判定: PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul><li>【1】内核自身产出 coop_ok（无 Python 黑箱迭代）</li><li>【2】成桥索力 vs Python 3B 的 CB3D28 归档（逐值，rtol=1e-8）</li><li>【3】口径边界（不要读成 B5 / 组合体系升 Y）</li></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>======================================================================================
+CB3D29 内核级协作体系成桥态目标力自洽找形（COOP_FIND=1）
+======================================================================================
+确定性报告（无墙上时钟）
+模型: 与 CB3D27/28 同源双索面协作体系，*CABLE_BRIDGE 加 COOP_FIND=1 COOP_FIND_MAX=16
+
+【1】内核自身产出 coop_ok（无 Python 黑箱迭代）
+  coop_ok=1  coop_find_cycles=16  coop_find_drift=3.374979e-03
+  r_main=1.480297e-16  r_stay=0.000000e+00  r_girder=3.740442e-05  r_tower=4.760094e-02
+  判定: PASS
+
+【2】成桥索力 vs Python 3B 的 CB3D28 归档（逐值，rtol=1e-8）
+  共同索单元 82 根，最大相对差 6.183e-10
+  判定: PASS
+
+【3】口径边界（不要读成 B5 / 组合体系升 Y）
+  ANSYS 对拍链沿用 CB3D28（同成桥态、已真跑 NLGEOM+LINK180 归档）；
+  本算例不重复真跑 ANSYS，不冒充新的第三方验证。
+  内核写回只是复现 Python 3B 定点迭代；目标力总量非严格守恒，
+  不宣称规范成桥优化。能力矩阵组合体系格不升格。
+
+总判定: PASS
+======================================================================================
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

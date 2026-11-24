@@ -1,0 +1,7 @@
+$ cable_solver.exe cb3d29_kernel_find.dat
+[FEM] exit=0
+    协作体系找形：主缆/吊索 74 段 + 斜拉索 8 根（目标力保留）
+    悬索桥找形：H=1500.0 kN  矢高 12.000 m（目标 12.000 m，矢跨比 1/10.0）
+    cable_solver: mode=COMPLETION cables=82 converged=1 iterations=10 1472.2 ms
+      索力 99.64 ~ 1657 kN（Σ=6.849e+04 kN）；竖向平衡 8513 vs 8513 kN，偏差 -0.00%
+      结果: cb3d29_kernel_find_cable.txt

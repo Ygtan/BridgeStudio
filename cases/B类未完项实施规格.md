@@ -30,6 +30,8 @@
 - 修 `detect_kind()`：当 `cooperative=True` 但 `system` 缺失时**显式报错**，消除静默落单体系；
 - 守卫：`verify_coop_completion_3d.py` 加「静默落单拒绝」负例、`verify_combo_system.py` 加 `detect_kind` 三分支真值表。
 
+**方案 B（内核级联合找形）——2026-11-24 已放行并完成**：FEM-Eigen `309aefb`，opt-in `COOP_FIND=1` 在悬索 L0 内层循环外包一层定点迭代（每轮外层重置 chordNow 为设计弦长——关键，否则 r_tower 停在 0.117）；16 轮后内核自身 `coop_ok=1`、`r_tower=4.760094e-2` 与 Python 3B 逐位一致，82 根索力最大相对差 6.2e-10。第 46 项 CTest 46/46、CB3D29 归档、BS 守卫 24/24。以下为原始规格，保留供核对：
+
 **方案 B（内核级联合找形）**——需放行内核
 - 在 `cable_solver.cpp` cooperative 分支（`:1455-1505`）之后，把 4 类残差 + 目标力写回下沉为内核迭代：复用 `formFindSuspension` / `cableUnstrainedLengthForTension` / `iterateCableUnstrainedLengths` / `solveCompletionState3D`，新增 `iterateCooperativeTargets()`；
 - 新增 opt-in `COOP_FIND=1`（默认 0，旧 `.dat` 逐位不变），新 `[COOPERATIVE_FIND]` 结果段须登记 `fem_eigen_3d.py:104` 的 `sections`；

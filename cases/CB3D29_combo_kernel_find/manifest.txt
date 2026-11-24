@@ -1,0 +1,3 @@
+CB3D29 B1-B 内核级协作找形归档
+复现: C:\Users\user\anaconda3\python.exe D:\AI-work\BridgeStudio\cases\run_cases_combo_find.py
+档位: B（FEM 内核自洽 + 与 CB3D28 逐值对拍；ANSYS 链沿用 CB3D28）

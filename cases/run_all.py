@@ -78,6 +78,9 @@ DRIVERS: list[dict] = [
          arg=True, note="斜拉-悬索协作体系：CB3D25 单索面真实分担 35%；"
                         "3A CB3D27 双索面 susp_planes=2；"
                         "3B CB3D28 成桥态自洽目标力 coop_ok=1"),
+    dict(script="run_cases_combo_find.py", cases=["CB3D29"],
+         arg=False, note="B1-B 内核级协作找形 COOP_FIND=1：内核自身 coop_ok=1 "
+                         "+ 16 轮写回，成桥索力与 CB3D28 逐值一致"),
     dict(script="run_cases_curvature_cr.py", cases=["CB3D26"],
          arg=False, note="B5 共转列式 κ0 小转角 vs ANSYS BEAM188+NLGEOM 等效端弯矩"),
     dict(script="run_cable_solver_smoke.py", cases=["CB3D05"],
