@@ -142,6 +142,17 @@ def run() -> int:
         check("section-c 形心距底一致",
               close(r2["CY_FROM_BOTTOM"], truth["CY_FROM_BOTTOM"], atol=1e-6),
               "CY从底=%.6f" % r2["CY_FROM_BOTTOM"])
+        # 默认预设（section-c）也须逐位复现真值，不能按 B_bot 等分净宽
+        from girder_section_diagram import DEFAULT_SECTION
+        default_obj = GirderBoxSection3D(**DEFAULT_SECTION)
+        check("默认预设 cell_widths=DXF 真实不等宽",
+              tuple(default_obj.cell_widths) == (3.25, 3.3, 3.25),
+              str(tuple(default_obj.cell_widths)))
+        for k in ("A", "IY", "IZ"):
+            dp = default_obj.properties()
+            check("默认预设 %s 逐位复现真值" % k,
+                  abs(dp[k] - truth[k]) / truth[k] < 1e-9,
+                  "default=%.8f DXF=%.8f" % (dp[k], truth[k]))
     else:
         check("section-c.dxf 存在", False, "缺输入文件")
 

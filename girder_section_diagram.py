@@ -41,9 +41,12 @@ from box_section_girder import GirderBoxSection3D, girder_box_section_properties
 __all__ = ["render_section_html", "write_section_html", "DEFAULT_SECTION", "PRESETS"]
 
 #: 默认 = 用户提供的 section-c.dxf 截面（悬挑 + 不等厚 + 加腋 + 倒角 + 竖直腹板）
+#: cell_widths 用 DXF 真实不等宽 (3.25,3.3,3.25)，保证默认预设逐位复现真值
+#: （若按 B_bot 等分，IZ 会从 175.139 偏到 175.050，与 R1 对拍报告不符）。
 DEFAULT_SECTION: dict[str, Any] = dict(
     h=2.5, tf_top=0.30, tf_bot=0.25, tw=0.30, n_cells=3,
     B_bot=11.0, B_top=16.0, tw_mid=0.30, web_skew=0.0,
+    cell_widths=(3.25, 3.3, 3.25),
     haunch_w=0.4, haunch_h=0.2, chamfer_w=0.4, chamfer_h=0.2,
     E=3.45e10, nu=0.2, rho=2500.0, grade="C50",
 )
@@ -51,7 +54,9 @@ PRESETS: dict[str, dict[str, Any]] = {
     "section-c": dict(DEFAULT_SECTION),
     "skew": dict(DEFAULT_SECTION, web_skew=14.0, B_top=17.5,
                  haunch_w=0.0, haunch_h=0.0, chamfer_w=0.3, chamfer_h=0.15),
+    # twin 是 2 室、B_bot=8，需覆盖内腔净宽（等分 3.55×2），否则与继承的 3 室不等宽冲突
     "twin": dict(DEFAULT_SECTION, n_cells=2, B_bot=8.0, B_top=12.5,
+                 cell_widths=(3.55, 3.55),
                  haunch_w=0.0, haunch_h=0.0, chamfer_w=0.0, chamfer_h=0.0),
 }
 
@@ -286,10 +291,22 @@ function byId(id) { return document.getElementById(id); }
 function fmt(v, d) { return isFinite(v) ? v.toFixed(d) : "--"; }
 function deriveWidths(p) {
   var webs = 2 * p.tw + (p.n_cells - 1) * p.tw_mid;
-  var clear = (p.B_bot - webs) / p.n_cells;
-  var w = [];
-  for (var i = 0; i < p.n_cells; i++) w.push(clear);
-  return w;
+  var clear = p.B_bot - webs;
+  var base = INITIAL.cell_widths || [];
+  // 室数不变且初始净宽有效时，按初始比例缩放（保持 section-c 的不等宽 3.25/3.3/3.25）
+  if (base.length === p.n_cells && clear > 0) {
+    var sum = 0;
+    for (var j = 0; j < base.length; j++) sum += base[j];
+    if (sum > 0) {
+      var w = [];
+      for (var k = 0; k < base.length; k++) w.push(clear * base[k] / sum);
+      return w;
+    }
+  }
+  // 室数改变（如切到 twin）则退回等分
+  var eq = [];
+  for (var m = 0; m < p.n_cells; m++) eq.push(clear / p.n_cells);
+  return eq;
 }
 function readParams() {
   return {
