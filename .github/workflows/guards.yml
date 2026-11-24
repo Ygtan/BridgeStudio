@@ -79,6 +79,9 @@ jobs:
       - name: 5f/9 箱梁截面交互图守卫（Node 交叉执行 JS↔Python + 自包含 + 负例）
         run: python verify_section_diagram.py
 
+      - name: 5g/9 梯形腹板 + 剪力滞守卫（条带积分对拍 + JTG 手算锚点 + 负例）
+        run: python verify_box_section_advanced.py
+
       - name: 6/9 统一自然语言入口守卫（CB01~CB04 逐位复现冻结归档）
         run: python cases/verify_unified_entry.py
 

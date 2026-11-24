@@ -1165,6 +1165,12 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
 - **实现（零内核改动、单文件离线）**：新增 `section_diagram.py`，生成内嵌 CSS/JS/SVG 的 HTML——无 CDN、无 `<script src>`、无 `fetch`，双击即开。滑块改 `h/tf/tw/B/tw_mid/n_cells`，截面 SVG 与 `A/IY/IZ/J(It)/G/WT/WY/AW` 实时联动。页面内 JS 引擎与 Python 核心逐式同构（含多室 Bredt 剪流与高斯消元）；生成器 CLI 支持 `single/twin/triple` 预设。
 - **证据**：`verify_section_diagram.py` 57/57——Node 真跑页面 JS 引擎，6 组截面（单室/对称双室/不对称/三室/四室/非默认材料）× 10 量交叉比对 Python 核心，最坏相对差 2.19e-15；页面 ANCHOR 与核心逐位一致、自检阈值 1e-9、自包含/负例/默认零污染/CLI 三预设全过；Node 检查内嵌脚本语法 OK。CI 登记 `5f/9`。
 - **边界**：图形交互层，不改力学口径、不写 `.dat`；诚实边界同 P1（矩形+竖直腹板、等效梁、开口拒绝）。App 副本 `BridgeStudio-App/app/section_diagram.py` 同步。生成命令 `python section_diagram.py --preset twin --out xxx.html`。
+### 阶段 Q1+Q2：梯形腹板与剪力滞有效宽度（2026-11-24，用户选两项一起做 / JTG 3362 口径）
+
+- **Q1 梯形腹板**：新增 `box_section_skew.py`——`TrapezoidBoxSection3D` 以 P1 参数 + opt-in `inset`（单侧底宽内收，默认 0）做统一仿射模型；`inset=0` 定义级委托 P1 逐位一致，非零时 A/IY/IZ 用多边形格林定理、It 用多室 Bredt（斜壁 + Simpson）。独立条带积分对拍 6 组相对差 <1e-14，单室 Bredt 闭式逐位一致。
+- **Q2 剪力滞**：新增 `shear_lag_jtg.py`——JTG 3362-2018 §4.3.4 翼缘有效宽度 `b_mi=ρ·b_i`（ρ_f/ρ_s 四次多项式、表 4.3.4 五种体系 li、h≥bi/0.3 与 bi/li≤0.25 边界、过渡段 c=0.1l 插入）。纯设计辅助量，不接回求解。
+- **证据与边界**：`verify_box_section_advanced.py` 121/121，CI 登记 `5g/9`。Q1 是等效梁一阶仿射模型（非板壳精细解），Q2 只出 b_mi/ρ；畸变扭转、剪力滞沿宽分布不在本层。能力矩阵 Q1 P/Y、Q2 P/P 不升格；App 副本同步。
+
 
 
 ### 阶段 S：Pk 按主跨跨径口径 opt-in（2026-11-23，用户选 A+B）
