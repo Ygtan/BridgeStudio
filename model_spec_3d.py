@@ -258,6 +258,13 @@ class RealConst3D(BaseModel):
     W: float = 0.0                  # 索单位长度重量 N/m（CABLE 垂度/Ernst 用）
     L0: float = 0.0                 # 无应力索长 m（0 = 取几何长度）
     HTH: float = 0.0                # 理论厚度 mm。0 表示没有。模型上的统一厚度优先。
+    # B3 3D Timoshenko（opt-in）：有效剪切面积 m²；KY/KZ 为修正系数（×A）。
+    # K 是双向同值简写。只有在 ModelSpec3D.shear3d=True 时内核才消费。
+    ASY: float = 0.0
+    ASZ: float = 0.0
+    KY: float = 0.0
+    KZ: float = 0.0
+    K: float = 0.0
     #: 腹板总面积 m²（所有腹板之和）。剪应力 τ=V/AW 用。0 = 未提供，跳过剪应力验算。
     AW: float = 0.0
     #: 控制板厚 mm（腹板/翼缘中较厚者）。查 JTG D64 表 3.2.1 的厚度档用。
@@ -646,6 +653,8 @@ class ModelSpec3D(BaseModel):
     elem_loads: list[ElemLoad3D] = Field(default_factory=list)
     self_weights: list[SelfWeight3D] = Field(default_factory=list)
     gravity: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # B3 3D Timoshenko 总开关。默认 False → 不写 *SHEAR3D，旧 .dat 逐位不变。
+    shear3d: bool = False
     # 约束方程（索鞍顶推等相对位移工况；opt-in，默认空 → 逐位不变）。
     # 罚系数 <=0 时内核按结构最大对角刚度*1e8 自适应。
     ces: list[ConstraintEquation3D] = Field(default_factory=list)
@@ -966,11 +975,17 @@ class ModelSpec3D(BaseModel):
         for r in sorted(self.reals, key=lambda r: r.id):
             kv = [f"{r.id}", f"A={fmt(r.A)}"]
             for key in ("IY", "IZ", "J", "G", "WT", "WB", "WY", "WTORS",
-                        "IW", "ADDMASS", "ISTRN", "W", "L0", "HTH"):
+                        "IW", "ADDMASS", "ISTRN", "W", "L0", "HTH",
+                        "ASY", "ASZ", "KY", "KZ", "K"):
                 v = getattr(r, key)
                 if v:
                     kv.append(f"{key}={fmt(v)}")
             L.append(" ".join(kv))
+
+        # B3 opt-in：默认 False 时这一段完全不写，既有 .dat 逐位不变。
+        if self.shear3d:
+            L.append("*SHEAR3D")
+            L.append("ENABLE=1")
 
         # 单元：按 (type, mat, real) 分组，每组只激活一次三元组。
         # 用分组而不是"状态机逐行切换"，是因为交错编号（如梁段 1001 与索

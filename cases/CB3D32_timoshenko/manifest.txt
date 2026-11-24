@@ -1,0 +1,4 @@
+CB3D32 B3 3D Timoshenko ANSYS BEAM188 对拍归档
+复现: C:\Users\user\anaconda3\python.exe D:\AI-work\BridgeStudio\cases\run_cases_timoshenko.py
+档位: A（独立闭式解 + ANSYS BEAM188 真跑；仅单元级能力，不升能力矩阵）
+开关: SHEAR3D=1 + ASY/ASZ/KY/KZ；默认 EB 基线逐位保留

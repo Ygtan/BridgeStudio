@@ -77,7 +77,17 @@
 
 ---
 
-## B3. Timoshenko / 剪切变形梁（3D）
+## B3. Timoshenko / 剪切变形梁（3D）——**内核放行后已完成，2026-11-24**
+
+已完成：FEM-Eigen 新增 opt-in `SHEAR3D`（默认关），线性装配/杆端力/共转链
+共用 `beam3DStiffnessForElement`；`ASY/ASZ` 与 `KY/KZ`/`K` 两种输入，
+缺项/双给/负值/非 BEAM 显式拒绝；ρA/ρI 质量矩阵与 `--shear3d-detail`。
+第 47 项 CTest `timoshenko_3d_benchmark` 28/28；BridgeStudio CB3D32 以
+20 单元悬臂真跑：闭式 `d=PL³/(3EIY)+PL/(G·ASZ)` 命中，ANSYS BEAM188
+RECT + 显式剪切修正逐节点 UZ/ROTY 对拍 48 项 PASS（端挠度 rel 1.12e-3，
+近固端小量用 1e-8 绝对带），0 error/0 warning；`verify_timoshenko_3d.py`
+只读归档守卫。**能力矩阵仍 P，不升 Y**；ANSYS ASEC 口径未标定，改用
+等效矩形 RECT 截面同源导出，边界如实登记。以下为原始规格，保留供核对：
 
 - 现状：2D **已有 opt-in Timoshenko**（`fem_2d.hpp:95-96` `nu/K`、`:156-159` `beamShearParameter()`、`fem.hpp:1008-1077` `EulerBeam2D::localStiffness(Phi)`）；3D 主路径 `fem_3d.hpp:38-63 beam3DLocalStiffness()` 为纯 EB，`fem.hpp:1118-1214 BeamElement` 虽预留 `PhiY/PhiZ` 但 `fem_3d.hpp:226-236` 不传，质量矩阵无 ρI 项。`BEAM188_BOUNDARY.md` 明确记差异边界（L/h=15 差 3.01%，单单元剪切锁定 0.859）。
 - 改动面（若放行）：给 `beam3DLocalStiffness()` 增 Phi 参数或切到 `BeamElement.PhiY/PhiZ`（4 处调用点）、`crMakeElemData`、输入 As/K 解析、质量矩阵补 ρI、端力与过程量；新增 opt-in `SHEAR3D=1`、第 48 项 CTest、ANSYS BEAM188 真对拍算例 CB3D32。
@@ -105,6 +115,6 @@
 | 3 | B2a κ0 反算 + B2b 全桥 My 对拍 | 否 | 两项都是新增 opt-in 层/算例，互不依赖 |
 | 4 | B1-B 内核级找形 | **是** | 用户放行后单独一期 |
 | 5 | B2c dφ-κ0 耦合 | **是** | 风险最高，单独放行、单独提交 |
-| 6 | B3 3D Timoshenko | **是** | 与不修改内核约束冲突，最后定 |
+| 6 | B3 3D Timoshenko | 已完成 | 用户放行内核；CB3D32 + 第 47 项 CTest，仍 P 不升 Y |
 
 每完成一项且守卫全绿即按项目约定提交，不问。

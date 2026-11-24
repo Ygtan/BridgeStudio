@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D32_timoshenko · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D32_timoshenko <span class="badge" style="background:#1a7f37">A 档 · 独立闭式解 + ANSYS 对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#1a7f37">A</span></h2>
+<p>本报告同时通过独立解析闭式解与 ANSYS 商业软件对标；两条链正交，结果可信度最高。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（A 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D32_timoshenko</div>
+<div><span class="k">校核报告</span>compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>91166c7a93f6573773db585a59a520bad7095197b895d12711209f542115cc8f</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 48 项逐值对拍</div>
+<div><span class="k">冻结时间</span>2026-11-24 11:05:28</div>
+<div><span class="k">产物计数</span>前处理 3 / APDL 1 / FEM 2 / ANSYS 4 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（A 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>EB 默认端挠度 vs 闭式                     FEM  1.6460905e-05  ref/ANSYS  1.6460905e-05  rel=2.13e-08 PASS</td><td class='pass'>PASS</td></tr><tr><td>Timoshenko 端挠度 vs 闭式               FEM  1.7527572e-05  ref/ANSYS  1.7527572e-05  rel=9.39e-10 PASS</td><td class='pass'>PASS</td></tr><tr><td>Timoshenko 端挠度 vs BEAM188          FEM  1.7527572e-05  ref/ANSYS  1.7508005e-05  rel=1.12e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>PHIY                               FEM         103.68  ref/ANSYS         103.68  rel=3.86e-11 PASS</td><td class='pass'>PASS</td></tr><tr><td>NELEM 明细                           FEM             20  ref/ANSYS             20  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>剪切增量占 EB 比                         FEM    0.064800022  ref/ANSYS         0.0648  rel=3.34e-07 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点1 UZ vs BEAM188                  FEM              0  ref/ANSYS              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点1 ROTY vs BEAM188                FEM              0  ref/ANSYS              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点2 UZ vs BEAM188                  FEM -1.1403292e-07  ref/ANSYS -1.1305459e-07  rel=8.65e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点2 ROTY vs BEAM188                FEM  1.2037037e-06  ref/ANSYS  1.2037037e-06  rel=3.32e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点3 UZ vs BEAM188                  FEM -3.4534979e-07  ref/ANSYS -3.4339313e-07  rel=5.70e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点3 ROTY vs BEAM188                FEM   2.345679e-06  ref/ANSYS   2.345679e-06  rel=5.12e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点4 UZ vs BEAM188                  FEM -6.8777778e-07  ref/ANSYS -6.8484279e-07  rel=4.29e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点4 ROTY vs BEAM188                FEM  3.4259259e-06  ref/ANSYS  3.4259259e-06  rel=7.59e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点5 UZ vs BEAM188                  FEM  -1.135144e-06  ref/ANSYS -1.1312307e-06  rel=3.46e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点5 ROTY vs BEAM188                FEM  4.4444444e-06  ref/ANSYS  4.4444444e-06  rel=9.90e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点6 UZ vs BEAM188                  FEM -1.6812757e-06  ref/ANSYS -1.6763841e-06  rel=2.92e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点6 ROTY vs BEAM188                FEM  5.4012346e-06  ref/ANSYS  5.4012346e-06  rel=5.92e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点7 UZ vs BEAM188                  FEM      -2.32e-06  ref/ANSYS   -2.31413e-06  rel=2.54e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点7 ROTY vs BEAM188                FEM  6.2962963e-06  ref/ANSYS  6.2962963e-06  rel=6.35e-10 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点8 UZ vs BEAM188                  FEM  -3.045144e-06  ref/ANSYS -3.0382957e-06  rel=2.25e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点8 ROTY vs BEAM188                FEM  7.1296296e-06  ref/ANSYS  7.1296296e-06  rel=4.21e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点9 UZ vs BEAM188                  FEM  -3.850535e-06  ref/ANSYS -3.8427083e-06  rel=2.04e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点9 ROTY vs BEAM188                FEM  7.9012346e-06  ref/ANSYS  7.9012346e-06  rel=4.05e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点10 UZ vs BEAM188                 FEM      -4.73e-06  ref/ANSYS  -4.721195e-06  rel=1.86e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点10 ROTY vs BEAM188               FEM  8.6111111e-06  ref/ANSYS  8.6111111e-06  rel=1.28e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点11 UZ vs BEAM188                 FEM -5.6773663e-06  ref/ANSYS -5.6675829e-06  rel=1.73e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点11 ROTY vs BEAM188               FEM  9.2592593e-06  ref/ANSYS  9.2592593e-06  rel=4.43e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点12 UZ vs BEAM188                 FEM -6.6864609e-06  ref/ANSYS -6.6756993e-06  rel=1.61e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点12 ROTY vs BEAM188               FEM   9.845679e-06  ref/ANSYS   9.845679e-06  rel=1.22e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点13 UZ vs BEAM188                 FEM -7.7511111e-06  ref/ANSYS -7.7393711e-06  rel=1.52e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点13 ROTY vs BEAM188               FEM   1.037037e-05  ref/ANSYS   1.037037e-05  rel=3.57e-08 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点14 UZ vs BEAM188                 FEM  -8.865144e-06  ref/ANSYS -8.8524257e-06  rel=1.44e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点14 ROTY vs BEAM188               FEM  1.0833333e-05  ref/ANSYS  1.0833333e-05  rel=3.05e-08 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点15 UZ vs BEAM188                 FEM -1.0022387e-05  ref/ANSYS  -1.000869e-05  rel=1.37e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点15 ROTY vs BEAM188               FEM  1.1234568e-05  ref/ANSYS  1.1234568e-05  rel=8.90e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点16 UZ vs BEAM188                 FEM -1.1216667e-05  ref/ANSYS -1.1201992e-05  rel=1.31e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点16 ROTY vs BEAM188               FEM  1.1574074e-05  ref/ANSYS  1.1574074e-05  rel=6.05e-09 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点17 UZ vs BEAM188                 FEM -1.2441811e-05  ref/ANSYS -1.2426157e-05  rel=1.26e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点17 ROTY vs BEAM188               FEM  1.1851852e-05  ref/ANSYS  1.1851852e-05  rel=1.27e-08 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点18 UZ vs BEAM188                 FEM -1.3691646e-05  ref/ANSYS -1.3675014e-05  rel=1.22e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点18 ROTY vs BEAM188               FEM  1.2067901e-05  ref/ANSYS  1.2067901e-05  rel=1.91e-08 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点19 UZ vs BEAM188                 FEM     -1.496e-05  ref/ANSYS  -1.494239e-05  rel=1.18e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点19 ROTY vs BEAM188               FEM  1.2222222e-05  ref/ANSYS  1.2222222e-05  rel=1.80e-08 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点20 UZ vs BEAM188                 FEM   -1.62407e-05  ref/ANSYS -1.6222111e-05  rel=1.15e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点20 ROTY vs BEAM188               FEM  1.2314815e-05  ref/ANSYS  1.2314815e-05  rel=1.54e-08 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点21 UZ vs BEAM188                 FEM -1.7527572e-05  ref/ANSYS -1.7508005e-05  rel=1.12e-03 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点21 ROTY vs BEAM188               FEM  1.2345679e-05  ref/ANSYS  1.2345679e-05  rel=8.10e-10 PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 48 项逐值对拍</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（A 档）</h2>
+<ul><li>【1】逐值锚点</li><li>【2】口径声明（能力矩阵不升 Y）</li><li>【3】ANSYS 日志与链路</li></ul>
+
+<h2>五、校核报告原文（A 档，逐字搬运）</h2>
+<pre>========================================================================================
+CB3D32 3D Timoshenko 悬臂：独立闭式 + ANSYS BEAM188 真对拍
+========================================================================================
+确定性报告（无墙上时钟）
+模型: 2m 悬臂 20 单元，SHEAR3D=1 + ASZ=kappa*A：闭式 + BEAM188 逐节点对拍
+截面: A=0.18 m2, IY=0.0054 m4, G=1.25e+10 Pa, kappa=0.83333333
+闭式: EB=1.646090535e-05 m, 剪切项=1.066666667e-06 m, Timoshenko=1.752757202e-05 m
+
+【1】逐值锚点
+  EB 默认端挠度 vs 闭式                     FEM  1.6460905e-05  ref/ANSYS  1.6460905e-05  rel=2.13e-08 PASS
+  Timoshenko 端挠度 vs 闭式               FEM  1.7527572e-05  ref/ANSYS  1.7527572e-05  rel=9.39e-10 PASS
+  Timoshenko 端挠度 vs BEAM188          FEM  1.7527572e-05  ref/ANSYS  1.7508005e-05  rel=1.12e-03 PASS
+  PHIY                               FEM         103.68  ref/ANSYS         103.68  rel=3.86e-11 PASS
+  NELEM 明细                           FEM             20  ref/ANSYS             20  rel=0.00e+00 PASS
+  剪切增量占 EB 比                         FEM    0.064800022  ref/ANSYS         0.0648  rel=3.34e-07 PASS
+  节点1 UZ vs BEAM188                  FEM              0  ref/ANSYS              0  rel=0.00e+00 PASS
+  节点1 ROTY vs BEAM188                FEM              0  ref/ANSYS              0  rel=0.00e+00 PASS
+  节点2 UZ vs BEAM188                  FEM -1.1403292e-07  ref/ANSYS -1.1305459e-07  rel=8.65e-03 PASS
+  节点2 ROTY vs BEAM188                FEM  1.2037037e-06  ref/ANSYS  1.2037037e-06  rel=3.32e-09 PASS
+  节点3 UZ vs BEAM188                  FEM -3.4534979e-07  ref/ANSYS -3.4339313e-07  rel=5.70e-03 PASS
+  节点3 ROTY vs BEAM188                FEM   2.345679e-06  ref/ANSYS   2.345679e-06  rel=5.12e-09 PASS
+  节点4 UZ vs BEAM188                  FEM -6.8777778e-07  ref/ANSYS -6.8484279e-07  rel=4.29e-03 PASS
+  节点4 ROTY vs BEAM188                FEM  3.4259259e-06  ref/ANSYS  3.4259259e-06  rel=7.59e-09 PASS
+  节点5 UZ vs BEAM188                  FEM  -1.135144e-06  ref/ANSYS -1.1312307e-06  rel=3.46e-03 PASS
+  节点5 ROTY vs BEAM188                FEM  4.4444444e-06  ref/ANSYS  4.4444444e-06  rel=9.90e-09 PASS
+  节点6 UZ vs BEAM188                  FEM -1.6812757e-06  ref/ANSYS -1.6763841e-06  rel=2.92e-03 PASS
+  节点6 ROTY vs BEAM188                FEM  5.4012346e-06  ref/ANSYS  5.4012346e-06  rel=5.92e-09 PASS
+  节点7 UZ vs BEAM188                  FEM      -2.32e-06  ref/ANSYS   -2.31413e-06  rel=2.54e-03 PASS
+  节点7 ROTY vs BEAM188                FEM  6.2962963e-06  ref/ANSYS  6.2962963e-06  rel=6.35e-10 PASS
+  节点8 UZ vs BEAM188                  FEM  -3.045144e-06  ref/ANSYS -3.0382957e-06  rel=2.25e-03 PASS
+  节点8 ROTY vs BEAM188                FEM  7.1296296e-06  ref/ANSYS  7.1296296e-06  rel=4.21e-09 PASS
+  节点9 UZ vs BEAM188                  FEM  -3.850535e-06  ref/ANSYS -3.8427083e-06  rel=2.04e-03 PASS
+  节点9 ROTY vs BEAM188                FEM  7.9012346e-06  ref/ANSYS  7.9012346e-06  rel=4.05e-09 PASS
+  节点10 UZ vs BEAM188                 FEM      -4.73e-06  ref/ANSYS  -4.721195e-06  rel=1.86e-03 PASS
+  节点10 ROTY vs BEAM188               FEM  8.6111111e-06  ref/ANSYS  8.6111111e-06  rel=1.28e-09 PASS
+  节点11 UZ vs BEAM188                 FEM -5.6773663e-06  ref/ANSYS -5.6675829e-06  rel=1.73e-03 PASS
+  节点11 ROTY vs BEAM188               FEM  9.2592593e-06  ref/ANSYS  9.2592593e-06  rel=4.43e-09 PASS
+  节点12 UZ vs BEAM188                 FEM -6.6864609e-06  ref/ANSYS -6.6756993e-06  rel=1.61e-03 PASS
+  节点12 ROTY vs BEAM188               FEM   9.845679e-06  ref/ANSYS   9.845679e-06  rel=1.22e-09 PASS
+  节点13 UZ vs BEAM188                 FEM -7.7511111e-06  ref/ANSYS -7.7393711e-06  rel=1.52e-03 PASS
+  节点13 ROTY vs BEAM188               FEM   1.037037e-05  ref/ANSYS   1.037037e-05  rel=3.57e-08 PASS
+  节点14 UZ vs BEAM188                 FEM  -8.865144e-06  ref/ANSYS -8.8524257e-06  rel=1.44e-03 PASS
+  节点14 ROTY vs BEAM188               FEM  1.0833333e-05  ref/ANSYS  1.0833333e-05  rel=3.05e-08 PASS
+  节点15 UZ vs BEAM188                 FEM -1.0022387e-05  ref/ANSYS  -1.000869e-05  rel=1.37e-03 PASS
+  节点15 ROTY vs BEAM188               FEM  1.1234568e-05  ref/ANSYS  1.1234568e-05  rel=8.90e-09 PASS
+  节点16 UZ vs BEAM188                 FEM -1.1216667e-05  ref/ANSYS -1.1201992e-05  rel=1.31e-03 PASS
+  节点16 ROTY vs BEAM188               FEM  1.1574074e-05  ref/ANSYS  1.1574074e-05  rel=6.05e-09 PASS
+  节点17 UZ vs BEAM188                 FEM -1.2441811e-05  ref/ANSYS -1.2426157e-05  rel=1.26e-03 PASS
+  节点17 ROTY vs BEAM188               FEM  1.1851852e-05  ref/ANSYS  1.1851852e-05  rel=1.27e-08 PASS
+  节点18 UZ vs BEAM188                 FEM -1.3691646e-05  ref/ANSYS -1.3675014e-05  rel=1.22e-03 PASS
+  节点18 ROTY vs BEAM188               FEM  1.2067901e-05  ref/ANSYS  1.2067901e-05  rel=1.91e-08 PASS
+  节点19 UZ vs BEAM188                 FEM     -1.496e-05  ref/ANSYS  -1.494239e-05  rel=1.18e-03 PASS
+  节点19 ROTY vs BEAM188               FEM  1.2222222e-05  ref/ANSYS  1.2222222e-05  rel=1.80e-08 PASS
+  节点20 UZ vs BEAM188                 FEM   -1.62407e-05  ref/ANSYS -1.6222111e-05  rel=1.15e-03 PASS
+  节点20 ROTY vs BEAM188               FEM  1.2314815e-05  ref/ANSYS  1.2314815e-05  rel=1.54e-08 PASS
+  节点21 UZ vs BEAM188                 FEM -1.7527572e-05  ref/ANSYS -1.7508005e-05  rel=1.12e-03 PASS
+  节点21 ROTY vs BEAM188               FEM  1.2345679e-05  ref/ANSYS  1.2345679e-05  rel=8.10e-10 PASS
+
+【2】口径声明（能力矩阵不升 Y）
+  本算例为 20 单元悬臂的单元级验证；不覆盖全桥、施工阶段、
+  dφ-κ0 耦合或 3D 高级组合。BEAM188 SHZ=5/6 与 FEM ASZ=kappa*A
+  同源，但商业单元离散误差按 5e-3 量化带登记，不冒充严格逐位。
+
+【3】ANSYS 日志与链路
+  errors=0 warnings=0；FEM-EB=0 FEM-TIMO=0 ANSYS=0
+  最大相对差 8.65e-03；逐值 48 项
+
+总判定: PASS —— 48 项逐值对拍
+========================================================================================
+</pre>
+
+<h2>六、口径边界声明（A 档）</h2>
+<p>本报告同时通过独立解析闭式解与 ANSYS 商业软件对标；两条链正交，结果可信度最高。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 A ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>

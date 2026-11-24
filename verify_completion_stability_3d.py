@@ -279,7 +279,7 @@ def stage2_contract() -> None:
         fe_idx = read(root / "tests" / "benchmark" / "README.md")
         check("② FE 总索引保留 23/25 历史锚点并同步当前 46 项",
               "② 阶段 23 项" in fe_idx and "③a 25 项" in fe_idx
-              and "46 个 CTest" in fe_idx)
+              and "47 个 CTest" in fe_idx)
     check("② 算例索引登记 CB3D21 / completion_bridge_3d",
           "CB3D21" in cases_idx and "completion_bridge_3d" in cases_idx
           and "CB3D01~CB3D21" in cases_idx)

@@ -1,0 +1,879 @@
+
+ ANSYS Multiphysics                                
+
+
+ *------------------------------------------------------------------*
+ |                                                                  |
+ |   W E L C O M E   T O   T H E   A N S Y S (R)  P R O G R A M     |
+ |                                                                  |
+ *------------------------------------------------------------------*
+
+
+
+
+ ***************************************************************
+ *            ANSYS Release 18.0     LEGAL NOTICES             *
+ ***************************************************************
+ *                                                             *
+ * Copyright 2016 SAS IP, Inc.  All rights reserved.           *
+ * Unauthorized use, distribution or duplication is            *
+ * prohibited.                                                 *
+ *                                                             *
+ * Ansys is a registered trademark of ANSYS, Inc. or its       *
+ * subsidiaries in the United States or other countries.       *
+ * See the ANSYS, Inc. online documentation or the ANSYS, Inc. *
+ * documentation CD or online help for the complete Legal      *
+ * Notice.                                                     *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * THIS ANSYS SOFTWARE PRODUCT AND PROGRAM DOCUMENTATION       *
+ * INCLUDE TRADE SECRETS AND CONFIDENTIAL AND PROPRIETARY      *
+ * PRODUCTS OF ANSYS, INC., ITS SUBSIDIARIES, OR LICENSORS.    *
+ * The software products and documentation are furnished by    *
+ * ANSYS, Inc. or its subsidiaries under a software license    *
+ * agreement that contains provisions concerning               *
+ * non-disclosure, copying, length and nature of use,          *
+ * compliance with exporting laws, warranties, disclaimers,    *
+ * limitations of liability, and remedies, and other           *
+ * provisions.  The software products and documentation may be *
+ * used, disclosed, transferred, or copied only in accordance  *
+ * with the terms and conditions of that software license      *
+ * agreement.                                                  *
+ *                                                             *
+ * ANSYS, Inc. is a UL registered                              *
+ * ISO 9001:2008 company.                                      *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * This product is subject to U.S. laws governing export and   *
+ * re-export.                                                  *
+ *                                                             *
+ * For U.S. Government users, except as specifically granted   *
+ * by the ANSYS, Inc. software license agreement, the use,     *
+ * duplication, or disclosure by the United States Government  *
+ * is subject to restrictions stated in the ANSYS, Inc.        *
+ * software license agreement and FAR 12.212 (for non-DOD      *
+ * licenses).                                                  *
+ *                                                             *
+ ***************************************************************
+
+ Release 18.0
+     
+ Point Releases and Patches installed:   
+     
+ ANSYS, Inc. Products Release 18.0   
+ ANSYS Mechanical Products Release 18.0  
+ ANSYS Autodyn Release 18.0  
+ ANSYS LS-DYNA Release 18.0  
+ ANSYS AIM Release 18.0  
+ ANSYS CFX (includes ANSYS CFD-Post) Release 18.0
+ ANSYS Fluent (includes ANSYS CFD-Post) Release 18.0 
+ ANSYS TurboGrid Release 18.0
+ ANSYS FENSAP-ICE Release 18.0   
+ ANSYS Polyflow (includes ANSYS CFD-Post) Release 18.0   
+ ANSYS Forte Release 18.0
+ ANSYS Chemkin Release 18.0  
+ ANSYS ICEM CFD Release 18.0 
+ ANSYS Aqwa Release 18.0 
+ ANSYS Icepak (includes ANSYS CFD-Post) Release 18.0 
+ AutoCAD Release 18.0
+ ACIS Release 18.0   
+ Catia, Version 4 Release 18.0   
+ Catia, Version 6 Release 18.0   
+ Creo Elements/Direct Modeling Release 18.0  
+ Inventor Release 18.0   
+ JTOpen Release 18.0 
+ NX Release 18.0 
+ Parasolid Release 18.0  
+ Creo Parametric (formerly Pro/ENGINEER) Release 18.0
+ Solid Edge Release 18.0 
+ SolidWorks Release 18.0 
+ ANSYS, Inc. License Manager Release 18.0
+
+
+          *****  ANSYS COMMAND LINE ARGUMENTS  *****
+  INITIAL JOBNAME              = cb3d32_timoshenko_ansys                                                                                                                                                                                                                                 
+  BATCH MODE REQUESTED (-b)    = LIST
+  INPUT FILE COPY MODE (-c)    = COPY
+
+ RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
+ CURRENT JOBNAME=cb3d32_timoshenko_ansys  22:13:54  NOV 24, 2026 CP=      0.203
+
+     1  /BATCH  
+     2  /TITLE,CB3D32 3D Timoshenko cantilever vs closed form and ANSYS BEAM188 - BEAM188   
+     3  /PREP7  
+     4  ET,1,BEAM188
+     5  KEYOPT,1,1,0
+     6  ! RECT: equivalent b x h from A/IY/IZ (same second moments) 
+     7  SECTYPE,1,BEAM,RECT 
+     8  SECDATA,0.3,0.6 
+     9  SECCONTROL,,0.833333333333,0.833333333333   
+    10  SECNUM,1
+    11  MP,EX,1,30000000000 
+    12  MP,PRXY,1,0.3   
+    13  MP,GXY,1,12500000000
+    14  ! ---- Nodes (X longitudinal, Y transverse, Z vertical) ----
+    15  N,1,0,0,0   
+    16  N,2,0.1,0,0 
+    17  N,3,0.2,0,0 
+    18  N,4,0.3,0,0 
+    19  N,5,0.4,0,0 
+    20  N,6,0.5,0,0 
+    21  N,7,0.6,0,0 
+    22  N,8,0.7,0,0 
+    23  N,9,0.8,0,0 
+    24  N,10,0.9,0,0
+    25  N,11,1,0,0  
+    26  N,12,1.1,0,0
+    27  N,13,1.2,0,0
+    28  N,14,1.3,0,0
+    29  N,15,1.4,0,0
+    30  N,16,1.5,0,0
+    31  N,17,1.6,0,0
+    32  N,18,1.7,0,0
+    33  N,19,1.8,0,0
+    34  N,20,1.9,0,0
+    35  N,21,2,0,0  
+    36  N,22,0.1,0,1
+    37  N,23,0.2,0,1
+    38  N,24,0.3,0,1
+    39  N,25,0.4,0,1
+    40  N,26,0.5,0,1
+    41  N,27,0.6,0,1
+    42  N,28,0.7,0,1
+    43  N,29,0.8,0,1
+    44  N,30,0.9,0,1
+    45  N,31,1,0,1  
+    46  N,32,1.1,0,1
+    47  N,33,1.2,0,1
+    48  N,34,1.3,0,1
+    49  N,35,1.4,0,1
+    50  N,36,1.5,0,1
+    51  N,37,1.6,0,1
+    52  N,38,1.7,0,1
+    53  N,39,1.8,0,1
+    54  N,40,1.9,0,1
+    55  N,41,2,0,1  
+    56  TYPE,1  
+    57  MAT,1   
+    58  ! ---- Elements ----
+    59  E,1,2,22
+    60  E,2,3,23
+    61  E,3,4,24
+    62  E,4,5,25
+    63  E,5,6,26
+    64  E,6,7,27
+    65  E,7,8,28
+    66  E,8,9,29
+    67  E,9,10,30   
+    68  E,10,11,31  
+    69  E,11,12,32  
+    70  E,12,13,33  
+    71  E,13,14,34  
+    72  E,14,15,35  
+    73  E,15,16,36  
+    74  E,16,17,37  
+    75  E,17,18,38  
+    76  E,18,19,39  
+    77  E,19,20,40  
+    78  E,20,21,41  
+    79  ! ---- Boundary conditions (6 DOF) ---- 
+    80  D,1,UX,0
+    81  D,1,UY,0
+    82  D,1,UZ,0
+    83  D,1,ROTX,0  
+    84  D,1,ROTY,0  
+    85  D,1,ROTZ,0  
+    86  ! ---- Nodal loads (same *CLOAD as FEM-Eigen 3D) ----   
+    87  F,21,FZ,-1000   
+    88  FINISH  
+    89  /SOLU   
+    90  ANTYPE,STATIC   
+    91  SOLVE   
+    92  FINISH  
+    93  ! ---- Post-processing: machine-readable CSV ----   
+    94  /POST1  
+    95  SET,LAST
+    96  *DIM,ADSP,ARRAY,21,7
+    97  *DO,I,1,21  
+    98   ADSP(I,1)=I
+    99   *GET,TMP,NODE,I,U,X
+   100   ADSP(I,2)=TMP  
+   101   *GET,TMP,NODE,I,U,Y
+   102   ADSP(I,3)=TMP  
+   103   *GET,TMP,NODE,I,U,Z
+   104   ADSP(I,4)=TMP  
+   105   *GET,TMP,NODE,I,ROT,X  
+   106   ADSP(I,5)=TMP  
+   107   *GET,TMP,NODE,I,ROT,Y  
+   108   ADSP(I,6)=TMP  
+   109   *GET,TMP,NODE,I,ROT,Z  
+   110   ADSP(I,7)=TMP  
+   111  *ENDDO  
+   112  *CFOPEN,cb3d32_timoshenko_ansys_disp,csv
+   113  *VWRITE,ADSP(1,1),ADSP(1,2),ADSP(1,3),ADSP(1,4),ADSP(1,5),ADSP(1,6),ADSP(1,7)   
+   114   (1X,F8.0,6(1X,E18.10)) 
+   115  *CFCLOS 
+   116  *DIM,ARCT,ARRAY,21,7
+   117  *DO,I,1,21  
+   118   ARCT(I,1)=I
+   119   *GET,TMP,NODE,I,RF,FX  
+   120   ARCT(I,2)=TMP  
+   121   *GET,TMP,NODE,I,RF,FY  
+   122   ARCT(I,3)=TMP  
+   123   *GET,TMP,NODE,I,RF,FZ  
+   124   ARCT(I,4)=TMP  
+   125   *GET,TMP,NODE,I,RF,MX  
+   126   ARCT(I,5)=TMP  
+   127   *GET,TMP,NODE,I,RF,MY  
+   128   ARCT(I,6)=TMP  
+   129   *GET,TMP,NODE,I,RF,MZ  
+   130   ARCT(I,7)=TMP  
+   131  *ENDDO  
+   132  *CFOPEN,cb3d32_timoshenko_ansys_reac,csv
+   133  *VWRITE,ARCT(1,1),ARCT(1,2),ARCT(1,3),ARCT(1,4),ARCT(1,5),ARCT(1,6),ARCT(1,7)   
+   134   (1X,F8.0,6(1X,E18.10)) 
+   135  *CFCLOS 
+   136  ETABLE,ENI,SMISC,1  
+   137  ETABLE,EVYI,SMISC,6 
+   138  ETABLE,EVZI,SMISC,5 
+   139  ETABLE,ETI,SMISC,4  
+   140  ETABLE,EMYI,SMISC,2 
+   141  ETABLE,EMZI,SMISC,3 
+   142  ETABLE,ENJ,SMISC,14 
+   143  ETABLE,EVYJ,SMISC,19
+   144  ETABLE,EVZJ,SMISC,18
+   145  ETABLE,ETJ,SMISC,17 
+   146  ETABLE,EMYJ,SMISC,15
+   147  ETABLE,EMZJ,SMISC,16
+   148  *DIM,AELM,ARRAY,20,13   
+   149  *DO,I,1,20  
+   150   AELM(I,1)=I
+   151   *GET,TMP,ELEM,I,ETAB,ENI   
+   152   AELM(I,2)=TMP  
+   153   *GET,TMP,ELEM,I,ETAB,EVYI  
+   154   AELM(I,3)=TMP  
+   155   *GET,TMP,ELEM,I,ETAB,EVZI  
+   156   AELM(I,4)=TMP  
+   157   *GET,TMP,ELEM,I,ETAB,ETI   
+   158   AELM(I,5)=TMP  
+   159   *GET,TMP,ELEM,I,ETAB,EMYI  
+   160   AELM(I,6)=TMP  
+   161   *GET,TMP,ELEM,I,ETAB,EMZI  
+   162   AELM(I,7)=TMP  
+   163   *GET,TMP,ELEM,I,ETAB,ENJ   
+   164   AELM(I,8)=TMP  
+   165   *GET,TMP,ELEM,I,ETAB,EVYJ  
+   166   AELM(I,9)=TMP  
+   167   *GET,TMP,ELEM,I,ETAB,EVZJ  
+   168   AELM(I,10)=TMP 
+   169   *GET,TMP,ELEM,I,ETAB,ETJ   
+   170   AELM(I,11)=TMP 
+   171   *GET,TMP,ELEM,I,ETAB,EMYJ  
+   172   AELM(I,12)=TMP 
+   173   *GET,TMP,ELEM,I,ETAB,EMZJ  
+   174   AELM(I,13)=TMP 
+   175  *ENDDO  
+   176  *CFOPEN,cb3d32_timoshenko_ansys_elem,csv
+   177  *VWRITE,AELM(1,1),AELM(1,2),AELM(1,3),AELM(1,4),AELM(1,5),AELM(1,6),AELM(1,7),AELM(1,8),AELM(1,9),AELM(1,10),AELM(1,11),AELM(1,12),AELM(1,13)   
+   178   (1X,F8.0,12(1X,E18.10))
+   179  *CFCLOS 
+   180  FINISH  
+   181  /EXIT,NOSAVE
+
+ RUN SETUP PROCEDURE FROM FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans
+
+ /INPUT FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans  LINE=       0
+
+ TITLE= 
+ CB3D32 3D Timoshenko cantilever vs closed form and ANSYS BEAM188 - BEAM188    
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   22:13:54  NOV 24, 2026 CP=      0.266
+
+ CB3D32 3D Timoshenko cantilever vs closed form and ANSYS BEAM188 - BEAM188    
+
+
+
+          ***** ANSYS ANALYSIS DEFINITION (PREP7) *****
+
+ ELEMENT TYPE       1 IS BEAM188      3-D 2-NODE BEAM             
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       1 IS BEAM188      3-D 2-NODE BEAM             
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+                                   
+   INPUT SECTION ID NUMBER                1
+   INPUT SECTION TYPE                 BEAM
+   INPUT BEAM SECTION SUBTYPE         Rectangle       
+   INPUT BEAM SECTION NAME                    
+                     
+   SECTION ID NUMBER IS:         1
+   BEAM SECTION TYPE IS:     Rectangle       
+   BEAM SECTION NAME IS:             
+   COMPUTED BEAM SECTION DATA SUMMARY:
+    Area                 = 0.18000    
+    Iyy                  = 0.54000E-02
+    Iyz                  = 0.13553E-19
+    Izz                  = 0.13500E-02
+    Warping Constant     = 0.14485E-04
+    Torsion Constant     = 0.37781E-02
+    Centroid Y           = 0.90350E-18
+    Centroid Z           =-0.24093E-17
+    Shear Center Y       =-0.13647E-15
+    Shear Center Z       = 0.50038E-16
+    Shear Correction-yy  = 0.84211    
+    Shear Correction-yz  = 0.41521E-14
+    Shear Correction-zz  = 0.84211    
+                 
+    Beam Section is offset to CENTROID of cross section
+                     
+   SECTION ID NUMBER IS:         1
+    Transverse Shear Stiffness(XY)= 0.83333    
+
+ SECTION ID NUMBER=        1
+
+ MATERIAL         1     EX   =  0.3000000E+11  
+
+ MATERIAL         1     PRXY =  0.3000000      
+
+ MATERIAL         1     GXY  =  0.1250000E+11  
+
+ NODE         1  KCS=      0  X,Y,Z=  0.0000       0.0000       0.0000     
+
+ NODE         2  KCS=      0  X,Y,Z= 0.10000       0.0000       0.0000     
+
+ NODE         3  KCS=      0  X,Y,Z= 0.20000       0.0000       0.0000     
+
+ NODE         4  KCS=      0  X,Y,Z= 0.30000       0.0000       0.0000     
+
+ NODE         5  KCS=      0  X,Y,Z= 0.40000       0.0000       0.0000     
+
+ NODE         6  KCS=      0  X,Y,Z= 0.50000       0.0000       0.0000     
+
+ NODE         7  KCS=      0  X,Y,Z= 0.60000       0.0000       0.0000     
+
+ NODE         8  KCS=      0  X,Y,Z= 0.70000       0.0000       0.0000     
+
+ NODE         9  KCS=      0  X,Y,Z= 0.80000       0.0000       0.0000     
+
+ NODE        10  KCS=      0  X,Y,Z= 0.90000       0.0000       0.0000     
+
+ NODE        11  KCS=      0  X,Y,Z=  1.0000       0.0000       0.0000     
+
+ NODE        12  KCS=      0  X,Y,Z=  1.1000       0.0000       0.0000     
+
+ NODE        13  KCS=      0  X,Y,Z=  1.2000       0.0000       0.0000     
+
+ NODE        14  KCS=      0  X,Y,Z=  1.3000       0.0000       0.0000     
+
+ NODE        15  KCS=      0  X,Y,Z=  1.4000       0.0000       0.0000     
+
+ NODE        16  KCS=      0  X,Y,Z=  1.5000       0.0000       0.0000     
+
+ NODE        17  KCS=      0  X,Y,Z=  1.6000       0.0000       0.0000     
+
+ NODE        18  KCS=      0  X,Y,Z=  1.7000       0.0000       0.0000     
+
+ NODE        19  KCS=      0  X,Y,Z=  1.8000       0.0000       0.0000     
+
+ NODE        20  KCS=      0  X,Y,Z=  1.9000       0.0000       0.0000     
+
+ NODE        21  KCS=      0  X,Y,Z=  2.0000       0.0000       0.0000     
+
+ NODE        22  KCS=      0  X,Y,Z= 0.10000       0.0000       1.0000     
+
+ NODE        23  KCS=      0  X,Y,Z= 0.20000       0.0000       1.0000     
+
+ NODE        24  KCS=      0  X,Y,Z= 0.30000       0.0000       1.0000     
+
+ NODE        25  KCS=      0  X,Y,Z= 0.40000       0.0000       1.0000     
+
+ NODE        26  KCS=      0  X,Y,Z= 0.50000       0.0000       1.0000     
+
+ NODE        27  KCS=      0  X,Y,Z= 0.60000       0.0000       1.0000     
+
+ NODE        28  KCS=      0  X,Y,Z= 0.70000       0.0000       1.0000     
+
+ NODE        29  KCS=      0  X,Y,Z= 0.80000       0.0000       1.0000     
+
+ NODE        30  KCS=      0  X,Y,Z= 0.90000       0.0000       1.0000     
+
+ NODE        31  KCS=      0  X,Y,Z=  1.0000       0.0000       1.0000     
+
+ NODE        32  KCS=      0  X,Y,Z=  1.1000       0.0000       1.0000     
+
+ NODE        33  KCS=      0  X,Y,Z=  1.2000       0.0000       1.0000     
+
+ NODE        34  KCS=      0  X,Y,Z=  1.3000       0.0000       1.0000     
+
+ NODE        35  KCS=      0  X,Y,Z=  1.4000       0.0000       1.0000     
+
+ NODE        36  KCS=      0  X,Y,Z=  1.5000       0.0000       1.0000     
+
+ NODE        37  KCS=      0  X,Y,Z=  1.6000       0.0000       1.0000     
+
+ NODE        38  KCS=      0  X,Y,Z=  1.7000       0.0000       1.0000     
+
+ NODE        39  KCS=      0  X,Y,Z=  1.8000       0.0000       1.0000     
+
+ NODE        40  KCS=      0  X,Y,Z=  1.9000       0.0000       1.0000     
+
+ NODE        41  KCS=      0  X,Y,Z=  2.0000       0.0000       1.0000     
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ ELEMENT      1       1      2     22
+
+ ELEMENT      2       2      3     23
+
+ ELEMENT      3       3      4     24
+
+ ELEMENT      4       4      5     25
+
+ ELEMENT      5       5      6     26
+
+ ELEMENT      6       6      7     27
+
+ ELEMENT      7       7      8     28
+
+ ELEMENT      8       8      9     29
+
+ ELEMENT      9       9     10     30
+
+ ELEMENT     10      10     11     31
+
+ ELEMENT     11      11     12     32
+
+ ELEMENT     12      12     13     33
+
+ ELEMENT     13      13     14     34
+
+ ELEMENT     14      14     15     35
+
+ ELEMENT     15      15     16     36
+
+ ELEMENT     16      16     17     37
+
+ ELEMENT     17      17     18     38
+
+ ELEMENT     18      18     19     39
+
+ ELEMENT     19      19     20     40
+
+ ELEMENT     20      20     21     41
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD FZ   FOR SELECTED NODES        21 TO       21 BY        1
+  REAL= -1000.00000       IMAG=  0.00000000    
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.281
+
+
+
+ *****  ANSYS SOLUTION ROUTINE  *****
+
+
+ PERFORM A STATIC ANALYSIS
+  THIS WILL BE A NEW ANALYSIS
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** SELECTION OF ELEMENT TECHNOLOGIES FOR APPLICABLE ELEMENTS ***
+                ---GIVE SUGGESTIONS ONLY---
+
+ ELEMENT TYPE    1 IS BEAM188 . KEYOPT(1)=1 IS SUGGESTED FOR NON-CIRCULAR CROSS
+ SECTIONS AND KEYOPT(3)=2 IS ALWAYS SUGGESTED.
+
+ ELEMENT TYPE    1 IS BEAM188 . KEYOPT(15) IS ALREADY SET AS SUGGESTED.
+
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   22:13:54  NOV 24, 2026 CP=      0.297
+
+ CB3D32 3D Timoshenko cantilever vs closed form and ANSYS BEAM188 - BEAM188    
+
+
+
+                       S O L U T I O N   O P T I O N S
+
+   PROBLEM DIMENSIONALITY. . . . . . . . . . . . .3-D                  
+   DEGREES OF FREEDOM. . . . . . UX   UY   UZ   ROTX ROTY ROTZ
+   ANALYSIS TYPE . . . . . . . . . . . . . . . . .STATIC (STEADY-STATE)
+   GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
+
+ *** NOTE ***                            CP =       0.297   TIME= 22:13:54
+ Present time 0 is less than or equal to the previous time.  Time will   
+ default to 1.                                                           
+
+ *** NOTE ***                            CP =       0.297   TIME= 22:13:54
+ The conditions for direct assembly have been met.  No .emat or .erot    
+ files will be produced.                                                 
+
+                      L O A D   S T E P   O P T I O N S
+
+   LOAD STEP NUMBER. . . . . . . . . . . . . . . .     1
+   TIME AT END OF THE LOAD STEP. . . . . . . . . .  1.0000    
+   NUMBER OF SUBSTEPS. . . . . . . . . . . . . . .     1
+   STEP CHANGE BOUNDARY CONDITIONS . . . . . . . .    NO
+   PRINT OUTPUT CONTROLS . . . . . . . . . . . . .NO PRINTOUT
+   DATABASE OUTPUT CONTROLS. . . . . . . . . . . .ALL DATA WRITTEN
+                                                  FOR THE LAST SUBSTEP
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= cb3d32_timoshenko_ansys.mntr                                                                                                                                                                                                                                        
+
+ *** NOTE ***                            CP =       0.297   TIME= 22:13:54
+ Predictor is ON by default for structural elements with rotational      
+ degrees of freedom.  Use the PRED,OFF command to turn the predictor     
+ OFF if it adversely affects the convergence.                            
+
+
+ Range of element maximum matrix coefficients in global coordinates
+ Maximum = 5.4E+10 at element 15.                                        
+ Minimum = 5.4E+10 at element 20.                                        
+
+   *** ELEMENT MATRIX FORMULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        20  BEAM188       0.000   0.000000
+ Time at end of element matrix formulation CP = 0.296875.                
+
+ SPARSE MATRIX DIRECT SOLVER.
+  Number of equations =         120,    Maximum wavefront =     12
+  Memory allocated for solver              =     0.121 MB
+  Memory required for in-core solution     =     0.117 MB
+  Memory required for out-of-core solution =     0.101 MB
+
+ *** NOTE ***                            CP =       0.359   TIME= 22:13:54
+ The Sparse Matrix Solver is currently running in the in-core memory     
+ mode.  This memory mode uses the most amount of memory in order to      
+ avoid using the hard drive as much as possible, which most often        
+ results in the fastest solution time.  This mode is recommended if      
+ enough physical memory is present to accommodate all of the solver      
+ data.                                                                   
+ Sparse solver maximum pivot= 1.08E+11 at node 16 UX.                    
+ Sparse solver minimum pivot= 0.833333332 at node 11 UY.                 
+ Sparse solver minimum pivot in absolute value= 0.833333332 at node 11   
+ UY.                                                                     
+
+   *** ELEMENT RESULT CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        20  BEAM188       0.000   0.000000
+
+   *** NODAL LOAD CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        20  BEAM188       0.000   0.000000
+ *** LOAD STEP     1   SUBSTEP     1  COMPLETED.    CUM ITER =      1
+ *** TIME =   1.00000         TIME INC =   1.00000      NEW TRIANG MATRIX
+
+
+ *** ANSYS BINARY FILE STATISTICS
+  BUFFER SIZE USED= 16384
+        0.062 MB WRITTEN ON ASSEMBLED MATRIX FILE: cb3d32_timoshenko_ansys.full
+        0.375 MB WRITTEN ON RESULTS FILE: cb3d32_timoshenko_ansys.rst
+
+ FINISH SOLUTION PROCESSING
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.438
+
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   22:13:54  NOV 24, 2026 CP=      0.469
+
+ CB3D32 3D Timoshenko cantilever vs closed form and ANSYS BEAM188 - BEAM188    
+
+
+
+          ***** ANSYS RESULTS INTERPRETATION (POST1) *****
+
+ *** NOTE ***                            CP =       0.469   TIME= 22:13:54
+ Reading results into the database (SET command) will update the current 
+ displacement and force boundary conditions in the database with the     
+ values from the results file for that load set.  Note that any          
+ subsequent solutions will use these values unless action is taken to    
+ either SAVE the current values or not overwrite them (/EXIT,NOSAVE).    
+
+
+ USE LAST SUBSTEP ON RESULT FILE  FOR LOAD CASE 0 
+
+ SET COMMAND GOT LOAD STEP=     1  SUBSTEP=     1  CUMULATIVE ITERATION=     1
+   TIME/FREQUENCY=  1.0000    
+ TITLE= CB3D32 3D Timoshenko cantilever vs closed form and ANSYS BEAM188 - BEAM1
+
+ SET PARAMETER DIMENSIONS ON  ADSP TYPE=ARRA  DIMENSIONS=    21     7     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  21.000     BY  1.0000    
+
+ PARAMETER ADSP(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,6) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,7) =     0.000000000    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d32_timoshenko_ansys_disp.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ SET PARAMETER DIMENSIONS ON  ARCT TYPE=ARRA  DIMENSIONS=    21     7     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  21.000     BY  1.0000    
+
+ PARAMETER ARCT(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FZ    VALUE=  1000.00000     
+
+ PARAMETER ARCT(I,4) =    1000.0000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MX    VALUE=-0.137369921E-012
+
+ PARAMETER ARCT(I,5) =   -0.1373699211E-12
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MY    VALUE= -2000.00000     
+
+ PARAMETER ARCT(I,6) =    -2000.000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MZ    VALUE= 0.489396814E-014
+
+ PARAMETER ARCT(I,7) =    0.4893968140E-14
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d32_timoshenko_ansys_reac.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ STORE ENI      FROM ITEM=SMIS COMP=   1  FOR ALL SELECTED ELEMENTS
+
+ STORE EVYI     FROM ITEM=SMIS COMP=   6  FOR ALL SELECTED ELEMENTS
+
+ STORE EVZI     FROM ITEM=SMIS COMP=   5  FOR ALL SELECTED ELEMENTS
+
+ STORE ETI      FROM ITEM=SMIS COMP=   4  FOR ALL SELECTED ELEMENTS
+
+ STORE EMYI     FROM ITEM=SMIS COMP=   2  FOR ALL SELECTED ELEMENTS
+
+ STORE EMZI     FROM ITEM=SMIS COMP=   3  FOR ALL SELECTED ELEMENTS
+
+ STORE ENJ      FROM ITEM=SMIS COMP=  14  FOR ALL SELECTED ELEMENTS
+
+ STORE EVYJ     FROM ITEM=SMIS COMP=  19  FOR ALL SELECTED ELEMENTS
+
+ STORE EVZJ     FROM ITEM=SMIS COMP=  18  FOR ALL SELECTED ELEMENTS
+
+ STORE ETJ      FROM ITEM=SMIS COMP=  17  FOR ALL SELECTED ELEMENTS
+
+ STORE EMYJ     FROM ITEM=SMIS COMP=  15  FOR ALL SELECTED ELEMENTS
+
+ STORE EMZJ     FROM ITEM=SMIS COMP=  16  FOR ALL SELECTED ELEMENTS
+
+ SET PARAMETER DIMENSIONS ON  AELM TYPE=ARRA  DIMENSIONS=    20    13     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  20.000     BY  1.0000    
+
+ PARAMETER AELM(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ENI       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVYI      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,3) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVZI      VALUE= -1000.00000    
+
+ PARAMETER AELM(I,4) =    -1000.000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ETI       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMYI      VALUE=  1950.00000    
+
+ PARAMETER AELM(I,6) =     1950.000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMZI      VALUE=-0.489396833E-14
+
+ PARAMETER AELM(I,7) =   -0.4893968328E-14
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ENJ       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,8) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVYJ      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,9) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVZJ      VALUE= -1000.00000    
+
+ PARAMETER AELM(I,10) =    -1000.000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ETJ       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,11) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMYJ      VALUE=  1950.00000    
+
+ PARAMETER AELM(I,12) =     1950.000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMZJ      VALUE=-0.489396833E-14
+
+ PARAMETER AELM(I,13) =   -0.4893968328E-14
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d32_timoshenko_ansys_elem.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ EXIT THE ANSYS POST1 DATABASE PROCESSOR
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.516
+
+
+
+ EXIT ANSYS WITHOUT SAVING DATABASE
+
+
+ NUMBER OF WARNING MESSAGES ENCOUNTERED=          0
+ NUMBER OF ERROR   MESSAGES ENCOUNTERED=          0
+
++--------------------- A N S Y S   S T A T I S T I C S ------------------------+
+
+Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
+Date Run: 11/24/2026   Time: 22:13     Process ID: 14120
+Operating System: Windows 10  (Build: 19045)
+
+Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
+
+Compiler: Intel(R) FORTRAN Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) C/C++ Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) Math Kernel Library Version 11.3.3 Product Build 20160413
+
+Number of machines requested            :    1
+Total number of cores available         :    8
+Number of physical cores available      :    4
+Number of processes requested           :    1
+Number of threads per process requested :    2
+Total number of cores requested         :    2 (Shared Memory Parallel)                    
+
+GPU Acceleration: Not Requested
+
+Job Name: cb3d32_timoshenko_ansys
+Working Directory: D:\AI-work\BridgeStudio\cases\CB3D32_timoshenko
+
+Total CPU time for main thread                    :        0.5 seconds
+Total CPU time summed for all threads             :        0.8 seconds
+
+Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
+Elapsed time spent solution - preprocessing       :        0.0 seconds
+Elapsed time spent computing solution             :        0.1 seconds
+Elapsed time spent solution - postprocessing      :        0.0 seconds
+Elapsed time spent post-processing model (/POST1) :        0.0 seconds
+ 
+Equation solver used                              :            Sparse (symmetric)
+
+Maximum total memory used                         :       18.0 MB
+Maximum total memory allocated                    :     2112.0 MB
+Total physical memory available                   :         16 GB
+
++------------------ E N D   A N S Y S   S T A T I S T I C S -------------------+
+
+
+ *---------------------------------------------------------------------------*
+ |                                                                           |
+ |                            ANSYS RUN COMPLETED                            |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Ansys Release 18.0          Build 18.0         UP20161219     WINDOWS x64 |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Database Requested(-db)  1024 MB    Scratch Memory Requested      1024 MB |
+ | Maximum Database Used       1 MB    Maximum Scratch Memory Used     17 MB |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ |        CP Time      (sec) =          0.797       Time  =  22:13:55        |
+ |        Elapsed Time (sec) =         14.000       Date  =  11/24/2026      |
+ |                                                                           |
+ *---------------------------------------------------------------------------*

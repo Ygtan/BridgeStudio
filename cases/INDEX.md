@@ -82,6 +82,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB3D28 | 3B 双索面协作体系成桥态自洽目标力（16 轮定点迭代）coop_ok=1 vs ANSYS NLGEOM+LINK180 | run_cases_combo.py | cb3d28_combo_state_nl_compare_report.txt | B |
 | CB3D30 | B2b 全桥 12 单元阶梯 κ0（My 图离散演示）vs ANSYS BEAM4 等效节点力矩（80 项逐值，相对差 0） | run_cases_curvature_fullbridge.py | compare_report.txt | B |
 | CB3D29 | B1-B 内核级协作体系成桥态找形 COOP_FIND=1：内核自身 coop_ok=1 + 16 轮写回，成桥索力与 CB3D28 逐值一致（ANSYS 链沿用 CB3D28） | run_cases_combo_find.py | compare_report.txt | B |
+| CB3D32 | B3 3D Timoshenko 悬臂：SHEAR3D=1 闭式锚点 + ANSYS BEAM188 RECT/SHEAR 逐节点对拍（端挠度相对差 1.12e-3） | run_cases_timoshenko.py | compare_report.txt | A |
 
 **编号跳空**：CB3D20 为预留未立项（阶段态起点已由 CB3D23 覆盖）；CB3D18 已于
 2026-11-20 立项为空间钢桁架 vs ANSYS LINK180 对拍算例（补 truss 一格）。

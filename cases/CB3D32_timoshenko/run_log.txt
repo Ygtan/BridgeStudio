@@ -1,0 +1,13 @@
+CASE CB3D32  CB3D32 3D Timoshenko cantilever vs closed form and ANSYS BEAM188
+[GEN ] SHEAR3D dat + EB baseline dat + BEAM188 SHZ=kappa inp
+$ D:\AI-work\FEM-Eigen\build\example_3d_report.exe cb3d32_timoshenko_eb.dat --shear3d-detail
+[FEM-EB] exit=0
+    report written: cb3d32_timoshenko_eb.report.txt
+    shear3d written: cb3d32_timoshenko_eb.shear3d.txt
+$ D:\AI-work\FEM-Eigen\build\example_3d_report.exe cb3d32_timoshenko.dat --shear3d-detail
+[FEM-TIMO] exit=0
+    report written: cb3d32_timoshenko.report.txt
+    shear3d written: cb3d32_timoshenko.shear3d.txt
+$ C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe -b -j cb3d32_timoshenko_ansys -i cb3d32_timoshenko.inp -o cb3d32_timoshenko_ansys.out
+[ANSYS] exit=0
+[ANSYS-LOG] errors=0 warnings=0

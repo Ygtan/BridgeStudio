@@ -43,3 +43,4 @@ NL04_nl_mixed_supports,compare_report.txt,ced41a955b41d3b74f6bd2ee12cfc05b53b2ec
 NL05_nl_unequal_supports,compare_report.txt,fa487de33a59bc74441c250be787091fed6378f790716f5272e39eeb79832d7f,PASS,总判定: PASS —— FEM-Eigen 与 ANSYS 18.0 全面一致，竖向力平衡成立,2,1,1,4,2,2026-11-24 11:05:28
 NL06_nl_partial_udl,compare_report.txt,7f7a61b3fee2b31fa813f7df1c07e315a005f5f1e9bdb0c44a9cafc98c0ba079,PASS,总判定: PASS —— FEM-Eigen 与 ANSYS 18.0 全面一致，竖向力平衡成立,2,1,1,4,2,2026-11-24 11:05:28
 NL07_pk_main_span,compare_report.txt,124314b9bba2f159c1530133b87ccd632fe0a249d04816acff5625f0c03c61bd,PASS,总判定: PASS —— 4 项规范核对 + 包络自洽 + 组合消费活载,2,0,1,0,1,2026-11-24 11:05:28
+CB3D32_timoshenko,compare_report.txt,91166c7a93f6573773db585a59a520bad7095197b895d12711209f542115cc8f,PASS,总判定: PASS —— 48 项逐值对拍,3,1,2,4,2,2026-11-24 11:05:28

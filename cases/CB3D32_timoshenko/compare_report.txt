@@ -1,0 +1,69 @@
+========================================================================================
+CB3D32 3D Timoshenko 悬臂：独立闭式 + ANSYS BEAM188 真对拍
+========================================================================================
+确定性报告（无墙上时钟）
+模型: 2m 悬臂 20 单元，SHEAR3D=1 + ASZ=kappa*A：闭式 + BEAM188 逐节点对拍
+截面: A=0.18 m2, IY=0.0054 m4, G=1.25e+10 Pa, kappa=0.83333333
+闭式: EB=1.646090535e-05 m, 剪切项=1.066666667e-06 m, Timoshenko=1.752757202e-05 m
+
+【1】逐值锚点
+  EB 默认端挠度 vs 闭式                     FEM  1.6460905e-05  ref/ANSYS  1.6460905e-05  rel=2.13e-08 PASS
+  Timoshenko 端挠度 vs 闭式               FEM  1.7527572e-05  ref/ANSYS  1.7527572e-05  rel=9.39e-10 PASS
+  Timoshenko 端挠度 vs BEAM188          FEM  1.7527572e-05  ref/ANSYS  1.7508005e-05  rel=1.12e-03 PASS
+  PHIY                               FEM         103.68  ref/ANSYS         103.68  rel=3.86e-11 PASS
+  NELEM 明细                           FEM             20  ref/ANSYS             20  rel=0.00e+00 PASS
+  剪切增量占 EB 比                         FEM    0.064800022  ref/ANSYS         0.0648  rel=3.34e-07 PASS
+  节点1 UZ vs BEAM188                  FEM              0  ref/ANSYS              0  rel=0.00e+00 PASS
+  节点1 ROTY vs BEAM188                FEM              0  ref/ANSYS              0  rel=0.00e+00 PASS
+  节点2 UZ vs BEAM188                  FEM -1.1403292e-07  ref/ANSYS -1.1305459e-07  rel=8.65e-03 PASS
+  节点2 ROTY vs BEAM188                FEM  1.2037037e-06  ref/ANSYS  1.2037037e-06  rel=3.32e-09 PASS
+  节点3 UZ vs BEAM188                  FEM -3.4534979e-07  ref/ANSYS -3.4339313e-07  rel=5.70e-03 PASS
+  节点3 ROTY vs BEAM188                FEM   2.345679e-06  ref/ANSYS   2.345679e-06  rel=5.12e-09 PASS
+  节点4 UZ vs BEAM188                  FEM -6.8777778e-07  ref/ANSYS -6.8484279e-07  rel=4.29e-03 PASS
+  节点4 ROTY vs BEAM188                FEM  3.4259259e-06  ref/ANSYS  3.4259259e-06  rel=7.59e-09 PASS
+  节点5 UZ vs BEAM188                  FEM  -1.135144e-06  ref/ANSYS -1.1312307e-06  rel=3.46e-03 PASS
+  节点5 ROTY vs BEAM188                FEM  4.4444444e-06  ref/ANSYS  4.4444444e-06  rel=9.90e-09 PASS
+  节点6 UZ vs BEAM188                  FEM -1.6812757e-06  ref/ANSYS -1.6763841e-06  rel=2.92e-03 PASS
+  节点6 ROTY vs BEAM188                FEM  5.4012346e-06  ref/ANSYS  5.4012346e-06  rel=5.92e-09 PASS
+  节点7 UZ vs BEAM188                  FEM      -2.32e-06  ref/ANSYS   -2.31413e-06  rel=2.54e-03 PASS
+  节点7 ROTY vs BEAM188                FEM  6.2962963e-06  ref/ANSYS  6.2962963e-06  rel=6.35e-10 PASS
+  节点8 UZ vs BEAM188                  FEM  -3.045144e-06  ref/ANSYS -3.0382957e-06  rel=2.25e-03 PASS
+  节点8 ROTY vs BEAM188                FEM  7.1296296e-06  ref/ANSYS  7.1296296e-06  rel=4.21e-09 PASS
+  节点9 UZ vs BEAM188                  FEM  -3.850535e-06  ref/ANSYS -3.8427083e-06  rel=2.04e-03 PASS
+  节点9 ROTY vs BEAM188                FEM  7.9012346e-06  ref/ANSYS  7.9012346e-06  rel=4.05e-09 PASS
+  节点10 UZ vs BEAM188                 FEM      -4.73e-06  ref/ANSYS  -4.721195e-06  rel=1.86e-03 PASS
+  节点10 ROTY vs BEAM188               FEM  8.6111111e-06  ref/ANSYS  8.6111111e-06  rel=1.28e-09 PASS
+  节点11 UZ vs BEAM188                 FEM -5.6773663e-06  ref/ANSYS -5.6675829e-06  rel=1.73e-03 PASS
+  节点11 ROTY vs BEAM188               FEM  9.2592593e-06  ref/ANSYS  9.2592593e-06  rel=4.43e-09 PASS
+  节点12 UZ vs BEAM188                 FEM -6.6864609e-06  ref/ANSYS -6.6756993e-06  rel=1.61e-03 PASS
+  节点12 ROTY vs BEAM188               FEM   9.845679e-06  ref/ANSYS   9.845679e-06  rel=1.22e-09 PASS
+  节点13 UZ vs BEAM188                 FEM -7.7511111e-06  ref/ANSYS -7.7393711e-06  rel=1.52e-03 PASS
+  节点13 ROTY vs BEAM188               FEM   1.037037e-05  ref/ANSYS   1.037037e-05  rel=3.57e-08 PASS
+  节点14 UZ vs BEAM188                 FEM  -8.865144e-06  ref/ANSYS -8.8524257e-06  rel=1.44e-03 PASS
+  节点14 ROTY vs BEAM188               FEM  1.0833333e-05  ref/ANSYS  1.0833333e-05  rel=3.05e-08 PASS
+  节点15 UZ vs BEAM188                 FEM -1.0022387e-05  ref/ANSYS  -1.000869e-05  rel=1.37e-03 PASS
+  节点15 ROTY vs BEAM188               FEM  1.1234568e-05  ref/ANSYS  1.1234568e-05  rel=8.90e-09 PASS
+  节点16 UZ vs BEAM188                 FEM -1.1216667e-05  ref/ANSYS -1.1201992e-05  rel=1.31e-03 PASS
+  节点16 ROTY vs BEAM188               FEM  1.1574074e-05  ref/ANSYS  1.1574074e-05  rel=6.05e-09 PASS
+  节点17 UZ vs BEAM188                 FEM -1.2441811e-05  ref/ANSYS -1.2426157e-05  rel=1.26e-03 PASS
+  节点17 ROTY vs BEAM188               FEM  1.1851852e-05  ref/ANSYS  1.1851852e-05  rel=1.27e-08 PASS
+  节点18 UZ vs BEAM188                 FEM -1.3691646e-05  ref/ANSYS -1.3675014e-05  rel=1.22e-03 PASS
+  节点18 ROTY vs BEAM188               FEM  1.2067901e-05  ref/ANSYS  1.2067901e-05  rel=1.91e-08 PASS
+  节点19 UZ vs BEAM188                 FEM     -1.496e-05  ref/ANSYS  -1.494239e-05  rel=1.18e-03 PASS
+  节点19 ROTY vs BEAM188               FEM  1.2222222e-05  ref/ANSYS  1.2222222e-05  rel=1.80e-08 PASS
+  节点20 UZ vs BEAM188                 FEM   -1.62407e-05  ref/ANSYS -1.6222111e-05  rel=1.15e-03 PASS
+  节点20 ROTY vs BEAM188               FEM  1.2314815e-05  ref/ANSYS  1.2314815e-05  rel=1.54e-08 PASS
+  节点21 UZ vs BEAM188                 FEM -1.7527572e-05  ref/ANSYS -1.7508005e-05  rel=1.12e-03 PASS
+  节点21 ROTY vs BEAM188               FEM  1.2345679e-05  ref/ANSYS  1.2345679e-05  rel=8.10e-10 PASS
+
+【2】口径声明（能力矩阵不升 Y）
+  本算例为 20 单元悬臂的单元级验证；不覆盖全桥、施工阶段、
+  dφ-κ0 耦合或 3D 高级组合。BEAM188 SHZ=5/6 与 FEM ASZ=kappa*A
+  同源，但商业单元离散误差按 5e-3 量化带登记，不冒充严格逐位。
+
+【3】ANSYS 日志与链路
+  errors=0 warnings=0；FEM-EB=0 FEM-TIMO=0 ANSYS=0
+  最大相对差 8.65e-03；逐值 48 项
+
+总判定: PASS —— 48 项逐值对拍
+========================================================================================

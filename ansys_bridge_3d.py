@@ -177,7 +177,9 @@ def _dofs(a: int, b: int) -> list[int]:
 
 def spec3d_to_apdl(model: ModelSpec3D, *, jobname: str,
                    element: str = "BEAM188",
-                   title: str | None = None) -> str:
+                   title: str | None = None,
+                   orient_nodes: bool = False,
+                   section_form: str = "ASEC") -> str:
     """把 ``ModelSpec3D`` 转成可直接由 ANSYS180.exe -b 运行的 APDL 命令流。
 
     ``element="BEAM188"`` 用 ``SECTYPE/SECDATA``（Timoshenko 商业单元）；
@@ -224,11 +226,29 @@ def spec3d_to_apdl(model: ModelSpec3D, *, jobname: str,
     add("ET,1,{}".format(element))
     if element == "BEAM188":
         add("KEYOPT,1,1,0")     # 不引入第 7 个翘曲自由度
-        add("! ASEC: integrated section properties given directly (no ANSYS I/J recompute)")
-        add("SECTYPE,1,BEAM,ASEC")
-        # SECDATA: A, IYY, IYZ, IZZ, IW, J, CGY, CGZ, SHY, SHZ
-        add("SECDATA,{},{},0,{},0,{},0,0,0,0".format(
-            _num(rc.A), _num(rc.IY), _num(rc.IZ), _num(rc.J)))
+        # B3 opt-in：SHY/SHZ 是 BEAM188 的剪切修正系数。默认 0 = 旧行为
+        # （沿用 ANSYS 默认/输入口径，既有冻结输出逐位不变）；给 KY/KZ
+        # 或 ASY/ASZ 后才写显式系数，与 FEM-Eigen 的 As=K·A 同源。
+        shy = rc.KY if rc.KY else (rc.ASY / rc.A if rc.ASY else 0.0)
+        shz = rc.KZ if rc.KZ else (rc.ASZ / rc.A if rc.ASZ else 0.0)
+        if section_form == "RECT":
+            # ASEC 直接喂 A/IY/IZ 在本机 BEAM188 上会放大位移（口径未标定）；
+            # RECT 用等效矩形宽高反推，IY/IZ 与 FEM 完全同值，适合 B3 对拍。
+            ratio = math.sqrt(rc.IY / rc.IZ)
+            h_rect = math.sqrt(rc.A * ratio)
+            b_rect = rc.A / h_rect
+            add("! RECT: equivalent b x h from A/IY/IZ (same second moments)")
+            add("SECTYPE,1,BEAM,RECT")
+            add("SECDATA,{},{}".format(_num(b_rect), _num(h_rect)))
+            if shy or shz:
+                add("SECCONTROL,,{},{}".format(_num(shy), _num(shz)))
+        else:
+            add("! ASEC: integrated section properties given directly (no ANSYS I/J recompute)")
+            add("SECTYPE,1,BEAM,ASEC")
+            # SECDATA: A, IYY, IYZ, IZZ, IW, J, CGY, CGZ, SHY, SHZ
+            add("SECDATA,{},{},0,{},0,{},0,0,{},{}".format(
+                _num(rc.A), _num(rc.IY), _num(rc.IZ), _num(rc.J),
+                _num(shy), _num(shz)))
         add("SECNUM,1")
     else:
         add("! BEAM4 real constants: A, IZZ, IYY, TKZ, TKY, THETA")
@@ -237,7 +257,12 @@ def spec3d_to_apdl(model: ModelSpec3D, *, jobname: str,
             _num(tkz), _num(tky)))
         add("! RMORE: ISTRN, IXX(=J torsion constant), SHEARZ, SHEARY, SPIN, ADDMAS")
         add("! SHEARZ/SHEARY=0 -> no transverse shear, pure Euler-Bernoulli")
-        add("RMORE,0.0,{},0.0,0.0,0.0,0.0".format(_num(rc.J)))
+        # B3 opt-in：SHEARZ/SHEARY 用有效剪切面积（不是修正系数），
+        # 与 FEM-Eigen *R 的 ASZ/ASY 或 KZ/KY·A 同源。缺省 0 时逐位不变。
+        shz_area = rc.ASZ if rc.ASZ else (rc.KZ * rc.A if rc.KZ else 0.0)
+        shy_area = rc.ASY if rc.ASY else (rc.KY * rc.A if rc.KY else 0.0)
+        add("RMORE,0.0,{},{},{},0.0,0.0".format(
+            _num(rc.J), _num(shz_area), _num(shy_area)))
         add("REAL,1")
     add("MP,EX,1,{}".format(_num(E)))
     add("MP,PRXY,1,{}".format(_num(prxy)))
@@ -245,13 +270,25 @@ def spec3d_to_apdl(model: ModelSpec3D, *, jobname: str,
     add("! ---- Nodes (X longitudinal, Y transverse, Z vertical) ----")
     for n in sorted(model.nodes, key=lambda n: n.id):
         add("N,{},{},{},{}".format(n.id, _num(n.x), _num(n.y), _num(n.z)))
+    # BEAM188 默认局部轴可能与 FEM-Eigen 不同（X 向梁时局部 y 常指向全局 Z）。
+    # 需要严格对拍时给每根梁补一个 orientation node（局部 y 指向全局 +Y），
+    # 使 ASEC 的 IYY/IZZ 与 FEM 的 IY/IZ 同向；默认不开，旧 APDL 逐位不变。
+    orient_base = max(node_ids)
+    if orient_nodes:
+        for i, e in enumerate(sorted(model.elements, key=lambda e: e.id), start=1):
+            p = model.nodes[e.n1]
+            add("N,{},{},{},{}".format(orient_base + i,
+                                       _num(p.x), _num(p.y), _num(p.z + 1.0)))
     add("TYPE,1")
     add("MAT,1")
     add("! ---- Elements ----")
-    for e in sorted(model.elements, key=lambda e: e.id):
+    for i, e in enumerate(sorted(model.elements, key=lambda e: e.id), start=1):
         if e.etype != model.etypes[0].id:
             raise ValueError("单元 {} 的 etype={} 不一致".format(e.id, e.etype))
-        add("E,{},{}".format(e.n1, e.n2))
+        if orient_nodes:
+            add("E,{},{},{}".format(e.n1, e.n2, orient_base + i))
+        else:
+            add("E,{},{}".format(e.n1, e.n2))
     add("! ---- Boundary conditions (6 DOF) ----")
     for b in model.boundaries:
         if b.k:

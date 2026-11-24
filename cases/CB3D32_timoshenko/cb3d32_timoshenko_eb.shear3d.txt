@@ -1,0 +1,3 @@
+[SHEAR3D]
+BASIS=timoshenko_fem_only
+ERROR=shear3d_disabled
