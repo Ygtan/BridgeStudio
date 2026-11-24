@@ -54,6 +54,13 @@ check("只从 [CABLE] 段读成桥实际索力", '"[CABLE]"' in src and "float(q
 check("四类残差字段必须齐全",
       '"coop_ok"' in src and '"r_stay"' in src and '"r_tower"' in src
       and '"r_girder"' in src and '"r_main"' in src)
+# 阶段 B1-A：收敛轨迹补充设计辅助量，不参与 coop_ok 判据。
+check("B1-A 轨迹含目标力漂移 + 四类阈值余量",
+      '"sum_drift_rel"' in src and '"margin_main"' in src
+      and '"margin_stay"' in src and '"margin_girder"' in src
+      and '"margin_tower"' in src)
+check("收敛判据仍只用内核 coop_ok（余量是派生量）",
+      'if int(coop["coop_ok"]) == 1:' in src)
 check("深拷贝模型，不就地改入参", "copy.deepcopy(model)" in src)
 check("收敛判据只用 coop_ok=1", 'int(coop["coop_ok"]) == 1' in src)
 check("未收敛不静默（返回 converged=False + reason）",

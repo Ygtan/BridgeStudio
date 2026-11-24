@@ -22,6 +22,8 @@
 
 ### 1.2 两种方案
 
+**方案 A（不改内核，仅加固 Python 侧）——2026-11-24 已完成**：`detect_kind()` 对 `cooperative=True` 且 `system` 缺失显式 `ValueError`（消除静默落 `cable_stayed`）；`iterate_completion_targets()` 的 `trace` 增 `sum_drift_rel` 与四类 `margin_*`（设计辅助量，不参与 `coop_ok` 判据）；`verify_solver_3d.py` 69/69、`verify_coop_completion_3d.py` 51/51、`verify_combo_system.py` 115/115。以下为原始规格，保留供核对：
+
 **方案 A（不改内核，仅加固 Python 侧）**——推荐先做
 - 把 `iterate_completion_targets()` 从「只写回目标力」扩展为同时记录每轮四类残差、目标力总量漂移、收敛轨迹，出 opt-in 报告段；
 - 修 `model_doc.py:974-976`：组合措辞静默折成 `suspension` 的问题，改为显式拒绝或要求 `combo_kind=STAY_SUSP`；

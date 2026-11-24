@@ -387,9 +387,19 @@ def detect_kind(model: Any) -> str:
         return "grillage3d"
     # 组合体系（斜拉-悬索协作）优先：cooperative 是独立标识，与悬索锚固类型
     # system 互不覆盖。只有两者同时给出才算协作，走第 5 键 combo。
-    if getattr(cb, "cooperative", False) and str(getattr(cb, "system", "") or ""):
+    cooperative = bool(getattr(cb, "cooperative", False))
+    system = str(getattr(cb, "system", "") or "")
+    if cooperative and not system:
+        # 阶段 B1-A：协作标记缺悬索体系是矛盾模型——既不能当斜拉桥静默算
+        # （丢弃协作意图、结果无意义），也不能当悬索桥（没有主缆体系）。
+        # 显式拒绝，让调用方补齐 system 或清掉 cooperative。
+        raise ValueError(
+            "协作体系模型缺少 cable_bridge.system（悬索锚固/找形体系）："
+            "cooperative=True 必须同时给出 system（如 EARTH/SELF），"
+            "否则拒绝静默落到单一体系求解。")
+    if cooperative:
         return "combo"
-    return "suspension" if str(getattr(cb, "system", "") or "") else "cable_stayed"
+    return "suspension" if system else "cable_stayed"
 
 
 def capabilities() -> dict[str, bool]:

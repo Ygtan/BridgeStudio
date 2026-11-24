@@ -97,6 +97,16 @@ def main() -> int:
     m_lin.cable_bridge = None
     check("摘掉 cable_bridge → 落到线性内核",
           detect_kind(m_lin) == "grillage3d", detect_kind(m_lin))
+    # 阶段 B1-A：协作标记缺体系是矛盾模型，必须显式拒绝而非静默落单体系。
+    m_bad = m_c.model_copy(deep=True)
+    m_bad.cable_bridge.cooperative = True
+    m_bad.cable_bridge.system = ""
+    try:
+        detect_kind(m_bad)
+        check("cooperative 缺 system → 显式拒绝", False, "未抛异常（静默落单体系）")
+    except ValueError as e:
+        check("cooperative 缺 system → 显式拒绝",
+              "缺少 cable_bridge.system" in str(e), str(e)[:48])
 
     # ---------------------------------------------------------- ③ 梁格结果
     print("\n[③ 梁格：SolveResult 契约]")

@@ -139,13 +139,26 @@ def iterate_completion_targets(model: Any, *, max_iter: int = 40,
             miss = [e for e in elems if e not in tensions]
             if miss:
                 raise ValueError("结果缺斜拉索索力: " + str(miss))
+            # 阶段 B1-A：收敛轨迹补充「目标力总量漂移」与「距四类阈值余量」，
+            # 作为设计辅助量——不参与迭代判据，也不宣称严格守恒/规范优化。
+            r_main = float(coop["r_main"])
+            r_stay = float(coop["r_stay"])
+            r_girder = float(coop["r_girder"])
+            r_tower = float(coop["r_tower"])
+            sum_target = sum(cur)
             row: dict[str, Any] = {
                 "iter": it, "coop_ok": int(coop["coop_ok"]),
-                "r_main": float(coop["r_main"]), "r_stay": float(coop["r_stay"]),
-                "r_girder": float(coop["r_girder"]),
-                "r_tower": float(coop["r_tower"]),
+                "r_main": r_main, "r_stay": r_stay,
+                "r_girder": r_girder, "r_tower": r_tower,
                 "stay_share_pct": float(coop["coop_stay_share_pct"]),
-                "sum_target_N": sum(cur),
+                "sum_target_N": sum_target,
+                "sum_drift_rel": (abs(sum_target - sum0) / sum0
+                                  if sum0 else 0.0),
+                # 余量 > 0 表示尚未达标；判据仍只用内核 coop_ok。
+                "margin_main": r_main - 1e-3,
+                "margin_stay": r_stay - 1e-2,
+                "margin_girder": r_girder - 1e-3,
+                "margin_tower": r_tower - 0.05,
             }
             trace.append(row)
             if verbose:

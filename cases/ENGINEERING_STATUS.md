@@ -23,6 +23,7 @@
 
 | 运行产物清理（阶段 O） | `cases/clean_artifacts.py` 白名单 + git 跟踪文件保护的 dry-run/--apply 清理：回收 Studio `out/`、`output/`、`__pycache__`、`cases/` ANSYS 中间文件、`nl_closure/` 产物与 FEM 三个历史构建目录（`_d_build`/`_clean_build`/`_c_build`），保留当前 `build/` 与全部入库证据。实测删 4422 文件 / 990 MB，全绿（34/34+FRESH，守卫全过），环境诊断五项 OK | ✅ 已落地（可重复执行，不改源码/归档） |
 | 弹性支座统一入口（阶段 B4，2026-11-24） | `model_spec.py::Support.k`（N/m，默认 0、负值拒绝）+ `nl_parser` 识别「20m处弹簧支座刚度2e6N/m」「2000kN/m」换算并排除误读为荷载 + 位置不重合登记 note + `nl_to_bridge` 等跨/非等跨两路落地 `BoundaryDef.k`。CB05 `.dat/.inp` 与冻结归档逐位一致、ANSYS 接地 COMBIN14 弹簧力对拍在 recompute 12/12 内 PASS（反力平衡残差 0）；`verify_spring_support.py` 25/25、`verify_unified_entry.py` 12/12；默认零污染（无弹簧时全部 k=0、CB01 `.dat` 逐位不变） | ✅ 已打通（接地弹簧，非耦合单元；FEM-Eigen 内核零改动） |
+| 组合体系 Python 侧加固（阶段 B1-A，2026-11-24） | `solver_3d.detect_kind()` 对 `cooperative=True` 但 `system` 缺失的矛盾模型显式 `ValueError`（原静默落 `cable_stayed`，丢弃协作意图）；`coop_completion_3d.iterate_completion_targets()` 的逐轮 `trace` 增 `sum_drift_rel` 与四类阈值余量 `margin_*`（**设计辅助量，不参与 `coop_ok` 判据**）。`verify_solver_3d.py` 69/69、`verify_coop_completion_3d.py` 51/51、`verify_combo_system.py` 115/115；既有 CB3D25/27/28 归档逐位不变、能力矩阵组合体系格不升格 | ✅ 已落地（消除静默落单；FEM-Eigen 内核零改动） |
 
 ## 1b. 回归可信度加固（2026-11-19 H 阶段）
 
