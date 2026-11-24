@@ -113,6 +113,30 @@ def _support_positions(text: str) -> list[float]:
         r"([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)", m.group(1))]
 
 
+#: 弹簧（弹性）支座：「20m处弹簧支座刚度2e6N/m」「弹性支座 K=2e6」
+#: 只识别刚度数值与位置；刚度单位 N/m，允许 e 记数与 kN/m（×1000）。
+_SPRING_RE = re.compile(
+    r"([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)\s*处[^\u3002\uff1b;]{0,12}?"
+    r"(?:弹簧|弹性)[^\u3002\uff1b;]{0,8}?刚度\s*(?:K\s*[=:：]?\s*)?"
+    r"([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?\d+)?)\s*(kN/m|N/m|牛/米)?",
+    re.I)
+
+
+def _spring_support(text: str, length: float) -> tuple[float, float] | None:
+    """返回 (位置 m, 刚度 N/m)；无弹簧描述时 None。"""
+    m = _SPRING_RE.search(text)
+    if not m:
+        return None
+    pos = float(m.group(1))
+    k = float(m.group(2))
+    unit = (m.group(3) or "N/m").lower()
+    if "kn" in unit or "千牛" in unit:
+        k *= 1000.0
+    if k <= 0.0 or pos < -1e-6 or pos > length + 1e-6:
+        return None
+    return pos, k
+
+
 def extract_supports(text: str, length: float) -> list[Support] | None:
     t = text
     # 显式位置列表：「支座 0m 15m 40m」「支座位置 0m 20m 40m」。
@@ -159,6 +183,12 @@ _UDL_INTERVAL_RE = re.compile(
 
 def extract_loads(text: str, length: float) -> list[Load]:
     loads: list[Load] = []
+    # 弹簧刚度值（如「刚度2000kN/m」）不是荷载，记录数值区间后统一跳过，
+    # 避免全跨 UDL 正则把刚度误读成 2020 kN/m（阶段 B4）。
+    spring_value_span: tuple[int, int] | None = None
+    sm = _SPRING_RE.search(text)
+    if sm:
+        spring_value_span = sm.span(2)
     # 区间 UDL：先抓，记录数值的匹配区间，避免被下面全跨正则重复抓一遍。
     interval_value_spans: list[tuple[int, int]] = []
     for m in _UDL_INTERVAL_RE.finditer(text):
@@ -166,9 +196,11 @@ def extract_loads(text: str, length: float) -> list[Load]:
         loads.append(Load(type="udl", value=float(m.group(3)),
                           start=a, end=b))
         interval_value_spans.append(m.span(3))
-    # 均布荷载：必须带 /m；已在区间里抓到的数值跳过。
+    # 均布荷载：必须带 /m；已在区间里抓到的数值跳过；弹簧刚度数值也跳过。
     for m in re.finditer(r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN/m|千牛/米|kn/m|KN/m)", text, re.I):
         if any(s <= m.start() < e for s, e in interval_value_spans):
+            continue
+        if spring_value_span and spring_value_span[0] <= m.start() < spring_value_span[1]:
             continue
         loads.append(Load(type="udl", value=float(m.group(1)), start=None, end=None))
     # 集中力：裸 kN（不带 /m）。位置逐条抓：早先版本全句只找一个
@@ -294,6 +326,20 @@ def parse_full(text: str, notes: list[str] | None = None) -> ModelSpec:
     sup = extract_supports(text, length)
     if sup is not None:
         spec.supports = sup
+    # 阶段 B4：弹性/弹簧支座刚度落到位置最接近的既有支座（不新增支座）。
+    # 位置必须与某支座重合才生效；否则登记 note，不静默改到别处。
+    spring = _spring_support(text, length)
+    if spring:
+        spos, sk = spring
+        near = min(spec.supports, key=lambda s: abs(float(s.position) - spos))
+        if abs(float(near.position) - spos) <= 1e-6:
+            near.k = sk
+        else:
+            out_notes = notes if notes is not None else []
+            out_notes.append(
+                f"弹簧描述位置 {spos:g} m 无重合支座（既有支座 "
+                + "/".join(f"{s.position:g}" for s in spec.supports)
+                + " m），未设刚度")
     spec.loads = extract_loads(text, length)
     out_notes = notes if notes is not None else []
     _note_unsupported(text, length, n_spans, out_notes, spec)

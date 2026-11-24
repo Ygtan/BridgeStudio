@@ -19,14 +19,22 @@ LoadType = Literal["udl", "point"]
 
 
 class Support(BaseModel):
-    """支座：用沿梁轴线的坐标 position(m) 定位。"""
+    """支座：用沿梁轴线的坐标 position(m) 定位。
+
+    ``k > 0`` 表示该自由度为接地弹簧（单位 N/m），对应 FEM-Eigen
+    ``*BOUNDARY`` 第四列 ``K=``、ANSYS 接地 COMBIN14；``k = 0``（默认）
+    为刚性支座，现有归档逐位不变。这是接地弹簧，不是任意方向耦合单元。
+    """
 
     position: float = Field(..., description="沿梁轴线坐标，单位 m")
     type: SupportType = "pinned"
+    k: float = Field(default=0.0, ge=0.0,
+                     description="竖向接地弹簧刚度 N/m；0=刚性支座")
 
     def to_zh(self) -> str:
         name = {"pinned": "铰支", "fixed": "固支", "roller": "滚动"}[self.type]
-        return f"{self.position:g}m 处{name}座"
+        base = f"{self.position:g}m 处{name}座"
+        return base + (f"（弹性 K={self.k:g} N/m）" if self.k > 0 else "")
 
 
 class Load(BaseModel):

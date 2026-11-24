@@ -7,10 +7,11 @@
     ... --case CB01
     ... --case CB02 --generate-only      # 只产出 .dat / .inp / .model.json，不求解
 
-建模入口（阶段 K 统一）：CB01~CB04 由等价自然语言描述经
-``nl_parser.parse_full -> nl_to_bridge.model_spec_to_bridge`` 生成 BridgeSpec，
-与归档逐位一致（守卫 ``verify_unified_entry.py``）；CB05 弹簧支座
-不在 2D ModelSpec 字段内，保留手写 kwargs 入口并显式登记原因。
+建模入口（阶段 K 统一，阶段 B4 覆盖 CB05）：CB01~CB05 全部由等价
+自然语言描述经 ``nl_parser.parse_full -> nl_to_bridge.model_spec_to_bridge``
+生成 BridgeSpec，与归档逐位一致（守卫 ``verify_unified_entry.py``）。
+CB05 弹性支座由 ``ModelSpec.Support.k``（N/m）表达，经映射层落到
+中支座 node 11；底层仍是 FEM ``*BOUNDARY K=`` / ANSYS 接地 COMBIN14。
 
 每个算例目录下会保留：
     <stem>.dat              BridgeStudio 前处理输出（FEM-Eigen 输入）
@@ -113,7 +114,8 @@ CASES = {
         note="节点 6 / 16 各 -200 kN（FEM *CLOAD / ANSYS F,FY）",
         nl_text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 10m处集中力200kN 30m处集中力200kN",
     ),
-    # CB05 无法统一：弹簧刚度 k 不在 ModelSpec 字段内，映射层只校验支座不设弹簧。
+    # CB05 阶段 B4 起纳入统一入口：ModelSpec.Support.k 表达弹簧刚度，
+    # 映射层落到中支座 node 11，.dat/.inp 与冻结归档逐位一致。
     "CB05": dict(
         folder="CB05_elastic_support",
         stem="cb05_elastic_support",
@@ -123,10 +125,7 @@ CASES = {
         title="CB05 two-span beam with elastic mid support K=2e6 N/m",
         desc="两跨连续梁：中支座改为竖向弹性支承 K=2e6 N/m，均布 20 kN/m",
         note="中支座 node 11 弹性支承（FEM *BOUNDARY K= / ANSYS COMBIN14）",
-        entry_note="弹簧刚度 k=2e6 无法由 ModelSpec 表达，保留手写 kwargs + setup 入口",
-        kwargs=dict(span=40.0, n_spans=2, n_elem=20, shape="rectangular",
-                    h=1.2, b=0.6, udl_kN=20.0, gravity=0.0),
-        setup=lambda s: _as_spring(s, 11, 2.0e6),
+        nl_text="40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 20m处弹簧支座刚度2e6N/m 均布荷载 20kN/m",
     ),
 }
 
@@ -163,7 +162,7 @@ def run_case(name: str, generate_only: bool = False) -> bool:
     print("=" * 78)
 
     # ---- 1. BridgeStudio 建模（唯一数据源） ----
-    # CB01~CB04：自然语言 -> ModelSpec -> BridgeSpec；CB05：手写 kwargs（弹簧无法表达）。
+    # CB01~CB05：全部自然语言 -> ModelSpec -> BridgeSpec（阶段 B4 统一）。
     notes: list[str] = []
     if cfg.get("nl_text"):
         spec, notes = model_spec_to_bridge(

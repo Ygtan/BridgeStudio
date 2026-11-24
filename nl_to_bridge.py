@@ -231,12 +231,27 @@ def model_spec_to_bridge(ms: ModelSpec, *, n_elem: Optional[int] = None,
             # 沿用 build_beam_bridge 的既有口径：仅左端约束 UX+UY，
             # 其余（含右端）只约束 UY；2D 竖向弯曲下 fixed 与 pinned 等价。
             dofs = "1-2" if nid == 1 else "2"
-            new_bounds.append(BoundaryDef(node=nid, dofs=dofs, value=0.0))
+            new_bounds.append(BoundaryDef(node=nid, dofs=dofs, value=0.0,
+                                          k=float(sup.k)))
         spec.boundaries = new_bounds
         nt.append(
             "非等跨支座已落地到节点 "
             + "/".join(f"{b.node}({round((b.node-1)*ms.length/ne, 3):g}m)"
                        for b in new_bounds))
+
+    # ---- 阶段 B4：弹簧刚度 k 落地（等跨路径；非等跨已在上方落地） ----
+    if not _positions_need_landing(ms):
+        springs = [s for s in ms.supports if float(s.k) > 0.0]
+        if springs:
+            for sup in springs:
+                nid = int(round(float(sup.position) / float(ms.length) * ne)) + 1
+                hit = next((b for b in spec.boundaries if b.node == nid), None)
+                if hit is None:
+                    nt.append(f"弹簧支座 {sup.position:g}m 无对应边界节点，未落地")
+                    continue
+                hit.k = float(sup.k)
+            nt.append("弹性支座刚度已落地："
+                      + "/".join(f"{s.position:g}m K={s.k:g}N/m" for s in springs))
 
     # ---- 阶段 N：局部 UDL 落地为多条 ElemLoadDef（N/m，向下为负） ----
     partial = _partial_udl(ms)

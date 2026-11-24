@@ -7,9 +7,10 @@
     CB01 归档 .model.json -------------> BridgeSpec 的实际节点/支座/荷载
 两者在长度、支座位置、均布荷载三个维度应逐项一致。
 
-端到端已由 `run_nl_cases.py` 实证；阶段 K 起 CB01~CB04 也走同一条
-`ModelSpec -> BridgeSpec` 映射链（见 run_cases.py::CASES 与
-verify_unified_entry.py 的逐位归档比对），只有 CB05 弹簧支座保留手写入口。
+端到端已由 `run_nl_cases.py` 实证；阶段 K 起 CB01~CB04 走同一条
+`ModelSpec -> BridgeSpec` 映射链；阶段 B4 起 CB05 弹性支座由
+`ModelSpec.Support.k` 表达后也并入该链（见 run_cases.py::CASES 与
+verify_unified_entry.py 的逐位归档比对），不再有手写入口。
 """
 from __future__ import annotations
 

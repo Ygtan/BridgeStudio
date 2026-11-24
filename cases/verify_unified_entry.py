@@ -6,9 +6,9 @@
 ``nl_text`` —— 守卫测的就是驱动实际使用的文本，不另写一份副本。
 
 验证内容：
-  * CB01~CB04：parse_full -> model_spec_to_bridge -> .dat/.inp，
-    与归档文本逐位一致（归档为 CRLF，read_text 统一为 LF 后比对）；
-  * CB05：无 nl_text，且显式登记 entry_note（弹簧无法由 ModelSpec 表达）；
+  * CB01~CB05：parse_full -> model_spec_to_bridge -> .dat/.inp，
+    与归档文本逐位一致（归档为 CRLF，read_text 统一为 LF 后比对）。
+    阶段 B4 起 CB05 弹性支座由 ModelSpec.Support.k 表达并纳入统一入口；
   * CB3D 系列：不在 2D 统一入口范围，作为边界如实登记，不伪装成已统一。
 
 CI 可运行（依赖 pydantic，与 verify_nl_to_cases.py 同）。
@@ -30,12 +30,12 @@ from nl_to_bridge import model_spec_to_bridge  # noqa: E402
 from ansys_bridge import spec_to_apdl  # noqa: E402
 from run_cases import CASES  # noqa: E402
 
-UNIFIED = ("CB01", "CB02", "CB03", "CB04")
+UNIFIED = ("CB01", "CB02", "CB03", "CB04", "CB05")
 
 
 def main() -> int:
     print("=" * 92)
-    print("统一自然语言入口守卫（只读；CB01~CB04 与冻结归档前处理输出逐位比对）")
+    print("统一自然语言入口守卫（只读；CB01~CB05 与冻结归档前处理输出逐位比对）")
     print("=" * 92)
     failed = 0
     checks = 0
@@ -61,14 +61,15 @@ def main() -> int:
         print("        NL: {}".format(cfg["nl_text"]))
         print("        备注: {}".format("；".join(notes) or "无"))
 
-    # CB05：无法统一必须显式登记，而不是悄悄留在手写入口
+    # CB05：阶段 B4 起弹簧刚度由 ModelSpec.Support.k 表达，必须落到
+    # node 11 的竖向边界 K=2e6（而不是留在手写入口）。
     cb5 = CASES["CB05"]
-    ok5 = ("nl_text" not in cb5 and bool(cb5.get("entry_note"))
-           and bool(cb5.get("kwargs")) and bool(cb5.get("setup")))
+    ok5 = ("nl_text" in cb5 and "弹簧" in cb5["nl_text"]
+           and "entry_note" not in cb5 and "kwargs" not in cb5)
     checks += 1
     failed += (not ok5)
-    print("  {:<5s} 降级登记 {:<4s} {}".format(
-        "CB05", "PASS" if ok5 else "FAIL", cb5.get("entry_note", "未登记")))
+    print("  {:<5s} 统一入口 {:<4s} {}".format(
+        "CB05", "PASS" if ok5 else "FAIL", cb5.get("nl_text", "缺 nl_text")))
 
     # 边界：3D 系列由各自 builder 驱动，不进 2D 统一入口
     cb3d = sorted(p.name for p in HERE.iterdir()

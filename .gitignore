@@ -51,3 +51,6 @@ cases/config.local.json
 cases/_regression_summary.txt
 # recompute.py 每次复算重写的报告（运行时产物；source_baseline.json 入库）
 cases/.regression/recompute_report.json
+
+# ---- WorkBuddy 会话工作记忆（不入库）----
+.workbuddy/
