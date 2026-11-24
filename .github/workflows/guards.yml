@@ -82,6 +82,9 @@ jobs:
       - name: 5g/9 梯形腹板 + 剪力滞守卫（条带积分对拍 + JTG 手算锚点 + 负例）
         run: python verify_box_section_advanced.py
 
+      - name: 5h/9 DXF 断面读入 + CAD 对拍守卫（三角扇独立对拍 + 形心/梁轴偏移 + 负例）
+        run: python verify_dxf_section.py
+
       - name: 6/9 统一自然语言入口守卫（CB01~CB04 逐位复现冻结归档）
         run: python cases/verify_unified_entry.py
 
