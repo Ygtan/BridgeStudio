@@ -72,6 +72,8 @@ DRIVERS: list[dict] = [
          arg=True, note="60m 空间钢桁架全 TRUSS vs ANSYS LINK180（无阶段线性口径）"),
     dict(script="run_cases_curvature.py", cases=["CB3D24"],
          arg=True, note="B5 无应力曲率 κ0 vs ANSYS BEAM4 等效节点力矩（单元级）"),
+    dict(script="run_cases_curvature_fullbridge.py", cases=["CB3D30"],
+         arg=True, note="B2b 全桥 12 单元阶梯 κ0（My 图离散演示）vs ANSYS BEAM4 等效节点力矩"),
     dict(script="run_cases_combo.py", cases=["CB3D25", "CB3D27", "CB3D28"],
          arg=True, note="斜拉-悬索协作体系：CB3D25 单索面真实分担 35%；"
                         "3A CB3D27 双索面 susp_planes=2；"

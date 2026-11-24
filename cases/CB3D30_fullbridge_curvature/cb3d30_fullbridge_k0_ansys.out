@@ -1,0 +1,923 @@
+
+ ANSYS Multiphysics                                
+
+
+ *------------------------------------------------------------------*
+ |                                                                  |
+ |   W E L C O M E   T O   T H E   A N S Y S (R)  P R O G R A M     |
+ |                                                                  |
+ *------------------------------------------------------------------*
+
+
+
+
+ ***************************************************************
+ *            ANSYS Release 18.0     LEGAL NOTICES             *
+ ***************************************************************
+ *                                                             *
+ * Copyright 2016 SAS IP, Inc.  All rights reserved.           *
+ * Unauthorized use, distribution or duplication is            *
+ * prohibited.                                                 *
+ *                                                             *
+ * Ansys is a registered trademark of ANSYS, Inc. or its       *
+ * subsidiaries in the United States or other countries.       *
+ * See the ANSYS, Inc. online documentation or the ANSYS, Inc. *
+ * documentation CD or online help for the complete Legal      *
+ * Notice.                                                     *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * THIS ANSYS SOFTWARE PRODUCT AND PROGRAM DOCUMENTATION       *
+ * INCLUDE TRADE SECRETS AND CONFIDENTIAL AND PROPRIETARY      *
+ * PRODUCTS OF ANSYS, INC., ITS SUBSIDIARIES, OR LICENSORS.    *
+ * The software products and documentation are furnished by    *
+ * ANSYS, Inc. or its subsidiaries under a software license    *
+ * agreement that contains provisions concerning               *
+ * non-disclosure, copying, length and nature of use,          *
+ * compliance with exporting laws, warranties, disclaimers,    *
+ * limitations of liability, and remedies, and other           *
+ * provisions.  The software products and documentation may be *
+ * used, disclosed, transferred, or copied only in accordance  *
+ * with the terms and conditions of that software license      *
+ * agreement.                                                  *
+ *                                                             *
+ * ANSYS, Inc. is a UL registered                              *
+ * ISO 9001:2008 company.                                      *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * This product is subject to U.S. laws governing export and   *
+ * re-export.                                                  *
+ *                                                             *
+ * For U.S. Government users, except as specifically granted   *
+ * by the ANSYS, Inc. software license agreement, the use,     *
+ * duplication, or disclosure by the United States Government  *
+ * is subject to restrictions stated in the ANSYS, Inc.        *
+ * software license agreement and FAR 12.212 (for non-DOD      *
+ * licenses).                                                  *
+ *                                                             *
+ ***************************************************************
+
+ Release 18.0
+     
+ Point Releases and Patches installed:   
+     
+ ANSYS, Inc. Products Release 18.0   
+ ANSYS Mechanical Products Release 18.0  
+ ANSYS Autodyn Release 18.0  
+ ANSYS LS-DYNA Release 18.0  
+ ANSYS AIM Release 18.0  
+ ANSYS CFX (includes ANSYS CFD-Post) Release 18.0
+ ANSYS Fluent (includes ANSYS CFD-Post) Release 18.0 
+ ANSYS TurboGrid Release 18.0
+ ANSYS FENSAP-ICE Release 18.0   
+ ANSYS Polyflow (includes ANSYS CFD-Post) Release 18.0   
+ ANSYS Forte Release 18.0
+ ANSYS Chemkin Release 18.0  
+ ANSYS ICEM CFD Release 18.0 
+ ANSYS Aqwa Release 18.0 
+ ANSYS Icepak (includes ANSYS CFD-Post) Release 18.0 
+ AutoCAD Release 18.0
+ ACIS Release 18.0   
+ Catia, Version 4 Release 18.0   
+ Catia, Version 6 Release 18.0   
+ Creo Elements/Direct Modeling Release 18.0  
+ Inventor Release 18.0   
+ JTOpen Release 18.0 
+ NX Release 18.0 
+ Parasolid Release 18.0  
+ Creo Parametric (formerly Pro/ENGINEER) Release 18.0
+ Solid Edge Release 18.0 
+ SolidWorks Release 18.0 
+ ANSYS, Inc. License Manager Release 18.0
+
+
+          *****  ANSYS COMMAND LINE ARGUMENTS  *****
+  INITIAL JOBNAME              = cb3d30_fullbridge_k0_ansys                                                                                                                                                                                                                              
+  BATCH MODE REQUESTED (-b)    = LIST
+  INPUT FILE COPY MODE (-c)    = COPY
+
+ RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
+ CURRENT JOBNAME=cb3d30_fullbridge_k0_ansys  19:50:29  NOV 24, 2026 CP=      0.203
+
+     1  /BATCH  
+     2  /TITLE,CB3D30 full-bridge stepped kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4  
+     3  /PREP7  
+     4  ET,1,BEAM4  
+     5  ! BEAM4 real constants: A, IZZ, IYY, TKZ, TKY, THETA
+     6  R,1,1,1,1,1,1,0.0   
+     7  ! RMORE: ISTRN, IXX(=J torsion constant), SHEARZ, SHEARY, SPIN, ADDMAS  
+     8  ! SHEARZ/SHEARY=0 -> no transverse shear, pure Euler-Bernoulli  
+     9  RMORE,0.0,1,0.0,0.0,0.0,0.0 
+    10  REAL,1  
+    11  MP,EX,1,34500000000 
+    12  MP,PRXY,1,0.3   
+    13  MP,GXY,1,10000000000
+    14  ! ---- Nodes (X longitudinal, Y transverse, Z vertical) ----
+    15  N,1,0,0,0   
+    16  N,2,2.5,0,0 
+    17  N,3,5,0,0   
+    18  N,4,7.5,0,0 
+    19  N,5,10,0,0  
+    20  N,6,12.5,0,0
+    21  N,7,15,0,0  
+    22  N,8,17.5,0,0
+    23  N,9,20,0,0  
+    24  N,10,22.5,0,0   
+    25  N,11,25,0,0 
+    26  N,12,27.5,0,0   
+    27  N,13,30,0,0 
+    28  TYPE,1  
+    29  MAT,1   
+    30  ! ---- Elements ----
+    31  E,1,2   
+    32  E,2,3   
+    33  E,3,4   
+    34  E,4,5   
+    35  E,5,6   
+    36  E,6,7   
+    37  E,7,8   
+    38  E,8,9   
+    39  E,9,10  
+    40  E,10,11 
+    41  E,11,12 
+    42  E,12,13 
+    43  ! ---- Boundary conditions (6 DOF) ---- 
+    44  D,1,UZ,0
+    45  D,1,ROTX,0  
+    46  D,1,ROTY,0  
+    47  D,2,UZ,0
+    48  D,2,ROTX,0  
+    49  D,2,ROTY,0  
+    50  D,3,UZ,0
+    51  D,3,ROTX,0  
+    52  D,3,ROTY,0  
+    53  D,4,UZ,0
+    54  D,4,ROTX,0  
+    55  D,4,ROTY,0  
+    56  D,5,UZ,0
+    57  D,5,ROTX,0  
+    58  D,5,ROTY,0  
+    59  D,6,UZ,0
+    60  D,6,ROTX,0  
+    61  D,6,ROTY,0  
+    62  D,7,UZ,0
+    63  D,7,ROTX,0  
+    64  D,7,ROTY,0  
+    65  D,8,UZ,0
+    66  D,8,ROTX,0  
+    67  D,8,ROTY,0  
+    68  D,9,UZ,0
+    69  D,9,ROTX,0  
+    70  D,9,ROTY,0  
+    71  D,10,UZ,0   
+    72  D,10,ROTX,0 
+    73  D,10,ROTY,0 
+    74  D,11,UZ,0   
+    75  D,11,ROTX,0 
+    76  D,11,ROTY,0 
+    77  D,12,UZ,0   
+    78  D,12,ROTX,0 
+    79  D,12,ROTY,0 
+    80  D,13,UZ,0   
+    81  D,13,ROTX,0 
+    82  D,13,ROTY,0 
+    83  D,1,UX,0
+    84  D,1,UY,0
+    85  D,5,UY,0
+    86  D,9,UY,0
+    87  D,13,UY,0   
+    88  ! ---- Nodal loads (same *CLOAD as FEM-Eigen 3D) ----   
+    89  FINISH  
+    90  /SOLU   
+    91  ANTYPE,STATIC   
+    92  ! ---- equivalent nodal moments from kappa0 (B5, same as FEM f_eq) ---- 
+    93  F,1,MZ,6900000  
+    94  F,2,MZ,-3450000 
+    95  F,3,MZ,-3450000 
+    96  F,4,MZ,-3450000 
+    97  F,5,MZ,8625000  
+    98  F,6,MZ,-3450000 
+    99  F,7,MZ,-3450000 
+   100  F,8,MZ,-3450000 
+   101  F,9,MZ,12075000 
+   102  F,10,MZ,-3450000
+   103  F,11,MZ,-3450000
+   104  F,12,MZ,-3450000
+   105  F,13,MZ,3450000 
+   106  SOLVE   
+   107  FINISH  
+   108  ! ---- Post-processing: machine-readable CSV ----   
+   109  /POST1  
+   110  SET,LAST
+   111  *DIM,ADSP,ARRAY,13,7
+   112  *DO,I,1,13  
+   113   ADSP(I,1)=I
+   114   *GET,TMP,NODE,I,U,X
+   115   ADSP(I,2)=TMP  
+   116   *GET,TMP,NODE,I,U,Y
+   117   ADSP(I,3)=TMP  
+   118   *GET,TMP,NODE,I,U,Z
+   119   ADSP(I,4)=TMP  
+   120   *GET,TMP,NODE,I,ROT,X  
+   121   ADSP(I,5)=TMP  
+   122   *GET,TMP,NODE,I,ROT,Y  
+   123   ADSP(I,6)=TMP  
+   124   *GET,TMP,NODE,I,ROT,Z  
+   125   ADSP(I,7)=TMP  
+   126  *ENDDO  
+   127  *CFOPEN,cb3d30_fullbridge_k0_ansys_disp,csv 
+   128  *VWRITE,ADSP(1,1),ADSP(1,2),ADSP(1,3),ADSP(1,4),ADSP(1,5),ADSP(1,6),ADSP(1,7)   
+   129   (1X,F8.0,6(1X,E18.10)) 
+   130  *CFCLOS 
+   131  *DIM,ARCT,ARRAY,13,7
+   132  *DO,I,1,13  
+   133   ARCT(I,1)=I
+   134   *GET,TMP,NODE,I,RF,FX  
+   135   ARCT(I,2)=TMP  
+   136   *GET,TMP,NODE,I,RF,FY  
+   137   ARCT(I,3)=TMP  
+   138   *GET,TMP,NODE,I,RF,FZ  
+   139   ARCT(I,4)=TMP  
+   140   *GET,TMP,NODE,I,RF,MX  
+   141   ARCT(I,5)=TMP  
+   142   *GET,TMP,NODE,I,RF,MY  
+   143   ARCT(I,6)=TMP  
+   144   *GET,TMP,NODE,I,RF,MZ  
+   145   ARCT(I,7)=TMP  
+   146  *ENDDO  
+   147  *CFOPEN,cb3d30_fullbridge_k0_ansys_reac,csv 
+   148  *VWRITE,ARCT(1,1),ARCT(1,2),ARCT(1,3),ARCT(1,4),ARCT(1,5),ARCT(1,6),ARCT(1,7)   
+   149   (1X,F8.0,6(1X,E18.10)) 
+   150  *CFCLOS 
+   151  ETABLE,ENI,SMISC,1  
+   152  ETABLE,EVYI,SMISC,2 
+   153  ETABLE,EVZI,SMISC,3 
+   154  ETABLE,ETI,SMISC,4  
+   155  ETABLE,EMYI,SMISC,5 
+   156  ETABLE,EMZI,SMISC,6 
+   157  ETABLE,ENJ,SMISC,7  
+   158  ETABLE,EVYJ,SMISC,8 
+   159  ETABLE,EVZJ,SMISC,9 
+   160  ETABLE,ETJ,SMISC,10 
+   161  ETABLE,EMYJ,SMISC,11
+   162  ETABLE,EMZJ,SMISC,12
+   163  *DIM,AELM,ARRAY,12,13   
+   164  *DO,I,1,12  
+   165   AELM(I,1)=I
+   166   *GET,TMP,ELEM,I,ETAB,ENI   
+   167   AELM(I,2)=TMP  
+   168   *GET,TMP,ELEM,I,ETAB,EVYI  
+   169   AELM(I,3)=TMP  
+   170   *GET,TMP,ELEM,I,ETAB,EVZI  
+   171   AELM(I,4)=TMP  
+   172   *GET,TMP,ELEM,I,ETAB,ETI   
+   173   AELM(I,5)=TMP  
+   174   *GET,TMP,ELEM,I,ETAB,EMYI  
+   175   AELM(I,6)=TMP  
+   176   *GET,TMP,ELEM,I,ETAB,EMZI  
+   177   AELM(I,7)=TMP  
+   178   *GET,TMP,ELEM,I,ETAB,ENJ   
+   179   AELM(I,8)=TMP  
+   180   *GET,TMP,ELEM,I,ETAB,EVYJ  
+   181   AELM(I,9)=TMP  
+   182   *GET,TMP,ELEM,I,ETAB,EVZJ  
+   183   AELM(I,10)=TMP 
+   184   *GET,TMP,ELEM,I,ETAB,ETJ   
+   185   AELM(I,11)=TMP 
+   186   *GET,TMP,ELEM,I,ETAB,EMYJ  
+   187   AELM(I,12)=TMP 
+   188   *GET,TMP,ELEM,I,ETAB,EMZJ  
+   189   AELM(I,13)=TMP 
+   190  *ENDDO  
+   191  *CFOPEN,cb3d30_fullbridge_k0_ansys_elem,csv 
+   192  *VWRITE,AELM(1,1),AELM(1,2),AELM(1,3),AELM(1,4),AELM(1,5),AELM(1,6),AELM(1,7),AELM(1,8),AELM(1,9),AELM(1,10),AELM(1,11),AELM(1,12),AELM(1,13)   
+   193   (1X,F8.0,12(1X,E18.10))
+   194  *CFCLOS 
+   195  FINISH  
+   196  /EXIT,NOSAVE
+
+ RUN SETUP PROCEDURE FROM FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans
+
+ /INPUT FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans  LINE=       0
+
+ TITLE= 
+ CB3D30 full-bridge stepped kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4   
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   19:50:29  NOV 24, 2026 CP=      0.266
+
+ CB3D30 full-bridge stepped kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4   
+
+
+
+          ***** ANSYS ANALYSIS DEFINITION (PREP7) *****
+
+ ELEMENT TYPE       1 IS BEAM4        3-D ELASTIC BEAM            
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ REAL CONSTANT SET       1  ITEMS   1 TO   6
+    1.0000       1.0000       1.0000       1.0000       1.0000       0.0000    
+
+ REAL CONSTANT SET       1  ITEMS   7 TO  12
+    0.0000       1.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT NUMBER=        1
+
+ MATERIAL         1     EX   =  0.3450000E+11  
+
+ MATERIAL         1     PRXY =  0.3000000      
+
+ MATERIAL         1     GXY  =  0.1000000E+11  
+
+ NODE         1  KCS=      0  X,Y,Z=  0.0000       0.0000       0.0000     
+
+ NODE         2  KCS=      0  X,Y,Z=  2.5000       0.0000       0.0000     
+
+ NODE         3  KCS=      0  X,Y,Z=  5.0000       0.0000       0.0000     
+
+ NODE         4  KCS=      0  X,Y,Z=  7.5000       0.0000       0.0000     
+
+ NODE         5  KCS=      0  X,Y,Z=  10.000       0.0000       0.0000     
+
+ NODE         6  KCS=      0  X,Y,Z=  12.500       0.0000       0.0000     
+
+ NODE         7  KCS=      0  X,Y,Z=  15.000       0.0000       0.0000     
+
+ NODE         8  KCS=      0  X,Y,Z=  17.500       0.0000       0.0000     
+
+ NODE         9  KCS=      0  X,Y,Z=  20.000       0.0000       0.0000     
+
+ NODE        10  KCS=      0  X,Y,Z=  22.500       0.0000       0.0000     
+
+ NODE        11  KCS=      0  X,Y,Z=  25.000       0.0000       0.0000     
+
+ NODE        12  KCS=      0  X,Y,Z=  27.500       0.0000       0.0000     
+
+ NODE        13  KCS=      0  X,Y,Z=  30.000       0.0000       0.0000     
+
+ ELEMENT TYPE SET TO         1
+
+ MATERIAL NUMBER SET TO         1
+
+ ELEMENT      1       1      2      0
+
+ ELEMENT      2       2      3      0
+
+ ELEMENT      3       3      4      0
+
+ ELEMENT      4       4      5      0
+
+ ELEMENT      5       5      6      0
+
+ ELEMENT      6       6      7      0
+
+ ELEMENT      7       7      8      0
+
+ ELEMENT      8       8      9      0
+
+ ELEMENT      9       9     10      0
+
+ ELEMENT     10      10     11      0
+
+ ELEMENT     11      11     12      0
+
+ ELEMENT     12      12     13      0
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            6 TO           6 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            6 TO           6 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            6 TO           6 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            7 TO           7 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            7 TO           7 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            7 TO           7 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            8 TO           8 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            8 TO           8 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            8 TO           8 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            9 TO           9 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            9 TO           9 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            9 TO           9 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           10 TO          10 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           10 TO          10 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES           10 TO          10 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           11 TO          11 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           11 TO          11 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES           11 TO          11 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           12 TO          12 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           12 TO          12 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES           12 TO          12 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           13 TO          13 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES           13 TO          13 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES           13 TO          13 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            9 TO           9 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           13 TO          13 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.266
+
+
+
+ *****  ANSYS SOLUTION ROUTINE  *****
+
+
+ PERFORM A STATIC ANALYSIS
+  THIS WILL BE A NEW ANALYSIS
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         1 TO        1 BY        1
+  REAL=  6900000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         2 TO        2 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         3 TO        3 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         4 TO        4 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         5 TO        5 BY        1
+  REAL=  8625000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         6 TO        6 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         7 TO        7 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         8 TO        8 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES         9 TO        9 BY        1
+  REAL=  12075000.0       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES        10 TO       10 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES        11 TO       11 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES        12 TO       12 BY        1
+  REAL= -3450000.00       IMAG=  0.00000000    
+
+ SPECIFIED NODAL LOAD MZ   FOR SELECTED NODES        13 TO       13 BY        1
+  REAL=  3450000.00       IMAG=  0.00000000    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   19:50:29  NOV 24, 2026 CP=      0.266
+
+ CB3D30 full-bridge stepped kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4   
+
+
+
+                       S O L U T I O N   O P T I O N S
+
+   PROBLEM DIMENSIONALITY. . . . . . . . . . . . .3-D                  
+   DEGREES OF FREEDOM. . . . . . UX   UY   UZ   ROTX ROTY ROTZ
+   ANALYSIS TYPE . . . . . . . . . . . . . . . . .STATIC (STEADY-STATE)
+   GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
+
+ *** NOTE ***                            CP =       0.266   TIME= 19:50:29
+ Present time 0 is less than or equal to the previous time.  Time will   
+ default to 1.                                                           
+
+                      L O A D   S T E P   O P T I O N S
+
+   LOAD STEP NUMBER. . . . . . . . . . . . . . . .     1
+   TIME AT END OF THE LOAD STEP. . . . . . . . . .  1.0000    
+   NUMBER OF SUBSTEPS. . . . . . . . . . . . . . .     1
+   STEP CHANGE BOUNDARY CONDITIONS . . . . . . . .    NO
+   PRINT OUTPUT CONTROLS . . . . . . . . . . . . .NO PRINTOUT
+   DATABASE OUTPUT CONTROLS. . . . . . . . . . . .ALL DATA WRITTEN
+                                                  FOR THE LAST SUBSTEP
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= cb3d30_fullbridge_k0_ansys.mntr                                                                                                                                                                                                                                     
+
+
+ Range of element maximum matrix coefficients in global coordinates
+ Maximum = 5.52E+10 at element 11.                                       
+ Minimum = 5.52E+10 at element 11.                                       
+
+   *** ELEMENT MATRIX FORMULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        12  BEAM4         0.000   0.000000
+ Time at end of element matrix formulation CP = 0.28125.                 
+
+ SPARSE MATRIX DIRECT SOLVER.
+  Number of equations =          34,    Maximum wavefront =     12
+  Memory allocated for solver              =     0.065 MB
+  Memory required for in-core solution     =     0.062 MB
+  Memory required for out-of-core solution =     0.060 MB
+
+ *** NOTE ***                            CP =       0.359   TIME= 19:50:29
+ The Sparse Matrix Solver is currently running in the in-core memory     
+ mode.  This memory mode uses the most amount of memory in order to      
+ avoid using the hard drive as much as possible, which most often        
+ results in the fastest solution time.  This mode is recommended if      
+ enough physical memory is present to accommodate all of the solver      
+ data.                                                                   
+ Sparse solver maximum pivot= 1.104E+11 at node 6 ROTZ.                  
+ Sparse solver minimum pivot= 2.3E+09 at node 7 UX.                      
+ Sparse solver minimum pivot in absolute value= 2.3E+09 at node 7 UX.    
+
+   *** ELEMENT RESULT CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        12  BEAM4         0.031   0.002604
+
+   *** NODAL LOAD CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1        12  BEAM4         0.031   0.002604
+ *** LOAD STEP     1   SUBSTEP     1  COMPLETED.    CUM ITER =      1
+ *** TIME =   1.00000         TIME INC =   1.00000      NEW TRIANG MATRIX
+
+
+ *** ANSYS BINARY FILE STATISTICS
+  BUFFER SIZE USED= 16384
+        0.062 MB WRITTEN ON ELEMENT MATRIX FILE: cb3d30_fullbridge_k0_ansys.emat
+        0.062 MB WRITTEN ON ELEMENT SAVED DATA FILE: cb3d30_fullbridge_k0_ansys.esav
+        0.062 MB WRITTEN ON ASSEMBLED MATRIX FILE: cb3d30_fullbridge_k0_ansys.full
+        0.312 MB WRITTEN ON RESULTS FILE: cb3d30_fullbridge_k0_ansys.rst
+
+ FINISH SOLUTION PROCESSING
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.469
+
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   19:50:29  NOV 24, 2026 CP=      0.469
+
+ CB3D30 full-bridge stepped kappa0 -> ANSYS BEAM4 equivalent moments - BEAM4   
+
+
+
+          ***** ANSYS RESULTS INTERPRETATION (POST1) *****
+
+ *** NOTE ***                            CP =       0.469   TIME= 19:50:29
+ Reading results into the database (SET command) will update the current 
+ displacement and force boundary conditions in the database with the     
+ values from the results file for that load set.  Note that any          
+ subsequent solutions will use these values unless action is taken to    
+ either SAVE the current values or not overwrite them (/EXIT,NOSAVE).    
+
+
+ USE LAST SUBSTEP ON RESULT FILE  FOR LOAD CASE 0 
+
+ SET COMMAND GOT LOAD STEP=     1  SUBSTEP=     1  CUMULATIVE ITERATION=     1
+   TIME/FREQUENCY=  1.0000    
+ TITLE= CB3D30 full-bridge stepped kappa0 -> ANSYS BEAM4 equivalent moments - BE
+
+ SET PARAMETER DIMENSIONS ON  ADSP TYPE=ARRA  DIMENSIONS=    13     7     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  13.000     BY  1.0000    
+
+ PARAMETER ADSP(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,3) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=U    Z     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  X     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Y     VALUE=  0.00000000    
+
+ PARAMETER ADSP(I,6) =     0.000000000    
+
+ *GET  TMP       FROM  NODE      1  ITEM=ROT  Z     VALUE= 0.512500000E-03
+
+ PARAMETER ADSP(I,7) =    0.5125000000E-03
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d30_fullbridge_k0_ansys_disp.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ SET PARAMETER DIMENSIONS ON  ARCT TYPE=ARRA  DIMENSIONS=    13     7     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  13.000     BY  1.0000    
+
+ PARAMETER ARCT(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FY    VALUE=  103500.000     
+
+ PARAMETER ARCT(I,3) =     103500.0000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   FZ    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,4) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MX    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  NODE       1  ITEM=RF   MY    VALUE=  0.00000000     
+
+ PARAMETER ARCT(I,6) =     0.000000000    
+
+ PARAMETER ARCT(I,7) =     0.000000000    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d30_fullbridge_k0_ansys_reac.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ STORE ENI      FROM ITEM=SMIS COMP=   1  FOR ALL SELECTED ELEMENTS
+
+ STORE EVYI     FROM ITEM=SMIS COMP=   2  FOR ALL SELECTED ELEMENTS
+
+ STORE EVZI     FROM ITEM=SMIS COMP=   3  FOR ALL SELECTED ELEMENTS
+
+ STORE ETI      FROM ITEM=SMIS COMP=   4  FOR ALL SELECTED ELEMENTS
+
+ STORE EMYI     FROM ITEM=SMIS COMP=   5  FOR ALL SELECTED ELEMENTS
+
+ STORE EMZI     FROM ITEM=SMIS COMP=   6  FOR ALL SELECTED ELEMENTS
+
+ STORE ENJ      FROM ITEM=SMIS COMP=   7  FOR ALL SELECTED ELEMENTS
+
+ STORE EVYJ     FROM ITEM=SMIS COMP=   8  FOR ALL SELECTED ELEMENTS
+
+ STORE EVZJ     FROM ITEM=SMIS COMP=   9  FOR ALL SELECTED ELEMENTS
+
+ STORE ETJ      FROM ITEM=SMIS COMP=  10  FOR ALL SELECTED ELEMENTS
+
+ STORE EMYJ     FROM ITEM=SMIS COMP=  11  FOR ALL SELECTED ELEMENTS
+
+ STORE EMZJ     FROM ITEM=SMIS COMP=  12  FOR ALL SELECTED ELEMENTS
+
+ SET PARAMETER DIMENSIONS ON  AELM TYPE=ARRA  DIMENSIONS=    12    13     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  12.000     BY  1.0000    
+
+ PARAMETER AELM(I,1) =     1.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ENI       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,2) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVYI      VALUE= -103500.000    
+
+ PARAMETER AELM(I,3) =    -103500.0000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVZI      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,4) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ETI       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,5) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMYI      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,6) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMZI      VALUE= -6900000.00    
+
+ PARAMETER AELM(I,7) =    -6900000.000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ENJ       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,8) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVYJ      VALUE= -103500.000    
+
+ PARAMETER AELM(I,9) =    -103500.0000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EVZJ      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,10) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB ETJ       VALUE=  0.00000000    
+
+ PARAMETER AELM(I,11) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMYJ      VALUE=  0.00000000    
+
+ PARAMETER AELM(I,12) =     0.000000000    
+
+ *GET  TMP       FROM  ELEM       1  ITEM=ETAB EMZJ      VALUE= -6641250.00    
+
+ PARAMETER AELM(I,13) =    -6641250.000    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= cb3d30_fullbridge_k0_ansys_elem.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ EXIT THE ANSYS POST1 DATABASE PROCESSOR
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.531
+
+
+
+ EXIT ANSYS WITHOUT SAVING DATABASE
+
+
+ NUMBER OF WARNING MESSAGES ENCOUNTERED=          0
+ NUMBER OF ERROR   MESSAGES ENCOUNTERED=          0
+
++--------------------- A N S Y S   S T A T I S T I C S ------------------------+
+
+Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
+Date Run: 11/24/2026   Time: 19:50     Process ID: 2816
+Operating System: Windows 10  (Build: 19045)
+
+Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
+
+Compiler: Intel(R) FORTRAN Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) C/C++ Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) Math Kernel Library Version 11.3.3 Product Build 20160413
+
+Number of machines requested            :    1
+Total number of cores available         :    8
+Number of physical cores available      :    4
+Number of processes requested           :    1
+Number of threads per process requested :    2
+Total number of cores requested         :    2 (Shared Memory Parallel)                    
+
+GPU Acceleration: Not Requested
+
+Job Name: cb3d30_fullbridge_k0_ansys
+Working Directory: D:\AI-work\BridgeStudio\cases\CB3D30_fullbridge_curvature
+
+Total CPU time for main thread                    :        0.5 seconds
+Total CPU time summed for all threads             :        0.8 seconds
+
+Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
+Elapsed time spent solution - preprocessing       :        0.0 seconds
+Elapsed time spent computing solution             :        0.1 seconds
+Elapsed time spent solution - postprocessing      :        0.0 seconds
+Elapsed time spent post-processing model (/POST1) :        0.0 seconds
+ 
+Equation solver used                              :            Sparse (symmetric)
+Equation solver computational rate                :        0.3 Mflops
+
+Maximum total memory used                         :       10.0 MB
+Maximum total memory allocated                    :     2112.0 MB
+Total physical memory available                   :         16 GB
+
++------------------ E N D   A N S Y S   S T A T I S T I C S -------------------+
+
+
+ *---------------------------------------------------------------------------*
+ |                                                                           |
+ |                            ANSYS RUN COMPLETED                            |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Ansys Release 18.0          Build 18.0         UP20161219     WINDOWS x64 |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Database Requested(-db)  1024 MB    Scratch Memory Requested      1024 MB |
+ | Maximum Database Used       1 MB    Maximum Scratch Memory Used      9 MB |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ |        CP Time      (sec) =          0.812       Time  =  19:50:30        |
+ |        Elapsed Time (sec) =         14.000       Date  =  11/24/2026      |
+ |                                                                           |
+ *---------------------------------------------------------------------------*

@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-11-24 19:42:46",
+  "created_at": "2026-11-24 19:52:28",
   "fem_head": "d45eaae",
-  "studio_head": "f3f1808",
-  "n_files": 275,
-  "aggregate": "d0eafa84980a8371ee48ed4e87f97f1e6f2dfa177faf659f1651e657c590fd6d",
+  "studio_head": "9f14bde",
+  "n_files": 277,
+  "aggregate": "4562857dc0d9548b3633d900b748640d9f1fc27930a67b7751926feaf2de8e43",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -199,6 +199,7 @@
     "studio_py/verify_curvature_ansys.py": "4f9962eae4c25719d0fa74f5f2b87a8f601adb761b479b1b4f27aea89ff42b9d",
     "studio_py/verify_curvature_cr_ansys.py": "69b3130c94f1b209def874afb8d522e7f79918d0fc3df4792ea9c4e43ac9a390",
     "studio_py/verify_curvature_from_profile.py": "fc34bb0849f87c97d4a3525f01d1fdd0249131ba0fce7a3c03a8d7843cdee560",
+    "studio_py/verify_curvature_fullbridge.py": "ecadcfb3e8dfcf3394d6fb0c373fdcfb49560ff9c3c09aab6f499562b0a4746f",
     "studio_py/verify_dual_plane_3d.py": "2991d8cf22014be5c51440c3d07dc7800f6a2677ceecfbd2a1a20194ccbefdb6",
     "studio_py/verify_dxf_section.py": "93453c549f3d79ed502f3c4f8205867ef32248fbc935a5f3f04d110342292e15",
     "studio_py/verify_envelope_3d.py": "6467b18bcc6a2902c872d2f51c9826ed88d6fe8e73e088c0d6a347713558a7b8",
@@ -243,7 +244,7 @@
     "studio_py/verify_x20_contract.py": "697f7042cfb144e86c3fd0cfded2acda7ad522b33268bd51207b7a567762f195",
     "studio_py/view_3d.py": "ec02347c2c9c0f16edfa2013f13c95d6bbe59ea5b818ef25ee0b5fc2f5ecd63e",
     "studio_py/viz.py": "2af4c14bc5d84e71399b94a348a82e77b1547d2dbd83e145ae2cf5169342136d",
-    "cases_driver/run_all.py": "fde5e6d5c4ee3d5b4f62e6150087f7d8868b6c0b84dca3c8eb77867b0a289177",
+    "cases_driver/run_all.py": "6d101afdd67dab1e33c1c0bcd114eecec79ac93c9f5b93dc61a720a29af66912",
     "cases_driver/run_cable_solver_smoke.py": "95d9a2afc4ef995fa4c56de8bd2545ee08f5f3f34fc37768c0d37599281583bf",
     "cases_driver/run_cases.py": "c534a249291d3bc168b1b5ff6d3adc9aeaf1e2a161692d1e6dd152a24b51e514",
     "cases_driver/run_cases_3d.py": "74cbaa1d1616da658f4a07b2f2bd4bede628fedc9da7e13b03c301b38a8d671c",
@@ -254,6 +255,7 @@
     "cases_driver/run_cases_completion.py": "34a51b4b6d40f042adc29bc782ed1c877e45168a5163e83d8e31ee181056464f",
     "cases_driver/run_cases_curvature.py": "d4ea4db050f1deea4fe8d019b5dbb0fae47c9dd60bdd5cf0b69df9ab1461f5c8",
     "cases_driver/run_cases_curvature_cr.py": "54069f266fb5dbefbcab693c1782e6e6fa14edd14ba8b9dc2c3c2aed566c6284",
+    "cases_driver/run_cases_curvature_fullbridge.py": "aa2ff045c3ac81dceffb703e3c70ff2a8899610f2b86693a0e39a8a912b79758",
     "cases_driver/run_cases_erection.py": "d03cba3522aa6535ab31b38c8e324f746c252f31036c242be1de2bbda09fdb78",
     "cases_driver/run_cases_frame.py": "8a8fb1d53ca8e6cb7cccfa54f56d85b9026fa955a4cd0361ccebc18d4f446710",
     "cases_driver/run_cases_limit_point.py": "46d5a54db2b50c7ac945ca61d286a9f9059a849474ac14cc31c2990d9e6d22ef",
@@ -278,8 +280,8 @@
     "cases_driver/analytic_anchors.py": "9879f78b5521684336cfed26b5a0d4172f40477bb469f0f5283b28e5b168ab5d",
     "cases_driver/emit_combo_section.py": "8c7ea78c1cdd0fcfa52412fab935cf3e11effe8656845cfe471c38b9a098a597",
     "cases_driver/env_config.py": "0b9951eb4357dcbf9207965f1e53c0261cf2e33e0abc0167dc6d5b822b8a528e",
-    "cases_driver/merge_calcbook.py": "0aee6f4f4aeff2cea556ef21d990cb533ca7e4455e8a42d56e6c1a248ae3e971",
-    "cases_driver/recompute.py": "de24edc0d0bba77c4e5fbd49efdb13f7d7cf6698222a4065f2c043ff48dd3acc"
+    "cases_driver/merge_calcbook.py": "f13b27cc5e4038a827a3f5fffffb33798817d6acc7a3357c2db30e2043b1eeae",
+    "cases_driver/recompute.py": "57415cac083ec93c502277a1db684b1ea295e63eb8c1d2b9fa3a9bf5ae6b62d8"
   },
   "note": "baseline 只锚定建立时刻的源码；不回溯证明更早归档与当时源码一致。源码变动后 check --check-source 报 STALE，需 recompute 复算。"
 }

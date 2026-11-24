@@ -1,0 +1,8 @@
+CASE CB3D30  CB3D30 full-bridge stepped kappa0 -> ANSYS BEAM4 equivalent moments
+$ D:\AI-work\FEM-Eigen\build\example_3d_report.exe cb3d30_fullbridge_k0.dat --curvature-detail
+[FEM] exit=0
+    report written: cb3d30_fullbridge_k0.report.txt
+    curvature written: cb3d30_fullbridge_k0.curvature.txt
+$ C:\Program Files\ANSYS Inc\v180\ANSYS\bin\winx64\ANSYS180.exe -b -j cb3d30_fullbridge_k0_ansys -i cb3d30_fullbridge_k0.inp -o cb3d30_fullbridge_k0_ansys.out
+[ANSYS] exit=0
+[ANSYS-LOG] errors=0 warnings=0

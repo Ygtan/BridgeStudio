@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>CB3D30_fullbridge_curvature · 校核计算书</title><style>
+:root{--fg:#1f2328;--mut:#59636e;--bd:#d0d7de;--bg:#fff;--soft:#f6f8fa}
+*{box-sizing:border-box}body{font:15px/1.7 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+color:var(--fg);max-width:960px;margin:32px auto;padding:0 24px}
+h1{font-size:25px;border-bottom:2px solid var(--fg);padding-bottom:10px}
+h2{font-size:18px;margin-top:30px;border-bottom:1px solid var(--bd);padding-bottom:6px}
+h3{font-size:15px;margin-top:20px}.badge{display:inline-block;color:#fff;padding:3px 11px;
+border-radius:12px;font-size:13px;font-weight:600;vertical-align:middle}
+.meta{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:12px 18px}
+.meta div{padding:2px 0}.k{color:var(--mut);display:inline-block;min-width:118px}
+pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:14px;
+white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
+padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
+padding-top:12px;color:var(--mut);font-size:12.5px}
+</style></head><body>
+<h1>CB3D30_fullbridge_curvature <span class="badge" style="background:#0969da">B 档 · ANSYS 商业软件对标</span></h1>
+<p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
+每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+
+<h2>一、档位口径 <span class="badge" style="background:#0969da">B</span></h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<div class="note">档位定义权威来源：<code>cases/INDEX.md</code> §1；本报告档位由
+<code>cases/merge_calcbook.py::TIER_MAP</code> 显式登记，新增算例未登记会硬报错。</div>
+
+<h2>二、报告来源与冻结信息（B 档）</h2>
+<div class="meta">
+<div><span class="k">算例目录</span>CB3D30_fullbridge_curvature</div>
+<div><span class="k">校核报告</span>compare_report.txt</div>
+<div><span class="k">冻结 SHA256</span><code>205e628f49abe47dbf98a37548645961ad95f364b46cf1bb0ca3a3ea34fdec8e</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
+<div><span class="k">判定原文</span>总判定: PASS —— 80 项逐值对拍</div>
+<div><span class="k">冻结时间</span>2026-11-24 19:47:54</div>
+<div><span class="k">产物计数</span>前处理 2 / APDL 1 / FEM 1 / ANSYS 4 / 证据 2</div>
+</div>
+<p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
+不修改、不重新冻结。</p>
+
+<h2>三、判定行清单（B 档）</h2>
+<table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
+<tbody><tr><td>节点1 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点1 DOF2 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点1 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点1 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点1 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点1 DOF6 位移            FEM      0.0005125  ANSYS/ref      0.0005125  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点2 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点2 DOF2 位移            FEM   0.0006640625  ANSYS/ref   0.0006640625  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点2 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点2 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点2 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点2 DOF6 位移            FEM     2.1875e-05  ANSYS/ref     2.1875e-05  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点3 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点3 DOF2 位移            FEM      0.0004375  ANSYS/ref      0.0004375  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点3 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点3 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点3 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点3 DOF6 位移            FEM        -0.0002  ANSYS/ref        -0.0002  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点4 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点4 DOF2 位移            FEM    -7.8125e-06  ANSYS/ref    -7.8125e-06  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点4 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点4 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点4 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点4 DOF6 位移            FEM   -0.000153125  ANSYS/ref   -0.000153125  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点5 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点5 DOF2 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点5 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点5 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点5 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点5 DOF6 位移            FEM      0.0001625  ANSYS/ref      0.0001625  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点6 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点6 DOF2 位移            FEM      3.125e-05  ANSYS/ref      3.125e-05  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点6 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点6 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点6 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点6 DOF6 位移            FEM     -0.0001375  ANSYS/ref     -0.0001375  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点7 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点7 DOF2 位移            FEM      -0.000375  ANSYS/ref      -0.000375  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点7 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点7 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点7 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点7 DOF6 位移            FEM     -0.0001875  ANSYS/ref     -0.0001875  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点8 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点8 DOF2 位移            FEM    -0.00059375  ANSYS/ref    -0.00059375  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点8 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点8 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点8 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点8 DOF6 位移            FEM       1.25e-05  ANSYS/ref       1.25e-05  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点9 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点9 DOF2 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点9 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点9 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点9 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点9 DOF6 位移            FEM      0.0004625  ANSYS/ref      0.0004625  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点10 DOF1 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点10 DOF2 位移           FEM   0.0006171875  ANSYS/ref   0.0006171875  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点10 DOF3 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点10 DOF4 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点10 DOF5 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点10 DOF6 位移           FEM     2.8125e-05  ANSYS/ref     2.8125e-05  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点11 DOF1 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点11 DOF2 位移           FEM      0.0004375  ANSYS/ref      0.0004375  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点11 DOF3 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点11 DOF4 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点11 DOF5 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点11 DOF6 位移           FEM      -0.000175  ANSYS/ref      -0.000175  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点12 DOF1 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点12 DOF2 位移           FEM    3.90625e-05  ANSYS/ref    3.90625e-05  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点12 DOF3 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点12 DOF4 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点12 DOF5 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点12 DOF6 位移           FEM   -0.000146875  ANSYS/ref   -0.000146875  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点13 DOF1 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点13 DOF2 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点13 DOF3 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点13 DOF4 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点13 DOF5 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>节点13 DOF6 位移           FEM      0.0001125  ANSYS/ref      0.0001125  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>带 κ0 单元数               FEM             10  ANSYS/ref             10  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>等效节点力矩条数&gt;0             FEM              1  ANSYS/ref              1  rel=0.00e+00 PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 80 项逐值对拍</td><td class='pass'>PASS</td></tr></tbody></table>
+<p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
+
+<h2>四、报告章节结构（B 档）</h2>
+<ul><li>【1】FEM vs ANSYS 逐节点位移/转角（rtol=1e-6）</li><li>【2】口径声明（不要读成 B5 升 Y）</li><li>【3】ANSYS 日志与链路</li></ul>
+
+<h2>五、校核报告原文（B 档，逐字搬运）</h2>
+<pre>====================================================================================
+CB3D30 全桥阶梯 κ0 → ANSYS BEAM4 等效节点力矩对拍
+====================================================================================
+确定性报告（无墙上时钟）
+模型: 3×10m 三跨连续梁 12 单元阶梯 K0Z（My 图离散演示）：逐节点位移/转角 + 逐支座反力 FEM vs ANSYS 逐值对拍
+κ0 阶梯: -0.0002/-0.0001/0/0.0001/-0.00015/-5e-05/5e-05/0.00015/-0.0002/-0.0001/0/0.0001 (1/m)
+内核曲率明细状态: 已读出无应力曲率明细（10 单元）
+
+【1】FEM vs ANSYS 逐节点位移/转角（rtol=1e-6）
+  节点1 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF2 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点1 DOF6 位移            FEM      0.0005125  ANSYS/ref      0.0005125  rel=0.00e+00 PASS
+  节点2 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF2 位移            FEM   0.0006640625  ANSYS/ref   0.0006640625  rel=0.00e+00 PASS
+  节点2 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点2 DOF6 位移            FEM     2.1875e-05  ANSYS/ref     2.1875e-05  rel=0.00e+00 PASS
+  节点3 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点3 DOF2 位移            FEM      0.0004375  ANSYS/ref      0.0004375  rel=0.00e+00 PASS
+  节点3 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点3 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点3 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点3 DOF6 位移            FEM        -0.0002  ANSYS/ref        -0.0002  rel=0.00e+00 PASS
+  节点4 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点4 DOF2 位移            FEM    -7.8125e-06  ANSYS/ref    -7.8125e-06  rel=0.00e+00 PASS
+  节点4 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点4 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点4 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点4 DOF6 位移            FEM   -0.000153125  ANSYS/ref   -0.000153125  rel=0.00e+00 PASS
+  节点5 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点5 DOF2 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点5 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点5 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点5 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点5 DOF6 位移            FEM      0.0001625  ANSYS/ref      0.0001625  rel=0.00e+00 PASS
+  节点6 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点6 DOF2 位移            FEM      3.125e-05  ANSYS/ref      3.125e-05  rel=0.00e+00 PASS
+  节点6 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点6 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点6 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点6 DOF6 位移            FEM     -0.0001375  ANSYS/ref     -0.0001375  rel=0.00e+00 PASS
+  节点7 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点7 DOF2 位移            FEM      -0.000375  ANSYS/ref      -0.000375  rel=0.00e+00 PASS
+  节点7 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点7 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点7 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点7 DOF6 位移            FEM     -0.0001875  ANSYS/ref     -0.0001875  rel=0.00e+00 PASS
+  节点8 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点8 DOF2 位移            FEM    -0.00059375  ANSYS/ref    -0.00059375  rel=0.00e+00 PASS
+  节点8 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点8 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点8 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点8 DOF6 位移            FEM       1.25e-05  ANSYS/ref       1.25e-05  rel=0.00e+00 PASS
+  节点9 DOF1 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点9 DOF2 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点9 DOF3 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点9 DOF4 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点9 DOF5 位移            FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点9 DOF6 位移            FEM      0.0004625  ANSYS/ref      0.0004625  rel=0.00e+00 PASS
+  节点10 DOF1 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点10 DOF2 位移           FEM   0.0006171875  ANSYS/ref   0.0006171875  rel=0.00e+00 PASS
+  节点10 DOF3 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点10 DOF4 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点10 DOF5 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点10 DOF6 位移           FEM     2.8125e-05  ANSYS/ref     2.8125e-05  rel=0.00e+00 PASS
+  节点11 DOF1 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点11 DOF2 位移           FEM      0.0004375  ANSYS/ref      0.0004375  rel=0.00e+00 PASS
+  节点11 DOF3 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点11 DOF4 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点11 DOF5 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点11 DOF6 位移           FEM      -0.000175  ANSYS/ref      -0.000175  rel=0.00e+00 PASS
+  节点12 DOF1 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点12 DOF2 位移           FEM    3.90625e-05  ANSYS/ref    3.90625e-05  rel=0.00e+00 PASS
+  节点12 DOF3 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点12 DOF4 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点12 DOF5 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点12 DOF6 位移           FEM   -0.000146875  ANSYS/ref   -0.000146875  rel=0.00e+00 PASS
+  节点13 DOF1 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点13 DOF2 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点13 DOF3 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点13 DOF4 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点13 DOF5 位移           FEM              0  ANSYS/ref              0  rel=0.00e+00 PASS
+  节点13 DOF6 位移           FEM      0.0001125  ANSYS/ref      0.0001125  rel=0.00e+00 PASS
+  带 κ0 单元数               FEM             10  ANSYS/ref             10  rel=0.00e+00 PASS
+  等效节点力矩条数&gt;0             FEM              1  ANSYS/ref              1  rel=0.00e+00 PASS
+
+【2】口径声明（不要读成 B5 升 Y）
+  逐单元常曲率阶梯，非真实全桥 My 反算；κ0 为设计给定演示输入。
+  端内力 M=EI(κ−κ0) 需显式扣 EI·κ0 才与 ANSYS 本构同口径；本算例
+  只对位移/转角逐值 + 等效节点力矩条数，不对端内力直接比。
+  不宣称规范成桥优化、不接真实制造参数、B5 仍 P。
+
+【3】ANSYS 日志与链路
+  errors=0 warnings=0；FEM exit=0 ANSYS exit=0
+  等效节点力矩条数 n_eq=13；最大相对差 0.00e+00
+
+总判定: PASS —— 80 项逐值对拍
+====================================================================================
+</pre>
+
+<h2>六、口径边界声明（B 档）</h2>
+<p>本报告与 ANSYS 对标（含 NLGEOM / ARCLEN 非线性工况），无独立闭式解；「PASS」指与 ANSYS 一致，不代表有解析锚点。</p>
+<ul>
+<li>本计算书是<strong>文档合流</strong>，不是第二次求解；力学数值只在原报告与
+    <code>verify_analytic_anchors.py</code> 中产生。</li>
+<li>档位「和谁比」以每章标题为准；跨档比较（如把 C 档 PASS 与 A 档对标并列）不成立。</li>
+<li>回归可信度三层：归档指纹 <code>run_all.py check</code> → 源码陈旧
+    <code>source_fingerprint.py</code> → 当前内核复算 <code>recompute.py</code>；
+    本计算书不替代任一层。</li>
+</ul>
+
+<div class="footer">BridgeStudio · 校核报告合流计算书 · 档位 B ·
+由 <code>cases/merge_calcbook.py</code> 生成，内容确定、重跑逐位一致。</div>
+</body></html>
