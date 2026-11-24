@@ -1176,6 +1176,13 @@ STAGE、把 σl2/σl6 的选项映射到 2D」。本轮**只补 2D 缺的阶段�
 - **形心/梁轴偏移（用户当场指出）**：本截面真实形心距底 1.4592m / 距顶 1.0408m，**相对几何中心偏高 0.2092m（8.4% 梁高）**——顶板悬挑+顶底不等厚所致。P1/P2 形心固定在 h/2（几何中心）；梁轴若据此取值，每 1N 轴力附加弯矩 0.2092 N·m，预应力偏心距系统性偏差。对拍器据此独立升格 MISMATCH。
 - **对拍结论（诚实）**：真值 A=10.45m² / IY=10.0843m⁴ / IZ=175.1394m⁴；P1 等效 A 差 −19.7% / IZ 差 −43.9%，Q1 仿射更差。严格分解 `DXF−P1=Δ外轮廓1.58−Δ内腔(−0.48)=2.06m²` 残差 1.78e-15，证明差异源于参数模型不含悬挑顶板/不等厚/倒角，非解析错误。**判定 MISMATCH：该 CAD 断面不能由 P1/Q1 代表，禁止据此出图或送求解链。**
 - **证据与边界**：`verify_dxf_section.py` 49/49，CI 登记 `5h/9`；能力矩阵两行记 P/P 不升格；只读几何，不写 .dat、不进 ModelSpec3D。App 副本 `dxf_section.py` / `dxf_section_compare.py` 同步。**未做**：悬挑顶板/不等厚/倒角的参数化建模（P1/Q1 无法表达），需另立 R2。
+### 阶段 R2：真实箱梁截面参数模型 + 同步交互图 + 普通钢筋派生（2026-11-24，用户要求悬挑/斜腹板入前处理并考虑形心/钢筋输入）
+
+- **几何核心** `box_section_girder.py::GirderBoxSection3D`：悬挑顶板 + **等厚斜腹板**（`web_skew` 度，水平投影厚 `tw` 口径、法向厚 tw·cosθ，非 Q1 仿射）+ 顶底不等厚 + 加腋 + 内腔倒角；多边形格林定理算 A/IY/IZ 并平行移到**真实形心**，It 用多室 Bredt 斜壁 `∫ds/tn=(h_mid²+Δ²)/(h_mid·tw)`、顶底板壁分别除 `tf_top/tf_bot`。默认零污染（无悬挑/等厚/竖直/无加腋倒角时委托 P1，8 量逐位 0 差）；逐位复现 `section-c.dxf` 真值 A/IY/IZ ~1e-13、EY=0.209226——R1 判 MISMATCH 的断面现可建模。生成命令 `python girder_section_diagram.py --preset section-c --out xxx.html`。
+- **同步交互图** `girder_section_diagram.py`：SVG 顶点直接取页面 JS 引擎的 OUTER/HOLES（图形与数值同源），滑块联动悬挑/倾角/顶底厚/加腋/倒角，标真实形心红十字 + 几何中心灰虚线 + N·EY 提示；JS 引擎逐式移植 Python 核心，单文件离线无 CDN/fetch；预设 section-c/skew/twin。
+- **普通钢筋派生（用户要求预留输入原则）**：`derive_rebar_fields()` / `to_rebar_spec()` opt-in——**几何字段全派生**（正弯矩面 bf=顶全宽含悬挑/hf=顶板厚、负弯矩面 bf_neg=底宽/hf_neg=底板厚、b=Σ腹板水平投影、hollow、EY/形心距底留痕），**配筋量显式必填**（As 不给即拒绝，绝不编配筋），负弯矩面默认启用、梁格 n_lines 均分。派生 `RebarSpec3D` 经 `result_3d._capacity_sections` → `flexural_capacity`/`shear_capacity` 全链贯通，正/负弯矩面各按 16000/11000 宽度验算。复用既有契约，不新建、不写 .dat、不进求解。
+- **证据与边界**：`verify_box_section_girder.py` 64/64——默认零污染、真值复现、三角扇独立对拍、斜腹板 Bredt 闭式、钢筋派生/验算链贯通、负例、Node 真跑 JS 引擎 4 组×9 量交叉（worst 5.31e-15）、App 副本；CI 登记 `5i/9`。能力矩阵几何/图形 P/Y、钢筋派生 P/P 不升格。边界：等效梁一阶模型（非板壳精细解）、畸变扭转/剪力滞沿宽分布不在本层；钢筋派生只给 RebarSpec3D，Mu/Vu 判定仍由既有验算层负责。App 副本 `box_section_girder.py` / `girder_section_diagram.py` 同步。
+
 
 
 
