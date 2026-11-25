@@ -1,0 +1,10 @@
+ANSYS 18.0 COMBIN14+MASS21+CE  vs  FEM-Eigen 原生 INERTER
+M=1kg  K1=1000N/m  K2=100N/m  b=10kg
+
+mode       f_ANSYS[Hz]       f_FEM[Hz]     f_exact[Hz]     u2/u1 ANSYS       u2/u1 FEM     u2/u1 exact
+1          0.479670389     0.479670389     0.479670389      -9.9091666      -9.9091666      -9.9091666
+2          5.280771230     5.280771230     5.280771230       1.0091666       1.0091666       1.0091666
+
+一阶相对位移放大 |u2/u1| = 9.9092  (>5 判据通过)
+CE 约束逐模态成立；ANSYS(CE 惯容) 与 FEM-Eigen(原生 INERTER) 频率/振型比一致。
+结论：MASS21+CE 可等效 FEM-Eigen 的 INERTER；该算例为 ANSYS 18.0 真跑，不是口径折算。

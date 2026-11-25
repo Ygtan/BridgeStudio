@@ -1,0 +1,728 @@
+
+ ANSYS Multiphysics                                
+
+
+ *------------------------------------------------------------------*
+ |                                                                  |
+ |   W E L C O M E   T O   T H E   A N S Y S (R)  P R O G R A M     |
+ |                                                                  |
+ *------------------------------------------------------------------*
+
+
+
+
+ ***************************************************************
+ *            ANSYS Release 18.0     LEGAL NOTICES             *
+ ***************************************************************
+ *                                                             *
+ * Copyright 2016 SAS IP, Inc.  All rights reserved.           *
+ * Unauthorized use, distribution or duplication is            *
+ * prohibited.                                                 *
+ *                                                             *
+ * Ansys is a registered trademark of ANSYS, Inc. or its       *
+ * subsidiaries in the United States or other countries.       *
+ * See the ANSYS, Inc. online documentation or the ANSYS, Inc. *
+ * documentation CD or online help for the complete Legal      *
+ * Notice.                                                     *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * THIS ANSYS SOFTWARE PRODUCT AND PROGRAM DOCUMENTATION       *
+ * INCLUDE TRADE SECRETS AND CONFIDENTIAL AND PROPRIETARY      *
+ * PRODUCTS OF ANSYS, INC., ITS SUBSIDIARIES, OR LICENSORS.    *
+ * The software products and documentation are furnished by    *
+ * ANSYS, Inc. or its subsidiaries under a software license    *
+ * agreement that contains provisions concerning               *
+ * non-disclosure, copying, length and nature of use,          *
+ * compliance with exporting laws, warranties, disclaimers,    *
+ * limitations of liability, and remedies, and other           *
+ * provisions.  The software products and documentation may be *
+ * used, disclosed, transferred, or copied only in accordance  *
+ * with the terms and conditions of that software license      *
+ * agreement.                                                  *
+ *                                                             *
+ * ANSYS, Inc. is a UL registered                              *
+ * ISO 9001:2008 company.                                      *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * This product is subject to U.S. laws governing export and   *
+ * re-export.                                                  *
+ *                                                             *
+ * For U.S. Government users, except as specifically granted   *
+ * by the ANSYS, Inc. software license agreement, the use,     *
+ * duplication, or disclosure by the United States Government  *
+ * is subject to restrictions stated in the ANSYS, Inc.        *
+ * software license agreement and FAR 12.212 (for non-DOD      *
+ * licenses).                                                  *
+ *                                                             *
+ ***************************************************************
+
+ Release 18.0
+     
+ Point Releases and Patches installed:   
+     
+ ANSYS, Inc. Products Release 18.0   
+ ANSYS Mechanical Products Release 18.0  
+ ANSYS Autodyn Release 18.0  
+ ANSYS LS-DYNA Release 18.0  
+ ANSYS AIM Release 18.0  
+ ANSYS CFX (includes ANSYS CFD-Post) Release 18.0
+ ANSYS Fluent (includes ANSYS CFD-Post) Release 18.0 
+ ANSYS TurboGrid Release 18.0
+ ANSYS FENSAP-ICE Release 18.0   
+ ANSYS Polyflow (includes ANSYS CFD-Post) Release 18.0   
+ ANSYS Forte Release 18.0
+ ANSYS Chemkin Release 18.0  
+ ANSYS ICEM CFD Release 18.0 
+ ANSYS Aqwa Release 18.0 
+ ANSYS Icepak (includes ANSYS CFD-Post) Release 18.0 
+ AutoCAD Release 18.0
+ ACIS Release 18.0   
+ Catia, Version 4 Release 18.0   
+ Catia, Version 6 Release 18.0   
+ Creo Elements/Direct Modeling Release 18.0  
+ Inventor Release 18.0   
+ JTOpen Release 18.0 
+ NX Release 18.0 
+ Parasolid Release 18.0  
+ Creo Parametric (formerly Pro/ENGINEER) Release 18.0
+ Solid Edge Release 18.0 
+ SolidWorks Release 18.0 
+ ANSYS, Inc. License Manager Release 18.0
+
+
+          *****  ANSYS COMMAND LINE ARGUMENTS  *****
+  INITIAL JOBNAME              = inerter_ce                                                                                                                                                                                                                                              
+  BATCH MODE REQUESTED (-b)    = LIST
+  INPUT FILE COPY MODE (-c)    = COPY
+
+ RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
+ CURRENT JOBNAME=inerter_ce  18:55:31  NOV 25, 2026 CP=      0.188
+
+     1  /BATCH  
+     2  /TITLE,INERTER via CE - spring mass relative displacement amplification 
+     3  ! ANSYS 18.0 batch verification of FEM-Eigen native INERTER (S2).   
+     4  ! Auxiliary MASS21 (b kg) is constrained by CE so that  
+     5  !   UX(3) - UX(1) + UX(2) = 0   ->  u3 = u1 - u2
+     6  ! The CE reaction distributes b*a3 to node 1 (-) and node 2 (+), i.e. exactly   
+     7  !   F = b*(a1-a2)   (a two-terminal inerter, no ground reference).  
+     8  ! Physical system: primary mass M at node 1 with spring K1 to ground,   
+     9  !   secondary node 2 with spring K2 to ground, inerter b between 1 and 2.   
+    10  /PREP7  
+    11  ET,1,MASS21 
+    12  ET,2,COMBIN14   
+    13  KEYOPT,2,2,1
+    14  R,1,1.0,0,0,0,0,0          ! M = 1 kg, UX only  
+    15  R,2,1000.0                 ! K1 = 1000 N/m (node 1 -> ground)   
+    16  R,3,100.0                  ! K2 = 100 N/m  (node 2 -> ground)   
+    17  R,4,10.0,0,0,0,0,0         ! b = 10 kg auxiliary mass at node 3 
+    18      
+    19  N,1,0,0,0   
+    20  N,2,1,0,0   
+    21  N,3,0,1,0                  ! auxiliary mass node, only tied by CE   
+    22  N,4,0,0,0                  ! ground for K1 (coincident with 1; KEYOPT(2)=1) 
+    23  N,5,1,0,0                  ! ground for K2 (coincident with 2; KEYOPT(2)=1) 
+    24      
+    25  TYPE,1  
+    26  REAL,1  
+    27  E,1 
+    28  TYPE,1  
+    29  REAL,4  
+    30  E,3 
+    31  TYPE,2  
+    32  REAL,2  
+    33  E,1,4   
+    34  TYPE,2  
+    35  REAL,3  
+    36  E,2,5   
+    37      
+    38  ! CE: u3 = u1 - u2  (coefficients on node 3 / node 1 / node 2)  
+    39  CE,1,0,3,UX,1,1,UX,-1,2,UX,1
+    40      
+    41  ! Every node keeps only UX free; other DOFs are fixed.  
+    42  D,1,UY,0
+    43  D,1,UZ,0
+    44  D,1,ROTX,0  
+    45  D,1,ROTY,0  
+    46  D,1,ROTZ,0  
+    47  D,2,UY,0
+    48  D,2,UZ,0
+    49  D,2,ROTX,0  
+    50  D,2,ROTY,0  
+    51  D,2,ROTZ,0  
+    52  D,3,UY,0
+    53  D,3,UZ,0
+    54  D,3,ROTX,0  
+    55  D,3,ROTY,0  
+    56  D,3,ROTZ,0  
+    57  D,4,UX,0
+    58  D,4,UY,0
+    59  D,4,UZ,0
+    60  D,4,ROTX,0  
+    61  D,4,ROTY,0  
+    62  D,4,ROTZ,0  
+    63  D,5,UX,0
+    64  D,5,UY,0
+    65  D,5,UZ,0
+    66  D,5,ROTX,0  
+    67  D,5,ROTY,0  
+    68  D,5,ROTZ,0  
+    69  FINISH  
+    70      
+    71  /SOLU   
+    72  ANTYPE,MODAL
+    73  MODOPT,LANB,2   
+    74  MXPAND,2,,,YES  
+    75  SOLVE   
+    76  FINISH  
+    77      
+    78  /POST1  
+    79  *DIM,AMOD,ARRAY,2,5 
+    80  *DO,I,1,2   
+    81   SET,1,I
+    82   *GET,F,MODE,I,FREQ 
+    83   *GET,U1,NODE,1,U,X 
+    84   *GET,U2,NODE,2,U,X 
+    85   *GET,U3,NODE,3,U,X 
+    86   AMOD(I,1)=I
+    87   AMOD(I,2)=F
+    88   AMOD(I,3)=U1   
+    89   AMOD(I,4)=U2   
+    90   AMOD(I,5)=U3   
+    91  *ENDDO  
+    92  *CFOPEN,inerter_ce_modal,csv
+    93  *VWRITE,AMOD(1,1),AMOD(1,2),AMOD(1,3),AMOD(1,4),AMOD(1,5)   
+    94   (1X,F8.0,4(1X,E18.10)) 
+    95  *CFCLOS 
+    96  FINISH  
+    97  /EXIT,NOSAVE
+
+ RUN SETUP PROCEDURE FROM FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans
+
+ /INPUT FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans  LINE=       0
+
+ TITLE= 
+ INERTER via CE - spring mass relative displacement amplification              
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:55:31  NOV 25, 2026 CP=      0.219
+
+ INERTER via CE - spring mass relative displacement amplification              
+
+
+
+          ***** ANSYS ANALYSIS DEFINITION (PREP7) *****
+
+ ELEMENT TYPE       1 IS MASS21       STRUCTURAL MASS             
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       2 IS COMBIN14     SPRING-DAMPER               
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       2 IS COMBIN14     SPRING-DAMPER               
+  KEYOPT( 1- 6)=        0      1      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ REAL CONSTANT SET       1  ITEMS   1 TO   6
+    1.0000       0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       2  ITEMS   1 TO   6
+    1000.0       0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       3  ITEMS   1 TO   6
+    100.00       0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       4  ITEMS   1 TO   6
+    10.000       0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ NODE         1  KCS=      0  X,Y,Z=  0.0000       0.0000       0.0000     
+
+ NODE         2  KCS=      0  X,Y,Z=  1.0000       0.0000       0.0000     
+
+ NODE         3  KCS=      0  X,Y,Z=  0.0000       1.0000       0.0000     
+
+ NODE         4  KCS=      0  X,Y,Z=  0.0000       0.0000       0.0000     
+
+ NODE         5  KCS=      0  X,Y,Z=  1.0000       0.0000       0.0000     
+
+ ELEMENT TYPE SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      1       1
+
+ ELEMENT TYPE SET TO         1
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT      2       3
+
+ ELEMENT TYPE SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT      3       1      4
+
+ ELEMENT TYPE SET TO         2
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT      4       2      5
+
+ CONSTRAINT EQUATION NO.     1 HAS     3 TERMS.  CONSTANT=  0.000000    
+ NODE=       3  DIR= UX    COEFFICIENT=  1.000000    
+ NODE=       1  DIR= UX    COEFFICIENT= -1.000000    
+ NODE=       2  DIR= UX    COEFFICIENT=  1.000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            5 TO           5 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.219
+
+
+
+ *****  ANSYS SOLUTION ROUTINE  *****
+
+
+ PERFORM A MODAL ANALYSIS
+  THIS WILL BE A NEW ANALYSIS
+
+
+ USE SYM. BLOCK LANCZOS MODE EXTRACTION METHOD
+  EXTRACT    2 MODES
+  NORMALIZE THE MODE SHAPES TO THE MASS MATRIX
+
+
+ NUMBER OF MODES TO EXPAND=     2
+  CALCULATE ELEMENT RESULTS AND NODAL DOF SOLUTION
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:55:31  NOV 25, 2026 CP=      0.219
+
+ INERTER via CE - spring mass relative displacement amplification              
+
+
+
+                       S O L U T I O N   O P T I O N S
+
+   PROBLEM DIMENSIONALITY. . . . . . . . . . . . .3-D                  
+   DEGREES OF FREEDOM. . . . . . UX   UY   UZ   ROTX ROTY ROTZ
+   ANALYSIS TYPE . . . . . . . . . . . . . . . . .MODAL                
+      EXTRACTION METHOD. . . . . . . . . . . . . .BLOCK LANCZOS
+   NUMBER OF MODES TO EXTRACT. . . . . . . . . . .     2
+   GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
+   NUMBER OF MODES TO EXPAND . . . . . . . . . . .     2
+   ELEMENT RESULTS CALCULATION . . . . . . . . . .ON 
+
+                      L O A D   S T E P   O P T I O N S
+
+   LOAD STEP NUMBER. . . . . . . . . . . . . . . .     1
+   THERMAL STRAINS INCLUDED IN THE LOAD VECTOR . .   YES
+   PRINT OUTPUT CONTROLS . . . . . . . . . . . . .NO PRINTOUT
+   DATABASE OUTPUT CONTROLS. . . . . . . . . . . .ALL DATA WRITTEN
+
+
+
+
+            **** CENTER OF MASS, MASS, AND MASS MOMENTS OF INERTIA ****
+
+  CALCULATIONS ASSUME ELEMENT MASS AT ELEMENT CENTROID
+
+  TOTAL MASS =   3.6667    
+
+                           MOM. OF INERTIA         MOM. OF INERTIA
+  CENTER OF MASS            ABOUT ORIGIN        ABOUT CENTER OF MASS
+
+  XC =   0.0000          IXX =    3.333          IXX =   0.3030    
+  YC =  0.90909          IYY =    0.000          IYY =    0.000    
+  ZC =   0.0000          IZZ =    3.333          IZZ =   0.3030    
+                         IXY =    0.000          IXY =    0.000    
+                         IYZ =    0.000          IYZ =    0.000    
+                         IZX =    0.000          IZX =    0.000    
+
+
+ AN AVERAGE OF THE X-, Y-, AND Z-DIRECTION MASS TERMS ARE USED FOR MASS21   ELEMENTS.
+
+
+  *** MASS SUMMARY BY ELEMENT TYPE ***
+
+  TYPE      MASS
+     1   3.66667    
+
+ Range of element maximum matrix coefficients in global coordinates
+ Maximum = 1000 at element 3.                                            
+ Minimum = 100 at element 4.                                             
+
+   *** ELEMENT MATRIX FORMULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         2  MASS21        0.000   0.000000
+        2         2  COMBIN14      0.000   0.000000
+ Time at end of element matrix formulation CP = 0.25.                    
+
+  BLOCK LANCZOS CALCULATION OF UP TO    2 EIGENVECTORS.
+  NUMBER OF EQUATIONS              =            2
+  MAXIMUM WAVEFRONT                =           12
+  MAXIMUM MODES STORED             =            2
+  MINIMUM EIGENVALUE               =  0.00000E+00
+  MAXIMUM EIGENVALUE               =  0.10000E+31
+
+  Memory allocated for solver =          15.259 MB
+  Memory required for in-core =           0.002 MB
+  Memory required for out-of-core =       0.002 MB
+
+
+ *** NOTE ***                            CP =       0.406   TIME= 18:55:31
+ The Block Lanczos solver is currently running in the in-core memory     
+ mode.  This memory mode uses the most amount of memory in order to      
+ avoid using the hard drive as much as possible, which most often        
+ results in the fastest solution time.  This mode is recommended if      
+ enough physical memory is present to accommodate all of the solver      
+ data.                                                                   
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:55:31  NOV 25, 2026 CP=      0.422
+
+ INERTER via CE - spring mass relative displacement amplification              
+
+
+
+ *** FREQUENCIES FROM BLOCK LANCZOS ITERATION ***
+
+  MODE    FREQUENCY (HERTZ)      
+
+
+    1    0.4796703892231    
+    2     5.280771229513    
+
+   *** ELEMENT RESULT CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         2  MASS21        0.000   0.000000
+        2         2  COMBIN14      0.000   0.000000
+
+   *** NODAL LOAD CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         2  MASS21        0.000   0.000000
+        2         2  COMBIN14      0.000   0.000000
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:55:31  NOV 25, 2026 CP=      0.469
+
+ INERTER via CE - spring mass relative displacement amplification              
+
+
+
+
+
+          ***** PARTICIPATION FACTOR CALCULATION *****  X  DIRECTION
+                                                                                  CUMULATIVE     RATIO EFF.MASS
+  MODE   FREQUENCY       PERIOD      PARTIC.FACTOR     RATIO    EFFECTIVE MASS   MASS FRACTION   TO TOTAL MASS
+     1    0.479670        2.0848        3.2189        1.000000     10.3613        0.740094         2.82581    
+     2     5.28077       0.18937        1.9075        0.592604     3.63868         1.00000        0.992368    
+ -----------------------------------------------------------------------------------------------------------------
+   sum                                                             14.0000                         3.81818    
+ -----------------------------------------------------------------------------------------------------------------
+
+
+
+          ***** PARTICIPATION FACTOR CALCULATION *****  Y  DIRECTION
+                                                                                  CUMULATIVE     RATIO EFF.MASS
+  MODE   FREQUENCY       PERIOD      PARTIC.FACTOR     RATIO    EFFECTIVE MASS   MASS FRACTION   TO TOTAL MASS
+     1    0.479670        2.0848        0.0000        0.000000     0.00000         0.00000         0.00000    
+     2     5.28077       0.18937        0.0000        0.000000     0.00000         0.00000         0.00000    
+
+
+
+          ***** PARTICIPATION FACTOR CALCULATION *****  Z  DIRECTION
+                                                                                  CUMULATIVE     RATIO EFF.MASS
+  MODE   FREQUENCY       PERIOD      PARTIC.FACTOR     RATIO    EFFECTIVE MASS   MASS FRACTION   TO TOTAL MASS
+     1    0.479670        2.0848        0.0000        0.000000     0.00000         0.00000         0.00000    
+     2     5.28077       0.18937        0.0000        0.000000     0.00000         0.00000         0.00000    
+
+
+
+          ***** PARTICIPATION FACTOR CALCULATION *****ROTX DIRECTION
+                                                                                  CUMULATIVE
+  MODE   FREQUENCY       PERIOD      PARTIC.FACTOR     RATIO    EFFECTIVE MASS   MASS FRACTION
+
+     1    0.479670        2.0848        0.0000        0.000000     0.00000         0.00000    
+     2     5.28077       0.18937        0.0000        0.000000     0.00000         0.00000    
+
+
+
+          ***** PARTICIPATION FACTOR CALCULATION *****ROTY DIRECTION
+                                                                                  CUMULATIVE
+  MODE   FREQUENCY       PERIOD      PARTIC.FACTOR     RATIO    EFFECTIVE MASS   MASS FRACTION
+
+     1    0.479670        2.0848        0.0000        0.000000     0.00000         0.00000    
+     2     5.28077       0.18937        0.0000        0.000000     0.00000         0.00000    
+
+
+
+          ***** PARTICIPATION FACTOR CALCULATION *****ROTZ DIRECTION
+                                                                                  CUMULATIVE
+  MODE   FREQUENCY       PERIOD      PARTIC.FACTOR     RATIO    EFFECTIVE MASS   MASS FRACTION
+
+     1    0.479670        2.0848       -3.1899        1.000000     10.1756        0.925057    
+     2     5.28077       0.18937      -0.90795        0.284631    0.824378         1.00000    
+ ----------------------------------------------------------------------------------------------
+   sum                                                             11.0000    
+ ----------------------------------------------------------------------------------------------
+
+
+ *** ANSYS BINARY FILE STATISTICS
+  BUFFER SIZE USED= 16384
+        0.062 MB WRITTEN ON ELEMENT MATRIX FILE: inerter_ce.emat
+        0.062 MB WRITTEN ON ELEMENT SAVED DATA FILE: inerter_ce.esav
+        0.062 MB WRITTEN ON ASSEMBLED MATRIX FILE: inerter_ce.full
+        0.062 MB WRITTEN ON MODAL MATRIX FILE: inerter_ce.mode
+        0.312 MB WRITTEN ON RESULTS FILE: inerter_ce.rst
+
+ FINISH SOLUTION PROCESSING
+
+ RESULTS WRITTEN TO FILE: inerter_ce.mode
+    TOTAL SIZE =        0.062 MB
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.516
+
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:55:31  NOV 25, 2026 CP=      0.531
+
+ INERTER via CE - spring mass relative displacement amplification              
+
+
+
+          ***** ANSYS RESULTS INTERPRETATION (POST1) *****
+
+ *** NOTE ***                            CP =       0.531   TIME= 18:55:31
+ The model contains an element type ( COMBIN14 ) that operates entirely  
+ in the nodal coordinate system.  Viewing nodal displacements or forces  
+ in other than the nodal coordinate system may be invalid.  See the      
+ elements manual description for more information.                       
+
+ *** NOTE ***                            CP =       0.531   TIME= 18:55:31
+ Reading results into the database (SET command) will update the current 
+ displacement and force boundary conditions in the database with the     
+ values from the results file for that load set.  Note that any          
+ subsequent solutions will use these values unless action is taken to    
+ either SAVE the current values or not overwrite them (/EXIT,NOSAVE).    
+
+ SET PARAMETER DIMENSIONS ON  AMOD TYPE=ARRA  DIMENSIONS=     2     5     1
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  2.0000     BY  1.0000    
+
+
+ USE LOAD STEP     1  SUBSTEP     1  FOR LOAD CASE 0 
+
+ SET COMMAND GOT LOAD STEP=     1  SUBSTEP=     1  CUMULATIVE ITERATION=     1
+   TIME/FREQUENCY= 0.47967    
+ TITLE= INERTER via CE - spring mass relative displacement amplification        
+
+ *GET  F         FROM  MODE      1  ITEM=FREQ       VALUE= 0.479670389    
+
+ *GET  U1        FROM  NODE      1  ITEM=U    X     VALUE= 0.289751732E-01
+
+ *GET  U2        FROM  NODE      2  ITEM=U    X     VALUE=-0.287119819    
+
+ *GET  U3        FROM  NODE      3  ITEM=U    X     VALUE= 0.316094992    
+
+ PARAMETER AMOD(I,1) =     1.000000000    
+
+ PARAMETER AMOD(I,2) =    0.4796703892    
+
+ PARAMETER AMOD(I,3) =    0.2897517321E-01
+
+ PARAMETER AMOD(I,4) =   -0.2871198187    
+
+ PARAMETER AMOD(I,5) =    0.3160949919    
+
+ *ENDDO  INDEX= I                               
+
+ OPENED FILE= inerter_ce_modal.csv FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+ EXIT THE ANSYS POST1 DATABASE PROCESSOR
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.531
+
+
+
+ EXIT ANSYS WITHOUT SAVING DATABASE
+
+
+ NUMBER OF WARNING MESSAGES ENCOUNTERED=          0
+ NUMBER OF ERROR   MESSAGES ENCOUNTERED=          0
+
++--------------------- A N S Y S   S T A T I S T I C S ------------------------+
+
+Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
+Date Run: 11/25/2026   Time: 18:55     Process ID: 5192
+Operating System: Windows 10  (Build: 19045)
+
+Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
+
+Compiler: Intel(R) FORTRAN Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) C/C++ Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) Math Kernel Library Version 11.3.3 Product Build 20160413
+
+Number of machines requested            :    1
+Total number of cores available         :    8
+Number of physical cores available      :    4
+Number of processes requested           :    1
+Number of threads per process requested :    2
+Total number of cores requested         :    2 (Shared Memory Parallel)                    
+
+GPU Acceleration: Not Requested
+
+Job Name: inerter_ce
+Working Directory: D:\AI-work\BridgeStudio\cases\inerter_ce
+
+Total CPU time for main thread                    :        0.4 seconds
+Total CPU time summed for all threads             :        0.8 seconds
+
+Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
+Elapsed time spent solution - preprocessing       :        0.0 seconds
+Elapsed time spent computing solution             :        0.1 seconds
+Elapsed time spent solution - postprocessing      :        0.0 seconds
+Elapsed time spent post-processing model (/POST1) :        0.0 seconds
+ 
+Eigensolver used                                  :            Block Lanczos
+Equation solver computational rate                :        0.0 Mflops
+
+Maximum total memory used                         :       22.0 MB
+Maximum total memory allocated                    :     2112.0 MB
+Total physical memory available                   :         16 GB
+
++------------------ E N D   A N S Y S   S T A T I S T I C S -------------------+
+
+
+ *---------------------------------------------------------------------------*
+ |                                                                           |
+ |                            ANSYS RUN COMPLETED                            |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Ansys Release 18.0          Build 18.0         UP20161219     WINDOWS x64 |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Database Requested(-db)  1024 MB    Scratch Memory Requested      1024 MB |
+ | Maximum Database Used       1 MB    Maximum Scratch Memory Used     21 MB |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ |        CP Time      (sec) =          0.750       Time  =  18:55:32        |
+ |        Elapsed Time (sec) =         13.000       Date  =  11/25/2026      |
+ |                                                                           |
+ *---------------------------------------------------------------------------*
