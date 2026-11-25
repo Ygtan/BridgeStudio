@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-11-25 18:26:58",
-  "fem_head": "7ecc7c7",
-  "studio_head": "d0d04b8",
+  "created_at": "2026-11-25 18:56:53",
+  "fem_head": "0428dc5",
+  "studio_head": "494a136",
   "n_files": 286,
-  "aggregate": "0bb9125b07801c361a40165331cc20ab24c8b7870c7bd12cc186996296051d00",
+  "aggregate": "90947fd9960c730a36386aed8ab58acd9a69a41ce67f1f09d2db30678a024d04",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -12,7 +12,7 @@
     "fem_kernel/creep_kappa_probe.cpp": "b340afb06e64f660f897ee6134b65dc615c5bf7efa90d014e1dd7bcef05a22fe",
     "fem_kernel/creep_probe_2d.cpp": "f875154e85c6d29e69624120f58c1f35caf91fb7736193db25978dac231b2203",
     "fem_kernel/curvature_cr_probe.cpp": "8bddd60bbcd3abd4377d4027eeded5e3dc2740d147d4cae04cc7ab49f6d94fd8",
-    "fem_kernel/discrete_elements_probe.cpp": "b6f1da98334c65863439669dc8c0d1913cab851a20c3a74cd41237e881572862",
+    "fem_kernel/discrete_elements_probe.cpp": "6165f2d9917e3a3f8ea4916a8bb4cd324a1372b69c9016d4536e90194211e55e",
     "fem_kernel/dyn_probe.cpp": "4ce835756b5f61ee7c486232779918bca40f67b8fb034f356e2a372902e52006",
     "fem_kernel/example_1d_bar.cpp": "8f816a1111a4c936830c9be444cc7b23a83e898b6c9c9deef92717dd4c677958",
     "fem_kernel/example_2d_plane.cpp": "3c06e148f0c0ef7ea61da1d95db8f6f6518657722b00bdbf49f1dbbc47cd0caa",
