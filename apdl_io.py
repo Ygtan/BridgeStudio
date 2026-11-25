@@ -84,6 +84,9 @@ _ET_KIND = {
     # S1：COMBIN14 接地/两节点弹簧，MASS21 点质量。
     "COMBIN14": "SPRING",
     "MASS21": "MASS",
+    # S2：自扩展类型，便于 INERTER 模型的 .dat/.inp 往返；
+    # ANSYS 原生没有惯容单元，COMBIN14/MASS21 不被误认成惯容。
+    "INERTER": "INERTER",
 }
 # 明确知道不能映射的单元（给具体理由，不落到"未知命令"的笼统提示）
 _ET_REJECT = {
@@ -460,8 +463,8 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
             if len(a) >= 3:
                 _tid, _kn, _kv = _i(a[0]), _i(a[1]), _i(a[2])
                 if (_tid in et_raw and _kn == 2
-                        and et_raw[_tid]["name"] == "COMBIN14"):
-                    # COMBIN14 KEYOPT(2): 1=UX 2=UY 3=UZ 4~6=转动，0=默认 UY
+                        and et_raw[_tid]["name"] in ("COMBIN14", "INERTER")):
+                    # COMBIN14/INERTER KEYOPT(2): 1=UX 2=UY 3=UZ 4~6=转动，0=默认 UY
                     et_raw[_tid]["dof"] = _kv if 1 <= _kv <= 6 else 2
             else:
                 rep.warn("KEYOPT 未导入：翘曲/截面选项在 6 自由度梁中无处安放，按默认处理。")
@@ -674,6 +677,7 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
     reals: list[RealConst3D] = []
     mass_real: dict[int, float] = {}
     spring_real: dict[int, tuple[float, float]] = {}   # (K N/m, C N·s/m)
+    inerter_real: dict[int, float] = {}                # 惯容 b kg（R,BI）
     kinds_by_real: dict[int, set[str]] = {}
     for tid, t in et_raw.items():
         rid = et_bind.get(tid, {}).get("r") or 1
@@ -715,6 +719,15 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
                     f"实常数 {rid} 的 COMBIN14 缺少正的 K 或 C")
                 continue
             spring_real[rid] = (K, C)
+            A = 1.0
+        elif kind == "INERTER":
+            # S2：自扩展 INERTER 的 R,BI 为惯容 kg；无 ANSYS 原生单元可对照。
+            b = float(rvals[0]) if rvals else 0.0
+            if b <= 0:
+                rep.rejected.append(
+                    f"实常数 {rid} 的 INERTER 缺少正的 BI（惯容 kg）")
+                continue
+            inerter_real[rid] = b
             A = 1.0
         elif kind == "BEAM":
             sec_id = sec_by_real.get(rid)
@@ -812,6 +825,9 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
                         id=target_type, kind="DAMP", mat=t.mat, real=t.real))
                     fields["damp_c"] = C
                     fields["edof"] = dof
+            elif t.kind == "INERTER":
+                fields["inerter_b"] = inerter_real.get(rid, 0.0)
+                fields["edof"] = int(et_raw.get(int(e["t"]), {}).get("dof") or 2)
             elements.append(Element3D(
                 id=eid, etype=target_type, n1=e["n1"], n2=e["n2"], **fields))
 

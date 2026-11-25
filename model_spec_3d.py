@@ -37,7 +37,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 ElemKind3D = Literal["BEAM", "BEAM7", "TRUSS", "CABLE",
-                     "SPRING", "MASS", "DAMP"]
+                     "SPRING", "MASS", "DAMP", "INERTER"]
 
 
 def fmt(v: float) -> str:
@@ -345,6 +345,8 @@ class Element3D(BaseModel):
     spring_k: float = 0.0           # SPRING 刚度 N/m（转动 dof 为 N·m/rad）
     point_mass: float = 0.0         # MASS 点质量 kg
     damp_c: float = 0.0             # DAMP 阻尼 N·s/m（转动 dof 为 N·m·s/rad）
+    # S2 opt-in：INERTER 惯容 kg（F = b·(a1−a2)，只进一致质量矩阵）
+    inerter_b: float = 0.0          # 转动 dof 为 kg·m²
 
 
 class Boundary3D(BaseModel):
@@ -748,11 +750,12 @@ class ModelSpec3D(BaseModel):
                     f"BEAM/BEAM7 单元 {e.id} 的实常数缺少 IY 或 J（竖向弯曲/扭转刚度）")
             if kind == "BEAM7" and r.IW <= 0:
                 raise ValueError(f"BEAM7 单元 {e.id} 缺少翘曲常数 IW")
-            if kind in ("SPRING", "MASS", "DAMP"):
+            if kind in ("SPRING", "MASS", "DAMP", "INERTER"):
                 if not (0 <= e.edof <= 6):
                     raise ValueError(f"离散单元 {e.id} 的 edof 必须 0~6")
                 val = (e.spring_k if kind == "SPRING" else
-                       e.point_mass if kind == "MASS" else e.damp_c)
+                       e.point_mass if kind == "MASS" else
+                       e.damp_c if kind == "DAMP" else e.inerter_b)
                 if not math.isfinite(val) or val <= 0:
                     raise ValueError(f"离散单元 {e.id} 缺少正的有限参数")
                 if kind != "MASS" and e.n1 == e.n2:
@@ -1039,14 +1042,16 @@ class ModelSpec3D(BaseModel):
                 extra += f" K0Z={e.k0z:.12g}"
             if e.k0_age != 0.0:
                 extra += f" K0T={e.k0_age:.12g}"
-            # S1 离散单元：用 SK/SM/SC/SD，避免与 B3 剪切修正 K= 冲突。
+            # S1/S2 离散单元：用 SK/SM/SC/BI/SD，避免与 B3 剪切修正 K= 冲突。
             if t.kind == "SPRING":
                 extra += f" SK={e.spring_k:.12g}"
             elif t.kind == "MASS":
                 extra += f" SM={e.point_mass:.12g}"
             elif t.kind == "DAMP":
                 extra += f" SC={e.damp_c:.12g}"
-            if t.kind in ("SPRING", "MASS", "DAMP") and e.edof:
+            elif t.kind == "INERTER":
+                extra += f" BI={e.inerter_b:.12g}"
+            if t.kind in ("SPRING", "MASS", "DAMP", "INERTER") and e.edof:
                 extra += f" SD={e.edof}"
             groups.setdefault(key, []).append((e.id, e.n1, e.n2, extra))
 
@@ -1336,12 +1341,13 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
     # S1 离散单元参数自检（与内核 parseElementLine 同口径）。
     for e in model.elements:
         kind = et_by_id[e.etype].kind if e.etype in et_by_id else None
-        if kind not in ("SPRING", "MASS", "DAMP"):
+        if kind not in ("SPRING", "MASS", "DAMP", "INERTER"):
             continue
         if not (0 <= e.edof <= 6):
             errors.append(f"离散单元 {e.id} 的 edof 必须 0~6（当前 {e.edof}）")
         val = (e.spring_k if kind == "SPRING" else
-               e.point_mass if kind == "MASS" else e.damp_c)
+               e.point_mass if kind == "MASS" else
+               e.damp_c if kind == "DAMP" else e.inerter_b)
         if not math.isfinite(val) or val <= 0:
             errors.append(f"离散单元 {e.id} 缺少正的有限参数（当前 {val:g}）")
         if kind != "MASS" and e.n1 == e.n2:

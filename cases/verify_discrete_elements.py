@@ -1,7 +1,7 @@
-"""S1：3D 离散弹簧/质量/阻尼单元的规格→.dat→内核端到端守卫。
+"""S1/S2：3D 离散弹簧/质量/阻尼/惯容单元的规格→.dat→内核端到端守卫。
 
-- 零污染：不写新单元时 .dat 不出现 SK=/SM=/SC=/SD=
-- opt-in：三种单元的参数逐项落到 *EN 行
+- 零污染：不写新单元时 .dat 不出现 SK=/SM=/SC=/BI=/SD=
+- opt-in：四种单元的参数逐项落到 *EN 行
 - 端到端：FEM-Eigen example_3d_report.exe 能读入并求解
 """
 
@@ -52,25 +52,27 @@ def main() -> None:
     clean.etypes = [ElemTypeDef3D(id=1, kind="BEAM")]
     clean.elements = [Element3D(id=1, etype=1, n1=1, n2=2)]
     clean_dat = clean.to_dat(compact=False)
-    for token in ("SK=", "SM=", "SC=", "SD="):
+    for token in ("SK=", "SM=", "SC=", "BI=", "SD="):
         check(token not in clean_dat, f"zero-pollution: found {token}")
 
-    # 2) opt-in：三种单元逐项写出
+    # 2) opt-in：四种单元逐项写出
     m = base_model()
     m.etypes = [
         ElemTypeDef3D(id=1, kind="SPRING"),
         ElemTypeDef3D(id=2, kind="MASS"),
         ElemTypeDef3D(id=3, kind="DAMP"),
+        ElemTypeDef3D(id=4, kind="INERTER"),
     ]
     m.elements = [
         Element3D(id=1, etype=1, n1=1, n2=2, spring_k=1000.0, edof=1),
         Element3D(id=2, etype=2, n1=2, n2=2, point_mass=4.0, edof=1),
         Element3D(id=3, etype=3, n1=1, n2=2, damp_c=2.0, edof=1),
+        Element3D(id=4, etype=4, n1=1, n2=2, inerter_b=3.0, edof=1),
     ]
     errs, _warns = validate_model_3d(m)
     check(not errs, f"valid model rejected: {errs}")
     dat = m.to_dat(compact=False)
-    for token in ("SK=1000", "SM=4", "SC=2", "SD=1"):
+    for token in ("SK=1000", "SM=4", "SC=2", "BI=3", "SD=1"):
         check(token in dat, f"opt-in: missing {token}")
 
     # 3) 负例：SPRING 缺刚度 / MASS 两节点不同不应被静默接受
@@ -79,17 +81,24 @@ def main() -> None:
     bad.elements = [Element3D(id=1, etype=1, n1=1, n2=2, edof=1)]
     errs, _warns = validate_model_3d(bad)
     check(bool(errs), "negative: SPRING without SK accepted")
+    bad.etypes = [ElemTypeDef3D(id=1, kind="INERTER")]
+    bad.elements = [Element3D(id=1, etype=1, n1=1, n2=2, edof=1)]
+    errs, _warns = validate_model_3d(bad)
+    check(bool(errs), "negative: INERTER without BI accepted")
 
-    # 4) APDL 导入：COMBIN14 → SPRING，MASS21 → MASS
+    # 4) APDL 导入：COMBIN14 → SPRING，MASS21 → MASS，INERTER → INERTER
     apdl = "\n".join([
         "/PREP7",
         "ET,1,COMBIN14",
         "KEYOPT,1,2,1",
         "ET,2,MASS21",
+        "ET,3,INERTER",
+        "KEYOPT,3,2,1",
         "MP,EX,1,2e11",
         "MP,PRXY,1,0.3",
         "R,1,1000,0",
         "R,2,4,4,4",
+        "R,3,3",
         "N,1,0,0,0",
         "N,2,1,0,0",
         "TYPE,1",
@@ -100,6 +109,10 @@ def main() -> None:
         "MAT,1",
         "REAL,2",
         "E,2,2",
+        "TYPE,3",
+        "MAT,1",
+        "REAL,3",
+        "E,1,2",
         "D,1,ALL,0",
         "FINISH",
     ])
@@ -107,14 +120,18 @@ def main() -> None:
     check(not result.report.rejected,
           f"APDL import rejected: {result.report.rejected}")
     kinds = [t.kind for t in result.model.etypes]
-    check("SPRING" in kinds and "MASS" in kinds,
+    check("SPRING" in kinds and "MASS" in kinds and "INERTER" in kinds,
           f"APDL import kinds: {kinds}")
     springs = [e for e in result.model.elements if e.spring_k > 0]
     masses = [e for e in result.model.elements if e.point_mass > 0]
+    inerters = [e for e in result.model.elements if e.inerter_b > 0]
     check(len(springs) == 1 and springs[0].edof == 1,
           "APDL import: COMBIN14 spring/dof not mapped")
     check(len(masses) == 1 and abs(masses[0].point_mass - 4.0) < 1e-9,
           "APDL import: MASS21 mass not mapped")
+    check(len(inerters) == 1 and abs(inerters[0].inerter_b - 3.0) < 1e-9
+          and inerters[0].edof == 1,
+          "APDL import: INERTER not mapped")
 
     # 5) 端到端：内核能读入新 .dat（静力链忽略 DAMP/MASS 的刚度）
     exe = ROOT.parent / "FEM-Eigen" / "build" / "example_3d_report.exe"
