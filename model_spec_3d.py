@@ -30,11 +30,14 @@
 
 from __future__ import annotations
 
+import math
+
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-ElemKind3D = Literal["BEAM", "BEAM7", "TRUSS", "CABLE"]
+ElemKind3D = Literal["BEAM", "BEAM7", "TRUSS", "CABLE",
+                     "SPRING", "MASS", "DAMP"]
 
 
 def fmt(v: float) -> str:
@@ -336,6 +339,12 @@ class Element3D(BaseModel):
     k0z: float = 0.0
     # B2c opt-in：该单元 κ0 的施加龄期 tκ（天）。0 = 跟随模型 k0_creep_t/creep_t0。
     k0_age: float = 0.0
+    # S1 opt-in：离散弹簧/质量/阻尼单元（对标 COMBIN14/MASS21）。
+    # 默认全 0：既有 .dat 逐位不变；只有对应 kind 才把这些值写入 *EN。
+    edof: int = 0                   # 1~6；0 = 默认（SPRING/DAMP=2 竖向，MASS=1~3 平动）
+    spring_k: float = 0.0           # SPRING 刚度 N/m（转动 dof 为 N·m/rad）
+    point_mass: float = 0.0         # MASS 点质量 kg
+    damp_c: float = 0.0             # DAMP 阻尼 N·s/m（转动 dof 为 N·m·s/rad）
 
 
 class Boundary3D(BaseModel):
@@ -739,6 +748,16 @@ class ModelSpec3D(BaseModel):
                     f"BEAM/BEAM7 单元 {e.id} 的实常数缺少 IY 或 J（竖向弯曲/扭转刚度）")
             if kind == "BEAM7" and r.IW <= 0:
                 raise ValueError(f"BEAM7 单元 {e.id} 缺少翘曲常数 IW")
+            if kind in ("SPRING", "MASS", "DAMP"):
+                if not (0 <= e.edof <= 6):
+                    raise ValueError(f"离散单元 {e.id} 的 edof 必须 0~6")
+                val = (e.spring_k if kind == "SPRING" else
+                       e.point_mass if kind == "MASS" else e.damp_c)
+                if not math.isfinite(val) or val <= 0:
+                    raise ValueError(f"离散单元 {e.id} 缺少正的有限参数")
+                if kind != "MASS" and e.n1 == e.n2:
+                    raise ValueError(
+                        f"离散单元 {e.id} 两端节点不能相同（接地请连至全约束节点）")
 
         for b in self.boundaries:
             if b.node not in node_ids:
@@ -1020,6 +1039,15 @@ class ModelSpec3D(BaseModel):
                 extra += f" K0Z={e.k0z:.12g}"
             if e.k0_age != 0.0:
                 extra += f" K0T={e.k0_age:.12g}"
+            # S1 离散单元：用 SK/SM/SC/SD，避免与 B3 剪切修正 K= 冲突。
+            if t.kind == "SPRING":
+                extra += f" SK={e.spring_k:.12g}"
+            elif t.kind == "MASS":
+                extra += f" SM={e.point_mass:.12g}"
+            elif t.kind == "DAMP":
+                extra += f" SC={e.damp_c:.12g}"
+            if t.kind in ("SPRING", "MASS", "DAMP") and e.edof:
+                extra += f" SD={e.edof}"
             groups.setdefault(key, []).append((e.id, e.n1, e.n2, extra))
 
         for (tid, mat, real), items in groups.items():
@@ -1283,15 +1311,18 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
 
     zero_len: list[int] = []
     for e in model.elements:
+        kind = et_by_id[e.etype].kind if e.etype in et_by_id else None
         if e.etype not in et_ids:
             errors.append(f"单元 {e.id} 引用了不存在的单元类型 {e.etype}")
         missing = [n for n in (e.n1, e.n2) if n not in node_ids]
         if missing:
             errors.append(f"单元 {e.id} 引用了不存在的节点 {missing}")
             continue
-        if e.n1 == e.n2:
+        if e.n1 == e.n2 and kind != "MASS":
             errors.append(f"单元 {e.id} 的起止节点相同（{e.n1}）")
             continue
+        if kind == "MASS":
+            continue                      # 点质量单元没有几何长度概念
         a, b = node_xyz[e.n1], node_xyz[e.n2]
         L = ((b.x - a.x) ** 2 + (b.y - a.y) ** 2 + (b.z - a.z) ** 2) ** 0.5
         if L <= 1e-9:
@@ -1301,6 +1332,21 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
         errors.append(
             f"单元长度为 0（两节点坐标重合，局部坐标退化）：{sorted(zero_len)[:8]}"
             + ("…" if len(zero_len) > 8 else ""))
+
+    # S1 离散单元参数自检（与内核 parseElementLine 同口径）。
+    for e in model.elements:
+        kind = et_by_id[e.etype].kind if e.etype in et_by_id else None
+        if kind not in ("SPRING", "MASS", "DAMP"):
+            continue
+        if not (0 <= e.edof <= 6):
+            errors.append(f"离散单元 {e.id} 的 edof 必须 0~6（当前 {e.edof}）")
+        val = (e.spring_k if kind == "SPRING" else
+               e.point_mass if kind == "MASS" else e.damp_c)
+        if not math.isfinite(val) or val <= 0:
+            errors.append(f"离散单元 {e.id} 缺少正的有限参数（当前 {val:g}）")
+        if kind != "MASS" and e.n1 == e.n2:
+            errors.append(
+                f"离散单元 {e.id} 两端节点不能相同（接地请连至全约束的接地节点）")
 
     # ---------------------------------------------------------- 边界与荷载
     for b in model.boundaries:

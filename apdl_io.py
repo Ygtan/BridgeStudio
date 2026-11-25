@@ -81,6 +81,9 @@ _ET_KIND = {
     # 张紧杆误拒。真正丢失的只有「只受拉单向判定」和「W/L0 垂度几何非线性」，
     # 这两点靠告警显式交代，不误导用户去改 kind=CABLE。
     "LINK10": "TRUSS",
+    # S1：COMBIN14 接地/两节点弹簧，MASS21 点质量。
+    "COMBIN14": "SPRING",
+    "MASS21": "MASS",
 }
 # 明确知道不能映射的单元（给具体理由，不落到"未知命令"的笼统提示）
 _ET_REJECT = {
@@ -91,7 +94,6 @@ _ET_REJECT = {
     "SOLID185": "三维实体单元， ModelSpec3D 只支持梁/杆/索",
     "SHELL63": "壳单元， ModelSpec3D 只支持梁/杆/索",
     "SHELL181": "壳单元， ModelSpec3D 只支持梁/杆/索",
-    "MASS21": "质量单元， ModelSpec3D 无对应类型",
 }
 
 # 段控制：永远忽略，不改变建模状态（FINISH 不切回 pre，因为导出器是
@@ -455,7 +457,14 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
             continue
         if cmd == "KEYOPT":
             rep.bump(rep.ignored, cmd)
-            rep.warn("KEYOPT 未导入：翘曲/截面选项在 6 自由度梁中无处安放，按默认处理。")
+            if len(a) >= 3:
+                _tid, _kn, _kv = _i(a[0]), _i(a[1]), _i(a[2])
+                if (_tid in et_raw and _kn == 2
+                        and et_raw[_tid]["name"] == "COMBIN14"):
+                    # COMBIN14 KEYOPT(2): 1=UX 2=UY 3=UZ 4~6=转动，0=默认 UY
+                    et_raw[_tid]["dof"] = _kv if 1 <= _kv <= 6 else 2
+            else:
+                rep.warn("KEYOPT 未导入：翘曲/截面选项在 6 自由度梁中无处安放，按默认处理。")
             continue
 
         # --- TYPE / MAT / REAL：三元组状态机 ---
@@ -663,6 +672,8 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
 
     # 4) 实常数：字段解释由引用它的 et.kind 决定，不靠列位置猜
     reals: list[RealConst3D] = []
+    mass_real: dict[int, float] = {}
+    spring_real: dict[int, tuple[float, float]] = {}   # (K N/m, C N·s/m)
     kinds_by_real: dict[int, set[str]] = {}
     for tid, t in et_raw.items():
         rid = et_bind.get(tid, {}).get("r") or 1
@@ -682,7 +693,30 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
         ISTRN = 0.0
         IY = IZ = J = IW = ADDMASS = 0.0
 
-        if kind == "BEAM":
+        if kind == "MASS":
+            # MASS21: R,MASSX,MASSY,MASSZ,ROTX,ROTY,ROTZ
+            vals = [float(v) for v in rvals[:3]]
+            if len(vals) < 3 or any(abs(v - vals[0]) > 1e-9 * max(1.0, abs(v))
+                                    for v in vals) or vals[0] <= 0:
+                rep.rejected.append(
+                    f"实常数 {rid} 的 MASS21 需要三个相等且为正的平动质量 "
+                    "MASSX/MASSY/MASSZ（转动质量/各向异性暂不映射）")
+                continue
+            mass_real[rid] = vals[0]
+            A = 1.0                      # 点质量无几何面积，占位满足实常数契约
+            if any(abs(float(v)) > 0 for v in rvals[3:6]):
+                rep.warn(f"实常数 {rid} 的 MASS21 转动质量未映射，仅保留平动质量")
+        elif kind == "SPRING":
+            # COMBIN14: R,K,C1,C2；方向由 KEYOPT(2) 决定。
+            K = float(rvals[0]) if rvals else 0.0
+            C = float(rvals[1]) if len(rvals) > 1 else 0.0
+            if K <= 0 and C <= 0:
+                rep.rejected.append(
+                    f"实常数 {rid} 的 COMBIN14 缺少正的 K 或 C")
+                continue
+            spring_real[rid] = (K, C)
+            A = 1.0
+        elif kind == "BEAM":
             sec_id = sec_by_real.get(rid)
             if sec_id is not None and sec_id in sec_raw:
                 # SECDATA: A, IYY, IYZ, IZZ, IW, J, CGY, CGZ, SHY, SHZ
@@ -745,16 +779,41 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
     # 6) 单元 / 边界 / 荷载
     node_ids = set(nodes)
     elements: list[Element3D] = []
+    rid_by_etype = {tid: int(et_bind.get(tid, {}).get("r") or 1)
+                    for tid in et_raw}
     for eid in sorted(elems):
         e = elems[eid]
+        t = next((t for t in etypes if t.id == e["t"]), None)
         if e["n1"] not in node_ids or e["n2"] not in node_ids:
             rep.rejected.append(
                 f"单元 {eid} 引用了未定义的节点 {e['n1']}/{e['n2']}")
-        elif any(t.id == e["t"] for t in etypes):
-            elements.append(Element3D(
-                id=eid, etype=int(e["t"]), n1=e["n1"], n2=e["n2"]))
-        else:
+        elif t is None:
             rep.rejected.append(f"单元 {eid} 引用了未被接受的 TYPE={e['t']}")
+        else:
+            fields: dict[str, float | int] = {}
+            target_type = t.id
+            rid = rid_by_etype.get(int(e["t"]), 1)
+            if t.kind == "MASS":
+                fields["point_mass"] = mass_real.get(rid, 0.0)
+            elif t.kind == "SPRING":
+                K, C = spring_real.get(rid, (0.0, 0.0))
+                dof = int(et_raw.get(int(e["t"]), {}).get("dof") or 2)
+                if K > 0:
+                    fields["spring_k"] = K
+                    fields["edof"] = dof
+                    if C > 0:
+                        rep.warn(
+                            f"COMBIN14 单元 {eid} 的阻尼 C={C:g} 未映射："
+                            "同一单元同时给 K/C 时只保留弹簧，"
+                            "需要阻尼请单独定义 DAMP 单元。")
+                else:
+                    target_type = max(x.id for x in etypes) + 1
+                    etypes.append(ElemTypeDef3D(
+                        id=target_type, kind="DAMP", mat=t.mat, real=t.real))
+                    fields["damp_c"] = C
+                    fields["edof"] = dof
+            elements.append(Element3D(
+                id=eid, etype=target_type, n1=e["n1"], n2=e["n2"], **fields))
 
     elem_ids = {e.id for e in elements}
     for node, _dof, _v in bounds_raw:
