@@ -3,6 +3,10 @@
 > 2026-11-19 盘点。本文区分「组件存在」「环节已打通」「已自动编排」三件事：
 > 组件存在 ≠ 端到端打通，端到端打通 ≠ 从自然语言一键完成。
 
+> §1 表格前 10 行是 2026-11-19 基线快照（当时的算例数/报告数），
+> 后续 B4/B1/B2/B3/B2c 行才是当前增量；实测计数以 `run_all.py check`、
+> `verify_calcbook.py` 与 `source_fingerprint.py` 的当次输出为准。
+
 ## 1. 已实证打通的四个环节
 
 | 环节 | 证据 | 状态 |
@@ -60,8 +64,17 @@
 本次 A~E 五阶段工作**没有改动内核**，下列项维持 `能力边界矩阵.md` 的原标记，
 不因新增守卫或文档而升格：
 
-- **Timoshenko / 剪切变形梁单元**：FEM-Eigen 3D 只有 Euler-Bernoulli 三次梁；
-  BEAM188 差异边界见 `BEAM188_BOUNDARY.md`，该格仍按原口径管理。
+> 以下 2026-11-23 各条是当时的**历史边界快照**，不得回读为当前事实。
+> B2a（线形反算 κ0）/ B2b（全桥 My 阶梯 κ0 对拍）/ B3（opt-in SHEAR3D）
+> / B2c（opt-in K0COUPLE）后续已完成，当前证据见本文 §1 第 30、31 行；
+> 四项均保持 `P ≠ Y`，未因 opt-in 能力升格。
+
+- **Timoshenko / 剪切变形梁单元（阶段 B3，2026-11-24 已完成 opt-in）**：
+  FEM-Eigen 3D **默认仍是 Euler-Bernoulli 三次梁**；写 `SHEAR3D=1` 后启用
+  Timoshenko，`ASY/ASZ` 有效剪切面积与 `KY/KZ`/`K` 修正系数两种输入，
+  线性装配、杆端力、共转链共用同源刚度。CB3D32 独立闭式 +
+  ANSYS BEAM188 RECT 逐节点 48/48 PASS。能力矩阵相应格仍按 `P` 管理，
+  **不因 opt-in 升 `Y`**；差异边界见 `BEAM188_BOUNDARY.md`。
 - **B5 无应力曲率（2026-11-23 阶段 B 部分补齐）**：3D FEM 自洽本就在位；
   本轮补 ① ANSYS 对拍链（CB3D24：κ0 等效节点力矩，12 逐值 + 2 锚点全 PASS，
   0 error/0 warning）与 ② 3D 计算书 opt-in 章（`curvature_txt` 入参，默认

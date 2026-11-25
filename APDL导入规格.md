@@ -94,13 +94,13 @@
 
 | 源 | 目标 | 损失与处置 |
 |---|---|---|
-| `BEAM188` | `BEAM` | ANSYS 是 Timoshenko + 线性形函数；FEM-Eigen 3D 是 Euler-Bernoulli 三次梁。导入后 `.dat` 的位移/内力会与 BEAM188 不同（实测单单元悬臂 0.859 倍、细分后 1.0678 倍）。**不修正数值，只告警**：这正是两套内核的本征差异，强行抹平会破坏物理。 |
+| `BEAM188` | `BEAM` | ANSYS 是 Timoshenko + 线性形函数；FEM-Eigen 3D **默认**仍是 Euler-Bernoulli 三次梁，B3 已新增 opt-in `SHEAR3D`（默认关）。APDL 导入器当前不自动开启 `SHEAR3D`，故导入后 `.dat` 的位移/内力仍与 BEAM188 不同（实测单单元悬臂 0.859 倍、细分后 1.0678 倍）。**不修正数值，只告警**：这是默认口径差，强行抹平会破坏物理；需要剪切变形时在 `ModelSpec3D` 显式开启 `shear3d` 并给 `ASY/ASZ`。 |
 | `LINK180` / `LINK8` | `TRUSS` | 线性内核对 TRUSS/CABLE 的刚度装配相同；导入后失去“索”语义（`W` / `L0` / 只受拉）。若用初应变 ISTRN 表达索力（F=E·A·ISTRN），**ISTRN 完整保留、索力不丢**；只是 W/L0 垂度与只受拉判定有损。若原意需垂度，用户须改 `kind=CABLE` 并补 `W`。 |
 | `LINK10` | `TRUSS` | **APDL 中 LINK10 是只拉单元，索力用初应变 ISTRN 表达：F=E·A·ISTRN。** R 的 ISTRN 被完整读入 `RealConst3D.ISTRN` → `.dat`，内核按等效节点荷载施加（`fem_3d.hpp: P=Eeff·A·istrn`），**索力不丢**，`ImportReport.cable_forces` 逐根登记 A/ISTRN/E/F 供核对。映射 `TRUSS` 而非 `CABLE` 的理由：线性内核两者轴向刚度相同，而 `validate_model_3d` 对 CABLE 有「两端等高即硬拒绝」约束，LINK10 常用于水平系杆/张紧杆，映射 CABLE 会把合法水平杆误拒。**真正有损仅两点**：(1) 只受拉单向判定——线性内核按双向轴力杆，受压不退出；(2) W/L0 垂度几何非线性——需要时补 W 走 nonlinear cable_solver。不再提示用户改 `kind=CABLE`（那是错误建议）。 |
 | `SFBEAM` / `SFE` | `ElemLoad3D(dir="GZ")` | 面号 → 全局方向依赖单元局部坐标，APDL 命令流未给方向向量。统一按 GZ 记录并告警“面号未换算，须核对方向”；强度按线荷载 1:1 使用，未乘梁宽。 |
 | `KEYOPT,1,1,0` | 忽略 | BEAM188 第 7 翘曲自由度在 6 自由度梁中无处安放；按 6 自由度处理。 |
 | `MP,ALPX` | 忽略 | `ModelSpec3D` 温度荷载走 `*TEMPERATURE` 直接给温变，不存 α。 |
-| `RMORE` 的 `SHEARZ/SHEARY/SPIN/ADDMAS` | 部分读取 | `ADDMAS` 读入 `RealConst3D.ADDMASS`；前三项为 BEAM4 剪切开关，EB 内核不使用，忽略。 |
+| `RMORE` 的 `SHEARZ/SHEARY/SPIN/ADDMAS` | 部分读取 | `ADDMAS` 读入 `RealConst3D.ADDMASS`；前三项为 BEAM4 剪切开关，**APDL 导入器当前不折算**为 B3 的 `ASY/ASZ`，因此导入模型不会自动开启 `SHEAR3D`。需要剪切变形时须在 `ModelSpec3D` 显式给 `ASY/ASZ` 并开启 `shear3d`，不能把忽略说成已同源。 |
 
 ## 4. 字段反算规则（保证同源）
 

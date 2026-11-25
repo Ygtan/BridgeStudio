@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-11-24 23:47:39",
-  "fem_head": "bfd0509",
-  "studio_head": "f803699",
+  "created_at": "2026-11-25 09:09:30",
+  "fem_head": "a16ea8d",
+  "studio_head": "f481e19",
   "n_files": 284,
-  "aggregate": "4973890b53139ce2ed9ea21074a92e0a6357acbf9090e079050b9e4fd161dbb8",
+  "aggregate": "8490fc47a45c21bd9e3ba57a72c4ae44ed3f89afdc4bacb55df6d9486b42d616",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -186,7 +186,7 @@
     "studio_py/verify_cable_3d.py": "7a4187bf7e36af8662ff61377b2dc6657e489a615a3399ffbb61dc7245acef02",
     "studio_py/verify_cable_length_3d.py": "1b4e69ba20eaf8a4932dbdfda02c124d2a6ea09cd839a1dfcca48fee0418d5ca",
     "studio_py/verify_cable_opt_3d.py": "411d651f3b881cd67749ba211dde1b3e49566c8a8894c00d0be82c0dbfc19aed",
-    "studio_py/verify_capability_matrix.py": "a444edd11f8808c17c870f784eee048eb26612ac2d9e464607178e44d0ae10ce",
+    "studio_py/verify_capability_matrix.py": "935c2f70b0adc112f63e8b2f065c37b6749b4aca1498f400e2cf91c0ada6754b",
     "studio_py/verify_capacity.py": "67e3b5fd9316795b4e846054c266b4d8c16008491f730c2d70cb1df86f1f0cd1",
     "studio_py/verify_capacity_2d.py": "445b1c7b0b3f3bc731e871d222a8ab8454e630cdedca6696dbab294204dd6688",
     "studio_py/verify_capacity_axial_2d.py": "94469a64b0170f09f599dd53a6b264103f60580e7563d41fb730d4448175d825",

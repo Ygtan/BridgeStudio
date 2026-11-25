@@ -599,10 +599,31 @@ def fifteenth() -> None:
           and "import mct_io" not in e2d)
 
 
+def b3_b2c_doc_closure() -> None:
+    """B3/B2c 完成后的历史快照必须与当前态区分，仍不得升格。"""
+    cap = read(DOC)
+    status = read(ROOT / "cases/ENGINEERING_STATUS.md")
+    beam = read(ROOT / "cases/BEAM188_BOUNDARY.md")
+    apdl = read(ROOT / "APDL导入规格.md")
+    check("能力矩阵登记 B5/B3 后续收口且 P≠Y",
+          "B5/B3 后续收口" in cap and "K0COUPLE" in cap
+          and "SHEAR3D" in cap and "`P ≠ Y`" in cap)
+    check("工程状态不再声称 3D 只有 EB",
+          "FEM-Eigen 3D 只有 Euler-Bernoulli" not in status
+          and "SHEAR3D=1" in status)
+    check("BEAM188 边界指向 opt-in SHEAR3D",
+          "启用 B3 opt-in `SHEAR3D`" in beam)
+    check("APDL 导入规格区分默认 EB 与 opt-in",
+          opt := ("opt-in `SHEAR3D`" in apdl
+                  and "不自动开启 `SHEAR3D`" in apdl),
+          f"matched={bool(opt)}")
+
+
 def main() -> int:
     print("=" * 78)
     doc_structure()
     builder_map = main_matrix()
+    b3_b2c_doc_closure()
     dimension_caps()
     white = whitelist()
     coverage(white)
