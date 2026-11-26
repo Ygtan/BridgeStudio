@@ -1,0 +1,74 @@
+/BATCH
+/TITLE,AOD CE mass amplification - secondary spring removed
+! Derived from examples/##AOD_ANSYS.TXT with the secondary spring (R,4=4000)
+! and Rayleigh damping removed. CE: 4*UX(1) - UY(3) = 0  ->  u3 = 4*u1
+! Kinetic energy of aux mass: 0.5*m2*(4u1dot)^2 = 0.5*(16*m2)*u1dot^2
+! => equivalent grounded inerter b = 16*50 = 800 kg at node 1.
+/PREP7
+ET,1,MASS21
+ET,2,COMBIN14
+KEYOPT,2,2,1              ! UX direction; element nodes must be coincident
+R,1,1000                  ! primary mass m1 = 1000 kg (node 1, UX)
+R,2,100000                ! primary spring k1 = 100000 N/m
+R,3,0,88.8889,0,0,0,0         ! auxiliary mass m2 = 50 kg in UY (node 3)
+
+N,1,0,0,0                 ! primary mass node
+N,2,0,0,0                 ! ground node for k1 (coincident with node 1)
+N,3,0,1,0                 ! auxiliary mass node
+
+TYPE,1
+REAL,1
+E,1
+TYPE,1
+REAL,3
+E,3
+TYPE,2
+REAL,2
+E,1,2
+
+CE,1,0,3,UY,-1,1,UX,3.0   ! u3 = 4*u1, dependent DOF on AUX node (mass)
+
+! only UX free at node 1, only UY free at node 3
+D,1,UY,0
+D,1,UZ,0
+D,1,ROTX,0
+D,1,ROTY,0
+D,1,ROTZ,0
+D,2,UX,0
+D,2,UY,0
+D,2,UZ,0
+D,2,ROTX,0
+D,2,ROTY,0
+D,2,ROTZ,0
+D,3,UX,0
+D,3,UZ,0
+D,3,ROTX,0
+D,3,ROTY,0
+D,3,ROTZ,0
+FINISH
+
+/SOLU
+ANTYPE,MODAL
+MODOPT,LANB,1
+MXPAND,1,,,YES
+SOLVE
+FINISH
+
+/POST1
+*DIM,AMOD,ARRAY,1,4
+*DO,I,1,1
+ SET,1,I
+ *GET,F,MODE,I,FREQ
+ *GET,U1,NODE,1,U,X
+ *GET,U3,NODE,3,U,Y
+ AMOD(I,1)=I
+ AMOD(I,2)=F
+ AMOD(I,3)=U1
+ AMOD(I,4)=U3
+*ENDDO
+*CFOPEN,aod_alpha3_modal,csv
+*VWRITE,AMOD(1,1),AMOD(1,2),AMOD(1,3),AMOD(1,4)
+ (1X,F8.0,3(1X,E18.10))
+*CFCLOS
+FINISH
+/EXIT,NOSAVE
