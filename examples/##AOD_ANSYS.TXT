@@ -1,0 +1,431 @@
+!星海湾大桥  
+!动力计算，弹簧振子模型
+finish
+/clear
+/config,nres,500000        
+/PREP7
+/title,XINGHAI GRAND BRIDGE
+ET,1,BEAM4
+ET,2,LINK10
+ET,3,LINK8
+ET,4,BEAM44
+ET,5,COMBIN14 
+ET,6,MASS21  
+KEYOPT,1,6,1
+G1=7850
+G2=2600
+step=200
+                          
+R,1,1,1,1,1,1,,      ! TRUSS     
+RMORE,0.000,,,,,0    !钢梁+铺装+人行道+栏杆 +puzh+HENG
+
+!R,2 ,1,0.0        !HANGERS 127-7                
+!R,3, 0,1,0
+
+r,2,100000,00         !  弹簧     
+r,3,1000          ! 质量
+r,4,4000,0         !  弹簧        
+r,5,50,50,50          ! 质量         
+
+R,10,10*2349E-6    
+R,11,2349E-6
+                                                                     
+!*  MATERIAL                                              
+MP,EX,1,210E9     !STEEL GIRDER                  
+MP,PRXY,1,0.2                                             
+                                                                           
+                                                          
+MPTEMP,,,,,,,,  ! 膨胀系数                                
+MPTEMP,1,0                                                
+UIMP,1,REFT,,,                                            
+                                                          
+MPDATA,ALPX,1,,1.2E-5                                     
+MPDATA,ALPX,2,,1.0E-5 
+!MPDATA,DENS,1,,1000   
+                                       
+!                                                          
+!NODE********       
+                                   
+!MAIN GIRDER                                              
+N,001,   0,0
+N,002,   10,0 
+N,003,   20,0
+
+N,004,   20,-10  
+N,005,   20,-20
+N,006,   20,0   
+
+!FILL,1,11       
+
+!N,021,   1,0   
+!N,031,   1,-2  
+!FILL,21,31 
+!
+!N,041,   2,0    
+!N,051,   2,-3   
+!FILL,41,51      
+
+     
+
+                                                        
+!string                                         
+TYPE,5                                                    
+MAT,1                                                     
+REAL,2 
+EN,1,1,2
+REAL,4     
+EN,3,5,4    
+
+
+
+!TYPE,3
+!MAT,1   
+!REAL,10     
+!EN,2,2,3
+!TYPE,3
+!REAL,11   
+!EN,4,4,6
+  
+                                                   
+!*DO,I,1,10                                          
+!EN,I,I,I+1                                                
+!*ENDDO     
+
+!*DO,I,21,30       
+!EN,I,I,I+1       
+!*ENDDO        
+!
+!*DO,I,41,50   
+!EN,I,I,I+1    
+!*ENDDO           
+
+
+
+TYPE,6       
+MAT,1        
+REAL,3       
+EN,111,2  
+REAL,5  
+EN,112,4
+!EN,113,51
+  
+!F,2,FY,-10
+
+D,  1,all
+D, 2, UY
+D, 2, UZ 
+D,4, UX   
+
+D,  5,all  
+!D, 31, UX  
+!D, 31, UZ        
+!
+!D,  41,all  
+!D, 51, UX   
+!D, 51, UZ   
+
+CE,next,0,  2,Ux,4.0,4,UY,-1   
+        
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!                         
+FINISH                                               
+/SOLU                                                
+!ACEL,0,10,0    
+!                                      
+!SOLVE                                                        
+
+      
+                                                          
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!                                 
+!ANTYPE,4  瞬态非线性                                        
+!NLGEOM,1  瞬态非线性                                        
+!TIME,20000000000000                                         
+!SOLVE                                                       
+!FINISH                                                      
+!/POST1                                                      
+!ETABLE,N1,SMISC,1                                           
+!ETABLE,N2,SMISC,7                                           
+!ETABLE,Q1,SMISC,2                                        
+!ETABLE,Q2,SMISC,8                                        
+!ETABLE,M1,SMISC,6                                        
+!ETABLE,M2,SMISC,12                                       
+!GPLOT  
+!!PLLS,n1,n1,0.1,0                                                       
+!                               
+!!*msg,ui,Uy(239),Uy(37),UX(218),Uy(209),UY(641),Uy(626),UX(1)                                                     
+!!CABLE-M=%g  GIRDER-M=%g  SADDLE=%G   CABLE-S=%G    TOWER-UP=%G    TOWER-LOWER=%G  ANCHOR=%G                        
+
+
+
+!!!***!!! 模态基本算法         
+!!!***!nlgeom,on    ! 与##同时，表示非线性模态求解                                           
+!!!***!PSTRES,1   ! 此例子没用  
+!!!***PSTRES,on                                      
+!!!***SOLVE      ! 静力求解                                        
+!!!***                                                             
+!!!***FINISH                   !                                   
+!!!***/SOLUTION                ! 打开求解器                        
+!!!***ANTYPE,2                 !  打开模态求解界面       
+!!!***
+!!!***!upcoord,1,on       ! 与##同时，表示非线性模态求解             
+!!!***                                                             
+!!!***MODOPT,LANB,15,0,8888, ,OFF, ,2        ! 模态参数设定        
+!!!***                                                             
+!!!***/STATUS,SOLU              !  模态求解                        
+!!!***SOLVE                                                        
+!!!***FINISH                                                       
+!!!***!!! 模态基本算法 
+!!!***
+!!!***!! 谱分析
+!!!***/SOLU
+!!!***ANTYPE,8        
+!!!***SPOPT,SPRS,5,0        ! 5是用于求解的扩展模态数，0代表全部
+!!!*** 
+!!!***BETAD,0,                   !设定阻尼系数
+!!!***DMPRAT,0.01,                 !设定阻尼系数    
+!!!***MDAMP,1, , , , , , ,     
+!!!***
+!!!***SVTYP,2,1,          !设定输入类型，此处为加速度
+!!!***SED,0,1,0,         ! 设定方向，此处ｙ方向
+!!!***ROCK,0,0,0,0,0,0,        
+!!!***
+!!!***FREQ,2.9058,3.5588,5.0329,0,0,0,0,0,0       ! 输入频率   
+!!!***!FREQ,2.058,3.48,5.0929,0,0,0,0,0,0       ! 输入频率
+!!!***SV,0,1,2,3,                            ! 输入谱值     
+!!!***
+!!!***SOLVE 　!!!?????????  
+!!!***
+!!!***FINISH   
+!!!***/SOLUTION                ! 打开求解器             
+!!!***ANTYPE,2                 !  打开模态求解界面      
+!!!***EXPASS,1
+!!!***  
+!!!***MXPAND,3,0,100,1,0.001,   
+!!!***SOLVE  
+!!!***   
+!!!***FINISH    
+!!!***/SOLU             
+!!!***ANTYPE,8          !   重新 谱分析   
+!!!***
+!!!***SPOPT,SPRS,3,0     
+!!!***
+!!!***SRSS,0.001,DISP     !定义模态组合法 
+!!!***!CQC,0.001,DISP       !定义模态组合法   此例题与SRSS结果相同    
+!!!*** 
+!!!***SOLVE   
+!!!***  
+!!!***/POST1  
+
+
+
+!!!!!************读入地震波数据************
+*DIM,tjx,ARRAY,2,190,0, , ,  	!定义数组
+*DIM,tjy,ARRAY,2,2672,0, , ,  	!定义数组
+!*CREATE,ansuitmp			!读入数据
+!*VREAD,tjx(1,1),'ACELX','txt',' ',190, , , , , , 
+!(e9.3,e11.3)
+*END
+!/INPUT,ansuitmp 
+!*CREATE,ansuitmp2			!读入数据
+!*VREAD,tjy(1,1),'acely_BALANCE','txt',' ',190, , , , , , 
+!(e9.5,e11.5)
+*END
+!/INPUT,ansuitmp2   
+
+*cfopen,NEW.txt                      
+
+!*do,i,1,190                        
+!!EK1=tjx(2,i)                        
+!EK2=tjy(2,i)                        
+!                                   
+! *vwrite,i,ek1,ek2         
+!  (f5.0,' ',f12.4,'   ',f12.4)  
+!*enddo                                
+                                      
+
+!!!****************求解****************
+FINI
+/SOLU
+ANTYPE,4		        !指定分析类型为瞬态动力学分析
+TRNOPT,FULL			!瞬态动力学分析采用FULL法
+NLGEOM,ON                       !打开大位移开关
+sstif,on
+!TIMINT,OFF                      !关闭时间积分开关  
+!KBC,1                           !指定荷载
+!TIME,1E-8                       !设置一个十分小的时间步 
+!TIME,1E-20
+!NSUB,10                        !指定荷载子步数
+!ACEL,0,10,0                     !施加重力加速度 
+!ALLS
+!SOLVE                           !求解
+TIMINT,ON                       !打开时间积分开关
+!!!!定义和读入时程曲线                                                             
+!!!NT=100                                                   !时程曲线有NT个点    
+!!!DT=0.01                                                    !时间步长            
+!!!*DIM,AC,,NT                                                                     
+!!!!读入数据,这个数据文件可以用EXCEL等软件来写                                     
+!!!/INPUT,TIANJIN,TXT                                         !天津波东西向共10秒 
+!!!NSUBST,10,0,0                                         
+!!!!--------------------------------------------------                                       
+!!!OUTRES,ALL,ALL                                             !输出每个子步的结果  
+!!!*DO,I,1,100                                                 !循环控制            
+!!!ACEL,0,AC(I),0                                             !施加重力加速度      
+!!!TIME,I*DT                                                  !时间步计数          
+!!!SOLVE                                                      !求解                
+!!!*ENDDO                                                     !循环结束            
+                                                                                
+!!!!/POST26                                                                         
+!!!!NSOL,2,30,U,y,                                             !提出节点位移解      
+!!!!PLVAR,2,3, , , , , , , , ,                                 !做位移响应          
+!!!!
+!!!!!**************地震载荷**************
+*DO,T,1,step,1			!循环读入地震数据并求解
+!指定为时程分析                                                             
+!DAMPRATIO=0.05                                         !结构的阻尼比 
+!PI=3.14159   
+!FREQ1=0.53153*2*PI                                                              
+!FREQ2=0.60615*2*PI                                                                            
+!!!通过模态求解得出频率                                                       
+!ALPHAD,0.05  !2*DAMPRATIO*FREQ1*FREQ2/(FREQ1+FREQ2)            !质量阻尼        
+!BETAD,0.01  !2*DAMPRATIO/(FREQ1+FREQ2)                         !刚度阻尼      
+ALPHAD,0.00  !2*DAMPRATIO*FREQ1*FREQ2/(FREQ1+FREQ2)            !质量阻尼            
+BETAD,0.00  !2*DAMPRATIO/(FREQ1+FREQ2)                         !刚度阻尼            
+solcontrol,on 
+nlgeom,on     
+sstif,on
+TIME,T*0.02			!设置时间步
+KBC,0				!指定载荷为递增载荷
+NSUB,2				!设定子步数为1       
+!ACEL,TJX(2,T),0,0		!设定x，y方向加速度TJY(2,T)
+F,2,FX,1E4*sin(15*0.02*T)
+!ACEL,10   !*SIN(10*0.02*T),0,0		!设定x，y方向加速度TJY(2,T)  
+!!w=10，共振圆频率      
+ALLS				!选中所有元素
+SOLVE				!求解
+*ENDDO
+SAVE				!保存
+FINI
+
+
+!!后处理
+!/POST1
+!SET,LAST			!从结果文件读入最后一个子步数据
+!PLNSOL, U,SUM, 0,1.0     	!显示合位移云图
+!PLNSOL, U,X, 0,1.0	     	!显示X方向位移云图
+!PLNSOL, U,Y, 0,1.0	     	!显示Y方向位移云图
+!PLNSOL, S,X, 0,1.0    	!显示X方向应力
+!PLNSOL, S,Y, 0,1.0    	!显示Y方向应力
+!PLNSOL, S,Z, 0,1.0    	!显示Z方向应力
+!PLNSOL, S,1, 0,1.0     	!显示第一主应力
+!PLNSOL, S,2, 0,1.0    	!显示第二主应力
+!PLNSOL, S,3, 0,1.0    	!显示第三主应力
+!PLNSOL, S,EQV, 0,1.0    	!显示等效应力
+!PLNSOL, EPTO,X, 0,1.0    	!显示X方向应变
+!PLNSOL, EPTO,Y, 0,1.0    	!显示Y方向应变
+!PLNSOL, EPTO,Z, 0,1.0    	!显示Z方向应变
+!PLNSOL, EPTO,1, 0,1.0		!显示第一主应变
+!PLNSOL, EPTO,2, 0,1.0		!显示第二主应变
+!PLNSOL, EPTO,3, 0,1.0		!显示第三主应变
+!PLNSOL, EPTO,EQV, 0,1.0    	!显示等效应变
+!PLESOL, EPTO,EQV, 0,1.0		!显示单元解等效应变
+!!!-------------------
+!!!--时间历程后处理---
+!!!-------------------
+ALLS
+FINI
+/POST26
+NUMVAR,200			!指定允许的变量数
+NSOL,2,2,U,X, UM  	!取出墩顶点节点的X向位移数据
+NSOL,3,3,U,X, UAP 
+NSOL,4,4,U,Y, Um
+ESOL,5,4, ,SMIS,1, 
+ESOL,6,2, ,SMIS,1,
+ESOL,7,1, ,SMIS,1, 
+ESOL,8,3, ,SMIS,1,
+
+    
+!NSOL,3,11,U,Y, UY_UP  	!取出墩顶点节点的Y向位移数据
+!NSOL,4,11,U,Z, UZ_UP  	!取出墩顶点节点的Z向位移数据
+!NSOL,5,31,U,X, UX_MID  	!取出墩中间节点的X向位移数据
+!NSOL,6,31,U,Y, UY_MID  	!取出墩中间节点的Y向位移数据
+!NSOL,7,31,U,Z, UZ_MID  	!取出墩中间节点的Z向位移数据
+!NSOL,8,51,U,X, UX_LOW  	!取出墩下面节点的X向位移数据
+!NSOL,9,51,U,Y, UY_LOW  	!取出墩下面节点的Y向位移数据
+!NSOL,10,51,U,Z, UZ_LOW  	!取出墩下面节点的Z向位移数据
+!DERIV,11,2,1,,VX_UP		!对顶点节点的X向位移微分运算，得到X向速度
+!DERIV,12,3,1,,VY_UP		!对顶点节点的Y向位移微分运算，得到Y向速度
+!DERIV,13,4,1,,VZ_UP		!对顶点节点的Z向位移微分运算，得到Z向速度
+!DERIV,14,5,1,,VX_MID		!对墩中间节点的X向位移微分运算，得到X向速度
+!DERIV,15,6,1,,VY_MID		!对墩中间节点的Y向位移微分运算，得到Y向速度
+!DERIV,16,7,1,,VZ_MID		!对墩中间节点的Z向位移微分运算，得到Z向速度
+!DERIV,17,8,1,,VX_LOW		!对墩下面节点的X向位移微分运算，得到X向速度
+!DERIV,18,9,1,,VY_LOW		!对墩下面节点的Y向位移微分运算，得到Y向速度
+!DERIV,19,10,1,,VZ_LOW		!对墩下面节点的Z向位移微分运算，得到Z向速度
+PLVAR,2
+!PLVAR,2,5,8			!显示上中下三节点的X向位移随时间变化曲线
+!PLVAR,3,6	,9		!显示上中下三节点的Y向位移随时间变化曲线
+!PLVAR,4,7	,10		!显示上中下三节点的Z向位移随时间变化曲线
+!PLVAR,11,14,17			!显示上中下三节点的X向速度随时间变化曲线
+!PLVAR,12,15,18			!显示上中下三节点的Y向速度随时间变化曲线
+!PLVAR,13,16,19			!显示上中下三节点的Z向速度随时间变化曲线
+!PLVAR,3			!显示上节点的Y向位移随时间变化曲线
+!PLVAR,12				!显示上节点的Y向速度随时间变化曲线       
+
+!*dim,AAZ1,array,2,50                                                  
+!*dim,AAY1,array,2,50                                       
+!*CREATE,ansuitmp                                           
+!*vread,AAZ1(1,1),'ACELZ','txt','',50, , , , , ,                            
+!(e9.3 , e11.3)                                                       
+!*END                                                                                                 
+!/INPUT,ansuitmp                                                                                      
+!*CREATE,ansuitmp                                                                                     
+!*vread,AAY1(1,1),'ACELY','txt','',50, , , , , ,                                       
+!(e9.3 , e11.3)                                                       
+!*END                                                       
+!/INPUT,ansuitmp                                            
+!FINI                                                                                    
+!/config,nres,2000                                          
+!/solu                                                      
+!antype,trans                                               
+!TRNOPT,FULL                                                                                            
+!*do,i,1,50                                                 
+!time,i*0.2
+!solcontrol,on 
+!nlgeom,on     
+!sstif,on                                                                                            
+!kbc,0                                                      
+!nsub,10                                                    
+!outres,basic                                                                              
+!acel,AAY1(2,i),AAZ1(2,i)                                                                 
+!nsel,all                                                                                                                        
+!solve                                                      
+!*enddo                                                                                  
+file,file,rst ! 指明从哪一个结果文件中读取数据                
+                  
+                                                              
+*dim,d,,step,3 ! 定义数组n需要给出具体的数值                  
+*dim,d1,,step,3 ! 定义数组n需要给出具体的数值                 
+                                                              
+!vget,d1(1,1),13 !                                            
+!vget,d1(1,2),14 !                                            
+!vget,d1(1,3),15 !                                            
+                                                              
+vget,d(1,1),1 !                                               
+vget,d(1,2),2 ! 存储位移向量                                 
+vget,d(1,3),4 ! 存储速度向量                                 
+                                                              
+                                                              
+                                                              
+                                                              
+! 以下程序段是上面三个数值结果的导出                          
+*create,temp                                                  
+*cfopen,w,dat                                                 
+                                                              
+*vwrite,d(1,1),d(1,2),d(1,3)  !,d1(1,1),d1(1,2),d1(1,3)       
+(f10.6,' ',f10.6,' ',f10.6)                                   
+                                                              
+                                                              
+*cfclos                                                       
+*end                                                          
+/input,temp                                                   
+fini                                                          
