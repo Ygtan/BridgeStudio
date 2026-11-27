@@ -1,4 +1,6 @@
 /BATCH
+FINISH
+/CLEAR,NOSTART
 /TITLE,TD CE mass amplification alpha=8 m2=12.5 kg
 /PREP7
 ET,1,MASS21

@@ -1,4 +1,6 @@
 /BATCH
+FINISH
+/CLEAR,NOSTART
 /TITLE,TD equivalent mass b=800 kg
 /PREP7
 ET,1,MASS21

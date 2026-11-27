@@ -79,6 +79,8 @@ def fem_cfg(dat_path: Path, csv_path: Path) -> str:
 def ansys_ce(m2: float, alpha: int) -> str:
     """ANSYS CE 质量放大：MASS21 辅助质量 m2，CE u2 = alpha·u1（UY 方向）。"""
     return f"""/BATCH
+FINISH
+/CLEAR,NOSTART
 /TITLE,TD CE mass amplification alpha={alpha} m2={m2:g} kg
 /PREP7
 ET,1,MASS21
@@ -150,6 +152,8 @@ FINISH
 def ansys_eqmass(b: float) -> str:
     """ANSYS 等效质量：MASS21 直接给 b（不用 CE），与 FEM MASS 对应。"""
     return f"""/BATCH
+FINISH
+/CLEAR,NOSTART
 /TITLE,TD equivalent mass b={b:g} kg
 /PREP7
 ET,1,MASS21
