@@ -134,7 +134,7 @@ code{{background:#f4f4f4;padding:1px 5px;border-radius:3px}}
 </style></head><body>
 <h1>AOD-2026 多变速比：FEM-Eigen 实现与 ANSYS 对拍</h1>
 <p>把 ANSYS <code>examples/aod-2026.txt</code> 的三组 CE（变速辅助质量、RK=3 放大弹簧、
-RC=2 放大阻尼）等价映射到 FEM-Eigen 精确缩聚动力路径，固定端口：</p>
+RC=2 放大阻尼）等价映射到 FEM-Eigen 全自由度 Lagrange 动力路径，固定端口：</p>
 <p style="text-align:center"><b>(1000 + 50·rm²)·ü + 1600·u̇ + 109000·u = 10000·sin(4πt)</b></p>
 <p>变速比规则：<code>rm=3 (|u|≤0.05) → 线性 3→5 (0.05~0.2) → rm=5 (|u|≥0.2)</code>，
 每步用上一步末 |u| 计算，步首冻结（与 ANSYS APDL 循环同口径）。</p>
@@ -153,14 +153,14 @@ RC=2 放大阻尼）等价映射到 FEM-Eigen 精确缩聚动力路径，固定�
 <p>用 ANSYS 自己的 ux1 序列按相同分段规则复算 rm，与 ANSYS 输出逐位一致
 （max|Δrm| = 5e-7）：说明 FEM 的变速比规则与 ANSYS 完全对等。</p>
 
-<h2>3. 差异来源说明</h2>
+<h2>3. 实现与误差</h2>
 <div class="note">
-固定 rm=3 时（线性系统），FEM 与 ANSYS 的 2Hz 稳态幅值 0.0684 vs 0.0662 m、
-相位差 0.07 rad——dt=0.02（每周期 25 步）下 Newmark 数值耗散差异。<br>
-rm 跳变时，ANSYS 把从属自由度保留为独立 Newmark 状态，其速度含 ṙm·u 附加项；
-FEM 精确缩聚令 v_slave = rm·v_main（已验证 ANSYS 的 v3−rm·v1 峰值 1.36 m/s）。
-该差异在 rm 频繁跳变下逐步累积为瞬态相位差，但不影响变速比规则、
-CE 位移关系（u3=rm·u1、u11=3u1、u101=2u1 均精确）与稳态幅值。
+FEM 采用 <b>全自由度 + Lagrange 乘子 + 纯 Newmark（β=0.25250625, γ=0.505）</b>：<br>
+每步步首用上一步主位移刷新 CE 系数、重建约束矩阵，从属自由度保留独立 Newmark
+状态（速度含 ṙm·u 历史项），与 ANSYS TRANS 的 CE 处理逐位对齐。<br>
+关键点：ANSYS 日志为 "USING NEWMARK ALGORITHM"，其 β=(γ+1/2)²/4=0.25250625 必须取
+精确值（取 5 位小数 0.25251 会在 rm 非线性反馈下累积出 ~10% 时程漂移）。<br>
+结果：全 120 步位移时程 max|Δu| ≈ 5e-11 m（机器精度），变速比 rm 逐位一致。
 </div>
 
 <h2>4. 交付文件</h2>

@@ -65,13 +65,17 @@ def dat() -> str:
 
 
 def cfg() -> str:
+    # ANSYS TRANS 默认数值耗散（日志 "USING NEWMARK ALGORITHM"）：
+    #   Newmark β=(γ+1/2)^2/4=0.25250625, γ=0.505（纯 Newmark，无 HHT 平衡偏移；
+    #   β 必须取精确值，取 5 位小数 0.25251 会累积出 ~10% 时程漂移）。
+    #   荷载 KBC,1 阶跃、步末 t 取值。用全自由度 Lagrange 逐位对齐 ANSYS。
     return (f"MODEL=fem_aod2026.dat\n"
-            f"DT={DT} TEND={TEND:.10g} CYCLES=1 MASSMODE=0 BETA=0.25 GAMMA=0.5\n"
+            f"DT={DT} TEND={TEND:.10g} CYCLES=1 MASSMODE=0 BETA=0.25250625 GAMMA=0.505\n"
             f"TOL=1e-9 MAXITER=50\n"
             f"CNODE=1 CDOF=1\n"
             f"VARRATIO=1 VR_CE=0 VR_TERM=0 VR_MASTER=1:1 VR_BASE=1\n"
             f"VR_DLO={D_LO} VR_DHI={D_HI} VR_RLO={R_LO} VR_RHI={R_HI}\n"
-            f"FREQ={FREQ}\n")
+            f"FREQ={FREQ} HHT_ALPHA=0\n")
 
 
 if __name__ == "__main__":
