@@ -1,0 +1,2609 @@
+
+ ANSYS Multiphysics                                
+
+
+ *------------------------------------------------------------------*
+ |                                                                  |
+ |   W E L C O M E   T O   T H E   A N S Y S (R)  P R O G R A M     |
+ |                                                                  |
+ *------------------------------------------------------------------*
+
+
+
+
+ ***************************************************************
+ *            ANSYS Release 18.0     LEGAL NOTICES             *
+ ***************************************************************
+ *                                                             *
+ * Copyright 2016 SAS IP, Inc.  All rights reserved.           *
+ * Unauthorized use, distribution or duplication is            *
+ * prohibited.                                                 *
+ *                                                             *
+ * Ansys is a registered trademark of ANSYS, Inc. or its       *
+ * subsidiaries in the United States or other countries.       *
+ * See the ANSYS, Inc. online documentation or the ANSYS, Inc. *
+ * documentation CD or online help for the complete Legal      *
+ * Notice.                                                     *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * THIS ANSYS SOFTWARE PRODUCT AND PROGRAM DOCUMENTATION       *
+ * INCLUDE TRADE SECRETS AND CONFIDENTIAL AND PROPRIETARY      *
+ * PRODUCTS OF ANSYS, INC., ITS SUBSIDIARIES, OR LICENSORS.    *
+ * The software products and documentation are furnished by    *
+ * ANSYS, Inc. or its subsidiaries under a software license    *
+ * agreement that contains provisions concerning               *
+ * non-disclosure, copying, length and nature of use,          *
+ * compliance with exporting laws, warranties, disclaimers,    *
+ * limitations of liability, and remedies, and other           *
+ * provisions.  The software products and documentation may be *
+ * used, disclosed, transferred, or copied only in accordance  *
+ * with the terms and conditions of that software license      *
+ * agreement.                                                  *
+ *                                                             *
+ * ANSYS, Inc. is a UL registered                              *
+ * ISO 9001:2008 company.                                      *
+ *                                                             *
+ ***************************************************************
+ *                                                             *
+ * This product is subject to U.S. laws governing export and   *
+ * re-export.                                                  *
+ *                                                             *
+ * For U.S. Government users, except as specifically granted   *
+ * by the ANSYS, Inc. software license agreement, the use,     *
+ * duplication, or disclosure by the United States Government  *
+ * is subject to restrictions stated in the ANSYS, Inc.        *
+ * software license agreement and FAR 12.212 (for non-DOD      *
+ * licenses).                                                  *
+ *                                                             *
+ ***************************************************************
+
+ Release 18.0
+     
+ Point Releases and Patches installed:   
+     
+ ANSYS, Inc. Products Release 18.0   
+ ANSYS Mechanical Products Release 18.0  
+ ANSYS Autodyn Release 18.0  
+ ANSYS LS-DYNA Release 18.0  
+ ANSYS AIM Release 18.0  
+ ANSYS CFX (includes ANSYS CFD-Post) Release 18.0
+ ANSYS Fluent (includes ANSYS CFD-Post) Release 18.0 
+ ANSYS TurboGrid Release 18.0
+ ANSYS FENSAP-ICE Release 18.0   
+ ANSYS Polyflow (includes ANSYS CFD-Post) Release 18.0   
+ ANSYS Forte Release 18.0
+ ANSYS Chemkin Release 18.0  
+ ANSYS ICEM CFD Release 18.0 
+ ANSYS Aqwa Release 18.0 
+ ANSYS Icepak (includes ANSYS CFD-Post) Release 18.0 
+ AutoCAD Release 18.0
+ ACIS Release 18.0   
+ Catia, Version 4 Release 18.0   
+ Catia, Version 6 Release 18.0   
+ Creo Elements/Direct Modeling Release 18.0  
+ Inventor Release 18.0   
+ JTOpen Release 18.0 
+ NX Release 18.0 
+ Parasolid Release 18.0  
+ Creo Parametric (formerly Pro/ENGINEER) Release 18.0
+ Solid Edge Release 18.0 
+ SolidWorks Release 18.0 
+ ANSYS, Inc. License Manager Release 18.0
+
+
+          *****  ANSYS COMMAND LINE ARGUMENTS  *****
+  INITIAL JOBNAME              = aod_2026                                                                                                                                                                                                                                                
+  BATCH MODE REQUESTED (-b)    = LIST
+  INPUT FILE COPY MODE (-c)    = COPY
+
+ RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
+ CURRENT JOBNAME=aod_2026  18:34:52  NOV 27, 2026 CP=      0.266
+
+     1  /BATCH  
+     2  FINISH  
+     3  /CLEAR,NOSTART  
+     4  /TITLE,AOD RK RM CHANGE 
+     5  /PREP7  
+     6  ET,1,MASS21 
+     7  ET,2,COMBIN14   
+     8  KEYOPT,2,2,1
+     9  R,1,1000
+    10  R,2,100000  
+    11  R,3,50  
+    12  R,4,1000
+    13  R,5,0,400   
+    14      
+    15  N,1,0,0,0   
+    16  N,2,-1,0,0  
+    17  N,3,1,0,0   
+    18  N,4,0.5,-1,0
+    19  N,11,0,-1,0 
+    20  N,101,0,-1,0
+    21      
+    22  TYPE,1  
+    23  REAL,1  
+    24  E,1 
+    25  TYPE,1  
+    26  REAL,3  
+    27  E,3 
+    28  TYPE,2  
+    29  REAL,2  
+    30  E,1,2   
+    31  REAL,4  
+    32  E,11,4  
+    33  REAL,5  
+    34  E,101,4 
+    35      
+    36  D,1,UY,0
+    37  D,1,UZ,0
+    38  D,1,ROTX,0  
+    39  D,1,ROTY,0  
+    40  D,1,ROTZ,0  
+    41  D,2,UX,0
+    42  D,2,UY,0
+    43  D,2,UZ,0
+    44  D,2,ROTX,0  
+    45  D,2,ROTY,0  
+    46  D,2,ROTZ,0  
+    47  D,3,Uy,0
+    48  D,3,UZ,0
+    49  D,3,ROTX,0  
+    50  D,3,ROTY,0  
+    51  D,3,ROTZ,0  
+    52  D,4,ALL 
+    53  D,11,UY,0   
+    54  D,11,UZ,0   
+    55      
+    56      
+    57      
+    58  FINISH  
+    59      
+    60  *CFOPEN,ux,txt  
+    61  RK=3
+    62  RC=2
+    63  /SOLU   
+    64  ANTYPE,TRANS
+    65  TRNOPT,FULL 
+    66  TIMINT,ON   
+    67  F,1,FX,1
+    68  KBC,1   
+    69  OUTRES,ALL,ALL  
+    70  *DO,I,1,120 
+    71    TT=I*0.02 
+    72    TIME,TT   
+    73    *if,abs(ux(1)),lt,0.05,then   
+    74        rm=3  
+    75    *endif
+    76     *if,abs(ux(1)),ge,0.05,then  
+    77       rm=3+(abs(ux(1))-0.05)/0.15*2  
+    78     *endif   
+    79     *if,abs(ux(1)),gt,0.2,then   
+    80       rm=5   
+    81     *endif   
+    82      
+    83    CE,1,0,3,Ux,-1,1,UX,rm
+    84    CE,2,0,11,Ux,-1,1,UX,rk   
+    85    CE,3,0,101,Ux,-1,1,UX,RC  
+    86      
+    87  *VWRITE,TT,UX(1),rm,RK  
+    88   (1X,E18.10,1X,E18.10,f12.6,f12.6)  
+    89      
+    90    F,1,FX,10000*SIN(2*3.14159265358979*2*TT) 
+    91    NSUBST,1,1,1  
+    92    SOLVE 
+    93  *ENDDO  
+    94  *CFCLOS 
+    95  FINISH  
+    96  /POST26 
+    97  NUMVAR,10   
+    98  NSOL,2,1,U,X,UX1
+    99  *DIM,TD,ARRAY,600,2 
+   100  VGET,TD(1,1),1  
+   101  VGET,TD(1,2),2  
+   102  *CFOPEN,AOD-OUT,txt 
+   103  *VWRITE,TD(1,1),TD(1,2) 
+   104   (1X,E18.10,1X,E18.10)  
+   105  *CFCLOS 
+   106  FINISH  
+   107      
+
+ RUN SETUP PROCEDURE FROM FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans
+
+ /INPUT FILE= C:\Program Files\ANSYS Inc\v180\ANSYS\apdl\start.ans  LINE=       0
+
+ CLEAR ANSYS DATABASE AND RESTART
+
+ ANSYS Multiphysics                                
+
+ TITLE= 
+ AOD RK RM CHANGE                                                              
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:52  NOV 27, 2026 CP=      0.391
+
+ AOD RK RM CHANGE                                                              
+
+
+
+          ***** ANSYS ANALYSIS DEFINITION (PREP7) *****
+
+ ELEMENT TYPE       1 IS MASS21       STRUCTURAL MASS             
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       2 IS COMBIN14     SPRING-DAMPER               
+  KEYOPT( 1- 6)=        0      0      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ ELEMENT TYPE       2 IS COMBIN14     SPRING-DAMPER               
+  KEYOPT( 1- 6)=        0      1      0        0      0      0
+  KEYOPT( 7-12)=        0      0      0        0      0      0
+  KEYOPT(13-18)=        0      0      0        0      0      0
+
+ CURRENT NODAL DOF SET IS  UX    UY    UZ    ROTX  ROTY  ROTZ
+  THREE-DIMENSIONAL MODEL
+
+ REAL CONSTANT SET       1  ITEMS   1 TO   6
+    1000.0       0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       2  ITEMS   1 TO   6
+   0.10000E+06   0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       3  ITEMS   1 TO   6
+    50.000       0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       4  ITEMS   1 TO   6
+    1000.0       0.0000       0.0000       0.0000       0.0000       0.0000    
+
+ REAL CONSTANT SET       5  ITEMS   1 TO   6
+    0.0000       400.00       0.0000       0.0000       0.0000       0.0000    
+
+ NODE         1  KCS=      0  X,Y,Z=  0.0000       0.0000       0.0000     
+
+ NODE         2  KCS=      0  X,Y,Z= -1.0000       0.0000       0.0000     
+
+ NODE         3  KCS=      0  X,Y,Z=  1.0000       0.0000       0.0000     
+
+ NODE         4  KCS=      0  X,Y,Z= 0.50000      -1.0000       0.0000     
+
+ NODE        11  KCS=      0  X,Y,Z=  0.0000      -1.0000       0.0000     
+
+ NODE       101  KCS=      0  X,Y,Z=  0.0000      -1.0000       0.0000     
+
+ ELEMENT TYPE SET TO         1
+
+ REAL CONSTANT NUMBER=        1
+
+ ELEMENT      1       1
+
+ ELEMENT TYPE SET TO         1
+
+ REAL CONSTANT NUMBER=        3
+
+ ELEMENT      2       3
+
+ ELEMENT TYPE SET TO         2
+
+ REAL CONSTANT NUMBER=        2
+
+ ELEMENT      3       1      2
+
+ REAL CONSTANT NUMBER=        4
+
+ ELEMENT      4      11      4
+
+ REAL CONSTANT NUMBER=        5
+
+ ELEMENT      5     101      4
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            1 TO           1 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            2 TO           2 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTX FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTY FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT ROTZ FOR SELECTED NODES            3 TO           3 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UX   FOR SELECTED NODES            4 TO           4 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+ ADDITIONAL DOFS=  UY    UZ    ROTX  ROTY  ROTZ
+
+ SPECIFIED CONSTRAINT UY   FOR SELECTED NODES           11 TO          11 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+ SPECIFIED CONSTRAINT UZ   FOR SELECTED NODES           11 TO          11 BY           1
+ REAL=  0.00000000       IMAG=  0.00000000    
+
+
+ ***** ROUTINE COMPLETED *****  CP =         0.391
+
+
+
+ OPENED FILE= ux.txt FOR COMMAND FILE DATA 
+
+
+ PARAMETER RK =     3.000000000    
+
+ PARAMETER RC =     2.000000000    
+
+ *****  ANSYS SOLUTION ROUTINE  *****
+
+
+ PERFORM A TRANSIENT ANALYSIS
+  THIS WILL BE A NEW ANALYSIS
+
+ PERFORM A FULL TRANSIENT ANALYSIS
+  USING NEWMARK ALGORITHM
+
+ INCLUDE TRANSIENT EFFECTS FOR  ALL DEGREES OF FREEDOM THIS LOAD STEP
+
+ SPECIFIED NODAL LOAD FX   FOR SELECTED NODES         1 TO        1 BY        1
+  REAL=  1.00000000       IMAG=  0.00000000    
+
+ STEP BOUNDARY CONDITION KEY= 1
+
+ WRITE ALL  ITEMS TO THE DATABASE WITH A FREQUENCY OF ALL 
+   FOR ALL APPLICABLE ENTITIES
+
+ *DO LOOP ON PARAMETER= I FROM  1.0000     TO  120.00     BY  1.0000    
+
+ PARAMETER TT =    0.2000000000E-01
+
+ TIME= 0.20000E-01
+
+ *IF  abs(ux(1))                        ( =   0.00000     )  LT  
+      0.05                              ( =  0.500000E-01 )  THEN    
+
+ PARAMETER RM =     3.000000000    
+
+ *ENDIF
+
+ *IF  abs(ux(1))                        ( =   0.00000     )  GE  
+      0.05                              ( =  0.500000E-01 )  THEN    
+
+ *ENDIF
+
+ *IF  abs(ux(1))                        ( =   0.00000     )  GT  
+      0.2                               ( =  0.200000     )  THEN    
+
+ *ENDIF
+
+ CONSTRAINT EQUATION NO.     1 HAS     2 TERMS.  CONSTANT=  0.000000    
+ NODE=       3  DIR= UX    COEFFICIENT= -1.000000    
+ NODE=       1  DIR= UX    COEFFICIENT=  3.000000    
+
+ CONSTRAINT EQUATION NO.     2 HAS     2 TERMS.  CONSTANT=  0.000000    
+ NODE=      11  DIR= UX    COEFFICIENT= -1.000000    
+ NODE=       1  DIR= UX    COEFFICIENT=  3.000000    
+
+ CONSTRAINT EQUATION NO.     3 HAS     2 TERMS.  CONSTANT=  0.000000    
+ NODE=     101  DIR= UX    COEFFICIENT= -1.000000    
+ NODE=       1  DIR= UX    COEFFICIENT=  2.000000    
+
+ SPECIFIED NODAL LOAD FX   FOR SELECTED NODES         1 TO        1 BY        1
+  REAL=  2486.89887       IMAG=  0.00000000    
+
+ USE       1 SUBSTEPS INITIALLY THIS LOAD STEP FOR ALL  DEGREES OF FREEDOM
+ FOR AUTOMATIC TIME STEPPING:
+   USE      1 SUBSTEPS AS A MAXIMUM
+   USE      1 SUBSTEPS AS A MINIMUM
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** WARNING ***                         CP =       0.391   TIME= 18:34:52
+ Nodes I and J of element 3 ( COMBIN14 ) are not coincident.             
+
+ *** WARNING ***                         CP =       0.391   TIME= 18:34:52
+ Nodes I and J of element 4 ( COMBIN14 ) are not coincident.             
+
+ *** WARNING ***                         CP =       0.391   TIME= 18:34:52
+ Nodes I and J of element 5 ( COMBIN14 ) are not coincident.             
+
+ *** NOTE ***                            CP =       0.391   TIME= 18:34:52
+ The model data was checked and warning messages were found.             
+  Please review output or errors file (                                  
+ D:\AI-work\BridgeStudio\cases\aod_2026\aod_2026.err ) for these         
+ warning messages.                                                       
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:52  NOV 27, 2026 CP=      0.391
+
+ AOD RK RM CHANGE                                                              
+
+
+
+                       S O L U T I O N   O P T I O N S
+
+   PROBLEM DIMENSIONALITY. . . . . . . . . . . . .3-D                  
+   DEGREES OF FREEDOM. . . . . . UX   UY   UZ   ROTX ROTY ROTZ
+   ANALYSIS TYPE . . . . . . . . . . . . . . . . .TRANSIENT            
+      SOLUTION METHOD. . . . . . . . . . . . . . .FULL              
+   GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
+
+                      L O A D   S T E P   O P T I O N S
+
+   LOAD STEP NUMBER. . . . . . . . . . . . . . . .     1
+   TIME AT END OF THE LOAD STEP. . . . . . . . . . 0.20000E-01
+   NUMBER OF SUBSTEPS. . . . . . . . . . . . . . .     1
+   STEP CHANGE BOUNDARY CONDITIONS . . . . . . . .   YES
+   TRANSIENT (INERTIA) EFFECTS
+      STRUCTURAL DOFS. . . . . . . . . . . . . . .    ON
+   TRANSIENT INTEGRATION PARAMETERS
+      ALPHA. . . . . . . . . . . . . . . . . . . . 0.25251    
+      DELTA. . . . . . . . . . . . . . . . . . . . 0.50500    
+   PRINT OUTPUT CONTROLS . . . . . . . . . . . . .NO PRINTOUT
+   DATABASE OUTPUT CONTROLS
+      ITEM     FREQUENCY   COMPONENT
+       ALL        ALL               
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+
+
+
+            **** CENTER OF MASS, MASS, AND MASS MOMENTS OF INERTIA ****
+
+  CALCULATIONS ASSUME ELEMENT MASS AT ELEMENT CENTROID
+
+  TOTAL MASS =   350.00    
+
+                           MOM. OF INERTIA         MOM. OF INERTIA
+  CENTER OF MASS            ABOUT ORIGIN        ABOUT CENTER OF MASS
+
+  XC =  0.47619E-01      IXX =    0.000          IXX =    0.000    
+  YC =   0.0000          IYY =    16.67          IYY =    15.87    
+  ZC =   0.0000          IZZ =    16.67          IZZ =    15.87    
+                         IXY =    0.000          IXY =    0.000    
+                         IYZ =    0.000          IYZ =    0.000    
+                         IZX =    0.000          IZX =    0.000    
+
+
+ AN AVERAGE OF THE X-, Y-, AND Z-DIRECTION MASS TERMS ARE USED FOR MASS21   ELEMENTS.
+
+
+  *** MASS SUMMARY BY ELEMENT TYPE ***
+
+  TYPE      MASS
+     1   350.000    
+
+ Range of element maximum matrix coefficients in global coordinates
+ Maximum = 100000 at element 3.                                          
+ Minimum = 1000 at element 4.                                            
+
+   *** ELEMENT MATRIX FORMULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         2  MASS21        0.000   0.000000
+        2         3  COMBIN14      0.000   0.000000
+ Time at end of element matrix formulation CP = 0.515625.                
+
+ ALL CURRENT ANSYS DATA WRITTEN TO FILE NAME= aod_2026.rdb
+  FOR POSSIBLE RESUME FROM THIS POINT
+
+ SPARSE MATRIX DIRECT SOLVER.
+  Number of equations =           1,    Maximum wavefront =      6
+  Memory allocated for solver              =     0.060 MB
+  Memory required for in-core solution     =     0.057 MB
+  Memory required for out-of-core solution =     0.050 MB
+
+ *** NOTE ***                            CP =       0.641   TIME= 18:34:52
+ The Sparse Matrix Solver is currently running in the in-core memory     
+ mode.  This memory mode uses the most amount of memory in order to      
+ avoid using the hard drive as much as possible, which most often        
+ results in the fastest solution time.  This mode is recommended if      
+ enough physical memory is present to accommodate all of the solver      
+ data.                                                                   
+ Sparse solver maximum pivot= 1625008.48 at node 11 UX.                  
+ Sparse solver minimum pivot= 1625008.48 at node 11 UX.                  
+ Sparse solver minimum pivot in absolute value= 1625008.48 at node 11    
+ UX.                                                                     
+
+   *** ELEMENT RESULT CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         2  MASS21        0.000   0.000000
+        2         3  COMBIN14      0.000   0.000000
+
+   *** NODAL LOAD CALCULATION TIMES
+     TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
+
+        1         2  MASS21        0.000   0.000000
+        2         3  COMBIN14      0.000   0.000000
+ *** LOAD STEP     1   SUBSTEP     1  COMPLETED.    CUM ITER =      1
+ *** TIME =  0.200000E-01     TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+
+ *** ANSYS BINARY FILE STATISTICS
+  BUFFER SIZE USED= 16384
+        0.062 MB WRITTEN ON ELEMENT MATRIX FILE: aod_2026.emat
+        0.062 MB WRITTEN ON ELEMENT SAVED DATA FILE: aod_2026.esav
+        0.062 MB WRITTEN ON ASSEMBLED MATRIX FILE: aod_2026.full
+        0.312 MB WRITTEN ON RESULTS FILE: aod_2026.rst
+
+ *ENDDO  INDEX= I                               
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      0.703
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP     2   SUBSTEP     1  COMPLETED.    CUM ITER =      2
+ *** TIME =  0.400000E-01     TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      0.812
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP     3   SUBSTEP     1  COMPLETED.    CUM ITER =      3
+ *** TIME =  0.600000E-01     TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      0.891
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP     4   SUBSTEP     1  COMPLETED.    CUM ITER =      4
+ *** TIME =  0.800000E-01     TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      0.953
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP     5   SUBSTEP     1  COMPLETED.    CUM ITER =      5
+ *** TIME =  0.100000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      1.078
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP     6   SUBSTEP     1  COMPLETED.    CUM ITER =      6
+ *** TIME =  0.120000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      1.156
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP     7   SUBSTEP     1  COMPLETED.    CUM ITER =      7
+ *** TIME =  0.140000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      1.188
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP     8   SUBSTEP     1  COMPLETED.    CUM ITER =      8
+ *** TIME =  0.160000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      1.281
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP     9   SUBSTEP     1  COMPLETED.    CUM ITER =      9
+ *** TIME =  0.180000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      1.406
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    10   SUBSTEP     1  COMPLETED.    CUM ITER =     10
+ *** TIME =  0.200000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.346       PERIOD=  0.7430      PTS/CYC =  37.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      1.531
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    11   SUBSTEP     1  COMPLETED.    CUM ITER =     11
+ *** TIME =  0.220000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.210       PERIOD=  0.8268      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:53  NOV 27, 2026 CP=      1.672
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    12   SUBSTEP     1  COMPLETED.    CUM ITER =     12
+ *** TIME =  0.240000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.168       PERIOD=  0.8561      PTS/CYC =  43.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      1.812
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    13   SUBSTEP     1  COMPLETED.    CUM ITER =     13
+ *** TIME =  0.260000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.111       PERIOD=  0.9001      PTS/CYC =  45.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      1.938
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    14   SUBSTEP     1  COMPLETED.    CUM ITER =     14
+ *** TIME =  0.280000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.037       PERIOD=  0.9642      PTS/CYC =  48.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      2.078
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    15   SUBSTEP     1  COMPLETED.    CUM ITER =     15
+ *** TIME =  0.300000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.6932       PERIOD=   1.443      PTS/CYC =  72.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      2.234
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    16   SUBSTEP     1  COMPLETED.    CUM ITER =     16
+ *** TIME =  0.320000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.348       PERIOD=  0.7417      PTS/CYC =  37.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      2.359
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    17   SUBSTEP     1  COMPLETED.    CUM ITER =     17
+ *** TIME =  0.340000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.225       PERIOD=  0.8165      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      2.500
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    18   SUBSTEP     1  COMPLETED.    CUM ITER =     18
+ *** TIME =  0.360000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.210       PERIOD=  0.8262      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      2.672
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    19   SUBSTEP     1  COMPLETED.    CUM ITER =     19
+ *** TIME =  0.380000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.226       PERIOD=  0.8159      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      2.812
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    20   SUBSTEP     1  COMPLETED.    CUM ITER =     20
+ *** TIME =  0.400000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.265       PERIOD=  0.7903      PTS/CYC =  40.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:54  NOV 27, 2026 CP=      2.906
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    21   SUBSTEP     1  COMPLETED.    CUM ITER =     21
+ *** TIME =  0.420000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.335       PERIOD=  0.7492      PTS/CYC =  37.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      3.047
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    22   SUBSTEP     1  COMPLETED.    CUM ITER =     22
+ *** TIME =  0.440000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      3.141
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    23   SUBSTEP     1  COMPLETED.    CUM ITER =     23
+ *** TIME =  0.460000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      3.250
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    24   SUBSTEP     1  COMPLETED.    CUM ITER =     24
+ *** TIME =  0.480000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      3.328
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    25   SUBSTEP     1  COMPLETED.    CUM ITER =     25
+ *** TIME =  0.500000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.329       PERIOD=  0.7525      PTS/CYC =  38.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      3.469
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    26   SUBSTEP     1  COMPLETED.    CUM ITER =     26
+ *** TIME =  0.520000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.122       PERIOD=  0.8915      PTS/CYC =  45.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      3.625
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    27   SUBSTEP     1  COMPLETED.    CUM ITER =     27
+ *** TIME =  0.540000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.065       PERIOD=  0.9387      PTS/CYC =  47.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      3.719
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    28   SUBSTEP     1  COMPLETED.    CUM ITER =     28
+ *** TIME =  0.560000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.9879       PERIOD=   1.012      PTS/CYC =  51.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      3.844
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    29   SUBSTEP     1  COMPLETED.    CUM ITER =     29
+ *** TIME =  0.580000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.9036       PERIOD=   1.107      PTS/CYC =  55.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      4.000
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    30   SUBSTEP     1  COMPLETED.    CUM ITER =     30
+ *** TIME =  0.600000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.6426       PERIOD=   1.556      PTS/CYC =  78.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      4.141
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    31   SUBSTEP     1  COMPLETED.    CUM ITER =     31
+ *** TIME =  0.620000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.353       PERIOD=  0.7388      PTS/CYC =  37.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:55  NOV 27, 2026 CP=      4.312
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    32   SUBSTEP     1  COMPLETED.    CUM ITER =     32
+ *** TIME =  0.640000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.136       PERIOD=  0.8807      PTS/CYC =  44.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      4.453
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    33   SUBSTEP     1  COMPLETED.    CUM ITER =     33
+ *** TIME =  0.660000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.114       PERIOD=  0.8978      PTS/CYC =  45.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      4.594
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    34   SUBSTEP     1  COMPLETED.    CUM ITER =     34
+ *** TIME =  0.680000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.118       PERIOD=  0.8948      PTS/CYC =  45.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      4.734
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    35   SUBSTEP     1  COMPLETED.    CUM ITER =     35
+ *** TIME =  0.700000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.159       PERIOD=  0.8625      PTS/CYC =  43.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      4.891
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    36   SUBSTEP     1  COMPLETED.    CUM ITER =     36
+ *** TIME =  0.720000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.209       PERIOD=  0.8271      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      5.031
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    37   SUBSTEP     1  COMPLETED.    CUM ITER =     37
+ *** TIME =  0.740000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.288       PERIOD=  0.7767      PTS/CYC =  39.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      5.156
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    38   SUBSTEP     1  COMPLETED.    CUM ITER =     38
+ *** TIME =  0.760000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.375       PERIOD=  0.7274      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      5.281
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    39   SUBSTEP     1  COMPLETED.    CUM ITER =     39
+ *** TIME =  0.780000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      5.359
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    40   SUBSTEP     1  COMPLETED.    CUM ITER =     40
+ *** TIME =  0.800000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      5.438
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    41   SUBSTEP     1  COMPLETED.    CUM ITER =     41
+ *** TIME =  0.820000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.318       PERIOD=  0.7588      PTS/CYC =  38.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      5.562
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    42   SUBSTEP     1  COMPLETED.    CUM ITER =     42
+ *** TIME =  0.840000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.134       PERIOD=  0.8817      PTS/CYC =  44.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      5.734
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    43   SUBSTEP     1  COMPLETED.    CUM ITER =     43
+ *** TIME =  0.860000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.062       PERIOD=  0.9416      PTS/CYC =  47.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:56  NOV 27, 2026 CP=      5.844
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    44   SUBSTEP     1  COMPLETED.    CUM ITER =     44
+ *** TIME =  0.880000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.9411       PERIOD=   1.063      PTS/CYC =  53.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      5.953
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    45   SUBSTEP     1  COMPLETED.    CUM ITER =     45
+ *** TIME =  0.900000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.7368       PERIOD=   1.357      PTS/CYC =  68.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      6.094
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    46   SUBSTEP     1  COMPLETED.    CUM ITER =     46
+ *** TIME =  0.920000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.363       PERIOD=  0.7334      PTS/CYC =  37.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      6.234
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    47   SUBSTEP     1  COMPLETED.    CUM ITER =     47
+ *** TIME =  0.940000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.171       PERIOD=  0.8537      PTS/CYC =  43.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      6.375
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    48   SUBSTEP     1  COMPLETED.    CUM ITER =     48
+ *** TIME =  0.960000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.166       PERIOD=  0.8573      PTS/CYC =  43.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      6.516
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    49   SUBSTEP     1  COMPLETED.    CUM ITER =     49
+ *** TIME =  0.980000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.165       PERIOD=  0.8585      PTS/CYC =  43.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      6.641
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    50   SUBSTEP     1  COMPLETED.    CUM ITER =     50
+ *** TIME =   1.00000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.207       PERIOD=  0.8287      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      6.797
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    51   SUBSTEP     1  COMPLETED.    CUM ITER =     51
+ *** TIME =   1.02000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.246       PERIOD=  0.8029      PTS/CYC =  40.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      6.891
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    52   SUBSTEP     1  COMPLETED.    CUM ITER =     52
+ *** TIME =   1.04000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.319       PERIOD=  0.7583      PTS/CYC =  38.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      7.031
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    53   SUBSTEP     1  COMPLETED.    CUM ITER =     53
+ *** TIME =   1.06000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      7.109
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    54   SUBSTEP     1  COMPLETED.    CUM ITER =     54
+ *** TIME =   1.08000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:57  NOV 27, 2026 CP=      7.250
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    55   SUBSTEP     1  COMPLETED.    CUM ITER =     55
+ *** TIME =   1.10000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.312
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    56   SUBSTEP     1  COMPLETED.    CUM ITER =     56
+ *** TIME =   1.12000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.375
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    57   SUBSTEP     1  COMPLETED.    CUM ITER =     57
+ *** TIME =   1.14000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.469
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    58   SUBSTEP     1  COMPLETED.    CUM ITER =     58
+ *** TIME =   1.16000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.594
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    59   SUBSTEP     1  COMPLETED.    CUM ITER =     59
+ *** TIME =   1.18000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.641
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    60   SUBSTEP     1  COMPLETED.    CUM ITER =     60
+ *** TIME =   1.20000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.703
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    61   SUBSTEP     1  COMPLETED.    CUM ITER =     61
+ *** TIME =   1.22000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.797
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    62   SUBSTEP     1  COMPLETED.    CUM ITER =     62
+ *** TIME =   1.24000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.891
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    63   SUBSTEP     1  COMPLETED.    CUM ITER =     63
+ *** TIME =   1.26000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      7.969
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    64   SUBSTEP     1  COMPLETED.    CUM ITER =     64
+ *** TIME =   1.28000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      8.047
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    65   SUBSTEP     1  COMPLETED.    CUM ITER =     65
+ *** TIME =   1.30000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      8.094
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    66   SUBSTEP     1  COMPLETED.    CUM ITER =     66
+ *** TIME =   1.32000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      8.234
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    67   SUBSTEP     1  COMPLETED.    CUM ITER =     67
+ *** TIME =   1.34000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:58  NOV 27, 2026 CP=      8.312
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    68   SUBSTEP     1  COMPLETED.    CUM ITER =     68
+ *** TIME =   1.36000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      8.406
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    69   SUBSTEP     1  COMPLETED.    CUM ITER =     69
+ *** TIME =   1.38000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      8.438
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    70   SUBSTEP     1  COMPLETED.    CUM ITER =     70
+ *** TIME =   1.40000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      8.562
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    71   SUBSTEP     1  COMPLETED.    CUM ITER =     71
+ *** TIME =   1.42000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      8.609
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    72   SUBSTEP     1  COMPLETED.    CUM ITER =     72
+ *** TIME =   1.44000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      8.688
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    73   SUBSTEP     1  COMPLETED.    CUM ITER =     73
+ *** TIME =   1.46000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      8.766
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    74   SUBSTEP     1  COMPLETED.    CUM ITER =     74
+ *** TIME =   1.48000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      8.844
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    75   SUBSTEP     1  COMPLETED.    CUM ITER =     75
+ *** TIME =   1.50000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      8.906
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    76   SUBSTEP     1  COMPLETED.    CUM ITER =     76
+ *** TIME =   1.52000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      9.000
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    77   SUBSTEP     1  COMPLETED.    CUM ITER =     77
+ *** TIME =   1.54000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.376       PERIOD=  0.7268      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      9.141
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    78   SUBSTEP     1  COMPLETED.    CUM ITER =     78
+ *** TIME =   1.56000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.9891       PERIOD=   1.011      PTS/CYC =  51.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      9.281
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    79   SUBSTEP     1  COMPLETED.    CUM ITER =     79
+ *** TIME =   1.58000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.444       PERIOD=  0.6924      PTS/CYC =  35.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      9.453
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    80   SUBSTEP     1  COMPLETED.    CUM ITER =     80
+ *** TIME =   1.60000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.316       PERIOD=  0.7600      PTS/CYC =  38.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      9.578
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    81   SUBSTEP     1  COMPLETED.    CUM ITER =     81
+ *** TIME =   1.62000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.325       PERIOD=  0.7547      PTS/CYC =  38.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:34:59  NOV 27, 2026 CP=      9.703
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    82   SUBSTEP     1  COMPLETED.    CUM ITER =     82
+ *** TIME =   1.64000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.372       PERIOD=  0.7290      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=      9.812
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    83   SUBSTEP     1  COMPLETED.    CUM ITER =     83
+ *** TIME =   1.66000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=      9.938
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    84   SUBSTEP     1  COMPLETED.    CUM ITER =     84
+ *** TIME =   1.68000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     10.000
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    85   SUBSTEP     1  COMPLETED.    CUM ITER =     85
+ *** TIME =   1.70000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     10.094
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    86   SUBSTEP     1  COMPLETED.    CUM ITER =     86
+ *** TIME =   1.72000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     10.156
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    87   SUBSTEP     1  COMPLETED.    CUM ITER =     87
+ *** TIME =   1.74000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.379       PERIOD=  0.7251      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     10.344
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    88   SUBSTEP     1  COMPLETED.    CUM ITER =     88
+ *** TIME =   1.76000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.212       PERIOD=  0.8251      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     10.469
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    89   SUBSTEP     1  COMPLETED.    CUM ITER =     89
+ *** TIME =   1.78000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.102       PERIOD=  0.9073      PTS/CYC =  45.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     10.625
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    90   SUBSTEP     1  COMPLETED.    CUM ITER =     90
+ *** TIME =   1.80000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.012       PERIOD=  0.9880      PTS/CYC =  49.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     10.766
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    91   SUBSTEP     1  COMPLETED.    CUM ITER =     91
+ *** TIME =   1.82000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.9883       PERIOD=   1.012      PTS/CYC =  51.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     10.922
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    92   SUBSTEP     1  COMPLETED.    CUM ITER =     92
+ *** TIME =   1.84000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.7686       PERIOD=   1.301      PTS/CYC =  65.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:00  NOV 27, 2026 CP=     11.078
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    93   SUBSTEP     1  COMPLETED.    CUM ITER =     93
+ *** TIME =   1.86000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.5391       PERIOD=   1.855      PTS/CYC =  93.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     11.188
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    94   SUBSTEP     1  COMPLETED.    CUM ITER =     94
+ *** TIME =   1.88000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.220       PERIOD=  0.8197      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     11.328
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    95   SUBSTEP     1  COMPLETED.    CUM ITER =     95
+ *** TIME =   1.90000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.109       PERIOD=  0.9018      PTS/CYC =  45.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     11.500
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    96   SUBSTEP     1  COMPLETED.    CUM ITER =     96
+ *** TIME =   1.92000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.130       PERIOD=  0.8851      PTS/CYC =  44.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     11.641
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    97   SUBSTEP     1  COMPLETED.    CUM ITER =     97
+ *** TIME =   1.94000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.136       PERIOD=  0.8804      PTS/CYC =  44.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     11.797
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    98   SUBSTEP     1  COMPLETED.    CUM ITER =     98
+ *** TIME =   1.96000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.193       PERIOD=  0.8382      PTS/CYC =  42.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     12.000
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP    99   SUBSTEP     1  COMPLETED.    CUM ITER =     99
+ *** TIME =   1.98000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.247       PERIOD=  0.8019      PTS/CYC =  40.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     12.156
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   100   SUBSTEP     1  COMPLETED.    CUM ITER =    100
+ *** TIME =   2.00000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.339       PERIOD=  0.7467      PTS/CYC =  37.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     12.297
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   101   SUBSTEP     1  COMPLETED.    CUM ITER =    101
+ *** TIME =   2.02000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     12.391
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   102   SUBSTEP     1  COMPLETED.    CUM ITER =    102
+ *** TIME =   2.04000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:01  NOV 27, 2026 CP=     12.469
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   103   SUBSTEP     1  COMPLETED.    CUM ITER =    103
+ *** TIME =   2.06000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     12.531
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   104   SUBSTEP     1  COMPLETED.    CUM ITER =    104
+ *** TIME =   2.08000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.266       PERIOD=  0.7897      PTS/CYC =  39.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     12.688
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   105   SUBSTEP     1  COMPLETED.    CUM ITER =    105
+ *** TIME =   2.10000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.122       PERIOD=  0.8910      PTS/CYC =  45.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     12.859
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   106   SUBSTEP     1  COMPLETED.    CUM ITER =    106
+ *** TIME =   2.12000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.070       PERIOD=  0.9345      PTS/CYC =  47.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     12.984
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   107   SUBSTEP     1  COMPLETED.    CUM ITER =    107
+ *** TIME =   2.14000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ = 0.7059       PERIOD=   1.417      PTS/CYC =  71.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     13.141
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   108   SUBSTEP     1  COMPLETED.    CUM ITER =    108
+ *** TIME =   2.16000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.439       PERIOD=  0.6947      PTS/CYC =  35.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     13.266
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   109   SUBSTEP     1  COMPLETED.    CUM ITER =    109
+ *** TIME =   2.18000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.247       PERIOD=  0.8020      PTS/CYC =  40.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     13.375
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   110   SUBSTEP     1  COMPLETED.    CUM ITER =    110
+ *** TIME =   2.20000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.194       PERIOD=  0.8372      PTS/CYC =  42.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     13.500
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   111   SUBSTEP     1  COMPLETED.    CUM ITER =    111
+ *** TIME =   2.22000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.221       PERIOD=  0.8191      PTS/CYC =  41.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     13.672
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   112   SUBSTEP     1  COMPLETED.    CUM ITER =    112
+ *** TIME =   2.24000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.242       PERIOD=  0.8054      PTS/CYC =  40.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:02  NOV 27, 2026 CP=     13.844
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   113   SUBSTEP     1  COMPLETED.    CUM ITER =    113
+ *** TIME =   2.26000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.294       PERIOD=  0.7728      PTS/CYC =  39.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:03  NOV 27, 2026 CP=     13.969
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   114   SUBSTEP     1  COMPLETED.    CUM ITER =    114
+ *** TIME =   2.28000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.377       PERIOD=  0.7264      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:03  NOV 27, 2026 CP=     14.094
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   115   SUBSTEP     1  COMPLETED.    CUM ITER =    115
+ *** TIME =   2.30000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:03  NOV 27, 2026 CP=     14.156
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   116   SUBSTEP     1  COMPLETED.    CUM ITER =    116
+ *** TIME =   2.32000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:03  NOV 27, 2026 CP=     14.250
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   117   SUBSTEP     1  COMPLETED.    CUM ITER =    117
+ *** TIME =   2.34000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:03  NOV 27, 2026 CP=     14.312
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   118   SUBSTEP     1  COMPLETED.    CUM ITER =    118
+ *** TIME =   2.36000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:03  NOV 27, 2026 CP=     14.375
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   119   SUBSTEP     1  COMPLETED.    CUM ITER =    119
+ *** TIME =   2.38000         TIME INC =  0.200000E-01  OLD TRIANG MATRIX
+ *** RESPONSE FREQ =  1.380       PERIOD=  0.7247      PTS/CYC =  36.    
+
+ *****  ANSYS SOLVE    COMMAND  *****
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:03  NOV 27, 2026 CP=     14.469
+
+ AOD RK RM CHANGE                                                              
+
+
+
+ SOLUTION MONITORING INFO IS WRITTEN TO FILE= aod_2026.mntr                                                                                                                                                                                                                                                       
+
+ *** LOAD STEP   120   SUBSTEP     1  COMPLETED.    CUM ITER =    120
+ *** TIME =   2.40000         TIME INC =  0.200000E-01  NEW TRIANG MATRIX
+ *** RESPONSE FREQ =  1.155       PERIOD=  0.8659      PTS/CYC =  43.    
+
+  COMMAND FILE CLOSED 
+
+
+ FINISH SOLUTION PROCESSING
+
+
+ ***** ROUTINE COMPLETED *****  CP =        14.594
+
+
+
+ *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
+ ANSYS Multiphysics                                
+ 00000000  VERSION=WINDOWS x64   18:35:03  NOV 27, 2026 CP=     14.625
+
+ AOD RK RM CHANGE                                                              
+
+
+
+
+          ***** TIME-HISTORY POSTPROCESSOR (POST26) *****
+
+ ALL POST26 SPECIFICATIONS ARE RESET TO INITIAL DEFAULTS
+
+ MAXIMUM NUMBER OF VARIABLES= 10
+
+ VARIABLE  2  IS AT NODE       1  ITEM= U    COMP= X     NAME= UX1     
+
+ SET PARAMETER DIMENSIONS ON  TD TYPE=ARRA  DIMENSIONS=   600     2     1
+
+ STORAGE COMPLETE FOR    120 DATA POINTS 
+
+         SUMMARY OF VARIABLES STORED THIS STEP AND EXTREME VALUES
+ VARI TYPE    IDENTIFIERS   NAME     MINIMUM    AT TIME     MAXIMUM    AT TIME
+
+   2 NSOL     1 UX        UX1      -0.1320      0.6000      0.1284       1.840     
+
+ VGET THE VECTOR  TD(1,1)          FROM VARIABLE=   1
+  START TIME=  0.0000       VECTOR LENGTH=   120
+
+ VGET THE VECTOR  TD(1,2)          FROM VARIABLE=   2
+  START TIME=  0.0000       VECTOR LENGTH=   120
+
+ OPENED FILE= AOD-OUT.txt FOR COMMAND FILE DATA 
+
+
+  COMMAND FILE CLOSED 
+
+
+
+ ***** ROUTINE COMPLETED *****  CP =        14.672
+
+
+
+ ***** END OF INPUT ENCOUNTERED *****
+
+ PURGE ALL SOLUTION AND POST DATA
+ SAVE ALL MODEL DATA
+
+ ALL CURRENT ANSYS DATA WRITTEN TO FILE NAME= aod_2026.db
+  FOR POSSIBLE RESUME FROM THIS POINT
+
+
+ NUMBER OF WARNING MESSAGES ENCOUNTERED=          3
+ NUMBER OF ERROR   MESSAGES ENCOUNTERED=          0
+
++--------------------- A N S Y S   S T A T I S T I C S ------------------------+
+
+Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
+Date Run: 11/27/2026   Time: 18:35     Process ID: 6524
+Operating System: Windows 10  (Build: 19045)
+
+Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
+
+Compiler: Intel(R) FORTRAN Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) C/C++ Compiler Version 15.0.7  (Build: 20160518)
+          Intel(R) Math Kernel Library Version 11.3.3 Product Build 20160413
+
+Number of machines requested            :    1
+Total number of cores available         :    8
+Number of physical cores available      :    4
+Number of processes requested           :    1
+Number of threads per process requested :    2
+Total number of cores requested         :    2 (Shared Memory Parallel)                    
+
+GPU Acceleration: Not Requested
+
+Job Name: aod_2026
+Working Directory: D:\AI-work\BridgeStudio\cases\aod_2026
+
+Total CPU time for main thread                    :        5.8 seconds
+Total CPU time summed for all threads             :       14.8 seconds
+
+Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
+Elapsed time spent solution - preprocessing       :        0.2 seconds
+Elapsed time spent computing solution             :        7.6 seconds
+Elapsed time spent solution - postprocessing      :        0.0 seconds
+Elapsed time spent post-processing model (/POST1) :        0.0 seconds
+Elapsed time spent post-processing model (/POST26):        0.0 seconds
+ 
+Equation solver used                              :            Sparse (symmetric)
+
+Maximum total memory used                         :       10.0 MB
+Maximum total memory allocated                    :     2112.0 MB
+Total physical memory available                   :         16 GB
+
++------------------ E N D   A N S Y S   S T A T I S T I C S -------------------+
+
+
+ *---------------------------------------------------------------------------*
+ |                                                                           |
+ |                            ANSYS RUN COMPLETED                            |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Ansys Release 18.0          Build 18.0         UP20161219     WINDOWS x64 |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ | Database Requested(-db)  1024 MB    Scratch Memory Requested      1024 MB |
+ | Maximum Database Used       1 MB    Maximum Scratch Memory Used      9 MB |
+ |                                                                           |
+ |---------------------------------------------------------------------------|
+ |                                                                           |
+ |        CP Time      (sec) =         14.766       Time  =  18:35:03        |
+ |        Elapsed Time (sec) =         16.000       Date  =  11/27/2026      |
+ |                                                                           |
+ *---------------------------------------------------------------------------*
