@@ -40,6 +40,7 @@ jobs:
           python -m py_compile \
             bridge_spec.py model_spec.py nl_parser.py nl_to_bridge.py \
             ansys_bridge.py solve_2d.py combination.py \
+            discrete_spec.py discrete_nl.py discrete_solve.py \
             cases/*.py
 
       - name: 2/9 归档只读回归（报告判定 + 产物完整性，秒级）
@@ -102,6 +103,12 @@ jobs:
 
       - name: 5n/9 B2c dφ-κ0 龄期耦合归档守卫（两步闭式 + 默认口径边界）
         run: python verify_creep_kappa_3d.py
+
+      - name: 5o/9 离散机构前处理守卫（数据模型/解析/回读纯离线，端到端探针 SKIP）
+        run: |
+          python cases/verify_discrete_spec.py
+          python cases/verify_discrete_nl.py
+          python cases/verify_discrete_solve.py
 
       - name: 6/9 统一自然语言入口守卫（CB01~CB05 逐位复现冻结归档）
         run: |
