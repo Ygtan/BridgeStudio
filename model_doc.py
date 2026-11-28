@@ -2265,12 +2265,23 @@ class ModelDoc:
                 and self.params.get("combo_kind") not in ("STAY_SUSP", "BEAM_ARCH")):
             raise ValueError(COMBO_SYSTEM_MSG)
         if self.kind == "discrete":
-            # 离散机构动力时程：D3 接入 inerter_td_probe（跑 .dat+.cfg、回读 CSV
-            # 位移时程与模态）。D2 只交付解析 + 导出 + 校验，求解入口在此显式
-            # 拦住，避免误走 solver_3d 的 detect_kind 崩溃。
-            raise NotImplementedError(
-                "离散机构动力时程求解待 D3 接入（inerter_td_probe）；"
-                "当前可用 doc.to_dat() / 导出 .cfg 后手动跑探针")
+            # 离散机构动力时程：跑 inerter_td_probe（写 .dat+.cfg、回读 CSV 位移
+            # 时程 / 变速比 rm 序列 / CE 内部状态），端口基频用闭式
+            # sqrt(k/(m+b))/(2π) 填入结果（集中参数系统闭式即精确，无需 FEM 模态）。
+            from discrete_nl import port_frequency
+            from discrete_solve import run_timehistory
+
+            p = self.params
+            alpha = p.get("alpha")
+            has_trans = alpha is not None and float(alpha) > 0
+            b_eff = (float(p["b"]) if not has_trans
+                     else float(alpha) ** 2 * float(p["m2"]))
+            f0 = port_frequency(float(p["m"]), float(p["k"]), b_eff)
+            return run_timehistory(
+                self.model, dt=float(p["dt"]), tend=float(p["tend"]),
+                cycles=int(p["cycles"]), cnode=1, cdof=int(p["dof"]),
+                freq=float(p["freq"]), frequency=f0,
+                out_dir=out_dir, dat_name=dat_name)
         if self.is_3d:
             from solver_3d import solve as solve_3d_model
 

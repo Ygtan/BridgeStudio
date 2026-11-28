@@ -296,6 +296,18 @@ class DiscreteModel(BaseModel):
             (dlo, rlo), (dhi, rhi) = vr.points
             lines.append(f"VR_DLO={dlo:.10g} VR_DHI={dhi:.10g} "
                          f"VR_RLO={rlo:.10g} VR_RHI={rhi:.10g}")
+        if self.ces:
+            # CE 机构内部状态（探针 T2 行）：从首条 CE 推断辅助节点/自由度、
+            # 辅助质量与放大比，让探针读对从属自由度的 u2/v2/a2/F2。
+            ce = self.ces[0]
+            master = next((t for t in ce.terms if t.coef > 0), None)
+            slave = next((t for t in ce.terms if t.coef < 0), None)
+            if master is not None and slave is not None:
+                m2 = next((e.param for e in self.elements
+                           if e.kind == DiscreteKind.MASS and e.n1 == slave.node),
+                          0.0)
+                lines.append(f"SNODE={slave.node} SDOF={slave.dof} "
+                             f"SM2={m2:.10g} ALPHA={master.coef:.10g}")
         if freq > 0.0:
             lines.append(f"FREQ={freq:.10g} HHT_ALPHA={hht_alpha:.10g}")
         return "\n".join(lines) + "\n"
