@@ -229,7 +229,8 @@ def no_new_capability() -> None:
           len(solver_3d._registry()) == 5
           and "combo" in solver_3d._registry(),
           str(sorted(solver_3d._registry())))
-    check("BUILDERS 仍 12 格", len(model_doc.BUILDERS) == 12,
+    check("BUILDERS 仍是 12 桥型格 + 1 离散机构（13 格）",
+          len(model_doc.BUILDERS) == 13,
           str(len(model_doc.BUILDERS)))
     src_combo = read(ROOT / "model_doc.py")
     check("斜拉-悬索协作已放行且梁拱组合仍拒绝",
@@ -281,6 +282,10 @@ def no_new_capability() -> None:
 
 def dat_invariant() -> None:
     for (kind, dim), b in model_doc.BUILDERS.items():
+        if b == "discrete":
+            # 离散机构是第 13 格（非桥型），不在 DEFAULT_DAT_SHA 桥型黄金哈希
+            # 冻结范围；其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
+            continue
         dat = model_doc.ModelDoc(kind, dict(model_doc.DEFAULTS[b]),
                                  dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]

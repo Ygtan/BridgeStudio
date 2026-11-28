@@ -82,7 +82,7 @@ def doc_structure() -> None:
 def main_matrix() -> dict[str, tuple[str, str]]:
     hdr, rows = table(MARKS[0])
     check("§1 表头 9 列", len(hdr) == 9, str(len(hdr)))
-    check("§1 主矩阵 12 行", len(rows) == 12, str(len(rows)))
+    check("§1 主矩阵 13 行", len(rows) == 13, str(len(rows)))
     out: dict[str, tuple[str, str]] = {}
     seen: set[tuple[str, str]] = set()
     for r in rows:
@@ -105,7 +105,7 @@ def main_matrix() -> dict[str, tuple[str, str]]:
             check(f"§1 {builder} {label}参数 {cell} 真在 DEFAULTS",
                   builder in md.DEFAULTS and cell in md.DEFAULTS[builder])
         check(f"§1 {builder} 参数覆盖标 Y", cover == "Y", cover)
-    check("§1 12 格恰好覆盖 BUILDERS 全部键", seen == set(md.BUILDERS),
+    check("§1 13 格恰好覆盖 BUILDERS 全部键", seen == set(md.BUILDERS),
           f"{len(seen)}/{len(md.BUILDERS)}")
     return out
 
@@ -190,7 +190,7 @@ def coverage(white: dict[str, set[str]]) -> None:
               str(bad_round))
     hdr, rows = table(MARKS[3])
     check("§3 覆盖统计表头 4 列", len(hdr) == 4, str(len(hdr)))
-    check("§3 覆盖统计 12 行", len(rows) == 12, str(len(rows)))
+    check("§3 覆盖统计 13 行", len(rows) == 13, str(len(rows)))
     for r in rows:
         if len(r) != 4:
             check("§3 覆盖统计行列数", False, str(r))

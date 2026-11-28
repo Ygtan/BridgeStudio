@@ -40,7 +40,7 @@ from typing import Any, Callable, Literal
 from model_spec import Load, ModelSpec, Section, Support
 
 Kind = Literal["beam", "arch", "truss", "beam_bridge",
-               "cable_stayed", "suspension"]
+               "cable_stayed", "suspension", "discrete"]
 Dimension = Literal["2d", "3d"]
 
 #: (kind, dimension) -> 建造器键（DEFAULTS / FIELDS 的键）。
@@ -60,6 +60,7 @@ BUILDERS: dict[tuple[str, str], str] = {
     ("cable_stayed", "3d"): "cable_stayed",
     ("suspension", "2d"): "suspension_2d",
     ("suspension", "3d"): "suspension",
+    ("discrete", "3d"): "discrete",
 }
 
 #: (kind, dimension) -> 标称内核键。只给报告/能力自述用；真正求解走
@@ -77,6 +78,7 @@ SOLVER_OF: dict[tuple[str, str], str] = {
     ("cable_stayed", "3d"): "cable_stayed",
     ("suspension", "2d"): "2d",
     ("suspension", "3d"): "suspension",
+    ("discrete", "3d"): "discrete",
 }
 
 #: 旧 8 值 kind -> (新 kind, dimension)。向后兼容 `ModelDoc("grillage3d")` 这类调用。
@@ -92,6 +94,7 @@ KIND_LABELS: dict[str, str] = {
     "beam_bridge": "梁桥",
     "cable_stayed": "斜拉桥",
     "suspension": "悬索桥",
+    "discrete": "离散机构",
 }
 
 DIM_LABELS: dict[str, str] = {"2d": "二维", "3d": "三维"}
@@ -109,6 +112,9 @@ KIND_HINTS: dict[str, str] = {
     "大跨拱桥": "arch",
     "拱桥施工": "arch",
     "拱肋吊装": "arch",
+    "离散机构": "discrete",
+    "弹簧阻尼机构": "discrete",
+    "惯容减振": "discrete",
 }
 
 # 材料名 → (E, ρ)
@@ -330,6 +336,24 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # 车道活载不进 DEFAULTS：ModelDoc 直接构造的默认 .dat 哈希必须逐位不变。
         # from_text 自然语言入口默认开启 lane=True（见 from_text 三维分支），
         # 建造器 lane_code 仍默认空，只有显式传 JTG_D60 才写 *LANE_3D。
+    },
+    # 离散机构（集中参数减振/惯容/变速机构，走 3D readModel3D + inerter_td_probe）。
+    # 与桥型建造器不同：它没有"几何展开"，参数即机构声明，由 discrete_nl.py 构建
+    # DiscreteModel；默认值即单自由度接地振子（质量 + 弹簧）。
+    "discrete": {
+        "m": 1000.0,        # 主质量 (kg)
+        "k": 1.0e5,         # 弹簧刚度 (N/m)
+        "c": 0.0,           # 阻尼系数 (N·s/m)，0 = 无阻尼器
+        "b": 0.0,           # 惯容系数 (kg)，0 = 无惯容器
+        "alpha": None,      # CE 变速比（u2 = alpha·u1），None = 无变速器
+        "m2": 50.0,         # 辅助质量 (kg)，仅 alpha 非 None 时使用
+        "var_points": [],   # 位移相关变速比折线 [(|u| m, ratio), ...]
+        "dof": 1,           # 主方向自由度 1~6（1=UX, 2=UY, 3=UZ）
+        "F": 0.0,           # 简谐激励幅值 (N)，0 = 无激励
+        "freq": 0.0,        # 激励频率 (Hz)，0 = 无简谐
+        "dt": 0.02,         # 时程步长 (s)
+        "tend": 2.4,        # 时程总长 (s)
+        "cycles": 1,        # 完整正弦周期数（freq=0 时用）
     },
 }
 
@@ -889,6 +913,38 @@ FIELDS: dict[str, list[list[Field]]] = {
              "default": False},
         ],
     ],
+    # 离散机构：参数即机构声明（质量/弹簧/阻尼/惯容/变速器），无几何展开。
+    # var_points 是折线（位移相关变速比），界面不直接编辑，由自然语言解析填充。
+    "discrete": [
+        [
+            {"key": "m", "label": "主质量 (kg)", "type": "float",
+             "min": 0.1, "max": 1.0e6, "step": 10.0},
+            {"key": "k", "label": "弹簧刚度 (N/m)", "type": "float",
+             "min": 1.0, "max": 1.0e9, "step": 1000.0},
+            {"key": "c", "label": "阻尼系数 (N·s/m)", "type": "float",
+             "min": 0.0, "max": 1.0e6, "step": 10.0},
+            {"key": "b", "label": "惯容系数 (kg)", "type": "float",
+             "min": 0.0, "max": 1.0e6, "step": 10.0},
+        ],
+        [
+            {"key": "alpha", "label": "变速比 α（空=无变速器）", "type": "float",
+             "min": 0.0, "max": 100.0, "step": 0.5},
+            {"key": "m2", "label": "辅助质量 (kg)", "type": "float",
+             "min": 0.1, "max": 1.0e6, "step": 1.0},
+            {"key": "dof", "label": "主方向自由度 (1~6)", "type": "int",
+             "min": 1, "max": 6, "step": 1},
+        ],
+        [
+            {"key": "F", "label": "激励幅值 (N)", "type": "float",
+             "min": 0.0, "max": 1.0e8, "step": 100.0},
+            {"key": "freq", "label": "激励频率 (Hz)", "type": "float",
+             "min": 0.0, "max": 100.0, "step": 0.1},
+            {"key": "dt", "label": "时程步长 (s)", "type": "float",
+             "min": 0.0001, "max": 0.5, "step": 0.01},
+            {"key": "tend", "label": "时程总长 (s)", "type": "float",
+             "min": 0.1, "max": 100.0, "step": 0.1},
+        ],
+    ],
 }
 
 
@@ -910,6 +966,13 @@ class Diag:
 
 _DIM_3D_RE = re.compile(
     r"三维|空间|梁格|空间梁格|空间效应|空间刚架|偏载|扭转|横向分布|横梁|3d",
+    re.I)
+# 离散机构（集中参数减振/惯容/变速）强词：惯容/变速器/阻尼器/质量点等不会
+# 出现在桥梁语境，命中即判为离散机构、独立建模，不落入桥型分类。注意"弹簧/
+# 刚度/减振"单独出现**不**在此表——它们可能仍是桥梁弹性支座（B4 阶段已处理）。
+_DISCRETE_KIND_RE = re.compile(
+    r"惯容|inerter|变速器|变速比|传动比|放大比|质量放大|质量点|质量块|"
+    r"主质量|辅助质量|阻尼器|TMD|位移相关变速|变传动比",
     re.I)
 _DUAL_PLANE_RE = re.compile(r"双索面|两索面|双缆面|双主缆")
 _FLOATING_RE = re.compile(r"半漂浮|漂浮体系|纵向漂浮")
@@ -967,6 +1030,10 @@ def _classify_kind(text: str, hint: str | None = None) -> str:
         if hits:
             return KIND_HINTS[max(hits, key=len)]
     t = text.strip()
+    # 离散机构（集中参数减振/惯容/变速）优先于一切桥型：惯容/变速器/阻尼器/
+    # 质量点等词不会出现在桥梁语境，命中即独立建模，不走桥型分类。
+    if _DISCRETE_KIND_RE.search(t):
+        return "discrete"
     # 组合体系（斜拉-悬索协作）按悬索主体建模：kind 仍复用 suspension，
     # 由 combo_kind=STAY_SUSP 触发 combo_3d.py，不新增第 7 格。梁拱组合
     # 不能伪装成悬索——它走 arch 分类（arch_3d 建造键），由 combo_kind=
@@ -1005,6 +1072,9 @@ _DIM_2D_RE = re.compile(r"二维|平面|平面索面|平面杆系|平面模型|�
 
 def classify_dimension(text: str, kind: str) -> str:
     """由描述判定维度：默认 2d（大多数桥可简化二维），显式三维词转 3d。"""
+    # 离散机构走 3D readModel3D（节点 id x y z、dof 1~6），无二维简化。
+    if kind == "discrete":
+        return "3d"
     if _DIM_3D_RE.search(text):
         return "3d"
     if _DIM_2D_RE.search(text):
@@ -1112,6 +1182,8 @@ class ModelDoc:
             self._model = self._build_suspension_2d()
         elif bk == "ps_beam":
             self._model = self._build_ps_beam()
+        elif bk == "discrete":
+            self._model = self._build_discrete()
         else:
             self._model = self._build_beam_bridge()
         return self
@@ -1146,11 +1218,19 @@ class ModelDoc:
         走 `cable_solver`。界面若仍用名义键，会把线性结果藏起来，或把 exe
         名称写成几何非线性求解器。
         """
+        if self.kind == "discrete":
+            return "discrete"
         if self.is_3d:
             from solver_3d import detect_kind
 
             return detect_kind(self.model)
         return SOLVER_OF.get((self.kind, self.dimension), "2d")
+
+    def _build_discrete(self):
+        """离散机构：声明参数 → DiscreteModel（复用 discrete_nl 构建器）。"""
+        from discrete_nl import build_discrete_model
+
+        return build_discrete_model(self.params)
 
     def _build_ps_beam(self):
         """一跨梁加一束预应力。简支曲线束的跨中上拱、悬臂直线束的自由端挠度各对得上闭式解。"""
@@ -1699,6 +1779,10 @@ class ModelDoc:
         except Exception as e:                       # 参数缺失/类型错
             return [f"模型参数不完整或非法：{e}"]
 
+        if self.kind == "discrete":
+            # 离散机构：校验是 DiscreteModel 的维度/引用完整性（无桥梁结构校验）。
+            return self._model.validate_model()
+
         if self.builder_key == "ps_beam":
             p = self.params
             if float(p.get("length") or 0) <= 0:
@@ -2013,6 +2097,19 @@ class ModelDoc:
         """能力自述：界面据此决定显示哪些区块，而不是写 `if 是桥`。"""
         from fem_eigen_export import fem_eigen_available
 
+        if self.kind == "discrete":
+            # 离散机构走 inerter_td_probe 动力时程 + 端口基频闭式（模态）。
+            # 探针可用性即内核可用性；非线性 = 是否挂了位移相关变速比。
+            probe = Path("D:/AI-work/FEM-Eigen/build/inerter_td_probe.exe")
+            ok = probe.is_file()
+            return {
+                "fem_eigen": ok,
+                "matplotlib": False,
+                "solve3d": ok,
+                "cable": False,
+                "nonlinear": bool(self.model.var_ratios),
+            }
+
         if self.is_3d:
             # 三维只有一条路：三维内核，不做草算也不做第三方互校。
             try:
@@ -2167,6 +2264,13 @@ class ModelDoc:
         if (self.params.get("combo_system")
                 and self.params.get("combo_kind") not in ("STAY_SUSP", "BEAM_ARCH")):
             raise ValueError(COMBO_SYSTEM_MSG)
+        if self.kind == "discrete":
+            # 离散机构动力时程：D3 接入 inerter_td_probe（跑 .dat+.cfg、回读 CSV
+            # 位移时程与模态）。D2 只交付解析 + 导出 + 校验，求解入口在此显式
+            # 拦住，避免误走 solver_3d 的 detect_kind 崩溃。
+            raise NotImplementedError(
+                "离散机构动力时程求解待 D3 接入（inerter_td_probe）；"
+                "当前可用 doc.to_dat() / 导出 .cfg 后手动跑探针")
         if self.is_3d:
             from solver_3d import solve as solve_3d_model
 
@@ -2212,6 +2316,8 @@ class ModelDoc:
     def summary(self) -> dict[str, Any]:
         """给界面渲染的摘要：标题 + 若干行文本。"""
         self.build()
+        if self.kind == "discrete":
+            return self._summary_discrete()
         if self.builder_key == "ps_beam":
             p = self.params
             s = float(p.get("s") or 0)
@@ -2273,6 +2379,46 @@ class ModelDoc:
         spec = self._model
         lines = spec.summary().splitlines()
         return {"title": spec.title, "lines": lines}
+
+    def _summary_discrete(self) -> dict[str, Any]:
+        """离散机构摘要：单元构成 + 端口基频 + 激励，直接从模型统计。"""
+        m = self._model
+        p = self.params
+        kinds = [e.kind.value for e in m.elements]
+        from collections import Counter
+
+        cnt = Counter(kinds)
+        lines = [
+            f"节点 {len(m.nodes)} 个，离散单元 {len(m.elements)} 个："
+            + "、".join(f"{k}×{cnt[k]}" for k in
+                        ("SPRING", "MASS", "DAMP", "INERTER") if cnt[k]),
+            f"主质量 {float(p['m']):g} kg，弹簧刚度 {float(p['k']):g} N/m",
+        ]
+        if float(p["c"]) > 0:
+            lines.append(f"阻尼系数 {float(p['c']):g} N·s/m")
+        if float(p["b"]) > 0:
+            lines.append(f"惯容系数 {float(p['b']):g} kg")
+        alpha = p.get("alpha")
+        has_transmission = alpha is not None and float(alpha) > 0
+        if has_transmission:
+            lines.append(f"变速器 CE：行程放大 {float(alpha):g} 倍，"
+                         f"辅助质量 {float(p['m2']):g} kg")
+        if m.var_ratios:
+            pts = "，".join(f"|u|={d:g}m→{r:g}" for d, r in m.var_ratios[0].points)
+            lines.append(f"位移相关变速比：{pts}")
+        try:
+            from discrete_nl import port_frequency
+
+            b_eff = float(p["b"]) if not has_transmission else 0.0
+            f0 = port_frequency(float(p["m"]), float(p["k"]), b_eff)
+            lines.append(f"端口基频（无阻尼）≈ {f0:.4g} Hz")
+        except ValueError:
+            pass
+        if float(p["F"]) > 0:
+            lines.append(f"简谐激励：幅值 {float(p['F']):g} N"
+                         + (f"，频率 {float(p['freq']):g} Hz" if float(p["freq"]) > 0
+                            else ""))
+        return {"title": "离散机构（集中参数减振/惯容/变速）", "lines": lines}
 
     def _summary_3d(self) -> str:
         """三维摘要：规模 + 分类型单元数 + 工况，全部从模型本身统计。"""
@@ -2482,6 +2628,15 @@ class ModelDoc:
         kind, dimension = classify_text(text, hint)
         if dim_hint in DIM_LABELS:
             dimension = dim_hint
+
+        if kind == "discrete":
+            # 离散机构：参数即机构声明，由 discrete_nl 规则解析（离线可用），
+            # build() 再展开为 DiscreteModel（复用 D1 的规范模型与导出器）。
+            from discrete_nl import parse_discrete_nl
+
+            _, params, notes = parse_discrete_nl(text)
+            return cls("discrete", params, dimension="3d"), \
+                "rule(离散机构)", Diag(notes=notes)
 
         if kind == "beam" and re.search(r"预应力|钢束|预加力", text):
             params, notes = extract_ps_beam_params(text)

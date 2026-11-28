@@ -191,12 +191,16 @@ def no_false_positive() -> None:
     msg = md.COMBO_SYSTEM_MSG
     texts = list(NORMAL_TEXTS)
     for p in sorted((ROOT / "examples").glob("*.txt")):
-        texts.append((p.name, p.read_text(encoding="utf-8")))
+        # examples/ 里混入了 GBK 编码的 ANSYS 参考输入（##AOD_ANSYS.TXT），
+        # 用 errors="replace" 容错读取，避免守卫因非 UTF-8 语料崩溃。
+        texts.append((p.name, p.read_text(encoding="utf-8", errors="replace")))
     for item in texts:
         name, text = item if isinstance(item, tuple) else (item[:24], item)
         doc, _src, diag = md.ModelDoc.from_text(text)
+        # 单梁规则路径（无 LLM、无哨兵提示）可能返回 diag=None；空 notes 等同。
+        notes = diag.notes if diag is not None else []
         check(f"{name} 不触发组合哨兵",
-              doc.params.get("combo_system") is not True and msg not in diag.notes)
+              doc.params.get("combo_system") is not True and msg not in notes)
         errs = doc.validate()
         check(f"{name} validate 不含组合拒绝文案", msg not in errs,
               str(errs[:1])[:80])
@@ -218,8 +222,8 @@ def kernel_honesty() -> None:
     reg_src = inspect.getsource(solver_3d._registry)
     check("combo 键复用 cable_solver.exe 且独立 adapt", 
           '"combo": SolverSpec' in reg_src and 'key="combo"' in reg_src)
-    check("BUILDERS 仍是 6 kind × 2 维度 12 格",
-          len(md.BUILDERS) == 12 and len(md.KIND_LABELS) == 6,
+    check("BUILDERS 仍是 6 kind × 2 维度 12 桥型格 + 1 离散机构",
+          len(md.BUILDERS) == 13 and len(md.KIND_LABELS) == 7,
           f"BUILDERS={len(md.BUILDERS)} KIND={len(md.KIND_LABELS)}")
 
 
