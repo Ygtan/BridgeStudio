@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -35,6 +36,21 @@ def rd_ux(path):
             try: rows.append((float(p[0]), float(p[2])))
             except ValueError: pass
     return rows
+
+
+def require(path, hint):
+    if not path.is_file():
+        sys.exit(f"[缺少输入] {path.name} 不存在。{hint}")
+    return path
+
+
+def aligned_delta(fu, ans):
+    """位移差序列 du[i] = fu[i+1] - ans[i][1]（i=0..n-1）。
+    对齐口径：FEM T[i]（i>=1）与 ANSYS AOD-OUT[i-1] 都在 t=i*DT 求解后。
+    与 compare_aod2026.py 同用此函数，消除 fu[i+1]-aod[i] / fu[i]-ans[i-1] 混写。
+    """
+    n = min(len(fu) - 1, len(ans))
+    return [fu[i + 1] - ans[i][1] for i in range(n)]
 
 
 def polyline(xs, ys, xmin, xmax, ymin, ymax, w, h, pad):
@@ -75,8 +91,10 @@ def chart_frame(w, h, pad, xmin, xmax, ymin, ymax, title, ylab):
 def main():
     ft, fu = rd_fem(HERE / "fem_aod2026.csv")
     _, fr = rd_fem(HERE / "fem_aod2026.csv", "T3")
-    ans = rd_ans(HERE / "AOD-OUT.txt")[:120]
-    ux = rd_ux(HERE / "ux.txt")
+    ans = rd_ans(require(HERE / "AOD-OUT.txt",
+        "请先在 ANSYS 跑 examples/aod-2026.txt，用 POST26 导出 AOD-OUT.txt（位移时程）"))[:120]
+    ux = rd_ux(require(HERE / "ux.txt",
+        "请先在 ANSYS 跑 examples/aod-2026.txt，导出 ux.txt（每步 SOLVE 前记录 ux1/rm/RK）"))
 
     w, h, pad = 720, 320, 54
     xmin, xmax = 0.0, 2.4
@@ -112,8 +130,8 @@ def main():
     svg2 = "\n".join(parts)
 
     # 误差统计
-    n = min(len(ft) - 1, len(ans))
-    du = [fu[i] - ans[i - 1][1] for i in range(1, n + 1)]
+    du = aligned_delta(fu, ans)
+    n = len(du)
     umax = max(abs(u) for _, u in ans)
     maxabs = max(abs(x) for x in du)
     rms = math.sqrt(sum(x * x for x in du) / n)
@@ -145,7 +163,7 @@ RC=2 放大阻尼）等价映射到 FEM-Eigen 全自由度 Lagrange 动力路径
 <tr><td>ANSYS |u|max</td><td>{umax:.6f} m</td></tr>
 <tr><td>max|Δu|（FEM−ANSYS）</td><td>{maxabs:.3e} m（{maxabs/umax:.1%}）</td></tr>
 <tr><td>RMS 差</td><td>{rms:.3e} m</td></tr>
-<tr><td>前 12 步 max|Δu|</td><td>{max(abs(fu[i]-ans[i-1][1]) for i in range(1,13)):.3e} m</td></tr>
+<tr><td>前 12 步 max|Δu|</td><td>{max(abs(x) for x in aligned_delta(fu, ans)[:12]):.3e} m</td></tr>
 </table>
 
 <h2>2. 变速比 rm 序列</h2>

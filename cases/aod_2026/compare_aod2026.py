@@ -59,21 +59,38 @@ def read_ux(path: Path):
     return rows
 
 
+def require(path, hint):
+    if not path.is_file():
+        sys.exit(f"[缺少输入] {path.name} 不存在。{hint}")
+    return path
+
+
+def aligned_delta(fu, ans):
+    """位移差序列 du[i] = fu[i+1] - ans[i][1]（i=0..n-1）。
+    对齐口径：FEM T[i]（i>=1）与 ANSYS AOD-OUT[i-1] 都在 t=i*DT 求解后。
+    与 build_report.py 同用此函数，消除 fu[i+1]-aod[i] / fu[i]-ans[i-1] 混写。
+    """
+    n = min(len(fu) - 1, len(ans))
+    return [fu[i + 1] - ans[i][1] for i in range(n)]
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     ft, fu = read_fem(HERE / "fem_aod2026.csv")
     _, fr = read_fem_ratio(HERE / "fem_aod2026.csv")
-    aod = read_two_col(HERE / "AOD-OUT.txt")
-    ux = read_ux(HERE / "ux.txt")
+    aod = read_two_col(require(HERE / "AOD-OUT.txt",
+        "请先在 ANSYS 跑 examples/aod-2026.txt，用 POST26 导出 AOD-OUT.txt（位移时程）"))
+    ux = read_ux(require(HERE / "ux.txt",
+        "请先在 ANSYS 跑 examples/aod-2026.txt，导出 ux.txt（每步 SOLVE 前记录 ux1/rm/RK）"))
 
     print(f"FEM 位移点数={len(ft)} (含 t=0), ANSYS AOD-OUT={len(aod)}")
     print(f"FEM rm 点数={len(fr)}, ANSYS ux.txt={len(ux)}\n")
 
     # 位移：FEM T[i] (i=1..120) vs AOD-OUT[i-1]（都在 t=i*DT 求解后）
-    n = min(len(ft) - 1, len(aod))
-    du = [fu[i + 1] - aod[i][1] for i in range(n)]
+    du = aligned_delta(fu, aod)
+    n = len(du)
     umax = max(abs(aod[i][1]) for i in range(n))
     maxabs = max(abs(x) for x in du)
     rms = math.sqrt(sum(x * x for x in du) / n)
