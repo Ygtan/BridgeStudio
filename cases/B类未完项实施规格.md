@@ -82,6 +82,7 @@
 - 现状：χφ 经 `Eeff` 同时进刚度与固端矩；`prestress_loss.hpp` 的龄期量（`phi/eps0/phi0/cRh/...` 与结果 `phiDev/betaC/betaH`）与 `creepPhi` 是两条**独立通道**；阶段循环已有 `dphi`（`fem_3d_nl.hpp:2930-2978`）但只松弛已积累应力，`mc.creepPhi=m.creepPhi` 固定（`:2871`），未回灌 Eeff。
 - 改动面：让 `crMakeElemData`/`assembleModel3D` 的 Eeff 用随阶段 φ(t)；需定义 dφ 与 κ0 的耦合律与数值稳定性策略。
 - 验收：新增第 47 项 CTest（龄期增量两步解析解）+ CB3D31 真跑对拍；全部既有 χφ 锚点（尤其 `verify_curvature_cr_ansys.py:94-101` 的「χφ 消去自平衡」）必须继续通过。
+  **勘误（2026-11-30）**：本句「第 47 项」与下文 B3 原始规格的「第 48 项」写反了——实际落定为 **47=timoshenko_3d_benchmark（B3）、48=creep_kappa_3d_benchmark（B2c）**，以 FEM-Eigen CHANGELOG 为准。
 - 风险：可能破坏 χφ 消去不变量与 κ0+纤维梁互斥不变量；这是三项中唯一可能改变既有数值结果的内核改动。**建议最后做、单独放行、单独提交。**
 
 ---
@@ -105,7 +106,14 @@ RECT + 显式剪切修正逐节点 UZ/ROTY 对拍 48 项 PASS（端挠度 rel 1.
 
 ---
 
-## B4. 弹簧刚度 k 纳入统一自然语言入口
+## B4. 弹簧刚度 k 纳入统一自然语言入口——**已完成，2026-11-24**
+
+已完成：`ModelSpec.Support.k`（2D）落地，「弹簧/刚度 K=数值」进统一
+自然语言入口（接地弹簧支座对应 ANSYS COMBIN14，已完成对拍）；
+`verify_spring_support.py` 25/25、`verify_unified_entry.py` 12/12 全绿；
+默认零污染（`if b.k>0` 才写 `K=`，12 格默认 `.dat` 哈希不变）。
+**勘误**：原验收句中的「NL08 端到端」未立项——CB05 改走统一入口实现，
+该验收路径作废。以下为原始规格，保留供核对：
 
 - 现状：**底层能力齐全**——`Boundary3D.k`（`model_spec_3d.py:332-337`，导出 `K=` 于 `:1008-1011`）、`BridgeSpec::BoundaryDef.k`（`bridge_spec.py:145-156`，`:906-907`）、内核 2D（`fem_2d.cpp:1145-1157`、`:2071-2078`）与 3D（`fem_3d.hpp:3298-3313`、`:947-956`）均已装配接地弹簧（对角加刚度，非 COMBIN14 单元）。
 - 唯一缺口：2D `Support` 无 k 字段（`model_spec.py:16-29`），`nl_parser::extract_supports()`（`:116-143`）不识别「弹簧/刚度」，`nl_to_bridge.py:234` 不传 k；CB05 靠手写 `kwargs + setup=_as_spring()`（`run_cases.py:59-65`、`:116-130`）绕过。

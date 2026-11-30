@@ -5,20 +5,29 @@
 ANSYS APDL（`.inp`）、模型快照（`.model.json`）、ANSYS 批处理输出
 （`.out` / CSV）与对比报告（`.txt`），可离线复查，不需要再跑 ANSYS。
 
-命名规则：`CB01~CB05` 为 2D 连续梁，`CB3D01~CB3D21` 为 3D 算例
-（第十九次 ③a 新增 CB3D22 后为 `CB3D01~CB3D22`，第二十次 ③b 新增
-CB3D23 后为 `CB3D01~CB3D23`）；
+命名规则：`CB01~CB05` 为 2D 连续梁，`CB3D01~CB3D32` 为 3D 算例
+（第十九至二十六次陆续新增 CB3D22~CB3D32：成桥态起点 / 阶段态 / 无应力曲率 /
+组合体系 / 双索面 / 全桥曲率 / Timoshenko / 徐变耦合等）；
+`NL01~NL07` 为自然语言映射算例；另有 `IND01`（独立 APDL 导入）、
+`aod_2026`（多变速比 CE 对拍）、`inerter_ce`（CE 机构）三个专项目录。
 编号按接入顺序递增，与 FEM-Eigen 侧 `tests/benchmark/` 的回归套件一一对应。
-**例外**：CB3D18（主链路 `STABILITY=1` opt-in）与 CB3D20（成桥态起点
-`STABASIS=COMPLETION` 的 V 形双索单自由度解析题）是**纯 FEM 侧
-benchmark**，本仓库 `cases/` 下没有对应算例目录，也没有 ANSYS `.inp`
-—— 它们的冻结 `.dat` 与结果文件在 FEM-Eigen
-`tests/benchmark/stable_path_3d/` 与
-`tests/benchmark/completion_stability_3d/`，不进上表。
+**例外**：CB3D20（成桥态起点 `STABASIS=COMPLETION` 的 V 形双索单自由度
+解析题）是**预留未立项**——纯 FEM 侧 benchmark，本仓库 `cases/` 下没有
+对应算例目录，冻结 `.dat` 与结果文件在 FEM-Eigen
+`tests/benchmark/completion_stability_3d/`。
+CB3D18 编号在 FEM 侧 `tests/benchmark/stable_path_3d/`（主链路
+`STABILITY=1` opt-in benchmark）与本仓库 `CB3D18_truss_3d/`（2026-11-20
+空间钢桁架算例，编号复用）**同名不同物**，引用时注意区分。
 **CB3D21 是 ② 阶段新建的 BS 侧真实斜拉桥算例**（不是 CB3D20 的
 ANSYS 版）：它把同一个 `STABASIS=COMPLETION` 主链路放到 50 节点 /
 63 单元 / 16 索的双塔三跨斜拉桥上，与 ANSYS 两段求解对拍，
 目录与第 23 项 CTest 见下表。
+
+> **总勘误（2026-11-30）**：下文 CB3D19/21/22/23 各段中的「B3 仍 `P` 不标
+> `Y`」为历史记录——B3 已于 2026-11-16 第二十二次收口由 `P` 推 `Y`
+> （见 README.md 与 B类后续项接入规格.md §6），各段原文保留不删。
+> 当前算例已扩至 CB3D32 + NL07（清单以 `run_all.py list` 为准），
+> 本表后续新增各段的守卫计数以 ENGINEERING_STATUS.md 为准。
 
 ## 算例清单
 
@@ -108,7 +117,12 @@ FEM-Eigen `tests/benchmark/frame_postbuckling_3d/README.md`。
 - **关键语义差异**：FEM `*CLOAD` 累加、ANSYS `F` 覆盖，导出前必须合并
   重复 `(node, dof)`；竖直 BEAM 需用方向节点 `K(+Y)` 对齐 FEM 局部轴。
 
-## CB3D18：主链路 `[STABILITY]` opt-in（2026-11-14，M 阶段）
+## CB3D18（FEM 侧 benchmark）：主链路 `[STABILITY]` opt-in（2026-11-14，M 阶段）
+
+> **勘误（2026-11-30）**：本节记述的是 FEM 侧 `stable_path_3d` benchmark；
+> 2026-11-20 本仓库新建了 `CB3D18_truss_3d/` 空间钢桁架算例（编号复用，
+> 与本节同名不同物，见 INDEX.md 表）。下文「不在 cases/ 建算例目录」
+> 仅针对当时 FEM 侧 benchmark 的归档方式，不再描述 CB3D18 编号的当前状态。
 
 本阶段**不在 `BridgeStudio/cases/` 建算例目录**：FEM-Eigen 的
 `cable_solver.exe` 新增 `STABILITY=1` 独立 opt-in 模式，`.dat` +

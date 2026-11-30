@@ -220,7 +220,7 @@ CE 断言）；独立包 `apdl_io.py`/`ui_3d.py` 已同步。`APDL导入规格.m
 
 ## 8. 分级顶推 stage（阶段二，opt-in）
 
-> 状态：**已实现并收口**（分级顶推 stage CE 注入已落地，第 42 项 CTest）。触发：用户 2026-11-18 选「2、3」中的第 2 项。
+> 状态：**已实现并收口**（分级顶推 stage CE 注入已落地，CTest `stage_ce_jack_3d_benchmark`）。触发：用户 2026-11-18 选「2、3」中的第 2 项。
 > 目标：把成桥态单次顶推 Δ 扩展为**逐施工阶段顶推**——第 i 阶段顶推量 Δ_i
 > 写入该阶段 CE1 的 constant，塔顶两侧水平力随架设进度逐级平衡。
 
@@ -280,7 +280,7 @@ CE 断言）；独立包 `apdl_io.py`/`ui_3d.py` 已同步。`APDL导入规格.m
   豁免不触发——既有施工阶段算例（CB3D13 等）与 12+37 格冻结证据不变；
 - 覆盖字段为空：stage CE constant 沿用 `*CE` 原值，行为等价单次顶推。
 
-### 8.6 验收断言（第 41 项 CTest + verify_saddle_ce.py）
+### 8.6 验收断言（CTest `stage_ce_jack_3d_benchmark` + verify_saddle_ce.py）
 
 1. 分级顶推 `.dat` 重放：第 i 阶段末 `UX(C)−UX(T)` 累计值命中 Δ_i（容差同 §6-#4）；
 2. 每阶段 constant 增量口径：Δ=[0.01,0.02,0.03] → 三阶段 δ=[0.01,0.01,0.01]；

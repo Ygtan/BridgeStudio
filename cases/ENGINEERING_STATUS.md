@@ -7,6 +7,10 @@
 > 后续 B4/B1/B2/B3/B2c 行才是当前增量；实测计数以 `run_all.py check`、
 > `verify_calcbook.py` 与 `source_fingerprint.py` 的当次输出为准。
 
+> **CTest 计数注记（2026-11-30）**：S1~S5 各行写的「CTest 49/49」为当时快照；
+> aod-2026 对拍落地后 FEM-Eigen 已注册第 50 项 `aod2026_ce_benchmark`，
+> 当前全量为 **50/50**（以 FEM-Eigen `CMakeLists.txt` 为准）。
+
 ## 1. 已实证打通的四个环节
 
 | 环节 | 证据 | 状态 |

@@ -1,12 +1,13 @@
 # CB / NL 算例索引与归档分层
 
-> 39 个算例目录（33 CB + 6 NL）/ 41 份校核报告 / 22 个驱动脚本。全局入口见 `run_all.py`，
+> 43 个算例目录（36 CB + 7 NL）/ 45 份校核报告 / 22 个驱动脚本。全局入口见 `run_all.py`，
 > 环境配置见 `env_config.py` + `REPRODUCE.md`，冻结基线见 `.regression/golden.csv`。
 > 本索引是人工可读口径表；机器判定以 `run_all.py check` 为准。
 >
-> **分档计算书**（阶段 I，阶段 N 扩至 34 份，CB3D18 / CB3D26 / CB3D27 / CB3D28 加入后 41 份）：`python cases/merge_calcbook.py --all`
-> 把 41 份冻结报告转成本目录 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字
-> 搬运、不重算力学），`python cases/verify_calcbook.py` 212/212 校验零污染与档位正确。合流计算书**不在
+> **分档计算书**（阶段 I 起，随算例扩档滚动增长）：`python cases/merge_calcbook.py --all`
+> 把冻结报告转成本目录各算例 `*_calcbook.html`（每章标注 A/B/C/B\* 档、原文逐字
+> 搬运、不重算力学），`python cases/verify_calcbook.py` 校验零污染与档位正确
+> （当前 238/238，以 ENGINEERING_STATUS.md B2c 行为准）。合流计算书**不在
 > golden 指纹内**、不被 `run_all.py` 当校核报告；档位口径仍以本文 §1 为准。
 >
 > **回归可信度三层**（2026-11-19 H 阶段）：归档指纹 `run_all.py check` 只证「归档未被删改」；

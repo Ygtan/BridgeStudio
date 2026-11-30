@@ -41,7 +41,7 @@ X20 原型只作**器官库**，不做骨架、不做数据源。三条铁律（
 `X20_接入约定.md` 管「X20 资产怎么接」，**`能力边界矩阵.md` 管「接到之后到底有哪些能力、哪些还没有」**：
 6 桥型 × 2 维度主矩阵（建造器键 / 求解入口 / 阶段·活载·预应力参数逐格对拍）、
 20 项维度级能力的 `文件::符号` 依据、参数覆盖契约与刻意隐藏白名单、
-3 条真实缺口 + 历次闭环记录（编号容量 / 包络云图 / PDF 记载纠正 / B 类）。由 **`verify_capability_matrix.py`**（308/308）纯离线守卫：
+3 条真实缺口 + 历次闭环记录（编号容量 / 包络云图 / PDF 记载纠正 / B 类）。由 **`verify_capability_matrix.py`**（当前 328/328，逐格守卫）纯离线守卫：
 主矩阵与 `BUILDERS` / `SOLVER_OF` 对拍、依据符号真实存在、
 `DEFAULTS ⊆ FIELDS ∪ 白名单`、额外控件带 `default`、默认值在区间内、
 12 个建造器「控件渲染写回 params 后默认 `.dat` 逐位不变」、
@@ -559,13 +559,20 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
 
 ## 质量保障闭环（铁律）
 
-1. 改完任何 `.py` 必须重跑全部 verify 脚本再提交（当前 **54 个脚本全绿**，其中 50 个带汇总输出的脚本合计 **5443 项断言**；`verify_app.py` 125/125、`verify_cable_opt_3d.py` 119/119、`verify_cable_length_3d.py` 58/58、`verify_newton_3d.py` 52/52、`verify_report_3d.py` 149/149、`verify_view_3d.py` 69/69、`verify_envelope_3d.py` 152/152、`verify_capacity_2d.py` 271/271、`verify_capacity_axial_2d.py` 382/382、`verify_compact_dat_2d.py` 201/201、`verify_strength_2d.py` 168/168、`verify_modal_2d.py` 111/111、`verify_validate_2d.py` 83/83、`verify_report_2d.py` 150/150、`verify_modal_detail_2d.py` 133/133、`verify_b_class_spec.py` 234/234、`verify_prestress_loss_2d.py` 308/308、`verify_newton_2d.py` 251/251、`verify_length_2d.py` 267/267、`verify_opt_2d.py` 286/286、`verify_2d_export_import.py` 264/264、`verify_stage_tension_3d.py` 84/84、`verify_stage_tension_2d.py` 27/27、`verify_stage_prestress.py` 88/88、`verify_combo_system.py` 86/86、`verify_x20_contract.py` 92/92、`verify_capability_matrix.py` 286/286、`verify_curvature_3d.py` 51/51，内核侧另有 `ctest` 37/37 与 `dat_byte_regression` 37/37 黄金基线）。
+1. 改完任何 `.py` 必须重跑全部 verify 脚本再提交（当前根目录 75 个 +
+   `cases/` 17 个 verify 脚本全绿，清单以 `ls verify_*.py cases/verify_*.py`
+   为准；带汇总输出的脚本合计断言数随新增滚动增长，
+   `verify_capability_matrix.py` 328/328、`verify_b_class_spec.py` 234/234、
+   `verify_report_2d.py` 150/150、`verify_combo_cooperative.py`、
+   `verify_discrete_*.py`（cases/ 下 7 组）等逐脚本计数见
+   `开发使用手册.md` §11 与 `cases/ENGINEERING_STATUS.md`，内核侧另有
+   `ctest` 50/50 与 `dat_byte_regression` 黄金基线）。
 2. 任何数值新功能必须先有理论解或交叉校验（anastruct / MIDAS / 黄金基线）。
 3. 内核目录只在 `fem_eigen_export.py` 一处探测，其他模块一律复用。
-4. **ANSYS 算例归档回归守卫（独立于上面的 54 个 verify 脚本与 5443 项断言，
-   不计入其统计）**：`python cases/run_all.py check` 只读扫描 33 个算例目录 /
-   35 份校核报告，核对判定为 PASS 且关键产物数量不低于冻结值，输出
-   `35/35 通过` 并写 `cases/_regression_summary.txt`；`--strict-hash` 追加
+4. **ANSYS 算例归档回归守卫（独立于上面的 verify 脚本，不计入其统计）**：
+   `python cases/run_all.py check` 只读扫描 43 个算例目录 /
+   45 份校核报告，核对判定为 PASS 且关键产物数量不低于冻结值，输出
+   `45/45 通过` 并写 `cases/_regression_summary.txt`；`--strict-hash` 追加
    报告字节级指纹校验，`--json` 供 CI 消费。基线在
    `cases/.regression/golden.csv`，只有确认结果变更合理后才用
    `run_all.py freeze` 显式刷新。真正重跑求解器走 `run_all.py run`
@@ -599,11 +606,12 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    守卫/源码陈旧报告。**CI 明确不跑 ANSYS 端到端与 recompute**（无 Windows
    许可/exe），由本机 recompute 补位。口径：STALE ≠ 归档错误，触发本机复算，
    一致后才重新 freeze。详见 `cases/ENGINEERING_STATUS.md` §1b。
-8. **计算书与校核报告合流（阶段 I，阶段 N 扩至 34 份，CB3D18 加入后 35 份）**：`python cases/merge_calcbook.py --all`
-   把 golden.csv 的 35 份冻结报告转成 35 份独立 `*_calcbook.html`（A:7/B:25/B\*:1/C:2），
+8. **计算书与校核报告合流（阶段 I 起，随算例扩档滚动增长）**：`python cases/merge_calcbook.py --all`
+   把 golden.csv 的冻结报告转成独立 `*_calcbook.html`（当前 45 份，A/B/B\*/C
+   四档），
    **每章标注档位口径**、原文逐字搬运、附冻结 SHA 与判定行清单；只读归档、
    不重算力学、不改 golden（报告 SHA 前后不变）。档位映射 `TIER_MAP` 显式登记，
-   新增算例未登记会硬报错。`python cases/verify_calcbook.py` **176/176** 校验
+   新增算例未登记会硬报错。`python cases/verify_calcbook.py` **238/238** 校验
    档位全覆盖 / 原文完整 / 判定行无遗漏 / 低档误读警示 / 报告 SHA 未变；
    CI 加两步（守卫 + 重生成后 git 无差异）。合流计算书不在 golden 指纹内、
    不被 `run_all.py` 当校核报告；力学图表计算书仍走 `report_2d/3d` 四出口。
@@ -613,7 +621,7 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    `extract_loads` 的全局串位 bug）、NL04（一端固支一端铰支，2D 竖向弯曲下 fixed
    退化为 pinned）为阶段 J；NL05（15+25 非等跨支座）/ NL06（仅首跨 UDL）为阶段 N，
    三弯矩闭式解直打 CSV。均 FEM + ANSYS 对拍 PASS（锚点守卫 50/50）。
-   原「降级 note」仅作解析失败时的兜底，不再是当前状态。回归基线扩至 **35/35**。
+   原「降级 note」仅作解析失败时的兜底，不再是当前状态。回归基线已扩至 **45/45**。
 
 ### B 类后续项的口径文档
 

@@ -31,13 +31,14 @@ copy cases\config.local.example.json cases\config.local.json
 :: 3) 环境自检：五项全 OK 才算就绪
 python cases\env_config.py --diagnose
 
-:: 4) 只读回归：秒级，不需要 ANSYS，输出 34/34 通过
+:: 4) 只读回归：秒级，不需要 ANSYS，输出 45/45 通过
 python cases\run_all.py check
 python cases\run_all.py check --strict-hash   :: 加字节级指纹
 
-:: 5) 内核（需要时）：先编译再 ctest
-::    cmake -S D:\AI-work\FEM-Eigen -B D:\AI-work\FEM-Eigen\build -G "MinGW Makefiles"
-::    mingw32-make -C D:\AI-work\FEM-Eigen\build -j2
+:: 5) 内核（需要时）：先编译再 ctest（当前 build/ 为 Ninja + mingw64 g++，
+::    与冻结证据同工具链；生成器可换 MinGW Makefiles，但工具链必须 mingw64）
+::    cmake -S D:\AI-work\FEM-Eigen -B D:\AI-work\FEM-Eigen\build -G Ninja
+::    cmake --build D:\AI-work\FEM-Eigen\build -j2
 ::    ctest --test-dir D:\AI-work\FEM-Eigen\build
 
 :: 6) 当前内核复算（不改归档：备份→真跑→数值比对→覆盖式恢复）
@@ -72,8 +73,10 @@ python cases\run_all.py freeze                 :: 人工核对数值后显式刷
    内容而非直接 `freeze`；确认只是 CRLF/LF 差异再刷新。
 3. **配置优先级**：`config.local.json` > 环境变量 > 安装器变量
    （`AWP_ROOT180` / `ANSYS180_DIR`）> 默认探测。诊断输出会显示每项来源。
-4. **算例编号跳空**：CB3D18 / CB3D20 为预留未立项，原因登记在
-   `cases/run_all.py list`，不是归档遗漏。
+4. **算例编号跳空**：仅 CB3D20 为预留未立项，原因登记在
+   `cases/run_all.py list`，不是归档遗漏。CB3D18 已于 2026-11-20 立项
+   （`cases/CB3D18_truss_3d/` 空间钢桁架；与 FEM 侧
+   `tests/benchmark/stable_path_3d/` 的同名 benchmark 编号复用，注意区分）。
 
 ## 5. 运行产物清理（阶段 O）
 

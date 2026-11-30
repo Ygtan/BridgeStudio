@@ -39,7 +39,7 @@ C:\Users\user\anaconda3\python.exe nl_closure\run_nl_closure.py --case all --no-
 ```
 
 所有产物写入 `nl_closure/out/`（已被 `.gitignore` 忽略），**不覆盖** `cases/`
-下 32 个算例（26 CB + 6 NL）的任何冻结证据。
+下 43 个算例（36 CB + 7 NL）的任何冻结证据。
 
 ## 文件
 
@@ -67,7 +67,7 @@ C:\Users\user\anaconda3\python.exe nl_closure\run_nl_closure.py --case all --no-
    数字（中文数字歧义大、不利逐位审计）。**不等于**解析器理解工程语义。
 3. **防伪双保险**：技术句抽出的参数必须与注册表中「从 `run_cases_*.py`
    反向抄录」的独立参数锚逐字段相等，否则报错；建模只用技术句抽出的值。
-4. **只覆盖易档 13 例。** 26 个对拍算例中，索/成桥/施工类
+4. **只覆盖易档 13 例。** 对拍算例（当时 26 个，现已扩至 43 目录、45 报告）中，索/成桥/施工类
    （CB3D05/10/11/12/13/15/21）需补索长迭代 L0、体系、施工阶段字段；
    探针/弧长/稳定类（CB3D14/16/17/19/22/23，`.sag/.beam/.snap/.frame`）
    需专门工况句编码接 `*_probe.exe`。
