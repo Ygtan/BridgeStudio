@@ -189,16 +189,28 @@ if "doc_version" not in st.session_state:
 
 def _load_text(text: str, hint: str, dim_hint: str | None) -> None:
     """解析文本并整体替换当前模型。"""
-    with st.spinner("解析中…"):
-        new_doc, source, diag = ModelDoc.from_text(
-            text, prev=st.session_state.doc, llm_config=llm_config, hint=hint,
-            dim_hint=dim_hint,
-        )
+    try:
+        with st.spinner("解析中…"):
+            new_doc, source, diag = ModelDoc.from_text(
+                text, prev=st.session_state.doc, llm_config=llm_config, hint=hint,
+                dim_hint=dim_hint,
+            )
+    except Exception as e:                       # noqa: BLE001
+        # 离散机构在解析阶段就 build（pydantic gt=0 校验），非法参数会在这里
+        # 抛 ValidationError；不兜底的话 traceback 直接甩到界面。
+        st.error(f"解析失败：{_short_err(e)}。请检查参数是否合法（如刚度/质量须 >0）。")
+        return
     st.session_state.doc = new_doc
     st.session_state.source = source
     st.session_state.diag = diag
     st.session_state.pop("fe_result", None)      # 模型换了，旧结果作废
     st.session_state.doc_version += 1
+
+
+def _short_err(e: Exception) -> str:
+    """pydantic ValidationError 很长，只取首行给用户看。"""
+    msg = str(e).splitlines()[0] if str(e) else type(e).__name__
+    return msg[:200]
 
 
 # ---------------------------------------------------------------- ① 输入
@@ -419,7 +431,8 @@ if doc.kind == "beam":
         )
 
 # --- 校验：参数问题必须在求解前以中文说清楚 ---
-doc.build()
+# validate() 内部自行 build 并把 pydantic/几何异常转成中文错误；不要在这里
+# 裸调 doc.build()，否则非法参数（如 弹簧刚度 0）会直接把 traceback 甩到界面。
 _errs = doc.validate()
 if _errs:
     for _e in _errs:

@@ -113,28 +113,15 @@ def _extract_aux_mass(text: str) -> float | None:
     return None
 
 
-def _extract_stiffness(text: str) -> float | None:
-    """弹簧刚度：『刚度/弹簧 K=N (kN/m|N/m)』。kN/m ×1000。"""
-    m = re.search(
-        rf"(?:刚度|弹簧)[^\u3002\uff1b;]{{0,12}}?"
-        rf"(?:K\s*[=:：]?\s*)?{_NUM}\s*(kN/m|千牛/米|kn/m|N/m|牛/米)?",
-        text, re.I)
-    if not m:
-        m = re.search(rf"\bk\s*[=:：]\s*{_NUM}\s*(kN/m|千牛/米|kn/m|N/m|牛/米)?",
-                      text, re.I)
-    if not m:
-        return None
-    val = float(m.group(1))
-    unit = (m.group(2) or "N/m").lower()
-    return val * 1000.0 if ("kn" in unit or "千牛" in unit) else val
+def _extract_damping_raw(text: str) -> float | None:
+    """阻尼系数：『阻尼/阻尼系数/阻尼器 C=N (kN·s/m|N·s/m)』。kN·s/m ×1000。不做子句清洗。
 
-
-def _extract_damping(text: str) -> float | None:
-    """阻尼系数：『阻尼/阻尼系数/阻尼器 C=N (kN·s/m|N·s/m)』。kN·s/m ×1000。"""
+    单位可缺省（与刚度一致）：『阻尼器400』按 N·s/m 取，否则无声丢主阻尼。
+    """
     m = re.search(
-        rf"(?:阻尼|阻尼器|阻尼系数)[^\u3002\uff1b;]{{0,12}}?"
-        rf"(?:C\s*[=:：]?\s*)?{_NUM}\s*"
-        rf"(kN|千牛|kn|N|牛)\s*[·・.]?\s*(?:s|秒|S)?\s*/\s*(?:m|米)",
+        rf"(?:阻尼(?!比)|阻尼器|阻尼系数)[^\u3002\uff1b;]{{0,12}}?"
+        rf"(?:C\s*[=:：]?\s*)?{_NUM}"
+        rf"(?:\s*(kN|千牛|kn|N|牛)\s*[·・.]?\s*(?:s|秒|S)?\s*/\s*(?:m|米))?",
         text, re.I)
     if not m:
         m = re.search(rf"\bc\s*[=:：]\s*{_NUM}\s*(kN|千牛|kn|N|牛)?", text, re.I)
@@ -145,21 +132,22 @@ def _extract_damping(text: str) -> float | None:
     return val * 1000.0 if ("kn" in unit or "千牛" in unit) else val
 
 
+def _extract_damping(text: str) -> float | None:
+    """主阻尼系数。先剥辅助接地/变速支路子句，再按原规则提取。"""
+    return _extract_damping_raw(_clean_main_params(text))
+
+
 def _extract_aux_ground(text: str) -> tuple[float | None, float | None]:
     """辅助质量接地支路：『辅助质量通过弹簧 1e3 N/m、阻尼 40 N·s/m 与地面连接』。
 
     只在「辅助/副质量 … 接地/地面」子句内取数，避免把主弹簧/主阻尼误当 k2/c2。
-    单位换算沿用 `_extract_stiffness` / `_extract_damping`（kN/m、kN·s/m ×1000）。
+    用 raw 提取器：本子句会被 `_clean_main_params` 整段剥掉，不能再走清洗版。
     """
-    m = re.search(
-        r"(?:辅助质量|辅助|副质量|次级质量|m2)"
-        r"(?:(?!主质量|位移相关变速|变速比)[^。；;\n]){0,120}?"
-        r"(?:与地面|接地|与地|地面|ground)",
-        text, re.I)
+    m = _AUX_CLAUSE_RE.search(text)
     if not m:
         return None, None
     seg = m.group(0)
-    return _extract_stiffness(seg), _extract_damping(seg)
+    return _extract_stiffness_raw(seg), _extract_damping_raw(seg)
 
 
 def _extract_inertance(text: str) -> float | None:
@@ -177,12 +165,61 @@ def _extract_inertance(text: str) -> float | None:
     return val * 1000.0 if ("吨" in unit or unit == "t") else val
 
 
+_VAR_TRIGGER_RE = re.compile(
+    r"位移相关变速|变传动比|变速比随位移|位移变速", re.I)
+
+_AUX_CLAUSE_RE = re.compile(
+    r"(?:辅助质量|辅助|副质量|次级质量|m2)"
+    r"(?:(?!主质量|位移相关变速|变速比)[^。；;\n]){0,120}?"
+    r"(?:与地面|接地|与地|地面|ground)",
+    re.I)
+
+
+def _clean_main_params(text: str) -> str:
+    """主参数（k/c/alpha）提取前的文本清洗。
+
+    剥掉两类子句，防止顺序依赖误抓：
+    1. 辅助质量接地支路『辅助质量通过弹簧 1e3…与地面连接』——里面的弹簧/阻尼
+       是 k2/c2，不是主弹簧/主阻尼；
+    2. 位移相关变速比子句（含逗号分隔的折线点）——里面的数字是折线点，
+       不是常量 α，折线支路的弹簧/阻尼是 k_var/c_var 支路元件。
+    """
+    t = _AUX_CLAUSE_RE.sub(" ", text) if _AUX_CLAUSE_RE.search(text) else text
+    segs = [s for s in re.split(r"[。；;，、\n]", t) if not _VAR_TRIGGER_RE.search(s)]
+    return " ".join(segs)
+
+
+def _extract_stiffness_raw(text: str) -> float | None:
+    """弹簧刚度：『刚度/弹簧 K=N (kN/m|N/m)』。kN/m ×1000。不做子句清洗。"""
+    m = re.search(
+        rf"(?:刚度|弹簧)[^\u3002\uff1b;]{{0,12}}?"
+        rf"(?:K\s*[=:：]?\s*)?{_NUM}\s*(kN/m|千牛/米|kn/m|N/m|牛/米)?",
+        text, re.I)
+    if not m:
+        m = re.search(rf"\bk\s*[=:：]\s*{_NUM}\s*(kN/m|千牛/米|kn/m|N/m|牛/米)?",
+                      text, re.I)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = (m.group(2) or "N/m").lower()
+    return val * 1000.0 if ("kn" in unit or "千牛" in unit) else val
+
+
+def _extract_stiffness(text: str) -> float | None:
+    """主弹簧刚度。先剥辅助接地/变速支路子句，再按原规则提取。"""
+    return _extract_stiffness_raw(_clean_main_params(text))
+
+
 def _extract_ratio(text: str) -> float | None:
-    """CE 变速比/放大比/传动比：『变速比/传动比/放大比 = N』（无单位）。"""
+    """CE 常量变速比/放大比/传动比：『变速比/传动比/放大比 = N』（无单位）。
+
+    先剥位移相关变速比子句：否则『位移相关变速比：小于0.05m取3』会把折线
+    第一个位移 0.05 误当常量 α（CE 初态系数与端口基频全错）。
+    """
     m = re.search(
         rf"(?:变速比|传动比|放大比|变速器)[^\u3002\uff1b;]{{0,10}}?"
         rf"(?:alpha|α)?\s*[=:：]?\s*{_NUM}",
-        text, re.I)
+        _clean_main_params(text), re.I)
     return float(m.group(1)) if m else None
 
 
@@ -206,6 +243,14 @@ def _extract_var_points(text: str) -> list[tuple[float, float]]:
     # 形式二：成对『N m = N』。
     for m in re.finditer(
             rf"{_NUM}\s*(?:m|米|M)\s*[=:：,，]\s*{_NUM}",
+            text, re.I):
+        d = float(m.group(1))
+        r = float(m.group(2))
+        pts[d] = r
+    # 形式三：紧凑箭头『≤0.05→2, ≥0.2→3』（用户习惯写法；m 单位可省）。
+    for m in re.finditer(
+            rf"(?:≤|<=?|≥|>=?|小于等于|大于等于)\s*{_NUM}\s*(?:m|米|M)?"
+            rf"\s*(?:→|->|⇒|取|=)\s*{_NUM}",
             text, re.I):
         d = float(m.group(1))
         r = float(m.group(2))
@@ -243,10 +288,11 @@ def _extract_var_branches(
             k_var *= 1000.0
         tail = tail.replace(seg, " ")
 
-    # 2) 变速阻尼支路：『位移相关变速比 … 阻尼(器) N·s/m』。
+    # 2) 变速阻尼支路：『位移相关变速比 … 阻尼(器) N·s/m』。单位可缺省（默认 N·s/m），
+    #    否则『…阻尼器40与地面连接』这类写法会无声丢掉整条支路。
     m = re.search(
-        rf"位移相关变速[^。；;\n]*?阻尼(?:器|系数)?\s*{_NUM}\s*"
-        rf"(kN|千牛|kn|N|牛)?\s*[·・.]?\s*(?:s|秒|S)?\s*/\s*(?:m|米)",
+        rf"位移相关变速[^。；;\n]*?阻尼(?:器|系数)?\s*{_NUM}"
+        rf"(?:\s*(kN|千牛|kn|N|牛)\s*[·・.]?\s*(?:s|秒|S)?\s*/\s*(?:m|米))?",
         tail, re.I)
     if m:
         seg = m.group(0)
@@ -284,7 +330,15 @@ def _extract_excitation(text: str) -> tuple[float, float]:
         if "kn" in unit or "千牛" in unit:
             amp *= 1000.0
     freq = None
-    mf = re.search(rf"(?:频率|freq|f)\s*[=:：]?\s*{_NUM}\s*(Hz|赫兹|hz)?", text, re.I)
+    # 频率：先认『频率/freq』；裸 f 必须带 Hz 单位才接受——否则幅值写法
+    # 『F=10000N』的 F 会被当成频率符号（re.I 不区分大小写），freq 误成 10000。
+    mf = re.search(rf"(?:频率|freq)\s*[=:：]?\s*{_NUM}\s*(Hz|赫兹|hz)?", text, re.I)
+    if not mf:
+        mf = re.search(rf"(?<![A-Za-z])f\s*[=:：]\s*{_NUM}\s*(Hz|赫兹|hz)",
+                       text, re.I)
+    if not mf:
+        # 裸单位写法『2Hz』
+        mf = re.search(rf"(?<![A-Za-z0-9.]){_NUM}\s*(?:Hz|赫兹|hz)", text, re.I)
     if mf:
         freq = float(mf.group(1))
     return amp or 0.0, freq or 0.0

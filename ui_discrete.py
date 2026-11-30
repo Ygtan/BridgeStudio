@@ -56,13 +56,19 @@ def _svg_html(svg: str) -> str:
 
 
 def _chart(series: dict[str, list[float]], index: list[float]) -> None:
-    """时程折线：优先 st.line_chart(DataFrame)，pandas 缺失时降级为文本摘录。"""
+    """时程折线：优先 st.line_chart(DataFrame)，pandas 缺失时降级为文本摘录。
+
+    序列与索引按最短长度截齐：内核少写/截断 T 行时长度不齐，
+    否则 pandas 直接 ValueError 崩界面。
+    """
+    n = min([len(index)] + [len(v) for v in series.values()]) if series else len(index)
+    index = index[:n]
+    series = {k: v[:n] for k, v in series.items()}
     try:
         import pandas as pd
 
         st.line_chart(pd.DataFrame(series, index=index))
     except ImportError:
-        n = len(index)
         step = max(1, n // 20)
         st.text("\n".join(
             f"t={index[i]:.4f}s  " + "  ".join(
@@ -151,12 +157,14 @@ def render(doc: ModelDoc) -> None:
         return
 
     # ---- 指标卡 ----
+    # 注意：st.metric 第三位置参数是 delta（涨跌语义，会带红绿色），不是单位；
+    # 单位必须并进 value 字符串。
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("端口基频", f"{res.frequency:.4f}", "Hz",
+    c1.metric("端口基频", f"{res.frequency:.4f} Hz",
               help="闭式 sqrt(k/(m+b_eff))/(2π)，集中参数系统无模态截断")
-    c2.metric("位移峰值", f"{res.u_max:.6g}", "m")
-    c3.metric("末位移", f"{res.u_final:.6g}", "m")
-    c4.metric("收敛步数", str(res.steps), "步")
+    c2.metric("位移峰值", f"{res.u_max:.6g} m")
+    c3.metric("末位移", f"{res.u_final:.6g} m")
+    c4.metric("收敛步数", f"{res.steps} 步")
 
     ratio_series = _ratio_series(res)
     if ratio_series:
@@ -178,7 +186,9 @@ def render(doc: ModelDoc) -> None:
 
     # ---- 原始输出 ----
     if res.csv_path and Path(res.csv_path).is_file():
-        st.download_button("下载时程 CSV", data=Path(res.csv_path).read_text(),
+        st.download_button("下载时程 CSV",
+                           data=Path(res.csv_path).read_text(
+                               encoding="utf-8", errors="replace"),
                            file_name="discrete_td.csv", mime="text/csv",
                            key="dis_dl_csv")
     with st.expander("内核原始输出"):

@@ -89,7 +89,8 @@ def probe_available(probe: str | Path | None = None) -> bool:
 def read_csv(path: str | Path) -> DiscreteResult:
     """解析 inerter_td_probe 的 CSV 输出（S/T/T2/T3 行）。"""
     res = DiscreteResult()
-    for ln in Path(path).read_text().splitlines():
+    # error_msg 可能含内核写出的 UTF-8 中文；Windows 默认 cp936 会 UnicodeDecodeError。
+    for ln in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         p = ln.split(",")
         if not p:
             continue
@@ -176,8 +177,13 @@ def run_timehistory(
     if not exe.is_file():
         raise FileNotFoundError(
             f"未找到 inerter_td_probe：{exe}（请先在 FEM-Eigen 构建）")
-    r = subprocess.run([str(exe), str(cfg_path), str(csv_path)],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run([str(exe), str(cfg_path), str(csv_path)],
+                           capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",
+                           timeout=600)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("inerter_td_probe 运行超过 600 s，判定挂起") from None
     if r.returncode != 0:
         raise RuntimeError(
             f"inerter_td_probe 退出码 {r.returncode}：{r.stderr[-500:]}")

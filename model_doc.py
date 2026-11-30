@@ -2659,6 +2659,11 @@ class ModelDoc:
                 # 协作体系是空间体系（塔两侧水平力平衡、斜拉与悬索分属不同
                 # 索面），没有二维建造器；不静默按单体系二维降级。
                 doc.dimension = "3d"
+                # 2D 悬索解析只合并了 suspension_2d 的 DEFAULTS；切 3d 后必须
+                # 回填 suspension 的 3D 键，否则参数面板对缺失键取 min 兜底，
+                # lane_reduction 从 0.78 被静默钳到 0.3、fpu 从 1770 到 1400。
+                for k, v in DEFAULTS["suspension"].items():
+                    doc.params.setdefault(k, v)
                 diag.notes.append("组合体系只有三维建造器，已按三维建模。")
         return doc, source, diag
 
