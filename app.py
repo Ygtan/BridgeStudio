@@ -365,6 +365,27 @@ for _row in doc.param_rows():
     for _col, _f in zip(_cols, _row):
         _render_field(_col, _f, _p, _prefix)
 
+# 离散机构的 rm/rk/rc 三条变速比折线由自然语言描述写入（list 类型无法用
+# number_input 编辑）；在参数面板就地只读展示，避免「图上有 rk/rc、面板
+# 却看不到」的信息不全。标量刚度/阻尼 k_var/c_var 已在上方控件里。
+if doc.kind == "discrete":
+    def _vr_text(key: str) -> str:
+        pts = _p.get(key) or []
+        if len(pts) < 2:
+            return "未设（无位移相关变速比）"
+        (dlo, rlo), (dhi, rhi) = pts[0], pts[1]
+        return f"|u|≤{dlo:g}m→{rlo:g}、≥{dhi:g}m→{rhi:g}"
+
+    st.caption(
+        "**位移相关变速比（由自然语言描述写入，此处只读）**：\n"
+        f"- **rm**（CE1 辅助质量）：{_vr_text('var_points')}\n"
+        f"- **rk**（CE2 变速弹簧）：{_vr_text('var_points_k')}\n"
+        f"- **rc**（CE3 变速阻尼）：{_vr_text('var_points_c')}")
+    st.caption(
+        "r* 为行程放大倍数（无量纲）：从属节点行程 = r × 主节点行程，"
+        "反馈力按 r² 折算到主质量。改折线请修改自然语言描述后重新解析；"
+        "仅改 rk/rc 刚度阻尼标量时，须已有对应折线才会生成 CE2/CE3。")
+
 # 逐跨张拉是等效荷载法的施工阶段量，不是规范意义上的预应力设计验算。
 # 口径必须就地写清，否则用户会把"总损失系数"当成 JTG 3362 的分项损失。
 if (doc.builder_key == "beam_bridge" and _p.get("staged")

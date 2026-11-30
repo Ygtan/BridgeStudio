@@ -50,6 +50,9 @@ class DiscreteResult:
     ratios: list[float] = field(default_factory=list)
     # 每条 ratio 对应的规则索引（多规则 T3 才有，单规则旧格式为空）
     ratio_rule: list[int] = field(default_factory=list)
+    # 规则索引 → 语义名（rm=辅助质量 / rk=变速弹簧 / rc=变速阻尼）。
+    # 由 model 推断：CE 从属节点挂的单元类型决定语义；单规则旧格式为空。
+    ratio_labels: dict[int, str] = field(default_factory=dict)
     n_rules: int = 0
     # CE 机构内部状态（T2 行）
     u2: list[float] = field(default_factory=list)
@@ -80,6 +83,7 @@ class DiscreteResult:
             "frequency": self.frequency,
             "n_ratios": len(self.ratios),
             "n_internal": len(self.u2),
+            "ratio_labels": dict(self.ratio_labels),
         }
 
 
@@ -146,6 +150,38 @@ def read_csv(path: str | Path) -> DiscreteResult:
     return res
 
 
+def ratio_labels(model: DiscreteModel) -> dict[int, str]:
+    """规则索引 → 语义名（rm/rk/rc），按内核 VARRATIO 的 1-based 顺序。
+
+    语义由 CE 的从属节点（系数 <0 的 term 所指节点）上挂的单元决定：
+      - MASS   → rm（辅助质量变速比，CE1）
+      - SPRING → rk（变速弹簧，CE2）
+      - DAMP   → rc（变速阻尼，CE3）
+    这样即便只挂了其中一条 CE（例如只有变速弹簧而无辅助质量），
+    ruleIdx=1 也会被正确标成 rk，而不是错位成 rm。
+    无法判定时退化为 r{idx}（不猜语义）。
+    """
+    from discrete_spec import DiscreteKind
+
+    out: dict[int, str] = {}
+    for idx, vr in enumerate(model.var_ratios, start=1):
+        ce = next((c for c in model.ces if c.id == vr.ce_id), None)
+        label = f"r{idx}"
+        if ce is not None:
+            slave = next((t for t in ce.terms if t.coef < 0), None)
+            if slave is not None:
+                kinds = {e.kind for e in model.elements
+                         if slave.node in (e.n1, e.n2)}
+                if DiscreteKind.MASS in kinds:
+                    label = "rm"
+                elif DiscreteKind.SPRING in kinds:
+                    label = "rk"
+                elif DiscreteKind.DAMP in kinds:
+                    label = "rc"
+        out[idx] = label
+    return out
+
+
 def run_timehistory(
     model: DiscreteModel,
     *,
@@ -195,6 +231,7 @@ def run_timehistory(
 
     res = read_csv(csv_path)
     res.frequency = frequency
+    res.ratio_labels = ratio_labels(model)
     res.dat_path = str(dat_path)
     res.cfg_path = str(cfg_path)
     res.csv_path = str(csv_path)

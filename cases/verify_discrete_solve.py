@@ -19,10 +19,11 @@ import sys
 if str(_BRIDGESTUDIO) not in sys.path:
     sys.path.insert(0, str(_BRIDGESTUDIO))
 
-from discrete_nl import parse_discrete_nl, port_frequency  # noqa: E402
+from discrete_nl import build_discrete_model, parse_discrete_nl, port_frequency  # noqa: E402
 from discrete_solve import (  # noqa: E402
     modal_frequency,
     probe_available,
+    ratio_labels,
     read_csv,
     run_timehistory,
 )
@@ -158,7 +159,40 @@ def test_modeldoc_solve() -> None:
               str(res.frequency))
 
 
+def test_ratio_labels() -> None:
+    """规则索引 → 语义名：三支路 rm/rk/rc；只有部分 CE 时不错位；单 CE 单规则。"""
+    from model_doc import DEFAULTS
+
+    p = dict(DEFAULTS["discrete"])
+    p.update({
+        "m": 1000.0, "k": 1.0e5, "c": 400.0, "alpha": 3.0, "m2": 50.0,
+        "k_var": 1.0e3, "c_var": 40.0,
+        "var_points": [(0.05, 3.0), (0.2, 5.0)],
+        "var_points_k": [(0.05, 2.0), (0.2, 3.0)],
+        "var_points_c": [(0.05, 2.5), (0.2, 3.5)],
+    })
+    m = build_discrete_model(p)
+    lab = ratio_labels(m)
+    check("三支路标签 rm/rk/rc",
+          lab == {1: "rm", 2: "rk", 3: "rc"}, str(lab))
+
+    # 只有变速弹簧（无辅助质量 CE、无变速阻尼）：ruleIdx=1 必须是 rk，不错位成 rm。
+    p2 = dict(p)
+    p2.update({"alpha": None, "m2": 0.0, "var_points": [],
+               "c_var": 0.0, "var_points_c": []})
+    lab2 = ratio_labels(build_discrete_model(p2))
+    check("仅变速弹簧时 ruleIdx=1 → rk", lab2 == {1: "rk"}, str(lab2))
+
+    # 仅辅助质量变速比：ruleIdx=1 → rm。
+    p3 = dict(p)
+    p3.update({"k_var": 0.0, "c_var": 0.0,
+               "var_points_k": [], "var_points_c": []})
+    check("仅辅助质量时 ruleIdx=1 → rm",
+          ratio_labels(build_discrete_model(p3)) == {1: "rm"})
+
+
 if __name__ == "__main__":
+    test_ratio_labels()
     test_read_csv()
     test_modal_frequency()
     test_timehistory()

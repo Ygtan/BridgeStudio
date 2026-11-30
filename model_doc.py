@@ -945,6 +945,19 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "float", "min": 0.0, "max": 1.0e9, "step": 100.0},
             {"key": "c2", "label": "辅助质量接地阻尼 (N·s/m)",
              "type": "float", "min": 0.0, "max": 1.0e6, "step": 10.0},
+            # CE2 / CE3 经独立 CE + 位移相关变速比接主质量；
+            # 变速比折线 var_points_k / var_points_c 仍由自然语言解析写入
+            # （见能力矩阵白名单），这里只暴露刚度/阻尼标量。
+            {"key": "k_var", "label": "变速弹簧刚度 rk (N/m)",
+             "type": "float", "min": 0.0, "max": 1.0e9, "step": 100.0,
+             "format": "%.6g",
+             "help": "变速弹簧经独立 CE 接主质量；需自然语言给出位移相关变速比 "
+                     "var_points_k 才生效，仅改刚度不生成 CE2。"},
+            {"key": "c_var", "label": "变速阻尼系数 rc (N·s/m)",
+             "type": "float", "min": 0.0, "max": 1.0e6, "step": 10.0,
+             "format": "%.6g",
+             "help": "变速阻尼经独立 CE 接主质量；需自然语言给出位移相关变速比 "
+                     "var_points_c 才生效，仅改阻尼不生成 CE3。"},
         ],
         [
             {"key": "F", "label": "激励幅值 (N)", "type": "float",

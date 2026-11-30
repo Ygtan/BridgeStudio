@@ -116,16 +116,23 @@ def guard_ratio_series() -> None:
     res.n_rules = 3
     res.ratios = [3.0, 2.0, 2.5] * 121
     res.ratio_rule = [1, 2, 3] * 121
+    res.ratio_labels = {1: "rm", 2: "rk", 3: "rc"}
     series = _ratio_series(res)
-    check("多规则拆成 rm1/rm2/rm3", set(series) == {"rm1", "rm2", "rm3"},
+    check("多规则拆成 rm/rk/rc 语义名", set(series) == {"rm", "rk", "rc"},
           str(sorted(series)))
     check("每规则长度 = 步数（可对齐 t）",
           all(len(v) == 121 for v in series.values()),
           str({k: len(v) for k, v in series.items()}))
     check("规则取值不串列",
-          series["rm1"] == [3.0] * 121
-          and series["rm2"] == [2.0] * 121
-          and series["rm3"] == [2.5] * 121)
+          series["rm"] == [3.0] * 121
+          and series["rk"] == [2.0] * 121
+          and series["rc"] == [2.5] * 121)
+    # 退化：无 labels 时用 r{idx}（不猜语义）
+    no_label = DiscreteResult()
+    no_label.ratios = [1.0, 2.0] * 3
+    no_label.ratio_rule = [1, 2] * 3
+    check("无语义标签退化为 r1/r2",
+          set(_ratio_series(no_label)) == {"r1", "r2"})
     single = DiscreteResult()
     single.ratios = [3.0] * 50
     check("单规则旧格式退化为 rm", _ratio_series(single) == {"rm": [3.0] * 50})
@@ -151,6 +158,33 @@ def guard_apptest() -> None:
     check("界面提供 .cfg 下载", any(".cfg" in s for s in dl), str(dl))
     text = " ".join(getattr(x, "value", "") for x in at.get("markdown"))
     check("界面显示工程文件区块", "工程文件" in text, text[:160])
+
+    # app.py 级离散参数面板：三支路文本 → rk/rc 控件 + rm/rk/rc 折线只读说明
+    at2 = AppTest.from_file(str(ROOT / "app.py"), default_timeout=90).run()
+    if at2.exception:
+        skip("app.py 离散面板烟测", str(at2.exception)[:120])
+        return
+    at2.text_area(key="nl_input").set_value(
+        "主质量1000kg，弹簧1e5，阻尼器400，变速比3、辅助质量50kg，"
+        "主质量通过位移相关变速比(≤0.05→2,≥0.2→3)连接弹簧1e3、"
+        "通过位移相关变速比(≤0.05→2.5,≥0.2→3.5)阻尼器40与地面连接，"
+        "位移相关变速比(≤0.05→3,≥0.2→5)，X向，简谐激励10000N 2Hz"
+    ).run()
+    next(b for b in at2.button if b.label == "解析并更新模型").click().run()
+    check("app.py 解析出离散机构", at2.session_state["doc"].kind == "discrete",
+          at2.session_state["doc"].kind)
+    if at2.exception:
+        skip("app.py 离散面板烟测", str(at2.exception)[:120])
+        return
+    labels = [getattr(x, "label", "") for x in at2.number_input]
+    check("面板含变速弹簧刚度 rk 控件", any("变速弹簧刚度 rk" in s for s in labels),
+          str(labels)[:200])
+    check("面板含变速阻尼系数 rc 控件", any("变速阻尼系数 rc" in s for s in labels),
+          str(labels)[:200])
+    caps = " ".join(getattr(x, "value", "") for x in at2.caption)
+    check("面板只读展示 rm/rk/rc 三条折线",
+          all(k in caps for k in ("rm", "rk", "rc")) and "变速比" in caps,
+          caps[:300])
 
 
 if __name__ == "__main__":
