@@ -41,6 +41,7 @@ jobs:
             bridge_spec.py model_spec.py nl_parser.py nl_to_bridge.py \
             ansys_bridge.py solve_2d.py combination.py \
             discrete_spec.py discrete_nl.py discrete_solve.py \
+            app.py ui_discrete.py \
             cases/*.py
 
       - name: 2/9 归档只读回归（报告判定 + 产物完整性，秒级）
@@ -109,6 +110,11 @@ jobs:
           python cases/verify_discrete_spec.py
           python cases/verify_discrete_nl.py
           python cases/verify_discrete_solve.py
+
+      # UI 守卫：CI 无 streamlit，AppTest 烟测自动 SKIP；模型层短路与路由
+      # 顺序仍真跑，挡住把 DiscreteModel 送进 validate_model_3d 的回归。
+      - name: 5p/9 离散机构界面路由守卫（AppTest 需 streamlit，CI 自动 SKIP）
+        run: python cases/verify_discrete_ui.py
 
       - name: 6/9 统一自然语言入口守卫（CB01~CB05 逐位复现冻结归档）
         run: |

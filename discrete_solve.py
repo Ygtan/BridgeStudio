@@ -50,6 +50,10 @@ class DiscreteResult:
     F2: list[float] = field(default_factory=list)
     # 端口基频（闭式，由调用方填入）
     frequency: float = 0.0
+    # 产物路径（界面据此提供下载；不进 to_dict，保持结果摘要口径不变）
+    dat_path: str = ""
+    cfg_path: str = ""
+    csv_path: str = ""
 
     @property
     def n(self) -> int:
@@ -171,6 +175,9 @@ def run_timehistory(
 
     res = read_csv(csv_path)
     res.frequency = frequency
+    res.dat_path = str(dat_path)
+    res.cfg_path = str(cfg_path)
+    res.csv_path = str(csv_path)
     return res
 
 

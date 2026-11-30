@@ -1827,7 +1827,14 @@ class ModelDoc:
 
         与 `validate()` 分开：界面要在求解前拦错误、同时把提示折叠起来，
         两件事不该挤在一个列表里靠数个数来区分。
+
+        离散机构虽然挂在 3d 维度下（节点 id/x/y/z、dof 1~6），但模型是
+        `DiscreteModel`，没有 materials/sections 等桥梁字段。它的完整性校验
+        已在 `validate()` 里走 `validate_model()`，这里短路返回空，避免把
+        `DiscreteModel` 喂给 `validate_model_3d` 触发 AttributeError。
         """
+        if self.kind == "discrete":
+            return []
         from model_spec_3d import validate_model_3d
 
         errs, _ = validate_model_3d(self.model)
@@ -1835,6 +1842,9 @@ class ModelDoc:
 
     def hints_3d(self) -> list[str]:
         """三维模型的"可以算但建议看一眼"提示。"""
+        if self.kind == "discrete":
+            # 离散机构是集中参数系统，无桥梁那种"可算但建议看一眼"提示。
+            return []
         from model_spec_3d import validate_model_3d
 
         _, warns = validate_model_3d(self.model)

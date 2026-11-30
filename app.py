@@ -1,6 +1,6 @@
 """自然语言驱动有限元前处理 · Streamlit 原型（统一 ModelDoc 入口）。
 
-C 方案改造后的界面结构：**一条输入，六种结构，两条内核链路**。
+C 方案改造后的界面结构：**一条输入，七种结构，三条内核链路**。
 
     ① 自然语言输入（单梁 / 拱桥 / 桁架桥 / 梁桥 / 三维梁格 / 斜拉桥）
     ② 参数面板（按当前类型的字段元数据自动渲染）
@@ -10,6 +10,8 @@ C 方案改造后的界面结构：**一条输入，六种结构，两条内核�
     ⑤ 施工阶段与规范组合（JTG D60）
     ── 三维链路（ui_3d.py）───────────────────────────
     ③④ 模型与求解（SolveResult：指标卡 / 工程校核 / 图 / 明细表 / 计算书）
+    ── 离散机构链路（ui_discrete.py）─────────────────
+    ③④ 模型与动力时程（DiscreteResult：时程 / 变速比 / CE 内部状态 / 端口基频）
 
 与改造前的关键差别：
 - 界面不持有 ModelSpec / ModelSpec3D / BridgeSpec，只持有 `ModelDoc`；
@@ -425,6 +427,16 @@ if _errs:
     st.stop()
 
 _cap = doc.capability()
+
+# 离散机构虽然挂在 3d 维度（3D 节点/dof），但模型与结果都和桥型分叉：
+# DiscreteModel 没有 materials/sections，DiscreteResult 没有 metrics()/is_stale()。
+# 先按 kind 分流到专用界面，否则 ui_3d 会把 DiscreteModel 送进
+# validate_model_3d 触发 AttributeError: 'DiscreteModel' object has no attribute 'materials'。
+if doc.kind == "discrete":
+    import ui_discrete
+
+    ui_discrete.render(doc)
+    st.stop()
 
 # 三维模型：一条独立但**同构**的路径——参数仍是 doc.params，求解仍是
 # "导出 .dat → 内核 → 结果"，只是内核换成三维的、结果换成 SolveResult。
