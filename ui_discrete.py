@@ -10,12 +10,14 @@
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 from pathlib import Path
 
 import streamlit as st
 
 from discrete_solve import probe_path
+from discrete_topology import topology_svg
 from model_doc import DIM_LABELS, KIND_LABELS, ModelDoc
 
 SS_DISCRETE_RESULT = "discrete_result"
@@ -43,6 +45,14 @@ def fingerprint(doc: ModelDoc) -> str:
     except Exception:                            # noqa: BLE001
         text = doc.to_dat()
     return hashlib.sha256(text.encode("ascii", errors="replace")).hexdigest()
+
+
+def _svg_html(svg: str) -> str:
+    """SVG 内联为 base64 <img>：与 app.py 的 _svg_html 同口径，避免裸 SVG 被过滤。"""
+    b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return (f'<img src="data:image/svg+xml;base64,{b64}" '
+            f'style="width:100%;background:#ffffff;border:1px solid #d0d7de;'
+            f'border-radius:6px"/>')
 
 
 def _chart(series: dict[str, list[float]], index: list[float]) -> None:
@@ -74,6 +84,12 @@ def render(doc: ModelDoc) -> None:
         with st.expander(f"模型校验提示（{len(hints)} 条，不影响求解）"):
             for h in hints[:15]:
                 st.caption(f"· {h}")
+
+    # ---- 求解前先看拓扑：确认机构连接/元件/变速器/激励是否如预期 ----
+    st.markdown("**机构拓扑（求解前核对）**")
+    topology = topology_svg(doc.model)
+    st.markdown(_svg_html(topology), unsafe_allow_html=True)
+    st.caption("图为力学连接示意，节点/元件按 .dat 拓扑绘制；尺寸不成立比例。")
 
     # ---- 工程文件：不依赖内核，先给导出 ----
     st.markdown("**工程文件（FEM-Eigen `inerter_td_probe`）**")
