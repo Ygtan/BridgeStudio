@@ -604,5 +604,9 @@ def tensions_by_deck_load(
 
 
 def cable_break_load(cable_area_mm2: float, fpu: float = 1860e6) -> float:
-    """单索破断力 N（fpu 默认 1860 MPa 级钢绞线，GB/T 5224）。"""
+    """单索破断力 N（fpu 默认 1860 MPa 级钢绞线，GB/T 5224）。
+
+    注意：与 suspension_3d.cable_break_load 同名但**面积单位不同**——
+    这里入参是 mm²，悬索主缆那边是 m²，跨模块调用别混。
+    """
     return cable_area_mm2 * 1e-6 * fpu

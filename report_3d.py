@@ -109,16 +109,6 @@ def _deck_x(model: Any) -> dict[int, float]:
     return {n.id: n.x for n in model.nodes}
 
 
-def _elem_mid_x(model: Any) -> dict[int, float]:
-    nodes = {n.id: n for n in model.nodes}
-    out: dict[int, float] = {}
-    for e in model.elements:
-        a, b = nodes.get(e.n1), nodes.get(e.n2)
-        if a is not None and b is not None:
-            out[e.id] = (a.x + b.x) / 2.0
-    return out
-
-
 def _is_plan_view(model: Any) -> bool:
     """横向（y）铺开的模型画平面图，否则画立面图。
 

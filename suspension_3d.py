@@ -662,5 +662,9 @@ def _initial_cable_z(x: float, Ls: float, Lm: float, z_top: float, f: float,
 
 
 def cable_break_load(area_m2: float, fpu: float = 1770e6) -> float:
-    """主缆/吊索破断力 N（1770 MPa 级镀锌高强钢丝，GB/T 17101）。"""
+    """主缆/吊索破断力 N（1770 MPa 级镀锌高强钢丝，GB/T 17101）。
+
+    注意：与 cable_stayed_3d.cable_break_load 同名但**面积单位不同**——
+    这里入参是 m²，斜拉索那边是 mm²，跨模块调用别混。
+    """
     return area_m2 * fpu
