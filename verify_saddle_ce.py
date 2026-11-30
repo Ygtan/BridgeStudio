@@ -65,6 +65,9 @@ def group_default() -> None:
     # 全部 12 类默认 .dat 16 格哈希逐位不变（CE 字段对默认模型零污染）
     all_ok = True
     for (kind, dim), b in BUILDERS.items():
+        # discrete（第 13 格）无 2D 默认 .dat 黄金哈希，不在表中，跳过。
+        if b not in DEFAULT_DAT_SHA:
+            continue
         dat = ModelDoc(kind, dict(DEFAULTS[b]), dimension=dim).to_dat()
         if sha12(dat) != DEFAULT_DAT_SHA[b]:
             all_ok = False

@@ -459,14 +459,16 @@ def parse_apdl(text: str, *, source: str = "<text>") -> ApdlImportResult:
             rep.bump(rep.ignored, cmd)
             continue
         if cmd == "KEYOPT":
-            rep.bump(rep.ignored, cmd)
+            consumed = False
             if len(a) >= 3:
                 _tid, _kn, _kv = _i(a[0]), _i(a[1]), _i(a[2])
                 if (_tid in et_raw and _kn == 2
                         and et_raw[_tid]["name"] in ("COMBIN14", "INERTER")):
                     # COMBIN14/INERTER KEYOPT(2): 1=UX 2=UY 3=UZ 4~6=转动，0=默认 UY
                     et_raw[_tid]["dof"] = _kv if 1 <= _kv <= 6 else 2
-            else:
+                    consumed = True
+            if not consumed:
+                rep.bump(rep.ignored, cmd)
                 rep.warn("KEYOPT 未导入：翘曲/截面选项在 6 自由度梁中无处安放，按默认处理。")
             continue
 

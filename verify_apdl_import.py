@@ -342,6 +342,9 @@ def group_baseline() -> None:
     check("DEFAULT_DAT_SHA 仍是 12 项", len(DEFAULT_DAT_SHA) == 12,
           str(len(DEFAULT_DAT_SHA)))
     for (kind, dim), builder in BUILDERS.items():
+        # discrete（第 13 格）无 2D 默认 .dat 黄金哈希，不在表中，跳过。
+        if builder not in DEFAULT_DAT_SHA:
+            continue
         dat = ModelDoc(kind, dict(DEFAULTS[builder]), dimension=dim).to_dat()
         h16 = hashlib.sha256(dat.encode()).hexdigest()[:16]
         check(f"12 格默认 .dat 哈希：{builder}",

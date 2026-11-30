@@ -3520,6 +3520,10 @@ def extract_3d_params(text: str, kind: str) -> tuple[dict[str, Any], list[str]]:
         # 且不能追加「2D 悬索不做…」这类与最终建模不符的误导 note。
         treat_as_3d = (not is_2d) or bool(_COMBO_STAY_SUSP_RE.search(text))
         if treat_as_3d:
+            # 默认值源：协作体系先按 2d 解析时 d=DEFAULTS["suspension_2d"]，
+            # 它没有 q2_deck/lane_count/erection* 这些 3D 键——必须改用
+            # DEFAULTS["suspension"]，否则 KeyError。
+            d3d = DEFAULTS["suspension"] if is_2d else d
             # 二期铺装：与一期拆分（一期 = q - q2），供施工阶段分级施加。
             m = re.search(r"二期(?:恒载|铺装|荷载|自重)?[\s:：为约]*"
                           r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN/m|kn/m|kN·m-1|千牛/米)",
@@ -3527,7 +3531,7 @@ def extract_3d_params(text: str, kind: str) -> tuple[dict[str, Any], list[str]]:
             if m:
                 p["q2_deck"] = float(m.group(1))
             else:
-                p["q2_deck"] = d["q2_deck"]
+                p["q2_deck"] = d3d["q2_deck"]
             # 车道数：多车道横向折减系数按 JTG D60 表 4.3.1-5。
             m = re.search(r"(?:双向|单向)?[\s]*([一二三四五六七八1-8])\s*车道", text)
             if m:
@@ -3537,9 +3541,9 @@ def extract_3d_params(text: str, kind: str) -> tuple[dict[str, Any], list[str]]:
                 p["lane_count"] = n_lane
                 p["lane_reduction"] = _LANE_REDUCTION.get(n_lane, 0.78)
             else:
-                p["lane_count"] = d["lane_count"]
-                p["lane_reduction"] = d["lane_reduction"]
-                default("lane_count", "车道数")
+                p["lane_count"] = d3d["lane_count"]
+                p["lane_reduction"] = d3d["lane_reduction"]
+                notes.append(f"未说明车道数，默认 {d3d['lane_count']:g}")
             # 施工阶段：出现吊装/合拢/施工等过程描述才生成
             # （空缆 → 从跨中对称吊装 → 合拢 → 铺装）。
             if re.search(r"施工阶段|施工过程|吊装|合拢|对称吊装|从跨中|从中间", text):
@@ -3548,10 +3552,10 @@ def extract_3d_params(text: str, kind: str) -> tuple[dict[str, Any], list[str]]:
                 if m:
                     p["erection_panels"] = int(m.group(1))
                 else:
-                    p["erection_panels"] = d["erection_panels"]
+                    p["erection_panels"] = d3d["erection_panels"]
             else:
-                p["erection"] = d["erection"]
-                p["erection_panels"] = d["erection_panels"]
+                p["erection"] = d3d["erection"]
+                p["erection_panels"] = d3d["erection_panels"]
         else:
             # 2D 平面悬索只做成桥态一次静力：无二期拆分 / 车道数 / 施工阶段。
             # 描述里若提了这些，如实提示"2D 简化暂不承载"，不静默忽略。
