@@ -70,6 +70,23 @@ def _chart(series: dict[str, list[float]], index: list[float]) -> None:
             for i in range(0, n, step)))
 
 
+def _ratio_series(res) -> dict[str, list[float]]:
+    """把 T3 变速比序列按规则拆成 {rm1: [...], rm2: [...]}。
+
+    多规则时内核每步交错输出 n_rules 条 T3（read_csv 记入 ratio_rule），
+    直接整段画图会出现 len(ratios)=n_rules*steps ≠ len(t) 的错位；
+    单规则旧格式 ratio_rule 为空，退化为 {"rm": ratios}。
+    """
+    if not res.ratios:
+        return {}
+    if not res.ratio_rule:
+        return {"rm": list(res.ratios)}
+    out: dict[str, list[float]] = {}
+    for r, v in zip(res.ratio_rule, res.ratios):
+        out.setdefault(f"rm{r}", []).append(v)
+    return out
+
+
 def render(doc: ModelDoc) -> None:
     """渲染离散机构区块。调用前 app.py 已把参数写进 doc.params 并 build/validate。"""
     cap = doc.capability()
@@ -141,9 +158,10 @@ def render(doc: ModelDoc) -> None:
     c3.metric("末位移", f"{res.u_final:.6g}", "m")
     c4.metric("收敛步数", str(res.steps), "步")
 
-    if res.ratios:
-        st.caption(f"位移相关变速比：末值 {res.ratios[-1]:.4g}"
-                   f"（共 {len(res.ratios)} 步）")
+    ratio_series = _ratio_series(res)
+    if ratio_series:
+        tail = "，".join(f"{k} 末值 {v[-1]:.4g}" for k, v in ratio_series.items())
+        st.caption(f"位移相关变速比：{tail}（每规则 {len(next(iter(ratio_series.values())))} 步）")
     if res.u2:
         ratio = res.u2[-1] / res.u_final if res.u_final else float("nan")
         st.caption(f"CE 辅助质量：u2={res.u2[-1]:.6g} m，u2/u1={ratio:.4g}，"
@@ -153,9 +171,10 @@ def render(doc: ModelDoc) -> None:
     if res.t:
         st.markdown("**位移时程**")
         _chart({"u (m)": res.u}, res.t)
-        if res.ratios:
+        if ratio_series:
             st.markdown("**变速比时程**")
-            _chart({"ratio": res.ratios}, res.t[:len(res.ratios)])
+            n_ratio = max(len(v) for v in ratio_series.values())
+            _chart(ratio_series, res.t[:n_ratio])
 
     # ---- 原始输出 ----
     if res.csv_path and Path(res.csv_path).is_file():

@@ -104,6 +104,34 @@ def guard_result_paths() -> None:
               not ({"dat_path", "cfg_path", "csv_path"} & set(res.to_dict())))
 
 
+def guard_ratio_series() -> None:
+    """变速比图表回归：多规则 T3 交错序列必须按规则拆开再对齐时间轴。
+
+    回归源：3 规则时 len(ratios)=3*steps=363 而 len(t)=121，
+    旧代码 pd.DataFrame({"ratio": 363 值}, index=t[:363]=121) 直接 ValueError。
+    """
+    from ui_discrete import _ratio_series
+
+    res = DiscreteResult()
+    res.n_rules = 3
+    res.ratios = [3.0, 2.0, 2.5] * 121
+    res.ratio_rule = [1, 2, 3] * 121
+    series = _ratio_series(res)
+    check("多规则拆成 rm1/rm2/rm3", set(series) == {"rm1", "rm2", "rm3"},
+          str(sorted(series)))
+    check("每规则长度 = 步数（可对齐 t）",
+          all(len(v) == 121 for v in series.values()),
+          str({k: len(v) for k, v in series.items()}))
+    check("规则取值不串列",
+          series["rm1"] == [3.0] * 121
+          and series["rm2"] == [2.0] * 121
+          and series["rm3"] == [2.5] * 121)
+    single = DiscreteResult()
+    single.ratios = [3.0] * 50
+    check("单规则旧格式退化为 rm", _ratio_series(single) == {"rm": [3.0] * 50})
+    check("空序列返回空 dict", _ratio_series(DiscreteResult()) == {})
+
+
 def guard_apptest() -> None:
     try:
         from streamlit.testing.v1 import AppTest
@@ -129,6 +157,7 @@ if __name__ == "__main__":
     guard_model_layer()
     guard_route()
     guard_result_paths()
+    guard_ratio_series()
     guard_apptest()
     print(f"结果：{_OK} 通过 / {_FAIL} 失败 / {_SKIP} 跳过")
     sys.exit(1 if _FAIL else 0)
