@@ -192,12 +192,15 @@ def modal_frequency(model: DiscreteModel) -> float:
     from discrete_spec import DiscreteKind
     from discrete_nl import port_frequency
 
-    m = k = b = 0.0
+    m = k = b = k2 = 0.0
     alpha: float | None = None
     m2 = 0.0
     for e in model.elements:
         if e.kind == DiscreteKind.SPRING:
-            k = e.param
+            if e.n1 == 0 and e.n2 == 2:
+                k2 = e.param                     # 辅助质量接地弹簧
+            else:
+                k = e.param                      # 主弹簧
         elif e.kind == DiscreteKind.MASS and e.n1 == 1:
             m = e.param
         elif e.kind == DiscreteKind.MASS and e.n1 != 1:
@@ -208,7 +211,7 @@ def modal_frequency(model: DiscreteModel) -> float:
         # 主节点项系数即放大比 alpha（build_discrete_model 约定）。
         alpha = abs(model.ces[0].terms[0].coef)
     b_eff = b if alpha is None else alpha * alpha * m2
-    return port_frequency(m, k, b_eff)
+    return port_frequency(m, k, b_eff, k_aux=k2, alpha=alpha or 0.0)
 
 
 if __name__ == "__main__":

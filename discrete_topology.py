@@ -167,11 +167,19 @@ def topology_svg(model: DiscreteModel, *, width: int = 920) -> str:
     for e in links:
         grouped[(min(e.n1, e.n2), max(e.n1, e.n2))].append(e)
     max_parallel = max((len(v) for v in grouped.values()), default=1)
-    H = 250 + (max_parallel - 1) * 34 + len(model.ces) * 30
     y_main = 150
 
     xs = {nd.id: 90 + i * (W - 180) / (n - 1) if n > 1 else W / 2
           for i, nd in enumerate(nodes)}
+    # 跨中间节点的边（典型：辅助质量接地 0↔2 跨过主质量 N1）绕到图下方，
+    # 避免弹簧/阻尼图元横穿质量块。
+    detour_keys = [k for k in grouped
+                   if any(xs[k[0]] < xx < xs[k[1]]
+                          for nid, xx in xs.items() if nid not in k)]
+    H = (250 + (max_parallel - 1) * 34 + len(model.ces) * 30
+         + len(detour_keys) * 60)
+    detour_y = {k: y_main + 76 + len(model.ces) * 30 + 44 + i * 34
+                for i, k in enumerate(detour_keys)}
     grounded = {b.node for b in model.boundaries if b.dofs.replace(",", "").strip() == "1-6"}
     mass_of = {e.n1: e for e in model.elements if e.kind == DiscreteKind.MASS}
 
@@ -201,11 +209,17 @@ def topology_svg(model: DiscreteModel, *, width: int = 920) -> str:
         x1, x2 = xs[a], xs[b]
         if x1 > x2:
             x1, x2, a, b = x2, x1, b, a
+        key = (min(a, b), max(a, b))
         for j, e in enumerate(group):
-            y = y_main + (j - (len(group) - 1) / 2) * 34
-            if y != y_main:
-                out.append(_line(x1, y_main, x1, y, _C["wire"], 1))
-                out.append(_line(x2, y_main, x2, y, _C["wire"], 1))
+            if key in detour_y:
+                y = detour_y[key] + (j - (len(group) - 1) / 2) * 34
+                out.append(_line(x1, y_main + 8, x1, y, _C["wire"], 1))
+                out.append(_line(x2, y, x2, y_main + 8, _C["wire"], 1))
+            else:
+                y = y_main + (j - (len(group) - 1) / 2) * 34
+                if y != y_main:
+                    out.append(_line(x1, y_main, x1, y, _C["wire"], 1))
+                    out.append(_line(x2, y_main, x2, y, _C["wire"], 1))
             if e.kind == DiscreteKind.SPRING:
                 out.append(_spring(x1, x2, y))
                 label = f"k={_fmt(e.param)} N/m"

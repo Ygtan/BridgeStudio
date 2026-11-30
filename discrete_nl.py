@@ -40,6 +40,8 @@ DISCRETE_DEFAULTS: dict[str, object] = {
     "b": 0.0,           # 惯容系数 (kg)，0 = 无惯容器
     "alpha": None,      # CE 变速比（行程放大 u2 = alpha·u1），None = 无变速器
     "m2": 50.0,         # 辅助质量 (kg)，仅 alpha 非 None 时使用
+    "k2": 0.0,          # 辅助质量接地弹簧 (N/m)，0 = 无辅助接地支路
+    "c2": 0.0,          # 辅助质量接地阻尼 (N·s/m)，0 = 无辅助接地支路
     "var_points": [],   # 位移相关变速比折线 [(|u| m, ratio), ...]
     "dof": 1,           # 主方向自由度（1=UX/X向, 2=UY/Y向, 3=UZ/Z向）
     "F": 0.0,           # 简谐激励幅值 (N)，0 = 无激励
@@ -78,7 +80,8 @@ def _find_num(text: str, pattern: str, group: int = 1) -> float | None:
 def _extract_mass(text: str) -> float | None:
     """主质量：『质量/主质量/质量点/质量块 N (kg|吨|t)』。吨 ×1000。"""
     m = re.search(
-        rf"(?:质量|主质量|质量点|质量块)[\s:：为约]*?{_NUM}\s*(kg|千克|吨|t|T)?",
+        rf"(?<!辅助)(?<!副)(?:质量|主质量|质量点|质量块)"
+        rf"[\s:：为约]*?{_NUM}\s*(kg|千克|吨|t|T)?",
         text, re.I)
     if not m:
         # 裸「m=1000kg」样式（惯容 b 也会带 kg，故关键词锚定在质量侧）。
@@ -136,6 +139,22 @@ def _extract_damping(text: str) -> float | None:
     val = float(m.group(1))
     unit = (m.group(2) or "N").lower()
     return val * 1000.0 if ("kn" in unit or "千牛" in unit) else val
+
+
+def _extract_aux_ground(text: str) -> tuple[float | None, float | None]:
+    """辅助质量接地支路：『辅助质量通过弹簧 1e3 N/m、阻尼 40 N·s/m 与地面连接』。
+
+    只在「辅助/副质量 … 接地/地面」子句内取数，避免把主弹簧/主阻尼误当 k2/c2。
+    单位换算沿用 `_extract_stiffness` / `_extract_damping`（kN/m、kN·s/m ×1000）。
+    """
+    m = re.search(
+        r"(?:辅助质量|辅助|副质量|次级质量|m2)[^。；;\n]{0,120}?"
+        r"(?:与地面|接地|与地|地面|ground)",
+        text, re.I)
+    if not m:
+        return None, None
+    seg = m.group(0)
+    return _extract_stiffness(seg), _extract_damping(seg)
 
 
 def _extract_inertance(text: str) -> float | None:
@@ -257,6 +276,13 @@ def extract_discrete_params(text: str) -> tuple[dict, list[str]]:
             p["m2"] = m2
     elif m2 is not None:
         notes.append("给了辅助质量但未给变速比（放大比）：辅助质量未接入机构")
+    k2, c2 = _extract_aux_ground(text)
+    if k2 is not None:
+        p["k2"] = k2
+    if c2 is not None:
+        p["c2"] = c2
+    if (k2 or c2) and alpha is None:
+        notes.append("给了辅助质量接地弹簧/阻尼但未给变速比：辅助支路未接入机构")
     p["dof"] = _extract_dof(text)
     p["var_points"] = _extract_var_points(text)
     amp, freq = _extract_excitation(text)
@@ -329,6 +355,18 @@ def build_discrete_model(p: dict) -> DiscreteModel:
         elements.append(DiscreteElem(id=eid, kind=DiscreteKind.MASS, n1=2,
                                      param=m2, dof=dof))
         eid += 1
+        # 辅助质量接地支路（与地面相连的弹簧/阻尼）：节点 0 全约束=地面。
+        # 只在 CE 存在时接入——没有 CE 时节点 2 不存在，参数只记在 notes 里。
+        k2 = float(p.get("k2", 0.0) or 0.0)
+        c2 = float(p.get("c2", 0.0) or 0.0)
+        if k2 > 0:
+            elements.append(DiscreteElem(id=eid, kind=DiscreteKind.SPRING,
+                                         n1=0, n2=2, param=k2, dof=dof))
+            eid += 1
+        if c2 > 0:
+            elements.append(DiscreteElem(id=eid, kind=DiscreteKind.DAMP,
+                                         n1=0, n2=2, param=c2, dof=dof))
+            eid += 1
         ces.append(CeDef(id=1, constant=0.0, terms=[
             CeTerm(node=1, dof=dof, coef=a),
             CeTerm(node=2, dof=dof, coef=-1.0)]))
@@ -354,13 +392,21 @@ def parse_discrete_nl(text: str) -> tuple[DiscreteModel, dict, list[str]]:
 
 
 # ------------------------------------------------------------------ 端口基频
-def port_frequency(m: float, k: float, b: float) -> float:
-    """单自由度接地振子端口基频 sqrt(k/(m+b))/(2π)，供模态结果回读对拍。"""
+def port_frequency(m: float, k: float, b: float, *,
+                   k_aux: float = 0.0, alpha: float = 0.0) -> float:
+    """端口基频 sqrt((k+α²·k_aux)/(m+b))/(2π)，供模态结果与界面回读对拍。
+
+    ``b`` 是端口等效惯容（调用方已含 α²·m2）；``k_aux`` 是辅助质量接地弹簧
+    k2，经 CE 折算为 α²·k2 叠加到端口刚度。默认 `k_aux=0` 与旧口径逐位一致。
+    """
     import math
     denom = m + b
     if denom <= 0:
         raise ValueError("m+b 必须为正")
-    return math.sqrt(k / denom) / (2 * math.pi)
+    numer = k + (alpha * alpha * k_aux if alpha else 0.0)
+    if numer <= 0:
+        raise ValueError("端口刚度必须为正")
+    return math.sqrt(numer / denom) / (2 * math.pi)
 
 
 if __name__ == "__main__":

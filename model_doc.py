@@ -347,6 +347,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "b": 0.0,           # 惯容系数 (kg)，0 = 无惯容器
         "alpha": None,      # CE 变速比（u2 = alpha·u1），None = 无变速器
         "m2": 50.0,         # 辅助质量 (kg)，仅 alpha 非 None 时使用
+        "k2": 0.0,          # 辅助质量接地弹簧 (N/m)，0 = 无辅助接地支路
+        "c2": 0.0,          # 辅助质量接地阻尼 (N·s/m)，0 = 无辅助接地支路
         "var_points": [],   # 位移相关变速比折线 [(|u| m, ratio), ...]
         "dof": 1,           # 主方向自由度 1~6（1=UX, 2=UY, 3=UZ）
         "F": 0.0,           # 简谐激励幅值 (N)，0 = 无激励
@@ -933,6 +935,12 @@ FIELDS: dict[str, list[list[Field]]] = {
              "min": 0.1, "max": 1.0e6, "step": 1.0},
             {"key": "dof", "label": "主方向自由度 (1~6)", "type": "int",
              "min": 1, "max": 6, "step": 1},
+        ],
+        [
+            {"key": "k2", "label": "辅助质量接地弹簧 (N/m)",
+             "type": "float", "min": 0.0, "max": 1.0e9, "step": 100.0},
+            {"key": "c2", "label": "辅助质量接地阻尼 (N·s/m)",
+             "type": "float", "min": 0.0, "max": 1.0e6, "step": 10.0},
         ],
         [
             {"key": "F", "label": "激励幅值 (N)", "type": "float",
@@ -2286,7 +2294,9 @@ class ModelDoc:
             has_trans = alpha is not None and float(alpha) > 0
             b_eff = (float(p["b"]) if not has_trans
                      else float(alpha) ** 2 * float(p["m2"]))
-            f0 = port_frequency(float(p["m"]), float(p["k"]), b_eff)
+            f0 = port_frequency(float(p["m"]), float(p["k"]), b_eff,
+                                k_aux=float(p.get("k2", 0.0) or 0.0),
+                                alpha=float(alpha) if has_trans else 0.0)
             return run_timehistory(
                 self.model, dt=float(p["dt"]), tend=float(p["tend"]),
                 cycles=int(p["cycles"]), cnode=1, cdof=int(p["dof"]),
@@ -2424,14 +2434,24 @@ class ModelDoc:
         if has_transmission:
             lines.append(f"变速器 CE：行程放大 {float(alpha):g} 倍，"
                          f"辅助质量 {float(p['m2']):g} kg")
+            if float(p.get("k2") or 0) > 0 or float(p.get("c2") or 0) > 0:
+                seg = []
+                if float(p.get("k2") or 0) > 0:
+                    seg.append(f"弹簧 {float(p['k2']):g} N/m")
+                if float(p.get("c2") or 0) > 0:
+                    seg.append(f"阻尼 {float(p['c2']):g} N·s/m")
+                lines.append("辅助质量接地：" + "、".join(seg))
         if m.var_ratios:
             pts = "，".join(f"|u|={d:g}m→{r:g}" for d, r in m.var_ratios[0].points)
             lines.append(f"位移相关变速比：{pts}")
         try:
             from discrete_nl import port_frequency
 
-            b_eff = float(p["b"]) if not has_transmission else 0.0
-            f0 = port_frequency(float(p["m"]), float(p["k"]), b_eff)
+            b_eff = (float(p["b"]) if not has_transmission
+                     else float(alpha) ** 2 * float(p["m2"]))
+            f0 = port_frequency(float(p["m"]), float(p["k"]), b_eff,
+                                k_aux=float(p.get("k2", 0.0) or 0.0),
+                                alpha=float(alpha) if has_transmission else 0.0)
             lines.append(f"端口基频（无阻尼）≈ {f0:.4g} Hz")
         except ValueError:
             pass

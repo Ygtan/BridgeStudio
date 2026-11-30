@@ -120,6 +120,9 @@ jobs:
       - name: 5q/9 离散机构拓扑图守卫（纯标准库 SVG 结构校验）
         run: python cases/verify_discrete_topology.py
 
+      - name: 5r/9 辅助质量接地支路守卫（解析/折算/拓扑，探针写盘不可用则 SKIP）
+        run: python cases/verify_discrete_aux_ground.py
+
       - name: 6/9 统一自然语言入口守卫（CB01~CB05 逐位复现冻结归档）
         run: |
           python cases/verify_unified_entry.py
