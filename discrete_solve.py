@@ -14,14 +14,19 @@
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from discrete_spec import DiscreteModel
 
-# 探针默认位置（FEM-Eigen 构建产物）。
-_DEFAULT_PROBE = "D:/AI-work/FEM-Eigen/build/inerter_td_probe.exe"
+# 探针默认位置（FEM-Eigen 构建产物）。跨机部署时用环境变量 FEM_EIGEN_DIR
+# 指向 FEM-Eigen 根目录（探针取 <FEM_EIGEN_DIR>/build/inerter_td_probe.exe），
+# 与 fem_eigen_export 的内核定位口径一致。
+_DEFAULT_PROBE = str(
+    Path(os.environ.get("FEM_EIGEN_DIR", "D:/AI-work/FEM-Eigen"))
+    / "build" / "inerter_td_probe.exe")
 
 
 @dataclass

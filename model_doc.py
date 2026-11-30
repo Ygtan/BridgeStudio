@@ -2122,8 +2122,10 @@ class ModelDoc:
         if self.kind == "discrete":
             # 离散机构走 inerter_td_probe 动力时程 + 端口基频闭式（模态）。
             # 探针可用性即内核可用性；非线性 = 是否挂了位移相关变速比。
-            probe = Path("D:/AI-work/FEM-Eigen/build/inerter_td_probe.exe")
-            ok = probe.is_file()
+            # 定位走 probe_path（FEM_EIGEN_DIR 环境变量优先），不重复硬编码。
+            from discrete_solve import probe_available
+
+            ok = probe_available()
             return {
                 "fem_eigen": ok,
                 "matplotlib": False,
@@ -2634,6 +2636,21 @@ class ModelDoc:
                 doc.params["rise"] = doc.params["span"] / 5.0
                 diag.notes.append(
                     f"梁拱未说明矢高，按默认矢跨比 1/5 取 {doc.params['rise']:g} m")
+            # 荷载参数：2D arch 解析抓的是 udl/point，而梁拱建造器读
+            # q_deck/q2_deck/deck_b；不在这里映射，用户写的「桥面恒载 150 kN/m、
+            # 二期 30」会被静默丢弃、永远按 DEFAULTS 200/60 建模。
+            if float(doc.params.get("udl") or 0.0) > 0.0:
+                doc.params["q_deck"] = float(doc.params["udl"])
+            m_q2 = re.search(
+                r"二期(?:恒载|铺装|荷载|自重)?[\s:：为约]*"
+                r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN/m|kn/m|千牛/米)", text or "", re.I)
+            if m_q2:
+                doc.params["q2_deck"] = float(m_q2.group(1))
+            m_db = re.search(
+                r"(?:桥宽|桥面宽|主梁宽)[\s:：为约]*([0-9]+(?:\.[0-9]+)?)\s*(?:米|m|M)",
+                text or "", re.I)
+            if m_db:
+                doc.params["deck_b"] = float(m_db.group(1))
             # 体系型式：明确的「系杆/自锚/无推力」与「外部推力/有推力/地锚」
             # 决定 arch_type；其余沿用默认 TIED（系杆拱自锚）。
             if re.search(r"系杆|自锚|无推力", text or ""):
@@ -3498,7 +3515,11 @@ def extract_3d_params(text: str, kind: str) -> tuple[dict[str, Any], list[str]]:
                 default(key, label)
             else:
                 p[key] = v
-        if not is_2d:
+        # 协作体系（斜拉-悬索）即使先按 2d 解析，from_text 随后也必切 3d——
+        # 荷载参数（二期/车道数/施工吊装）必须在切换前就提取，
+        # 且不能追加「2D 悬索不做…」这类与最终建模不符的误导 note。
+        treat_as_3d = (not is_2d) or bool(_COMBO_STAY_SUSP_RE.search(text))
+        if treat_as_3d:
             # 二期铺装：与一期拆分（一期 = q - q2），供施工阶段分级施加。
             m = re.search(r"二期(?:恒载|铺装|荷载|自重)?[\s:：为约]*"
                           r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN/m|kn/m|kN·m-1|千牛/米)",

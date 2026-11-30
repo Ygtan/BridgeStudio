@@ -449,7 +449,9 @@ def parse_nl(text: str, prev: ModelSpec | None = None, llm_config=None):
             spec = modify(text, prev, notes)
             return spec, ("rule(llm失败回退)" if diag else "rule(mod)"), _rule_diag(diag, notes)
         except Exception:
-            pass
+            # 修改指令未生效会静默落到 parse_full 重建——必须留痕，否则用户
+            # 以为「改 X」生效了，实际是全新模型。
+            notes.append("修改指令未生效，已按整段描述重新建模（非增量修改）")
     spec = parse_full(text, notes)
     return spec, ("rule(llm失败回退)" if diag else "rule"), _rule_diag(diag, notes)
 

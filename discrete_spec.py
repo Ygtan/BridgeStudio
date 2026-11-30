@@ -295,6 +295,10 @@ class DiscreteModel(BaseModel):
                         "（VR_DLO/VR_DHI/VR_RLO/VR_RHI）")
                 ce_idx = next((j for j, c in enumerate(self.ces)
                                if c.id == vr.ce_id), -1)
+                if ce_idx < 0:
+                    raise ValueError(
+                        f"变速比规则引用的 CE id={vr.ce_id} 不在模型中，"
+                        "拒绝静默写出 VR_CE=-1 喂内核")
                 lines.append(f"VARRATIO=1 VR_CE={ce_idx} VR_TERM={vr.term_index}")
                 lines.append(
                     f"VR_MASTER={vr.master_node}:{vr.master_dof} "
@@ -311,6 +315,10 @@ class DiscreteModel(BaseModel):
                             "（VR_DLO/VR_DHI/VR_RLO/VR_RHI）")
                     ce_idx = next((j for j, c in enumerate(self.ces)
                                    if c.id == vr.ce_id), -1)
+                    if ce_idx < 0:
+                        raise ValueError(
+                            f"变速比规则 {i} 引用的 CE id={vr.ce_id} 不在模型中，"
+                            "拒绝静默写出 VR_CE=-1 喂内核")
                     lines.append(
                         f"VR_CE_{i}={ce_idx} VR_TERM_{i}={vr.term_index} "
                         f"VR_MASTER_{i}={vr.master_node}:{vr.master_dof} "

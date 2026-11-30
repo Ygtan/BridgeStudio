@@ -14,9 +14,9 @@
 - 数值与 `write_2d_html` 取同一批字段、用同一套换算表达式
   （N / N·m → kN / kN·m 除 1e3，位移 m → mm 乘 1e3，均保留 1 位小数），
   由 `verify_report_2d.py` 逐项对拍；这里不另立第二套口径。
-- opt-in 的模态 / 截面应力 / 承载力章按 `status != "not_requested"` 出现，
-  与旧 HTML 完全同一判据；第十二次新增的承载力章只出 Mu / Vu
-  （需 `RebarSpec2D` 配筋契约），第十六次新增的 ⑨′ 章独立出压弯 / 轴压
+- opt-in 的模态 / 截面应力 / 承载力章按 `status not in (None, "not_requested")`
+  出现：手工构造/旧序列化的结果缺该属性（status=None）时不出现空章；
+  第十二次新增的承载力章只出 Mu / Vu（需 `RebarSpec2D` 配筋契约），第十六次新增的 ⑨′ 章独立出压弯 / 轴压
   （同一份配筋 + 必填 l0 + 内核活载轴力包络），两章不共用效应源；
   第十三次新增的平面索长闭合章只出 2D 无垂度线性杆的 Lu 命中 T* 过程量
   （需 `BridgeSpec.length_2d` 契约）；第十四次新增的平面索力优化章只出
@@ -347,7 +347,7 @@ def build_2d_document(res: Any, spec: Any,
 
     # ⑤ 2D 自振 / 线性屈曲（opt-in，判据与 write_2d_html 一致）
     m = getattr(res, "modal", None) or {}
-    if m.get("status") != "not_requested":
+    if m.get("status") not in (None, "not_requested"):
         blocks.append({"type": "h1", "text": "2D 自振特性与线性屈曲"})
         mt = res.modal_tables() if hasattr(res, "modal_tables") else {}
         for key in ("modal_table", "buckling_table",
@@ -371,7 +371,7 @@ def build_2d_document(res: Any, spec: Any,
     # ⑥ 2D 截面应力验算（opt-in）：承载力 Mu/Vu 由 ⑨ 的独立 opt-in 章出表；
     #    本应力章按 res.capacity 状态写明边界，不拿应力利用率冒充。
     s = getattr(res, "strength", None) or {}
-    if s.get("status") != "not_requested":
+    if s.get("status") not in (None, "not_requested"):
         blocks.append({"type": "h1", "text": "2D 截面应力验算"})
         st = res.strength_tables() if hasattr(res, "strength_tables") else {}
         for key, tb in st.items():
@@ -390,7 +390,7 @@ def build_2d_document(res: Any, spec: Any,
     # ⑦ 2D 分项预应力损失明细（第十次 opt-in）：2D 非阶段束，
     #    不冒充 3D 的阶段分项损失口径。
     pl = getattr(res, "prestress_loss", None) or {}
-    if pl.get("status") != "not_requested":
+    if pl.get("status") not in (None, "not_requested"):
         blocks.append({"type": "h1", "text": "2D 分项预应力损失明细"})
         pt = (res.prestress_loss_tables()
               if hasattr(res, "prestress_loss_tables") else {})
@@ -462,7 +462,7 @@ def build_2d_document(res: Any, spec: Any,
     #    不冒充 3D 三层迭代；2D 的 [LENGTH2D] / [OPT2D] 是各自独立的
     #    opt-in 章（第十三次 / 第十四次），不在本明细里。
     nt = getattr(res, "newton", None) or {}
-    if nt.get("status") != "not_requested":
+    if nt.get("status") not in (None, "not_requested"):
         blocks.append({"type": "h1", "text": "2D 内层 Newton 逐迭代过程量"})
         nts = res.newton_tables() if hasattr(res, "newton_tables") else {}
         for key, tb in nts.items():
@@ -478,7 +478,7 @@ def build_2d_document(res: Any, spec: Any,
     #    只走 flex 链；缺 RebarSpec2D 配筋时整章拒绝，不摆空表、不补零。
     #    三张表由 capacity_2d.tables 唯一给出，CSV 数据包自动收表。
     cap = getattr(res, "capacity", None) or {}
-    if cap.get("status") != "not_requested":
+    if cap.get("status") not in (None, "not_requested"):
         blocks.append({"type": "h1",
                        "text": "2D 正截面抗弯 / 斜截面抗剪承载力"})
         ct = res.capacity_tables() if hasattr(res, "capacity_tables") else {}
@@ -494,7 +494,7 @@ def build_2d_document(res: Any, spec: Any,
     #    的 NMin/NMax 同端配对；缺 l0 / 缺活载轴力包络整章拒绝，不摆空表。
     #    编号用 ⑨′，不重排后续章号。
     ax = getattr(res, "axial_capacity", None) or {}
-    if ax.get("status") != "not_requested":
+    if ax.get("status") not in (None, "not_requested"):
         blocks.append({"type": "h1",
                        "text": "2D 偏心受压（压弯）/ 轴心受压承载力"})
         at = (res.axial_capacity_tables()
@@ -512,7 +512,7 @@ def build_2d_document(res: Any, spec: Any,
     #    仍不造占位；2D 平面索力优化由第十四次独立的 [OPT2D] 章（⑪）负责。
     #    三张表由 length_2d.tables 唯一给出，CSV 数据包自动收表。
     lg = getattr(res, "length", None) or {}
-    if lg.get("status") != "not_requested":
+    if lg.get("status") not in (None, "not_requested"):
         blocks.append({"type": "h1",
                        "text": "2D 平面索长闭合（无应力下料长度）"})
         lt = res.length_tables() if hasattr(res, "length_tables") else {}
@@ -529,7 +529,7 @@ def build_2d_document(res: Any, spec: Any,
     #    [OPT]→[LENGTH]→[NEWTON] 三层迭代、不是 J=M·D 闭式影响矩阵。
     #    四张表由 opt_2d.tables 唯一给出，CSV 数据包自动收表。
     op = getattr(res, "opt", None) or {}
-    if op.get("status") != "not_requested":
+    if op.get("status") not in (None, "not_requested"):
         blocks.append({"type": "h1",
                        "text": "2D 平面索力优化（MINMAXM · 过程量）"})
         ot = res.opt_tables() if hasattr(res, "opt_tables") else {}

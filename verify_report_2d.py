@@ -463,6 +463,10 @@ def invariants() -> None:
     from verify_stage_tension_3d import DEFAULT_DAT_SHA
 
     for (kind, dim), builder in model_doc.BUILDERS.items():
+        # discrete（第 13 格）是 D 阶段新增的机构类型，无 2D 默认 .dat 黄金哈希，
+        # 不在这张表里；只校验表内 12 格，避免 KeyError 假失败。
+        if builder not in DEFAULT_DAT_SHA:
+            continue
         dat = model_doc.ModelDoc(
             kind, dict(model_doc.DEFAULTS[builder]), dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]

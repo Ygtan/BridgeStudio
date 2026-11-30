@@ -82,7 +82,12 @@ def _find_num(text: str, pattern: str, group: int = 1) -> float | None:
 
 
 def _extract_mass(text: str) -> float | None:
-    """主质量：『质量/主质量/质量点/质量块 N (kg|吨|t)』。吨 ×1000。"""
+    """主质量：『质量/主质量/质量点/质量块 N (kg|吨|t)』。吨 ×1000。
+
+    先剥辅助接地/变速支路子句（与 k/c/alpha 同一清洗口径），防止支路
+    描述里的数字在顺序变化时被误抓。
+    """
+    text = _clean_main_params(text)
     m = re.search(
         rf"(?<!辅助)(?<!副)(?:质量|主质量|质量点|质量块)"
         rf"[\s:：为约]*?{_NUM}\s*(kg|千克|吨|t|T)?",

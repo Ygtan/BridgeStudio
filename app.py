@@ -25,6 +25,7 @@ C 方案改造后的界面结构：**一条输入，七种结构，三条内核�
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -484,6 +485,8 @@ if _e2a.button(_btn_label, key="e2d_export_btn"):
             _r2 = _export_2d_all(
                 doc.model, out_dir=f"out/{doc.kind}/export", stem=doc.kind)
             _r2["kind"] = doc.kind
+            _r2["fp"] = hashlib.sha256(
+                doc.to_dat().encode("ascii", errors="replace")).hexdigest()
             st.session_state["e2d_export"] = _r2
         else:
             from export_beam_apdl import export_beam_apdl as _export_beam_apdl
@@ -491,6 +494,8 @@ if _e2a.button(_btn_label, key="e2d_export_btn"):
                 doc.model, Path(f"out/{doc.kind}/export/{doc.kind}.ans"))
             st.session_state["e2d_export"] = {
                 "kind": doc.kind,
+                "fp": hashlib.sha256(
+                    doc.to_dat().encode("ascii", errors="replace")).hexdigest(),
                 "paths": {"ansys": str(_apdl)}, "warnings": [],
             }
     except Exception as e:                          # noqa: BLE001
@@ -499,6 +504,15 @@ if _e2a.button(_btn_label, key="e2d_export_btn"):
 _e2d = st.session_state.get("e2d_export")
 if _e2d and _e2d.get("kind") != doc.kind:   # 换桥型后旧结果立即失效，不能再拿旧键取新格式
     _e2d = None
+if _e2d:                                     # 参数变了旧导出同样失效（与求解结果同口径）
+    try:
+        _fp_now = hashlib.sha256(
+            doc.to_dat().encode("ascii", errors="replace")).hexdigest()
+    except Exception:                                  # noqa: BLE001
+        _fp_now = None
+    if _e2d.get("fp") != _fp_now:
+        _e2d = None
+        _e2b.caption("模型参数已修改，先前导出已失效。请重新导出。")
 if _e2d:
     _fmts = ((("ansys", "ANSYS (.ans)"), ("abaqus", "Abaqus (.inp)"),
               ("midas", "MIDAS (.mct)")) if _is_bridge2d
@@ -615,7 +629,8 @@ else:
                 _r_fem = sum(v["value"] for v in _rr["reactions"].values()
                              if v["dof"] == 2)
                 _c1, _c2, _c3, _c4 = st.columns(4)
-                _c1.metric("最大挠度", f"{_v_fem * 1000:.3f} mm")
+                # 竖向位移向下为负：指标卡显示幅值，措辞说明方向，避免负号误读。
+                _c1.metric("最大挠度（向下）", f"{abs(_v_fem) * 1000:.3f} mm")
                 _c2.metric("最大弯矩", f"{_m_fem / 1000:.2f} kN·m")
                 _c3.metric("支反力合计", f"{_r_fem / 1000:.2f} kN")
                 _c4.metric("单元数", f"{len(_rr['elements'])}")
@@ -719,7 +734,6 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         st.info("未填 2D 分项损失参数；本次求解只给中文「不做」说明，不补零。")
     elif _loss2d_on:
         try:
-            import json
             from bridge_spec import Prestress2D, PrestressLoss2D
 
             _cfg = json.loads(_loss2d_cfg)
@@ -785,7 +799,6 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         st.info("未填 2D 配筋参数；本次求解只给中文「不做」说明，不补零。")
     elif _capacity2d_on:
         try:
-            import json
             from bridge_spec import RebarSpec2D
 
             _cfg2 = json.loads(_capacity2d_cfg)
@@ -864,7 +877,6 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 "本次只给中文「不做」说明。")
     elif _length2d_on:
         try:
-            import json
             from bridge_spec import LengthSpec2D
 
             _lcfg = json.loads(_length2d_cfg)
@@ -921,7 +933,6 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 "本次只给中文「不做」说明。")
     elif _opt2d_on:
         try:
-            import json
             from bridge_spec import OptSpec2D
 
             _ocfg = json.loads(_opt2d_cfg)

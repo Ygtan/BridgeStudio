@@ -250,7 +250,7 @@ def process(row: dict, write: bool = True) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="校核报告 → 带档位标注的 HTML 计算书（只读归档）")
     ap.add_argument("--case", help="算例短码或目录名（默认全部）")
-    ap.add_argument("--all", action="store_true", help="处理全部 30 份冻结报告")
+    ap.add_argument("--all", action="store_true", help="处理全部 40 份冻结报告")
     ap.add_argument("--check", action="store_true", help="只校验既有计算书，不写文件")
     ap.add_argument("--json", action="store_true", help="机器可读输出")
     args = ap.parse_args(argv)

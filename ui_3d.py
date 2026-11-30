@@ -25,6 +25,7 @@ session_state 键、两套"参数变了作废结果"的判断，第四张图还�
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,21 @@ SS_REPORT = "r3d_report"
 
 
 # ---------------------------------------------------------------- 小工具
+
+
+def _doc_fp(doc: ModelDoc) -> str:
+    """模型指纹（.dat 文本 sha256）：导出/试算缓存据此过期，
+    与求解结果的 is_stale 同一口径。"""
+    try:
+        text = doc.to_dat()
+    except Exception:                               # noqa: BLE001
+        return ""
+    return hashlib.sha256(text.encode("ascii", errors="replace")).hexdigest()
+
+
+def _bytes_fp(b: bytes) -> str:
+    """上传文件指纹：MIDAS/APDL 导入试算缓存据此绑定当次上传。"""
+    return hashlib.sha256(b).hexdigest()
 
 
 def _csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
@@ -271,11 +287,15 @@ def _interop_block(doc: ModelDoc) -> None:
         try:
             p = Path("out") / doc.kind / "export" / f"{doc.kind}.mct"
             warns = mct_io.write_mct(doc.model, p)
-            st.session_state["mi_export"] = {"path": str(p), "warnings": warns}
+            st.session_state["mi_export"] = {
+                "path": str(p), "warnings": warns, "fp": _doc_fp(doc)}
         except Exception as e:                      # noqa: BLE001
             st.session_state.pop("mi_export", None)
             c1.error(f"导出失败：{e}")
     got = st.session_state.get("mi_export")
+    if got and got.get("fp") != _doc_fp(doc):       # 参数变了旧导出失效
+        got = None
+        c1.caption("模型参数已修改，先前导出已失效。请重新导出。")
     if got and Path(got["path"]).exists():
         _p = Path(got["path"])
         c1.download_button("下载 .mct", data=_p.read_bytes(), file_name=_p.name,
@@ -339,12 +359,17 @@ def _interop_block(doc: ModelDoc) -> None:
 
         with st.spinner("导入模型 → 导出 .dat → 调用内核 …"):
             try:
-                st.session_state["mi_result"] = _solve(
-                    imp.model, kind="grillage3d", out_dir="out/interop")
+                st.session_state["mi_result"] = {
+                    "fp": _bytes_fp(up.getvalue()),   # 绑定当次上传
+                    "res": _solve(imp.model, kind="grillage3d",
+                                  out_dir="out/interop"),
+                }
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop("mi_result", None)
                 c2.error(f"试算失败：{e}")
-    _r = st.session_state.get("mi_result")
+    _rr = st.session_state.get("mi_result")
+    _r = (_rr or {}).get("res") if (
+        _rr and _rr.get("fp") == _bytes_fp(up.getvalue())) else None
     if _r is not None and _r.final_beam and _r.final_disp:
         _mymax = max(abs(v.get("My", 0.0)) for v in _r.final_beam.values())
         _dz = min(v for (_n, d), v in _r.final_disp.items() if d == 3) if any(
@@ -447,12 +472,17 @@ def _apdl_import_block(doc: ModelDoc) -> None:
 
         with st.spinner("导入模型 → 导出 .dat → 调用内核 …"):
             try:
-                st.session_state["apdl_result"] = _solve(
-                    m, kind="grillage3d", out_dir="out/apdl_import")
+                st.session_state["apdl_result"] = {
+                    "fp": _bytes_fp(up.getvalue()),   # 绑定当次上传
+                    "res": _solve(m, kind="grillage3d",
+                                  out_dir="out/apdl_import"),
+                }
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop("apdl_result", None)
                 st.error(f"试算失败：{e}")
-    _r = st.session_state.get("apdl_result")
+    _ar = st.session_state.get("apdl_result")
+    _r = (_ar or {}).get("res") if (
+        _ar and _ar.get("fp") == _bytes_fp(up.getvalue())) else None
     if _r is not None and _r.final_beam and _r.final_disp:
         _mymax = max(abs(v.get("My", 0.0)) for v in _r.final_beam.values())
         _dz = min(v for (_n, d), v in _r.final_disp.items() if d == 3) if any(
@@ -621,12 +651,16 @@ def _export_block(doc: ModelDoc, res: SolveResult, *, out_dir: str,
         try:
             from export_formats import export_all
 
-            st.session_state[f"{key}_export"] = export_all(
-                doc.model, out_dir=out_dir, stem=stem)
+            _r = export_all(doc.model, out_dir=out_dir, stem=stem)
+            _r["fp"] = _doc_fp(doc)          # 参数变了旧导出即失效
+            st.session_state[f"{key}_export"] = _r
         except Exception as e:                      # noqa: BLE001
             st.session_state.pop(f"{key}_export", None)
             st.error(f"导出失败：{e}")
     _ex = st.session_state.get(f"{key}_export")
+    if _ex and _ex.get("fp") != _doc_fp(doc):
+        _ex = None
+        c4.caption("模型参数已修改，先前导出已失效。请重新导出。")
     if _ex:
         _cols = c4.columns(3)
         for _i, (_fmt, _lab) in enumerate((("ansys", "ANSYS (.ans)"),
