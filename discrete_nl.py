@@ -42,7 +42,11 @@ DISCRETE_DEFAULTS: dict[str, object] = {
     "m2": 50.0,         # 辅助质量 (kg)，仅 alpha 非 None 时使用
     "k2": 0.0,          # 辅助质量接地弹簧 (N/m)，0 = 无辅助接地支路
     "c2": 0.0,          # 辅助质量接地阻尼 (N·s/m)，0 = 无辅助接地支路
-    "var_points": [],   # 位移相关变速比折线 [(|u| m, ratio), ...]
+    "k_var": 0.0,       # 变速弹簧刚度 (N/m)，经独立 CE 变速接主质量，0 = 无
+    "c_var": 0.0,       # 变速阻尼系数 (N·s/m)，经独立 CE 变速接主质量，0 = 无
+    "var_points": [],   # 位移相关变速比折线 [(|u| m, ratio), ...]（CE1 辅助质量）
+    "var_points_k": [],  # 变速弹簧的位移相关变速比折线（CE2）
+    "var_points_c": [],  # 变速阻尼的位移相关变速比折线（CE3）
     "dof": 1,           # 主方向自由度（1=UX/X向, 2=UY/Y向, 3=UZ/Z向）
     "F": 0.0,           # 简谐激励幅值 (N)，0 = 无激励
     "freq": 0.0,        # 激励频率 (Hz)，0 = 无简谐
@@ -148,7 +152,8 @@ def _extract_aux_ground(text: str) -> tuple[float | None, float | None]:
     单位换算沿用 `_extract_stiffness` / `_extract_damping`（kN/m、kN·s/m ×1000）。
     """
     m = re.search(
-        r"(?:辅助质量|辅助|副质量|次级质量|m2)[^。；;\n]{0,120}?"
+        r"(?:辅助质量|辅助|副质量|次级质量|m2)"
+        r"(?:(?!主质量|位移相关变速|变速比)[^。；;\n]){0,120}?"
         r"(?:与地面|接地|与地|地面|ground)",
         text, re.I)
     if not m:
@@ -206,6 +211,55 @@ def _extract_var_points(text: str) -> list[tuple[float, float]]:
         r = float(m.group(2))
         pts[d] = r
     return sorted(pts.items())
+
+
+def _extract_var_branches(
+        text: str) -> tuple[list[tuple[float, float]], float | None,
+                            list[tuple[float, float]], float | None,
+                            list[tuple[float, float]]]:
+    """提取三支路位移相关变速比（aod-2026 变体）。
+
+    依次剥除变速弹簧/变速阻尼支路子句，避免正则跨越误配，最后剩余独立的
+    『位移相关变速比』子句归为 CE1 辅助质量。返回
+    `(ce1_points, k_var, k_points, c_var, c_points)`，其中 `k_var`/`c_var`
+    为变速弹簧刚度 / 变速阻尼系数（None=无该支路）。
+    """
+    k_var = c_var = None
+    k_points: list[tuple[float, float]] = []
+    c_points: list[tuple[float, float]] = []
+    tail = text
+
+    # 1) 变速弹簧支路：『位移相关变速比 … 连接/接 弹簧 N』。
+    m = re.search(
+        rf"位移相关变速[^。；;\n]*?弹簧\s*{_NUM}\s*"
+        rf"(kN/m|千牛/米|kn/m|N/m|牛/米)?",
+        tail, re.I)
+    if m:
+        seg = m.group(0)
+        k_points = _extract_var_points(seg)
+        k_var = float(m.group(1))
+        unit = (m.group(2) or "N/m").lower()
+        if "kn" in unit or "千牛" in unit:
+            k_var *= 1000.0
+        tail = tail.replace(seg, " ")
+
+    # 2) 变速阻尼支路：『位移相关变速比 … 阻尼(器) N·s/m』。
+    m = re.search(
+        rf"位移相关变速[^。；;\n]*?阻尼(?:器|系数)?\s*{_NUM}\s*"
+        rf"(kN|千牛|kn|N|牛)?\s*[·・.]?\s*(?:s|秒|S)?\s*/\s*(?:m|米)",
+        tail, re.I)
+    if m:
+        seg = m.group(0)
+        c_points = _extract_var_points(seg)
+        c_var = float(m.group(1))
+        unit = (m.group(2) or "N").lower()
+        if "kn" in unit or "千牛" in unit:
+            c_var *= 1000.0
+        tail = tail.replace(seg, " ")
+
+    # 3) 剩余独立的位移相关变速比 → CE1 辅助质量。
+    ce1_points = _extract_var_points(tail)
+    return ce1_points, k_var, k_points, c_var, c_points
 
 
 def _extract_dof(text: str) -> int:
@@ -284,7 +338,14 @@ def extract_discrete_params(text: str) -> tuple[dict, list[str]]:
     if (k2 or c2) and alpha is None:
         notes.append("给了辅助质量接地弹簧/阻尼但未给变速比：辅助支路未接入机构")
     p["dof"] = _extract_dof(text)
-    p["var_points"] = _extract_var_points(text)
+    ce1_pts, k_var, k_pts, c_var, c_pts = _extract_var_branches(text)
+    p["var_points"] = ce1_pts
+    if k_var is not None:
+        p["k_var"] = k_var
+        p["var_points_k"] = k_pts
+    if c_var is not None:
+        p["c_var"] = c_var
+        p["var_points_c"] = c_pts
     amp, freq = _extract_excitation(text)
     if amp:
         p["F"] = amp
@@ -311,7 +372,15 @@ def _dofs_except(dof: int) -> str:
 
 
 def build_discrete_model(p: dict) -> DiscreteModel:
-    """声明参数 → DiscreteModel（标准单自由度接地机构 + 可选 CE 变速器）。"""
+    """声明参数 → DiscreteModel。
+
+    支持两类离散机构：
+      1. 标准单自由度接地振子（主质量 + 主弹簧 + 可选主阻尼/惯容）；
+      2. CE 变速机构（aod-2026 变体，最多三条变速比支路）：
+         - CE1 辅助质量：u2 = alpha·u1（可选位移相关变速比）
+         - CE2 变速弹簧：u3 = rLo·u1（位移相关变速比，弹簧接地 0↔3）
+         - CE3 变速阻尼：u4 = rLo·u1（位移相关变速比，阻尼接地 0↔4）
+    """
     dof = int(p.get("dof", 1))
     m = float(p["m"])
     k = float(p["k"])
@@ -320,6 +389,10 @@ def build_discrete_model(p: dict) -> DiscreteModel:
     alpha = p.get("alpha")
     m2 = float(p.get("m2", 50.0))
     var_points = list(p.get("var_points", []) or [])
+    k_var = float(p.get("k_var", 0.0) or 0.0)
+    var_points_k = list(p.get("var_points_k", []) or [])
+    c_var = float(p.get("c_var", 0.0) or 0.0)
+    var_points_c = list(p.get("var_points_c", []) or [])
     F = float(p.get("F", 0.0))
     # 变速比 None 或 ≤0 都视为「无变速器」（控件渲染会把 None 顶成 0.0）。
     has_transmission = alpha is not None and float(alpha) > 0
@@ -347,8 +420,9 @@ def build_discrete_model(p: dict) -> DiscreteModel:
                                      param=b, dof=dof))
         eid += 1
 
+    ce_id = 1
+    # CE1 变速器：辅助质量 m2（节点 2）行程 = alpha × 主节点行程。
     if has_transmission:
-        # CE 变速器：辅助质量 m2（节点 2）行程 = alpha × 主节点行程。
         a = float(alpha)
         nodes.append(DiscreteNode(id=2, x=1.0))
         boundaries.append(DiscreteBoundary(node=2, dofs=_dofs_except(dof)))
@@ -367,13 +441,46 @@ def build_discrete_model(p: dict) -> DiscreteModel:
             elements.append(DiscreteElem(id=eid, kind=DiscreteKind.DAMP,
                                          n1=0, n2=2, param=c2, dof=dof))
             eid += 1
-        ces.append(CeDef(id=1, constant=0.0, terms=[
+        ces.append(CeDef(id=ce_id, constant=0.0, terms=[
             CeTerm(node=1, dof=dof, coef=a),
             CeTerm(node=2, dof=dof, coef=-1.0)]))
         if var_points:
             var_ratios.append(VarRatio(
-                ce_id=1, term_index=0, master_node=1, master_dof=dof,
+                ce_id=ce_id, term_index=0, master_node=1, master_dof=dof,
                 base=1.0, points=[(float(d), float(r)) for d, r in var_points]))
+        ce_id += 1
+
+    # CE2 变速弹簧：弹簧（节点 3）接地 0↔3，行程 = rLo_k × 主节点行程。
+    if k_var > 0 and var_points_k:
+        rlo = float(var_points_k[0][1])
+        nodes.append(DiscreteNode(id=3, x=1.0))
+        boundaries.append(DiscreteBoundary(node=3, dofs=_dofs_except(dof)))
+        elements.append(DiscreteElem(id=eid, kind=DiscreteKind.SPRING,
+                                     n1=0, n2=3, param=k_var, dof=dof))
+        eid += 1
+        ces.append(CeDef(id=ce_id, constant=0.0, terms=[
+            CeTerm(node=1, dof=dof, coef=rlo),
+            CeTerm(node=3, dof=dof, coef=-1.0)]))
+        var_ratios.append(VarRatio(
+            ce_id=ce_id, term_index=0, master_node=1, master_dof=dof,
+            base=1.0, points=[(float(d), float(r)) for d, r in var_points_k]))
+        ce_id += 1
+
+    # CE3 变速阻尼：阻尼（节点 4）接地 0↔4，行程 = rLo_c × 主节点行程。
+    if c_var > 0 and var_points_c:
+        rlo = float(var_points_c[0][1])
+        nodes.append(DiscreteNode(id=4, x=1.0))
+        boundaries.append(DiscreteBoundary(node=4, dofs=_dofs_except(dof)))
+        elements.append(DiscreteElem(id=eid, kind=DiscreteKind.DAMP,
+                                     n1=0, n2=4, param=c_var, dof=dof))
+        eid += 1
+        ces.append(CeDef(id=ce_id, constant=0.0, terms=[
+            CeTerm(node=1, dof=dof, coef=rlo),
+            CeTerm(node=4, dof=dof, coef=-1.0)]))
+        var_ratios.append(VarRatio(
+            ce_id=ce_id, term_index=0, master_node=1, master_dof=dof,
+            base=1.0, points=[(float(d), float(r)) for d, r in var_points_c]))
+        ce_id += 1
 
     if F:
         loads.append(DiscreteLoad(node=1, dof=dof, value=F))

@@ -43,6 +43,9 @@ class DiscreteResult:
     iterations: list[int] = field(default_factory=list)
     # 位移相关变速比 rm 序列（T3 行）
     ratios: list[float] = field(default_factory=list)
+    # 每条 ratio 对应的规则索引（多规则 T3 才有，单规则旧格式为空）
+    ratio_rule: list[int] = field(default_factory=list)
+    n_rules: int = 0
     # CE 机构内部状态（T2 行）
     u2: list[float] = field(default_factory=list)
     v2: list[float] = field(default_factory=list)
@@ -108,6 +111,8 @@ def read_csv(path: str | Path) -> DiscreteResult:
                 res.u_max = float(val)
             elif key == "u_final":
                 res.u_final = float(val)
+            elif key == "n_rules":
+                res.n_rules = int(float(val))
         elif tag == "T":
             # T,step,t,lambda,u,v,a,residual,iterations
             if len(p) >= 9:
@@ -125,8 +130,12 @@ def read_csv(path: str | Path) -> DiscreteResult:
                 res.a2.append(float(p[5]))
                 res.F2.append(float(p[6]))
         elif tag == "T3":
-            # T3,i,t,ratio
-            if len(p) >= 4:
+            # 单规则（旧）：T3,i,t,ratio（4 列）
+            # 多规则（新）：T3,step,t,ruleIdx,ratio（5 列，ratioTrace 每步交错 n 条）
+            if len(p) >= 5:
+                res.ratios.append(float(p[4]))
+                res.ratio_rule.append(int(float(p[3])))
+            elif len(p) >= 4:
                 res.ratios.append(float(p[3]))
     return res
 
@@ -183,35 +192,46 @@ def run_timehistory(
 
 # ------------------------------------------------------------------ 模态闭式
 def modal_frequency(model: DiscreteModel) -> float:
-    """从标准机构反推端口基频 sqrt(k/(m+b_eff))/(2π)。
+    """从机构反推端口线性化基频 sqrt(k_eff/(m+b_eff))/(2π)。
 
-    依赖 `discrete_nl.build_discrete_model` 的节点/单元布局：节点 1 是主质量、
-    SPRING/INERTER 均接 0↔1；有 CE 时 b_eff = alpha²·m2（辅助质量放大）。
-    非标准拓扑（如 aod-2026 多 CE）请用 discrete_nl.port_frequency 显式算。
+    主质量 = MASS(节点 1)、主弹簧 = SPRING(0↔1)、惯容 INERTER 记入 b。
+    每条 CE 的从属节点（coef<0 的 term）上的 MASS 按 rm² 折算到端口质量、
+    接地 SPRING 按 rm² 折算到端口刚度（rm 为该 CE 主节点项系数 |coef|，
+    位移相关变速比取初值 = 折线下限 rLo）。阻尼不参与无阻尼基频。
+    通用覆盖：接地振子 / PORT 惯容 / 单 CE 变速器 / 辅助接地支路 /
+    aod-2026 多 CE 三支路。
     """
     from discrete_spec import DiscreteKind
     from discrete_nl import port_frequency
 
-    m = k = b = k2 = 0.0
-    alpha: float | None = None
-    m2 = 0.0
+    m = k = b = 0.0
+    m_eff_add = 0.0
+    k_eff_add = 0.0
+
+    # 主质量 / 主弹簧（直接接地 0↔1）/ 惯容。
     for e in model.elements:
-        if e.kind == DiscreteKind.SPRING:
-            if e.n1 == 0 and e.n2 == 2:
-                k2 = e.param                     # 辅助质量接地弹簧
-            else:
-                k = e.param                      # 主弹簧
-        elif e.kind == DiscreteKind.MASS and e.n1 == 1:
+        if e.kind == DiscreteKind.MASS and e.n1 == 1:
             m = e.param
-        elif e.kind == DiscreteKind.MASS and e.n1 != 1:
-            m2 = e.param
+        elif e.kind == DiscreteKind.SPRING and e.n1 == 0 and e.n2 == 1:
+            k = e.param
         elif e.kind == DiscreteKind.INERTER:
             b = e.param
-    if model.ces:
-        # 主节点项系数即放大比 alpha（build_discrete_model 约定）。
-        alpha = abs(model.ces[0].terms[0].coef)
-    b_eff = b if alpha is None else alpha * alpha * m2
-    return port_frequency(m, k, b_eff, k_aux=k2, alpha=alpha or 0.0)
+
+    # CE 支路折算：从属节点的质量/接地弹簧按 rm² 折算到端口。
+    for ce in model.ces:
+        master = next((t for t in ce.terms if t.coef > 0), None)
+        slave = next((t for t in ce.terms if t.coef < 0), None)
+        if master is None or slave is None:
+            continue
+        rm = abs(master.coef)
+        sn = slave.node
+        for e in model.elements:
+            if e.kind == DiscreteKind.MASS and e.n1 == sn:
+                m_eff_add += e.param * rm * rm
+            elif e.kind == DiscreteKind.SPRING and e.n1 == 0 and e.n2 == sn:
+                k_eff_add += e.param * rm * rm
+
+    return port_frequency(m, k + k_eff_add, b + m_eff_add)
 
 
 if __name__ == "__main__":

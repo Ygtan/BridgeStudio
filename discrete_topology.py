@@ -105,18 +105,20 @@ def _spring(x1: float, x2: float, y: float) -> str:
 
 
 def _damper(x1: float, x2: float, y: float) -> str:
+    """阻尼器（dashpot）：水平缸体矩形 + 内部竖直活塞线（偏右）+ 左右连杆水平引出。"""
     mid = (x1 + x2) / 2
     w = min(40, (x2 - x1) * 0.4)
+    h = 26
+    xl = mid - w / 2          # 缸体左壁
+    xr = mid + w / 2          # 缸体右壁
+    px = xl + w * 0.6         # 活塞线偏右（左腔 60% / 右腔 40%）
     return (
-        _line(x1, y, mid - w / 2, y, _C["damp"], 2)
-        + f'<rect x="{mid - w / 2:.1f}" y="{y - 13:.1f}" width="{w:.1f}" '
-        f'height="26" rx="3" data-kind="damper" fill="#ffffff" '
+        _line(x1, y, xl, y, _C["damp"], 2)
+        + f'<rect x="{xl:.1f}" y="{y - h / 2:.1f}" width="{w:.1f}" '
+        f'height="{h:.1f}" rx="3" data-kind="damper" fill="#ffffff" '
         f'stroke="{_C["damp"]}" stroke-width="2"/>'
-        + _line(mid - w / 2 + 5, y - 8, mid - w / 2 + 5, y + 8, _C["damp"], 2)
-        + _line(mid + w / 2 - 5, y - 8, mid + w / 2 - 5, y + 8, _C["damp"], 2)
-        + _line(x1 + 16, y - 7, mid - w / 2 + 5, y - 7, _C["damp"], 1.6)
-        + _line(mid + w / 2 - 5, y + 7, x2 - 16, y + 7, _C["damp"], 1.6)
-        + _line(x2 - 16, y, x2, y, _C["damp"], 2)
+        + _line(px, y - h / 2, px, y + h / 2, _C["damp"], 2)
+        + _line(xr, y, x2, y, _C["damp"], 2)
     )
 
 

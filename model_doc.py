@@ -349,7 +349,11 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "m2": 50.0,         # 辅助质量 (kg)，仅 alpha 非 None 时使用
         "k2": 0.0,          # 辅助质量接地弹簧 (N/m)，0 = 无辅助接地支路
         "c2": 0.0,          # 辅助质量接地阻尼 (N·s/m)，0 = 无辅助接地支路
-        "var_points": [],   # 位移相关变速比折线 [(|u| m, ratio), ...]
+        "k_var": 0.0,       # 变速弹簧刚度 (N/m)，经独立 CE 变速接主质量，0 = 无
+        "c_var": 0.0,       # 变速阻尼系数 (N·s/m)，经独立 CE 变速接主质量，0 = 无
+        "var_points": [],   # 位移相关变速比折线 [(|u| m, ratio), ...]（CE1 辅助质量）
+        "var_points_k": [],  # 变速弹簧的位移相关变速比折线（CE2）
+        "var_points_c": [],  # 变速阻尼的位移相关变速比折线（CE3）
         "dof": 1,           # 主方向自由度 1~6（1=UX, 2=UY, 3=UZ）
         "F": 0.0,           # 简谐激励幅值 (N)，0 = 无激励
         "freq": 0.0,        # 激励频率 (Hz)，0 = 无简谐
@@ -2284,19 +2288,13 @@ class ModelDoc:
             raise ValueError(COMBO_SYSTEM_MSG)
         if self.kind == "discrete":
             # 离散机构动力时程：跑 inerter_td_probe（写 .dat+.cfg、回读 CSV 位移
-            # 时程 / 变速比 rm 序列 / CE 内部状态），端口基频用闭式
-            # sqrt(k/(m+b))/(2π) 填入结果（集中参数系统闭式即精确，无需 FEM 模态）。
-            from discrete_nl import port_frequency
-            from discrete_solve import run_timehistory
+            # 时程 / 变速比 rm 序列 / CE 内部状态），端口基频用通用闭式
+            # sqrt(k_eff/(m+b_eff))/(2π) 填入结果（集中参数系统闭式即精确，无需
+            # FEM 模态；多 CE 支路按 rm² 折算，位移相关变速比取初值 rLo）。
+            from discrete_solve import modal_frequency, run_timehistory
 
             p = self.params
-            alpha = p.get("alpha")
-            has_trans = alpha is not None and float(alpha) > 0
-            b_eff = (float(p["b"]) if not has_trans
-                     else float(alpha) ** 2 * float(p["m2"]))
-            f0 = port_frequency(float(p["m"]), float(p["k"]), b_eff,
-                                k_aux=float(p.get("k2", 0.0) or 0.0),
-                                alpha=float(alpha) if has_trans else 0.0)
+            f0 = modal_frequency(self.model)
             return run_timehistory(
                 self.model, dt=float(p["dt"]), tend=float(p["tend"]),
                 cycles=int(p["cycles"]), cnode=1, cdof=int(p["dof"]),
@@ -2441,17 +2439,29 @@ class ModelDoc:
                 if float(p.get("c2") or 0) > 0:
                     seg.append(f"阻尼 {float(p['c2']):g} N·s/m")
                 lines.append("辅助质量接地：" + "、".join(seg))
-        if m.var_ratios:
-            pts = "，".join(f"|u|={d:g}m→{r:g}" for d, r in m.var_ratios[0].points)
-            lines.append(f"位移相关变速比：{pts}")
-        try:
-            from discrete_nl import port_frequency
+        def _vr_desc(pts: list) -> str:
+            if len(pts) < 2:
+                return ""
+            (dlo, rlo), (dhi, rhi) = pts[0], pts[1]
+            return f"|u|≤{dlo:g}m→{rlo:g}、≥{dhi:g}m→{rhi:g}"
 
-            b_eff = (float(p["b"]) if not has_transmission
-                     else float(alpha) ** 2 * float(p["m2"]))
-            f0 = port_frequency(float(p["m"]), float(p["k"]), b_eff,
-                                k_aux=float(p.get("k2", 0.0) or 0.0),
-                                alpha=float(alpha) if has_transmission else 0.0)
+        # 变速弹簧 / 变速阻尼支路（独立 CE，位移相关变速比）。
+        kvd = _vr_desc(list(p.get("var_points_k") or []))
+        if float(p.get("k_var") or 0) > 0:
+            lines.append(f"变速弹簧 {float(p['k_var']):g} N/m"
+                         + (f"，变速比：{kvd}" if kvd else ""))
+        cvd = _vr_desc(list(p.get("var_points_c") or []))
+        if float(p.get("c_var") or 0) > 0:
+            lines.append(f"变速阻尼 {float(p['c_var']):g} N·s/m"
+                         + (f"，变速比：{cvd}" if cvd else ""))
+        if m.var_ratios:
+            vd0 = _vr_desc(m.var_ratios[0].points)
+            if vd0:
+                lines.append(f"辅助质量位移相关变速比：{vd0}")
+        try:
+            from discrete_solve import modal_frequency
+
+            f0 = modal_frequency(m)
             lines.append(f"端口基频（无阻尼）≈ {f0:.4g} Hz")
         except ValueError:
             pass

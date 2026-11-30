@@ -265,15 +265,17 @@ class DiscreteModel(BaseModel):
 
     def to_cfg(self, *, dt: float, tend: float, cycles: int = 1,
                cnode: int, cdof: int = 1, massmode: int = 0,
-               beta: float = 0.25, gamma: float = 0.5,
+               beta: float = 0.25250625, gamma: float = 0.505,
                tol: float = 1.0e-9, maxiter: int = 50,
                freq: float = 0.0, hht_alpha: float = 0.0,
                model_path: str | None = None) -> str:
         """生成 `inerter_td_probe` 动力时程配置（`.cfg`）。
 
-        变速比（`var_ratios`）自动映射到 `VARRATIO=1` + `VR_*` 参数；无变速比时
-        不写 VARRATIO。`freq>0` 时荷载取 `Fref*sin(2π·freq·t)`（连续正弦），
-        否则用 `CYCLES/TEND` 完整正弦。
+        默认 Newmark 参数取 ANSYS TRANS 口径（β=(γ+1/2)²/4=0.25250625、γ=0.505，
+        纯 Newmark 无 HHT），与 aod-2026 对拍基准逐位一致。变速比（`var_ratios`）
+        自动映射到 `VARRATIO` + `VR_*` 参数；无变速比时不写 VARRATIO。
+        `freq>0` 时荷载取 `Fref*sin(2π·freq·t)`（连续正弦），否则用 `CYCLES/TEND`
+        完整正弦。
         """
         lines = [f"MODEL={model_path or (self.title + '.dat')}"]
         lines.append(f"DT={dt:.10g} TEND={tend:.10g} CYCLES={cycles}")
@@ -281,21 +283,42 @@ class DiscreteModel(BaseModel):
         lines.append(f"TOL={tol:.10g} MAXITER={maxiter}")
         lines.append(f"CNODE={cnode} CDOF={cdof}")
         if self.var_ratios:
-            # 目前探针 cfg 只支持两点折线（VR_DLO/VR_DHI/VR_RLO/VR_RHI，三折线
-            # 平台-线性-平台）；多点折线需扩展探针 cfg 语法，这里显式拒绝而非静默近似。
-            vr = self.var_ratios[0]
-            if len(vr.points) != 2:
-                raise ValueError(
-                    "变速比 cfg 暂只支持两点折线（VR_DLO/VR_DHI/VR_RLO/VR_RHI）")
-            ce_idx = next((i for i, c in enumerate(self.ces)
-                           if c.id == vr.ce_id), -1)
-            lines.append(f"VARRATIO=1 VR_CE={ce_idx} VR_TERM={vr.term_index}")
-            lines.append(
-                f"VR_MASTER={vr.master_node}:{vr.master_dof} "
-                f"VR_BASE={vr.base:.10g}")
-            (dlo, rlo), (dhi, rhi) = vr.points
-            lines.append(f"VR_DLO={dlo:.10g} VR_DHI={dhi:.10g} "
-                         f"VR_RLO={rlo:.10g} VR_RHI={rhi:.10g}")
+            # 位移相关变速比：单规则严格保持旧格式（VARRATIO=1 + VR_CE 同行、
+            # VR_MASTER 独立一行、无编号键，逐位向后兼容）；多规则用编号键
+            # VR_*_i（i 从 1 起）。每规则仍是两点折线（VR_DLO/VR_DHI/VR_RLO/
+            # VR_RHI，平台-线性-平台），段间线性插值。
+            if len(self.var_ratios) == 1:
+                vr = self.var_ratios[0]
+                if len(vr.points) != 2:
+                    raise ValueError(
+                        "变速比 cfg 暂只支持两点折线"
+                        "（VR_DLO/VR_DHI/VR_RLO/VR_RHI）")
+                ce_idx = next((j for j, c in enumerate(self.ces)
+                               if c.id == vr.ce_id), -1)
+                lines.append(f"VARRATIO=1 VR_CE={ce_idx} VR_TERM={vr.term_index}")
+                lines.append(
+                    f"VR_MASTER={vr.master_node}:{vr.master_dof} "
+                    f"VR_BASE={vr.base:.10g}")
+                (dlo, rlo), (dhi, rhi) = vr.points
+                lines.append(f"VR_DLO={dlo:.10g} VR_DHI={dhi:.10g} "
+                             f"VR_RLO={rlo:.10g} VR_RHI={rhi:.10g}")
+            else:
+                lines.append(f"VARRATIO={len(self.var_ratios)}")
+                for i, vr in enumerate(self.var_ratios, start=1):
+                    if len(vr.points) != 2:
+                        raise ValueError(
+                            "变速比 cfg 暂只支持两点折线"
+                            "（VR_DLO/VR_DHI/VR_RLO/VR_RHI）")
+                    ce_idx = next((j for j, c in enumerate(self.ces)
+                                   if c.id == vr.ce_id), -1)
+                    lines.append(
+                        f"VR_CE_{i}={ce_idx} VR_TERM_{i}={vr.term_index} "
+                        f"VR_MASTER_{i}={vr.master_node}:{vr.master_dof} "
+                        f"VR_BASE_{i}={vr.base:.10g}")
+                    (dlo, rlo), (dhi, rhi) = vr.points
+                    lines.append(
+                        f"VR_DLO_{i}={dlo:.10g} VR_DHI_{i}={dhi:.10g} "
+                        f"VR_RLO_{i}={rlo:.10g} VR_RHI_{i}={rhi:.10g}")
         if self.ces:
             # CE 机构内部状态（探针 T2 行）：从首条 CE 推断辅助节点/自由度、
             # 辅助质量与放大比，让探针读对从属自由度的 u2/v2/a2/F2。
