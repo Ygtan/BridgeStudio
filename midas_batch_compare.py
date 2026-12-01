@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """Midas API 批量对拍：MCT 2D 模型 -> Midas 求解 -> 与 FEM 参考逐值比对。
 
-覆盖 out/midas_cases/ 下 9 个 2D 算例（CB01-04, NL01/03/04/05/06）。
+覆盖 out/midas_cases/ 下 10 个 2D 算例（CB01-05, NL01/03/04/05/06）。
 复用 export_2d_formats.read_mct_2d_text 解析 BridgeSpec，
+弹性支承从原始 model.json 单独注入（2D 平行 MCT 契约不携带 Support.k），
 经 Midas 云端 API（/db/*）建模，/doc/anal 求解，/post/table 读结果。
 
 对拍三类量（口径均经实测校准）：
@@ -23,6 +24,10 @@
 - CONS 不能带 GROUP_NAME（否则 Unknown Error）；约束码 7 位 DX DY DZ RX RY RZ RW。
 - 2D 平面刚架按 3D 梁建模，所有节点约束平面外 DZ/RX/RY，保留 UX/UY/ROTZ。
 - 工况名必须带 (ST) 后缀，如 "DL(ST)"。
+- 接地弹簧不能写进 CONS；官方 /db/CONS 只有 CONSTRAINT。
+  必须用 /db/NSPR，LINEAR + SDR=[0,K,0,0,0,0]（DY 为第二位），
+  且弹簧自由度的 CONS 位必须保持 0，否则会变成刚性支座。
+- NSPR 的节点键用 "ITEMS"（不是旧文档里的 "SPRING"）。
 
 用法::
     python midas_batch_compare.py --case CB01
@@ -32,6 +37,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -52,6 +58,7 @@ CASES = {
     "CB02": ("CB02_three_span_continuous_beam", "cb02_3span"),
     "CB03": ("CB03_selfweight", "cb03_selfweight"),
     "CB04": ("CB04_point_loads", "cb04_point_loads"),
+    "CB05": ("CB05_elastic_support", "cb05_elastic_support"),
     "NL01": ("NL01_nl_driven_two_span", "nl01_2span"),
     "NL03": ("NL03_nl_multi_point_loads", "nl03_multi_point"),
     "NL04": ("NL04_nl_mixed_supports", "nl04_mixed_support"),
@@ -62,6 +69,26 @@ CASES = {
 ATOL_DISP, RTOL_DISP = 1e-9, 1e-3
 ATOL_FORCE, RTOL_FORCE = 1e-2, 1e-4
 SIGNIFICANT = {"disp": 1e-9, "reac": 1e-6, "beam": 1e-6}
+
+
+def _dof_nums(dofs) -> list[int]:
+    """把 '1' / '1,2' / '1-2' 统一解析成 2D 自由度号。"""
+    out: set[int] = set()
+    for part in re.split(r"[,\s]+", str(dofs or "").strip()):
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            try:
+                out.update(range(int(a), int(b) + 1))
+            except ValueError:
+                continue
+        else:
+            try:
+                out.add(int(part))
+            except ValueError:
+                continue
+    return sorted(out)
 
 
 class MidasAPI(_MidasClient):
@@ -141,23 +168,51 @@ def build_model(api: MidasAPI, spec, case: str):
     api.post("/db/ELEM", elems)
 
     # 全部节点先约束平面外 DZ/RX/RY，再叠加 2D 支座 DX(1)/DY(2)/ROTZ(3)。
+    # 弹性支承自由度不进 CONS，改由 /db/NSPR 提供刚度；否则会变成刚性支座。
+    spring: dict[tuple[int, int], float] = {}
+    for b in spec.boundaries:
+        k = float(getattr(b, "k", 0.0) or 0.0)
+        if k > 0.0:
+            for d in _dof_nums(b.dofs):
+                spring[(int(b.node), d)] = spring.get((int(b.node), d), 0.0) + k
     base = "0011100"
     cons = {"Assign": {str(n.id): {"ITEMS": [{"ID": 1, "CONSTRAINT": base}]}
                        for n in spec.nodes}}
     for b in spec.boundaries:
         code = list(base)
-        for dof in str(b.dofs).split(","):
-            d = dof.strip()
-            if d == "1":
+        for d in _dof_nums(b.dofs):
+            if (int(b.node), d) in spring:
+                continue
+            if d == 1:
                 code[0] = "1"
-            elif d == "2":
+            elif d == 2:
                 code[1] = "1"
-            elif d == "3":
+            elif d == 3:
                 code[5] = "1"
         cur = cons["Assign"].get(str(b.node), {"ITEMS": [{"ID": 1, "CONSTRAINT": base}]})
         cur["ITEMS"][0]["CONSTRAINT"] = "".join(code)
         cons["Assign"][str(b.node)] = cur
     api.post("/db/CONS", cons)
+
+    # /db/NSPR LINEAR：SDR=[SDx, SDy, SDz, SRx, SRy, SRz]；2D 用 1/2/3 → 0/1/5。
+    if spring:
+        nspr: dict[str, dict] = {"Assign": {}}
+        for (nid, dof), kval in sorted(spring.items()):
+            slots = {1: 0, 2: 1, 3: 5}
+            if dof not in slots:
+                raise ValueError(f"CB05 类弹性支承暂不支持 2D 自由度 {dof}")
+            item = nspr["Assign"].setdefault(str(nid), {"ITEMS": []})
+            sdr = [0.0] * 6
+            sdr[slots[dof]] = kval
+            item["ITEMS"].append({
+                "ID": len(item["ITEMS"]) + 1,
+                "TYPE": "LINEAR",
+                "F_S": [False] * 6,
+                "SDR": sdr,
+                "DAMPING": False,
+                "Cr": [0.0] * 6,
+            })
+        api.post("/db/NSPR", nspr)
 
     api.post("/db/STLD", {"Assign": {"1": {"NAME": "DL", "TYPE": "D", "DESC": case}}})
 
@@ -272,6 +327,49 @@ def compare_reac(api: MidasAPI, case: str, cdir: str, stem: str):
     return state
 
 
+def compare_spring(api: MidasAPI, case: str, cdir: str, stem: str, spec):
+    """接地弹簧：Midas 位移反算 F=-K*UY，对齐 FEM 与 ANSYS 归档。
+
+    FEM-Eigen 把弹性支承当自由自由度，.result 反力段不列出；
+    ANSYS *_spring.csv 写的是 COMBIN14 SMISC1（与向上为正反号），故取 -值。
+    """
+    state, check = _checker("reac")
+    springs = [(int(b.node), float(b.k), tuple(_dof_nums(b.dofs)))
+               for b in spec.boundaries if float(getattr(b, "k", 0.0) or 0.0) > 0.0]
+    if not springs:
+        return state
+    rows = _table_rows(api, "DISPLACEMENTG",
+                       ["Node", "Load", "DX", "DY", "DZ", "RX", "RY", "RZ"],
+                       unit={"DIST": "M"})
+    midas = {int(float(d["Node"])): d for d in rows}
+    fem = read_fem(CASES_DIR / cdir / f"{stem}_disp.csv", 3)
+    spring_csv = CASES_DIR / cdir / f"{stem}_spring.csv"
+    archived: dict[int, float] = {}
+    if spring_csv.exists():
+        for line in spring_csv.read_text(encoding="utf-8").splitlines():
+            v = line.split()
+            if len(v) >= 2:
+                try:
+                    archived[int(float(v[0]))] = float(v[1])
+                except ValueError:
+                    continue
+    for nid, kval, dofs in springs:
+        if dofs != (2,):
+            state["bad"] += 1
+            continue
+        d = midas.get(nid)
+        f = fem.get(nid)
+        if d is None or f is None:
+            state["bad"] += 1
+            continue
+        fm = -kval * float(d["DY"])
+        ff = -kval * f[1]
+        check(f"N{nid}-NSPR(Midas-FEM)", fm, ff)
+        if nid in archived:
+            check(f"N{nid}-NSPR(Midas-ANSYS)", fm, -archived[nid])
+    return state
+
+
 def compare_beam(api: MidasAPI, case: str, cdir: str, stem: str):
     rows = _table_rows(api, "BEAMFORCE")
     ref = nodalized_force_ref(case)
@@ -313,6 +411,7 @@ def compare_case(case: str, api: MidasAPI):
         "disp": compare_disp(api, case, cdir, stem),
         "reac": compare_reac(api, case, cdir, stem),
         "beam": compare_beam(api, case, cdir, stem),
+        "spring": compare_spring(api, case, cdir, stem, r.spec),
     }
     bad = sum(s["bad"] for s in states.values())
     worst = max(states.values(), key=lambda s: s["worst"])

@@ -787,7 +787,7 @@ def fifteenth() -> None:
               "PLANE_DOF_NAMES", "NOT_APPLICABLE", "格式占位", "warnings")))
     check("第十五次：如实边界 只 P 不 Y / P ≠ Y / 无 GUI 入口 / MIDAS 2D 已对拍 3D 未覆盖",
           all(k in use for k in (
-              "P ≠ Y", "无 GUI 入口", "MIDAS 2D 9 算例已对拍、3D 未覆盖"))
+              "P ≠ Y", "无 GUI 入口", "MIDAS 2D 10 算例已对拍、3D 未覆盖"))
           and "仍 `P` 不 `Y`" in x20)
     check("第十五次：默认 .dat / .result / 默认 HTML 逐位不变、12 格 DEFAULT_DAT_SHA 不刷新",
           "逐位不变" in use and "12 格 `DEFAULT_DAT_SHA`" in use

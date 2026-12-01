@@ -156,8 +156,8 @@ def render_md(d: dict) -> str:
         "- 另有独立闭式解锚点（Euler-Bernoulli / 三弯矩 / JTG D60 规范公式）正交校验，"
         "不依赖同一导出层。",
         "- **MIDAS 已部分纳入**：本机 Midas Civil NX 9.8.0.1 云端 API 通道已打通，"
-        "2D 平面梁 9 个算例（CB01~CB04 / NL01 / NL03~NL06）完成位移/反力/梁内力对拍，"
-        "9/9 PASS、2814 项、0 失败，详见 `cases/midas_validation_report.md`；"
+        "2D 平面梁 10 个算例（CB01~CB05 / NL01 / NL03~NL06）完成位移/反力/梁内力对拍，"
+        "10/10 PASS、3121 项、0 失败，详见 `cases/midas_validation_report.md`；"
         "本节 12 个真跑算例仍以 FEM-Eigen vs ANSYS 为主，MIDAS 未逐例纳入本表。",
         "- 本报告**不把历史冻结报告的 PASS 当作本次真跑结果**；只统计 recompute.py 实跑并"
         "逐值比对通过的算例。历史全量 31 算例汇总另见 `ANSYS对拍汇总.md`（那份是档案目录，非真跑）。",

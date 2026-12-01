@@ -220,7 +220,7 @@ def spec_rules() -> None:
     check("§5 登记 not_converged 口径选择",
           "not_converged" in t and "口径选择" in t)
     check("§6 明确 4 类未闭环项",
-          all(k in t for k in ("B3", "B4", "B5", "MIDAS 2D 9 算例已对拍、3D 未覆盖")))
+          all(k in t for k in ("B3", "B4", "B5", "MIDAS 2D 10 算例已对拍、3D 未覆盖")))
     check("规格写明 2D 逐项评估按源码不按旧文档",
           "按源码逐项评估（不按旧文档）" in t)
 
@@ -623,7 +623,7 @@ def b2_fifteenth() -> None:
           and "格式占位逐条进 `warnings`" in spec_doc
           and "无 GUI 入口" in spec_doc)
     check("第十五次：B 类规格写明 MIDAS 2D 已对拍 3D 未覆盖、12 格 DEFAULT_DAT_SHA 不刷新、FE 仓零改动",
-          "MIDAS 2D 9 算例已对拍、3D 未覆盖" in spec_doc
+          "MIDAS 2D 10 算例已对拍、3D 未覆盖" in spec_doc
           and "12 格 `DEFAULT_DAT_SHA`" in spec_doc
           and "不刷新" in spec_doc
           and "FE 仓本轮零改动" in spec_doc)

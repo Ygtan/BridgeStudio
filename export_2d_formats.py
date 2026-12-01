@@ -82,7 +82,7 @@ _MIDAS_CODE_ORDER = ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
 
 # 读到的标准段（不丢信息）。
 _BENIGN_2D = {"VERSION", "UNIT", "STRUCTYPE", "ENDDATA", "NODE", "ELEMENT",
-              "MATERIAL", "SECTION", "CONSTRAINT", "CONLOAD", "SELFWEIGHT",
+              "MATERIAL", "SECTION", "CONSTRAINT", "SPRING", "CONLOAD", "SELFWEIGHT",
               "GROUP", "MATL-COLOR", "SECT-COLOR", "VIEW", "POST-SETTING"}
 # 读到但**搬不动**的段 → 一句话说清丢了什么（进 losses）。
 _LOSSY_2D = {
@@ -102,7 +102,6 @@ _LOSSY_2D = {
     "ELASTICLINK": "弹性连接未还原",
     "RIGIDLINK": "刚性连接未还原",
     "NODALELASTIC": "节点弹性支承未还原",
-    "SPRING": "弹簧单元未还原",
 }
 
 
@@ -301,6 +300,7 @@ def to_plane(spec: BridgeSpec) -> tuple[dict[str, Any], list[str]]:
         "nodes": [],
         "elements": [],
         "boundary_conditions": [],
+        "spring_boundaries": [],   # 接地弹簧：MIDAS *SPRING / FEM BoundaryDef.k
         "loads": {"nodal_loads": [], "element_loads": [], "self_weight": False},
     }
 
@@ -377,6 +377,15 @@ def to_plane(spec: BridgeSpec) -> tuple[dict[str, Any], list[str]]:
         plane["boundary_conditions"].append({
             "id": i, "node_id": b.node, "dofs": dofs,
         })
+        k = float(getattr(b, "k", 0.0) or 0.0)
+        if k > 0.0:
+            # 弹性支承自由度保留在 boundary_conditions（供 FEM/ANSYS/Abaqus
+            # 写出器继续按 dofs 渲染），但 MIDAS 写出器会把它改成 *SPRING，
+            # 不再写进 *CONSTRAINT 的刚性约束码。
+            plane["spring_boundaries"].append({
+                "id": i, "node_id": b.node,
+                "dofs": dofs, "stiffness": k,
+            })
         bad = [d for d in nums if d not in _DOF_NUM_TO_NAME]
         if bad:
             warnings.append(
@@ -384,6 +393,11 @@ def to_plane(spec: BridgeSpec) -> tuple[dict[str, Any], list[str]]:
                 + NOT_APPLICABLE + "（不写、不补 0）")
     warnings.append("边界约束只写平面 3 dof（UX/UY/ROTZ）；6 dof 在 2D "
                     + NOT_APPLICABLE + "，不写。")
+    if plane["spring_boundaries"]:
+        warnings.append(
+            f"{len(plane['spring_boundaries'])} 条接地弹簧（BoundaryDef.k>0）"
+            "在 MIDAS 写成 *SPRING LINEAR（SDx/SDy/SRz），对应自由度不再写进 "
+            "*CONSTRAINT；FEM/ANSYS/Abaqus 写出器仍按原 dofs 输出。")
 
     # ---- 荷载：只有节点力；self_weight 固定 False
     for i, ld in enumerate(spec.nodal_loads, 1):
@@ -585,10 +599,17 @@ def write_midas_2d(plane: dict[str, Any], path: str | os.PathLike[str]) -> None:
         A(f"{e['id']}, {kind}, {e.get('material_id', 1)}, {e['section_type_id']}, "
           f"{e['start_node']}, {e['end_node']}, 0, 0, 0")
     A("")
+    spring_by_node: dict[int, dict[str, float]] = {}
+    for sp in plane.get("spring_boundaries", []):
+        nid = int(sp["node_id"])
+        vals = spring_by_node.setdefault(nid, {})
+        k = float(sp["stiffness"])
+        for name in sp["dofs"]:
+            vals[name] = vals.get(name, 0.0) + k
     if plane["boundary_conditions"]:
         A("*CONSTRAINT")
         for bc in plane["boundary_conditions"]:
-            d = set(bc["dofs"])
+            d = set(bc["dofs"]) - set(spring_by_node.get(int(bc["node_id"]), {}))
             code = "".join([
                 "1" if "UX" in d else "0",
                 "1" if "UY" in d else "0",
@@ -598,6 +619,15 @@ def write_midas_2d(plane: dict[str, Any], path: str | os.PathLike[str]) -> None:
                 "1" if "ROTZ" in d else "0",
             ])
             A(f"{bc['node_id']}, {code}, ")
+    if spring_by_node:
+        A("")
+        A("*SPRING")
+        A("; NODE, LINEAR, SDx, SDy, SDz, SRx, SRy, SRz, GROUP, FROMTYPE, EFFAREA, Kx, Ky, Kz")
+        for nid in sorted(spring_by_node):
+            vals = spring_by_node[nid]
+            A(f"{nid}, LINEAR, {_num(vals.get('UX', 0.0))}, "
+              f"{_num(vals.get('UY', 0.0))}, 0, 0, 0, "
+              f"{_num(vals.get('ROTZ', 0.0))}, Default, 0, 0, 0, 0, 0")
     nl = plane["loads"]["nodal_loads"]
     if nl:
         A("")
@@ -839,6 +869,33 @@ def read_mct_2d_text(text: str, *, title: str = "", source: str = "") -> PlaneMc
             if ds:
                 boundaries.append(BoundaryDef(node=nid, dofs=",".join(map(str, ds))))
         break
+
+    # ---- 接地弹簧（*SPRING LINEAR）→ BoundaryDef.k。
+    # 字段口径（Midas MCT）：NODE_LIST, LINEAR, SDx, SDy, SDz, SRx, SRy, SRz,
+    # GROUP, FROMTYPE, EFFAREA, Kx, Ky, Kz。2D 只反解 SDx/SDy/SRz 三项。
+    spring_k: dict[tuple[int, int], float] = {}
+    for s in secs:
+        if s.name != "SPRING":
+            continue
+        for ln in s.lines:
+            f = [t.strip() for t in ln.split(",")]
+            if len(f) < 8 or f[1].upper() != "LINEAR":
+                continue
+            try:
+                nids = [int(x) for x in re.split(r"[^\d-]+", f[0]) if x]
+            except ValueError:
+                continue
+            vals = {1: _f(f[2]) * force_to_n / len_to_m,
+                    2: _f(f[3]) * force_to_n / len_to_m,
+                    3: _f(f[7]) * force_to_n * len_to_m}
+            for nid in nids:
+                for dof, kval in vals.items():
+                    if abs(kval) > 0.0:
+                        key = (nid, dof)
+                        spring_k[key] = spring_k.get(key, 0.0) + kval
+        break
+    for (nid, dof), kval in sorted(spring_k.items()):
+        boundaries.append(BoundaryDef(node=nid, dofs=str(dof), k=kval))
 
     # ---- 荷载（*CONLOAD 6 分量；平面外分量是格式占位，不反解成 2D 字段）
     nodal_loads: list[NodalLoadDef] = []

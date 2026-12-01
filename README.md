@@ -18,7 +18,7 @@
 > 此后为 `Ygtan`）。上表两个「归档（不再投入）」目录**在本机不存在**，不要按旧路径找。
 > 本机现存的历史副本（备份 / 导出包 / 独立包）与换机后最小复现步骤见 **`REPRODUCE.md`**；
 > paths 解析统一走 `cases/env_config.py` + `cases/config.local.json`。
-> **2026-12-01 MIDAS 状态**：2D 平面梁 9 个算例已完成第三方数值对拍（位移/反力/梁内力，9/9 PASS、2814 项、0 失败），详见 `cases/midas_validation_report.md`；3D、施工/成桥态、非线性路径与自定义动力单元仍未逐项对拍。
+> **2026-12-01 MIDAS 状态**：2D 平面梁 10 个算例（含 CB05 弹性支承）已完成第三方数值对拍（位移/反力/梁内力，10/10 PASS、3121 项、0 失败），详见 `cases/midas_validation_report.md`；3D、施工/成桥态、非线性路径与自定义动力单元仍未逐项对拍。
 
 ## 契约
 
@@ -484,7 +484,7 @@ anastruct 仅用于开发期独立校验 oracle，界面运行时不加载）。
       （离线口径 + live 两类模型云图/报告 + 不静默兜底 + 12 格默认 `.dat`
       黄金哈希逐位不变）。能力矩阵 §4.3 收窄为「MIDAS 数值对拍未做」，
       §2 增加该能力行 —— 2026-11-10
-- [ ] **P4** 成果层：**3D 包络视图已闭环**（结构云图 / 沿桥长填充带 / 峰值表 / 逐端明细表，见下条）；**MIDAS 2D 数值对拍已闭环**——9/9、2814 项、0 失败，见 `cases/midas_validation_report.md`；3D/非线性/自定义单元仍未逐项对拍。Word/DOCX 与 PDF 计算书已支持，含承载力逐项复核章。两条边界的逐条说明见 `使用说明.md` 第十一章。
+- [ ] **P4** 成果层：**3D 包络视图已闭环**（结构云图 / 沿桥长填充带 / 峰值表 / 逐端明细表，见下条）；**MIDAS 2D 数值对拍已闭环**——10/10、3121 项、0 失败，见 `cases/midas_validation_report.md`；3D/非线性/自定义单元仍未逐项对拍。Word/DOCX 与 PDF 计算书已支持，含承载力逐项复核章。两条边界的逐条说明见 `使用说明.md` 第十一章。
 
 ### 2D 模态明细（`BASIS=xy`，第九次）
 
@@ -593,7 +593,7 @@ Newton 一层**：FE `fem_2d.hpp` 新增 `NewtonStep2D` / `NewtonTrace2D` 挂进
    FEM/ANSYS → 对比」等跨工况端到端；`cases/run_lane_cases.py` NL02 打通
    「自然语言 → JTG D60 车道 → 影响线包络 S_Q → 三组合」（B\* 档：无 ANSYS
    车道通道）；`verify_lane_load.py` 20/20 守卫车道词识别 / Lane2D 映射 /
-   qk-Pk-μ 规范参数 / 真实组合消费。**已做 2D 9 算例**：非同源 MIDAS 对拍（见 `cases/midas_validation_report.md`）；
+   qk-Pk-μ 规范参数 / 真实组合消费。**已做 2D 10 算例**：非同源 MIDAS 对拍（见 `cases/midas_validation_report.md`）；
    **仍未做**：承载力验算（opt-in）。历次改动未改内核，能力矩阵
    P/N 项（Timoshenko、B5、σl2 沿程分布等）一律不升格。
 7. **回归可信度三层（第 4 条的补丁）**：第 4 条的 `check` 只读归档指纹，
@@ -849,7 +849,7 @@ B2 最后两格（ANSYS / Abaqus / MIDAS 多格式导出、`.mct` 反向导入�
   `errors` 写 `dimension_not_plane` 且 `spec=None`，**绝不静默投影丢信息**。
 - **有损项只登记不还原**：车道 / 影响线 / 成桥态 / 施工阶段 / 自重 /
   预应力 / β 角 / DBUSER / 分布荷载一律进 `warnings`、不补 0、不猜值。
-- **仍 `P ≠ Y`**：2D 版格式覆盖窄于 3D、无 GUI 入口、MIDAS 2D 9 算例已对拍、3D 未覆盖
+- **仍 `P ≠ Y`**：2D 版格式覆盖窄于 3D、无 GUI 入口、MIDAS 2D 10 算例已对拍、3D 未覆盖
   （见 `cases/midas_validation_report.md`）；3D `.mct` 反向导入是 `mct_io.MctImport` 的完整双向互导，
   2D 只是平面专用平行链，不等于 3D。
 - **默认零污染 / FE 仓零改动**：本轮不改 `export_formats.py` / `mct_io.py` /

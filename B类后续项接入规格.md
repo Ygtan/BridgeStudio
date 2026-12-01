@@ -602,7 +602,7 @@ opt-in，默认 `REFERENCE` / `STABILITY=0` 输出逐位不变；② CB3D23
     （`errors` 写 `dimension_not_plane` 且 `spec=None`、绝不静默投影丢信息）；
     不写 z / 6dof / `IYY`·`IZZ`·`IXX`、缺项标「不适用」不补 0，z=0 与
     平面外 dof 固定等格式占位逐条进 `warnings`；2D 只有模块 API + CLI、
-    **无 GUI 入口**；MIDAS 2D 9 算例已对拍、3D 未覆盖（见 `cases/midas_validation_report.md`）；有损项（车道 /
+    **无 GUI 入口**；MIDAS 2D 10 算例已对拍、3D 未覆盖（见 `cases/midas_validation_report.md`）；有损项（车道 /
     影响线 / 成桥态 / 施工阶段 / 自重 / 预应力 / β 角 / DBUSER / 分布荷载）
     只登记不还原；默认 `.dat` / 默认 `.result` / 默认 HTML 逐位不变、
     12 格 `DEFAULT_DAT_SHA` 与 FE 37 个黄金基线不刷新；FE 仓本轮零改动、

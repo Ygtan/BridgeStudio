@@ -53,6 +53,7 @@ CASES = {
     "CB02": ("CB02_three_span_continuous_beam", "cb02_3span"),
     "CB03": ("CB03_selfweight", "cb03_selfweight"),
     "CB04": ("CB04_point_loads", "cb04_point_loads"),
+    "CB05": ("CB05_elastic_support", "cb05_elastic_support"),
     "NL01": ("NL01_nl_driven_two_span", "nl01_2span"),
     "NL03": ("NL03_nl_multi_point_loads", "nl03_multi_point"),
     "NL04": ("NL04_nl_mixed_supports", "nl04_mixed_support"),

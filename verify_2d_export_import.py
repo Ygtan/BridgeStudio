@@ -245,8 +245,8 @@ def group_b() -> None:
           and len(warnings) > 0, str(len(warnings)))
 
     top = {"schema", "dimension", "bridge", "materials", "section_types",
-           "nodes", "elements", "boundary_conditions", "loads"}
-    check("9 个顶层键恰好齐全（多一少一都不通过）", set(plane) == top,
+           "nodes", "elements", "boundary_conditions", "spring_boundaries", "loads"}
+    check("10 个顶层键恰好齐全（多一少一都不通过）", set(plane) == top,
           str(sorted(set(plane) ^ top)))
     check("schema == plane_frame_2d/v1", plane["schema"] == "plane_frame_2d/v1")
     check("dimension == 2D", plane["dimension"] == "2D")
@@ -378,6 +378,33 @@ def group_c() -> None:
     check("MIDAS *CONSTRAINT 6 位码平面外位（第 3/4/5 位）恒 1",
           len(codes) >= 1 and all(len(c) == 6 and c[2:5] == "111"
                                   for c in codes), str(codes))
+
+    # 接地弹簧：BoundaryDef.k>0 必须写进 MCT *SPRING，且对应 DY 不再是刚性约束。
+    sspec = spec.model_copy(deep=True)
+    sspec.boundaries[0].dofs = "2"
+    sspec.boundaries[0].k = 2e6
+    splane, _ = E.to_plane(sspec)
+    check("to_plane 保留 spring_boundaries（node/dofs/k）",
+          len(splane["spring_boundaries"]) == 1
+          and int(splane["spring_boundaries"][0]["node_id"]) == int(sspec.boundaries[0].node)
+          and splane["spring_boundaries"][0]["dofs"] == ["UY"]
+          and math.isclose(splane["spring_boundaries"][0]["stiffness"], 2e6))
+    sp = OUT / "spring.mct"
+    E.write_midas_2d(splane, sp)
+    smct = read(sp)
+    check("MIDAS MCT 写 *SPRING LINEAR（SDy=2e6）",
+          "*SPRING" in smct and "LINEAR, 0, 2000000, 0, 0, 0, 0" in smct)
+    srows = section_data_lines(smct, "*CONSTRAINT")
+    srow = [r for r in srows if r.split(",")[0].strip() == str(sspec.boundaries[0].node)]
+    check("弹簧节点 *CONSTRAINT 的 DY 位为 0（不是刚性支座）",
+          len(srow) == 1 and len(srow[0].split(",")) >= 2
+          and srow[0].split(",")[1].strip()[1] == "0", str(srow))
+    simp = E.read_mct_2d_text(smct)
+    check("MCT *SPRING 反解为 BoundaryDef.k=2e6",
+          simp.errors == []
+          and any(math.isclose(float(b.k), 2e6, rel_tol=1e-9)
+                  and "2" in str(b.dofs) for b in (simp.spec.boundaries if simp.spec else [])),
+          str([(b.node, b.dofs, b.k) for b in (simp.spec.boundaries if simp.spec else [])]))
 
     # 三个写出器各自单独调用，与 export_2d_all 对应文件逐字节一致。
     plane2, _ = E.to_plane(spec)
@@ -759,7 +786,7 @@ def group_i() -> None:
     check("矩阵如实边界 P ≠ Y / 不等于 3D / 无 GUI 入口",
           "P ≠ Y" in mat and "不等于 3D" in mat and "无 GUI 入口" in mat)
     check("矩阵如实写明 MIDAS 2D 已对拍 3D 未覆盖",
-          "MIDAS 2D 9 算例已对拍" in mat and "3D 未覆盖" in mat)
+          "MIDAS 2D 10 算例已对拍" in mat and "3D 未覆盖" in mat)
     cloud = [ln for ln in mat.splitlines()
              if ln.startswith("| 3D 活载包络结构云图")]
     check("矩阵云图格仍 | N | Y |（P4 成果层，未计入 9P）",
