@@ -90,15 +90,15 @@ def main() -> int:
          and "306 项逐值检查，0 失败" in text),
         ("IND01 最差误差", "1.0000147e-06" in text),
         ("三方章节", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解" in text),
-        ("三方 11/11", "**11/11 PASS**" in text
-         and "**2521 项逐值检查，0 失败**" in text),
+        ("三方 12/12", "**12/12 PASS**" in text
+         and "**3087 项逐值检查，0 失败**" in text),
         ("三方 CB3D01 186 项",
          "| CB3D01 | 186 项，`3.762e-08` | 186 项，`3.752e-08` |"
          in text),
         ("三方 ANSYS/Midas 交叉", "186 项，`4.567e-10`" in text),
         ("三方 b4 口径边界", "普通 `*_disp.csv` 是另一荷载工况" in text
          and "没有反力段" in text),
-        ("三方覆盖 10 个 2D", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解（10 个 2D + CB3D01）"
+        ("三方覆盖 10 个 2D", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解（10 个 2D + CB3D01/02）"
          in text and "10 个 2D 算例才有" in text),
         ("独立 APDL 参考口径", "nodalized_force_ref(\"CB01\")" in text),
         ("CB3D14 尝试边界", "### 10.3 CB3D14 Midas 可表达性尝试" in text
@@ -111,10 +111,13 @@ def main() -> int:
         ("C 类小转角边界", "共转几何缩短" in text and "明确不列入" in text),
         ("C 类车道边界", "不等于 Midas 移动荷载包络验证" in text),
         ("C 类 8 项剩余", "### 11.3 仍无 Midas 可比子集的 8 项" in text),
+        ("剩余 18 项证据总表", "### 11.4 其余 18 项的现有验证证据（非 Midas）"
+         in text and "并非完全未验证" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),
-                        ("NL05", 75), ("NL06", 63), ("CB3D01", 186)):
+                        ("NL05", 75), ("NL06", 63), ("CB3D01", 186),
+                        ("CB3D02", 186)):
         checks.append((f"三方行 {name}",
                        bool(re.search(rf"^\|\s*{name}\s*\|\s*{count} 项，", text, re.M))))
     for c in ("CB3D24", "CB3D26", "CB3D30", "NL02", "NL07"):

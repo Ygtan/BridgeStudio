@@ -13,14 +13,15 @@
   2. FEM vs Midas  （自研内核 vs 商业软件 B）
   3. ANSYS vs Midas（两个商业软件互相印证）
 
-当前覆盖 10 个 2D 算例（FEM .result 全量位移/反力）与 CB3D01（3D，FEM report
-全量位移）。3D 的 FEM report 无反力段，故 3D 反力组以 ANSYS b4 反力为共同
+当前覆盖 10 个 2D 算例（FEM .result 全量位移/反力）与 CB3D01/CB3D02
+（3D，FEM report 全量位移）。3D 的 FEM report 无反力段，故 3D 反力组以
+ANSYS b4 反力为共同
 参考，比较 ANSYS vs Midas，不冒充 FEM 反力。内力因 Midas 走一致节点荷载、
 与真实分布荷载端口径不同，单独用 nodalized FEM 参考，见 2D/3D 对拍器，
 不在此三方位移/反力表内。
 
 用法::
-    python midas_triangulate.py [--case CB01|...|CB3D01|--all]
+    python midas_triangulate.py [--case CB01|...|CB3D02|--all]
                                 [--out out/midas_triangulate_result.txt]
 """
 from __future__ import annotations
@@ -60,6 +61,7 @@ CASES_2D = {
 }
 CASES_3D = {
     "CB3D01": ("CB3D01_three_span_box_beam_3d", "cb3d01_3span"),
+    "CB3D02": ("CB3D02_space_effects", "cb3d02_space"),
 }
 CASES = {**CASES_2D, **CASES_3D}
 ATOL, RTOL = 1e-9, 1e-3
@@ -136,12 +138,12 @@ def case_2d(case: str, api: MidasAPI) -> dict:
     return _summarize(case, groups)
 
 
-def cb3d01(api: MidasAPI) -> dict:
-    """3D 箱梁：FEM report vs ANSYS b4 / Midas，反力组为 ANSYS b4 vs Midas。"""
-    cdir, stem = CASES["CB3D01"]
+def case_3d(case: str, api: MidasAPI) -> dict:
+    """3D：FEM report vs ANSYS b4 / Midas，反力组为 ANSYS b4 vs Midas。"""
+    cdir, stem = CASES_3D[case]
     base = CASES_DIR / cdir / stem
     model = parse_dat_3d(Path(f"{base}.dat"))
-    build_model_3d(api, model, "CB3D01")
+    build_model_3d(api, model, case)
     api.post("/doc/anal", {}, timeout=180)
 
     fem_disp = parse_fem_report_3d(Path(f"{base}.report.txt"))["disp"]
@@ -182,13 +184,13 @@ def cb3d01(api: MidasAPI) -> dict:
                 continue
             groups["reac_ansys"].append(_cross(f"N{nid}-{fld}", ref[i],
                                                 float(m[fld])))
-    return _summarize("CB3D01", groups)
+    return _summarize(case, groups)
 
 
 from functools import partial  # noqa: E402
 
 RUNNERS = {name: partial(case_2d, name) for name in CASES_2D}
-RUNNERS["CB3D01"] = cb3d01
+RUNNERS.update({name: partial(case_3d, name) for name in CASES_3D})
 
 
 def main() -> int:
