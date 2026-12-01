@@ -58,3 +58,6 @@ cases/.regression/recompute_report.json
 
 # ---- WorkBuddy 会话工作记忆（不入库）----
 .workbuddy/
+
+# ---- Midas API 密钥（禁止入库）----
+midas_api_config.json
