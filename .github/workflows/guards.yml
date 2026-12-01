@@ -42,6 +42,7 @@ jobs:
             ansys_bridge.py solve_2d.py combination.py \
             discrete_spec.py discrete_nl.py discrete_solve.py \
             discrete_topology.py \
+            midas_api_client.py midas_batch_compare.py midas_compare_cb01.py \
             app.py ui_discrete.py \
             cases/*.py
 
@@ -136,6 +137,9 @@ jobs:
 
       - name: 8/9 分档计算书合流守卫（纯标准库，45 份报告 / 238 项）
         run: python cases/verify_calcbook.py
+
+      - name: 8b/9 MIDAS 对拍报告与密钥卫生守卫（纯离线，不调用云端 API）
+        run: python cases/verify_midas_report.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

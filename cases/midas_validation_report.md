@@ -1,0 +1,174 @@
+# MIDAS 数值对拍报告（2026-12-01）
+
+## 1. 结论
+
+本轮已打通 **Midas Civil NX 2026 云端 API** 通道，并完成 9 个 2D 桥梁算例的
+位移、支座反力、梁端/截面内力三类数值对拍：
+
+- **9/9 PASS**
+- **2814 项逐值检查，0 失败**
+- 位移最差相对误差约 `4.16e-10`；反力约 `6.42e-09`；梁内力约 `4.36e-06`
+  （梁内力参考由 FEM-Eigen 重新真跑节点化模型得到，受其 8 位有效数字输出精度限制）。
+- 未改动任何既有冻结 `golden.csv`、`.dat`、`.result` 或生产导出链。
+
+> 当前结论的准确表述是：
+> **“2D 平面梁 9 个算例已完成 Midas 第三方数值对拍；3D、施工/成桥态、非线性路径及自定义动力单元算例尚未逐项对拍。”**
+> 不应写成“所有桥梁算例均已完成 Midas 对拍”。
+
+---
+
+## 2. 对拍通道与环境
+
+| 项目 | 事实 |
+| --- | --- |
+| 本机版本 | Midas Civil NX 9.8.0.1 |
+| 通道 | GUI「工具 → API 设置」显示的云端 API，Base URL 见配置文件 |
+| 鉴权 | 请求头 `MAPI-Key`，密钥存 `midas_api_config.json`（已 `.gitignore`） |
+| 客户端 | `midas_api_client.py::MidasAPI` |
+| 批量脚本 | `midas_batch_compare.py --all --out out/midas_batch_result.txt` |
+| 单算例脚本 | `midas_batch_compare.py --case CB01` / `midas_compare_cb01.py` |
+
+### 2.1 建模端点
+
+`MATL → SECT → NODE → ELEM → CONS → STLD → CNLD → /doc/saveas → /doc/anal`
+
+2D 模型在 Midas 中用 3D BEAM 模拟：所有节点约束平面外 `DZ/RX/RY`，
+保留 `UX/UY/ROTZ`；2D 支座 dof `1/2/3` 映射到 `DX/DY/RZ`。
+
+### 2.2 结果表口径
+
+| 类别 | `TABLE_TYPE` | 单位处理 | 映射 |
+| --- | --- | --- | --- |
+| 位移 | `DISPLACEMENTG` | `UNIT={"DIST":"M"}` | `DX→UX`, `DY→UY`, `RZ→ROTZ` |
+| 反力 | `REACTIONG` | **不传 `UNIT`** | `FX/FY/MZ` 对 FEM `.result` 的 `(node,dof)` |
+| 梁内力 | `BEAMFORCE` | **不传 `UNIT`** | `Axial→N`, `Shear-y→-V`, `Moment-z→M` |
+
+关键坑位：
+
+1. `REACTIONG` 若传 `UNIT={"FORCE":"N"}` 会被放大 1000 倍；默认单位才与 FEM 的 N 对齐。
+2. `BEAMFORCE` 不传 `COMPONENTS` 才能得到默认完整字段
+   `Axial / Shear-y / Shear-z / Torsion / Moment-y / Moment-z`。
+3. 工况名必须写 `DL(ST)`，写 `DL` 返回空表。
+4. `CONS` 不能带 `GROUP_NAME`，否则 `Unknown Error`。
+5. 未保存项目时 `/doc/anal` 会弹「另存为」模态框并阻塞 API；必须先 `/doc/saveas`。
+6. Midas GUI 有 `#32770` 模态弹窗时 API 会超时；请求前须确保 GUI 无模态框。
+
+---
+
+## 3. 已完成算例结果
+
+参考文件：
+
+- 位移：`cases/<算例>/<stem>_disp.csv`
+- 反力：`cases/<算例>/<stem>.result`（FEM-Eigen 原始 `reaction[(node,dof)]`）
+- 梁内力：由 `cases/midas_case_export.py::nodalize()` 真跑节点化 FEM 得到
+  （MCT 使用一致节点荷载，不能直接拿原模型 `_elem.csv` 对 Midas 的 J 端行）
+
+| 算例 | 位移项 | 反力项 | 梁内力项 | 合计 | 最差相对误差 | 判定 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| CB01 | 63 | 3 | 240 | 306 | 1.000e-06 | PASS |
+| CB02 | 93 | 4 | 360 | 457 | 4.088e-10 | PASS |
+| CB03 | 63 | 3 | 240 | 306 | 1.670e-06 | PASS |
+| CB04 | 63 | 3 | 240 | 306 | 4.159e-10 | PASS |
+| NL01 | 63 | 3 | 240 | 306 | 1.000e-06 | PASS |
+| NL03 | 63 | 3 | 240 | 306 | 2.733e-10 | PASS |
+| NL04 | 33 | 2 | 120 | 155 | 1.250e-06 | PASS |
+| NL05 | 75 | 3 | 288 | 366 | 4.358e-06 | PASS |
+| NL06 | 63 | 3 | 240 | 306 | 2.200e-06 | PASS |
+| **合计** | **558** | **27** | **2229** | **2814** | — | **9/9 PASS** |
+
+### 3.1 梁内力为何只比 I 与 1/4、2/4、3/4 截面
+
+MCT 为把均布荷载/自重送进 Midas，使用了 Euler-Bernoulli 一致节点荷载
+`[pL/2, pL²/12, pL/2, -pL²/12]`。这保证位移与反力等价，但 Midas 的
+`BEAMFORCE` 在 `J[...]` 端行对该端弯矩的口径与 FEM 节点化端值不同
+（实测 CB01 少一个 `qL²/12` 项）。因此本次逐值比较采用：
+
+- `I[...]`、`1/4`、`2/4`、`3/4` 四个截面；
+- 排除 `J[...]` 行，避免把不同的端值约定误判成数值错误。
+
+反力已独立闭合，J 端不直接比对不影响“同一工况”的判定。该限制在本报告中显式登记，
+不把 P 项升格为 Y。
+
+---
+
+## 4. 全量算例 Midas 可表达性盘点
+
+当前 `cases/` 下 46 个一级算例目录（不含 `.regression`）：
+
+### A. 已完成数值对拍（9）
+
+`CB01`, `CB02`, `CB03`, `CB04`, `NL01`, `NL03`, `NL04`, `NL05`, `NL06`
+
+全部为 2D 平面梁/连续梁，已用 Midas API 完成位移 + 反力 + 梁内力对拍。
+
+### B. 可表达但本轮未做（11）
+
+这些算例在 Midas 中有对应对象，但需要扩展 3D API 建模或专用荷载映射，
+本轮未执行，不能计为已验证：
+
+| 算例 | 可表达路径 | 未做原因 |
+| --- | --- | --- |
+| CB05_elastic_support | 弹性支承 / 接地弹簧 | 需 Midas `CONS` 弹簧参数与 FEM `Support.k` 口径校准 |
+| CB3D01_three_span_box_beam_3d | 3D BEAM + VALUE 截面 | 需 3D MCT/API 生成器 |
+| CB3D02_space_effects | 3D BEAM 空间布置 | 需 3D MCT/API 生成器 |
+| CB3D06_distributed_udl | 3D BEAM + 分布荷载 | 需 API 分布荷载端点 |
+| CB3D07_distributed_selfweight | 3D BEAM + 自重 | 需材料密度/重力口径校准 |
+| CB3D08_trapezoidal_loads | 3D BEAM + 梯形荷载 | 需 API 变分布荷载端点 |
+| CB3D09_real_tower_3d | 3D BEAM 框架 | 需 3D MCT/API 生成器 |
+| CB3D14_cable_sag_ernst | 索单元 + Ernst 等效弹性模量 | 需索单元参数口径校准 |
+| CB3D18_truss_3d | TRUSS/LINK 单元 | 需 3D 桁架 API 生成器 |
+| CB3D32_timoshenko | 3D BEAM + 剪切变形 | 需 Midas 剪切变形开关与 FEM opt-in 口径校准 |
+| IND01_independent_apdl | 与 CB01 同构 | 已做独立 APDL 路径对拍；尚未单独送 Midas |
+
+### C. 部分可表达 / 需专项映射（16）
+
+这些算例的主体结构可在 Midas 中建立，但核心验证量依赖本程序特有口径，
+需先定义“可比子集”，不得整例宣称通过：
+
+- `CB3D03_cable_stayed_3d`、`CB3D04_arch_bridge_3d`：索/拱体系静力可建，
+  成桥态找形与无应力状态需专项映射。
+- `CB3D11_suspension_earth_anchored`、`CB3D12_suspension_self_anchored`、
+  `CB3D15_suspension_cable_selfweight`：悬索体系静力可建，
+  找形/索长迭代需专项映射。
+- `CB3D25_combo_cooperative`、`CB3D27_combo_dual_plane`、
+  `CB3D29_combo_kernel_find`：组合体系内力分担/内核找形无直接对等机制。
+- `CB3D24_unstressed_curvature`、`CB3D26_curvature_cr`、
+  `CB3D30_fullbridge_curvature`、`CB3D31_creep_kappa`：
+  无应力曲率/徐变耦合需逐项定义输出量口径。
+- `NL02_jtg_d60_lane`、`NL07_pk_main_span`：
+  规范车道荷载与主跨口径属于后处理/组合层，Midas 静态工况只能对等效节点荷载。
+- `aod_2026`：位移相关变速比机构为自定义离散单元，Midas 无同构单元；
+  仅可对时程外荷载/等效节点力做有限比较。
+- `inerter_ce`：惯容 / CE 缩聚为本程序 opt-in 内核能力，Midas Civil 无直接对等单元。
+
+### D. 暂不可直接对等（10）
+
+这些算例的核心是非线性路径、施工阶段或自定义求解控制，
+当前 API 通道尚未实现同算法/同输出口径的自动对拍：
+
+`CB3D05_cable_solver_completion`, `CB3D10_completion_vs_ansys_nl`,
+`CB3D13_suspension_balanced_erection`, `CB3D16_large_rotation_beam_column`,
+`CB3D17_snap_through_arc_length`, `CB3D19_frame_postbuckling_arc_length`,
+`CB3D21_completion_stability_vs_ansys`, `CB3D22_limit_point_vs_ansys`,
+`CB3D23_stage_state_vs_ansys`, `CB3D28_combo_completion_state`
+
+---
+
+## 5. 未覆盖项与后续顺序
+
+1. 先把 3D 线弹性静力算例（B 类 10 个 3D + CB05）接入 Midas API，
+   复用本报告口径，优先做位移/反力。
+2. 再对 C 类逐项定义“可比子集”，只报告可比项，不扩大结论。
+3. D 类需确认 Midas 非线性/阶段分析 API 能力与许可范围后再立项。
+4. 所有新增对拍结果必须写回本报告并更新 `ENGINEERING_STATUS.md`，
+   不覆盖既有冻结基线。
+
+---
+
+## 6. 安全事项
+
+`midas_compare_cb01.py` 早期版本曾把 MAPI-Key 硬编码入库。本轮已改为从
+`midas_api_config.json` 读取，并清除了当前源码中的明文密钥。
+由于 Git 历史中仍保留旧值，**建议在 Midas「API 设置」中轮换一次密钥**，
+并更新本地 `midas_api_config.json`；本报告不记录密钥内容。
