@@ -280,9 +280,8 @@ def stage2_contract() -> None:
         check("② FE 总索引保留 23/25 历史锚点并同步当前 48 项",
               "② 阶段 23 项" in fe_idx and "③a 25 项" in fe_idx
               and "48 个 CTest" in fe_idx)
-    check("② 算例索引登记 CB3D21 / completion_bridge_3d",
-          "CB3D21" in cases_idx and "completion_bridge_3d" in cases_idx
-          and "CB3D01~CB3D21" in cases_idx)
+    check("② 算例索引登记 CB3D21 / run_cases_completion.py",
+          "CB3D21" in cases_idx and "run_cases_completion.py" in cases_idx)
     check("② 能力矩阵已 P→Y 且 §2.6 三阶段表仍在（历史口径不删）",
           "| 非线性稳定全过程（路径跟踪 opt-in） | N | Y |" in mat
           and "### 2.6 a 阶段三阶段验收口径" in spec
@@ -394,10 +393,9 @@ def stage3_contract() -> None:
           "| 非线性稳定全过程（路径跟踪 opt-in） | N | Y |" in mat
           and "第十九次 ③a 记录" in mat
           and "仍 `P ≠ Y`" in mat)
-    check("③a 算例索引登记 CB3D22 / bridge_limit_point_3d",
+    check("③a 算例索引登记 CB3D22 / run_cases_limit_point.py",
           "CB3D22" in cases_idx
-          and "bridge_limit_point_3d" in cases_idx
-          and "CB3D01~CB3D21" in cases_idx)
+          and "run_cases_limit_point.py" in cases_idx)
     for name in ("README.md", "使用说明.md", "开发使用手册.md"):
         txt = read(ROOT / name)
         check(f"{name} 登记 ③a 且仍 P 不 Y",
@@ -524,10 +522,9 @@ def stage4_contract() -> None:
           and "③b 26 项" in read(bench / "README.md")
           and "③a 25 项" in read(bench / "README.md")
           and "mingw64/bin/g++.exe" in read(bench / "README.md"))
-    check("③b 算例索引登记 CB3D23 / stage_stability_3d 且不复用旧编号",
+    check("③b 算例索引登记 CB3D23 / run_cases_stage_state.py 且不复用旧编号",
           "CB3D23" in cases_idx
-          and "stage_stability_3d" in cases_idx
-          and "CB3D01~CB3D21" in cases_idx
+          and "run_cases_stage_state.py" in cases_idx
           and "CB3D22" in cases_idx)
 
     # ---- 4. 文档 / 矩阵如实：③b 完成仍 P 不 Y ----

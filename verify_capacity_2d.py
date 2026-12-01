@@ -175,6 +175,10 @@ def contract() -> None:
         check(f".dat 不含 {token}", token not in b)
     check("*R 仍只写内核认识的实常数", "WT=0.6" in b and "I=0.45" in b)
     for (kind, dim), builder in MD.BUILDERS.items():
+        if builder == "discrete":
+            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
+            continue
         dat = ModelDoc(kind, dict(MD.DEFAULTS[builder]),
                        dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]

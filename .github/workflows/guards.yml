@@ -127,6 +127,13 @@ jobs:
       - name: 5s/9 三支路位移相关变速比守卫（解析/建模/基频/多规则回读）
         run: python cases/verify_discrete_multi_var.py
 
+      - name: 5t/9 预应力专项守卫（损失/沿程/阶段张拉，纯离线）
+        run: |
+          python verify_prestress_loss_2d.py
+          python verify_stage_prestress.py
+          python verify_stage_tension_2d.py
+          python verify_stage_tension_3d.py
+
       - name: 6/9 统一自然语言入口守卫（CB01~CB05 逐位复现冻结归档）
         run: |
           python cases/verify_unified_entry.py

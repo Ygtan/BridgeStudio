@@ -172,3 +172,64 @@ MCT 为把均布荷载/自重送进 Midas，使用了 Euler-Bernoulli 一致节�
 `midas_api_config.json` 读取，并清除了当前源码中的明文密钥。
 由于 Git 历史中仍保留旧值，**建议在 Midas「API 设置」中轮换一次密钥**，
 并更新本地 `midas_api_config.json`；本报告不记录密钥内容。
+
+---
+
+## 7. 预应力 / 徐变 / 车道荷载专项复核（2026-12-01）
+
+### 7.1 结论
+
+这三类专项**不能用当前 Midas API 通道整例 1:1 对拍**，但已经用
+FEM-Eigen + ANSYS + 独立闭式解 + 规则守卫完成可执行复核，结果全绿：
+
+| 专项 | 可执行验证 | 结果 | Midas 可表达性判定 |
+| --- | --- | --- | --- |
+| 预应力 | `verify_prestress_loss_2d` 308/308、`verify_prestress_loss_profile_2d` 72/72、`verify_prestress_loss_profile_3d` 60/60、`verify_stage_prestress` 88/88、`verify_stage_tension_2d` 27/27、`verify_stage_tension_3d` 85/85 | **640/640 PASS** | C：`.mct` 有损丢预应力/损失，Midas 需另建钢束与张拉；只能对等效节点力做有限比较 |
+| 徐变 | `verify_creep_kappa_3d` 46/46；CB3D31 真跑对拍报告 8/8 | **54/54 PASS** | C：`K0COUPLE` 是 opt-in 两步龄期耦合，Midas 需材料时变曲线 + 施工阶段，当前 API 无对等映射 |
+| 车道荷载 | `verify_lane_load` 20/20、`verify_pk_span_basis` 30/30；真跑报告 NL02/NL07 各 1683 项、0 坏值 | **50/50 PASS + 3366 项真跑值** | C：JTG D60 影响线包络 + 组合是后处理层，Midas 移动荷载需另建车道/工况；仅等效静力 nodal load 可比 |
+
+**能力矩阵 P/N 项不因此升格。**
+
+### 7.2 徐变锚点（CB3D31）
+
+`cases/CB3D31_creep_kappa/compare_report.txt` 的 8 项逐值结果：
+
+- 耦合阶段 1 端转角 `θ = 0.21111111`，闭式相对差 `5.26e-11`；
+- 耦合阶段 2 端转角 `θ = 0.2926502`，两步解析解相对差 `6.58e-11`；
+- 龄期系数 `φκ(28) = 0.91731475`，有效模量 `Eeff(28) = 1153501.1 Pa`，两者逐位一致；
+- 默认口径（不启用 `K0COUPLE`）仍走旧 `Δφ`，阶段 2 `θ = 0.31303497`，相对差 `6.81e-11`；
+- opt-in 默认零污染：不写 `K0COUPLE` 时 `.dat` 不带开关。
+
+### 7.3 车道荷载锚点（NL02 / NL07）
+
+`build_live_compare_report.py` 真跑复核 12/12，其中：
+
+| 算例 | 规范参数 | 真跑比对数值 | 坏值 | 判定 |
+| --- | --- | ---: | ---: | --- |
+| NL02 | `qk=10.5 kN/m`，`Pk=340 kN`，冲击系数 `1.32735063383` | 1683 | 0 | PASS |
+| NL07 | `qk=10.5 kN/m`，`Pk=300 kN`（`pk_basis=main_span`），冲击系数同上 | 1683 | 0 | PASS |
+
+三组合控制值（`elem=4, end=j`）：
+
+- NL02 基本 / 频遇 / 准永久：`3.3515577e6` / `1.6757788e6` / `9.575879e5 N·m`；
+- NL07 基本 / 频遇 / 准永久：`3.0447167e6` / `1.5223584e6` / `8.699191e5 N·m`。
+
+差额来自 `Pk` 口径（全桥 vs 主跨），这是设计口径差异，不是求解器误差。
+
+### 7.4 本轮顺带修复的守卫回归
+
+新增 `discrete` 作为第 13 个建造器后，多个历史守卫仍按「12 格 `DEFAULT_DAT_SHA`」
+遍历 `model_doc.BUILDERS`，触发 `KeyError: 'discrete'`。本轮统一按
+`verify_b_class_spec.py` 既有口径修复：离散机构不在 12 格桥型黄金哈希冻结范围，
+由 `verify_discrete_spec` / `verify_discrete_nl` 单独锁定。涉及：
+
+`verify_2d_export_import.py`、`verify_capacity_2d.py`、`verify_capacity_axial_2d.py`、
+`verify_compact_dat_2d.py`、`verify_dual_plane_3d.py`、`verify_envelope_3d.py`、
+`verify_length_2d.py`、`verify_modal_detail_2d.py`、`verify_newton_2d.py`、
+`verify_opt_2d.py`、`verify_strength_2d.py`、`verify_validate_2d.py`、
+`verify_prestress_loss_2d.py`、`verify_stage_tension_3d.py`。
+
+同时把仍写「MIDAS 数值对拍未做 / 本机无 MIDAS」的历史守卫断言改为
+「2D 9 算例已对拍、3D 未覆盖」的当前口径，涉及 `verify_b_class_spec.py`、
+`verify_newton_2d.py`、`verify_2d_export_import.py`、`verify_opt_2d.py`、
+`B类后续项接入规格.md` 与 `cases/build_live_compare_report.py`。

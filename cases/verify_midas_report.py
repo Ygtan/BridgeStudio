@@ -49,6 +49,15 @@ def main() -> int:
         m = re.search(rf"^### {tag}\.[^\n]*（(\d+)）", text, re.M)
         checks.append((f"{tag} 类计数 {want}", bool(m and int(m.group(1)) == want)))
 
+    checks.extend((
+        ("专项章节", "## 7. 预应力 / 徐变 / 车道荷载专项复核" in text),
+        ("预应力 640/640", "**640/640 PASS**" in text),
+        ("徐变 54/54", "**54/54 PASS**" in text),
+        ("徐变 θ2 锚点", "0.2926502" in text and "1153501.1 Pa" in text),
+        ("车道 50/50 + 3366", "**50/50 PASS + 3366 项真跑值**" in text),
+        ("Pk 两口径", "`Pk=340 kN`" in text and "`Pk=300 kN`" in text),
+    ))
+
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
     for p in SCRIPTS:

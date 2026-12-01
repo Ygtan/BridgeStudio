@@ -526,6 +526,10 @@ def bs_contract() -> None:
 
     # 12 格默认 .dat 黄金哈希：本轮没有改任何 DEFAULTS 模型契约字段。
     for (kind, dim), builder in BUILDERS.items():
+        if builder == "discrete":
+            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
+            continue
         dat = ModelDoc(kind, dict(DEFAULTS[builder]), dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]
         check(f"12 格默认 .dat 黄金哈希：{builder}",

@@ -383,6 +383,10 @@ def bs_contract() -> None:
 
     # 12 格默认 .dat 黄金哈希：本轮没有改任何模型契约字段。
     for (kind, dim), builder in BUILDERS.items():
+        if builder == "discrete":
+            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
+            continue
         dat = ModelDoc(kind, dict(DEFAULTS[builder]), dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]
         check(f"12 格默认 .dat 黄金哈希：{builder}",
@@ -781,9 +785,9 @@ def fifteenth() -> None:
     check("第十五次：export_2d_formats.py 含 PLANE_DOF_NAMES / NOT_APPLICABLE / 格式占位 / warnings",
           all(k in e2d for k in (
               "PLANE_DOF_NAMES", "NOT_APPLICABLE", "格式占位", "warnings")))
-    check("第十五次：如实边界 只 P 不 Y / P ≠ Y / 无 GUI 入口 / MIDAS 数值对拍仍未做",
+    check("第十五次：如实边界 只 P 不 Y / P ≠ Y / 无 GUI 入口 / MIDAS 2D 已对拍 3D 未覆盖",
           all(k in use for k in (
-              "P ≠ Y", "无 GUI 入口", "MIDAS 数值对拍仍未做"))
+              "P ≠ Y", "无 GUI 入口", "MIDAS 2D 9 算例已对拍、3D 未覆盖"))
           and "仍 `P` 不 `Y`" in x20)
     check("第十五次：默认 .dat / .result / 默认 HTML 逐位不变、12 格 DEFAULT_DAT_SHA 不刷新",
           "逐位不变" in use and "12 格 `DEFAULT_DAT_SHA`" in use

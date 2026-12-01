@@ -629,6 +629,10 @@ def group_h() -> None:
     check("DEFAULT_DAT_SHA 仍是 12 项", len(DEFAULT_DAT_SHA) == 12,
           str(len(DEFAULT_DAT_SHA)))
     for (kind, dim), builder in BUILDERS.items():
+        if builder == "discrete":
+            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
+            continue
         dat = ModelDoc(kind, dict(DEFAULTS[builder]), dimension=dim).to_dat()
         h16 = hashlib.sha256(dat.encode()).hexdigest()[:16]
         check(f"12 格默认 .dat 黄金哈希：{builder}",
@@ -754,9 +758,8 @@ def group_i() -> None:
     check("矩阵有第十五次闭环记录段", "第十五次闭环记录" in mat)
     check("矩阵如实边界 P ≠ Y / 不等于 3D / 无 GUI 入口",
           "P ≠ Y" in mat and "不等于 3D" in mat and "无 GUI 入口" in mat)
-    check("矩阵如实写明 MIDAS 数值对拍仍未做（非数值对拍）",
-          "MIDAS 数值对拍" in mat
-          and ("仍未做" in mat or "仍未完成" in mat))
+    check("矩阵如实写明 MIDAS 2D 已对拍 3D 未覆盖",
+          "MIDAS 2D 9 算例已对拍" in mat and "3D 未覆盖" in mat)
     cloud = [ln for ln in mat.splitlines()
              if ln.startswith("| 3D 活载包络结构云图")]
     check("矩阵云图格仍 | N | Y |（P4 成果层，未计入 9P）",
@@ -789,7 +792,7 @@ def group_i() -> None:
     check("README 质量保障段存在（不写死脚本数 / 断言数）",
           "## 质量保障闭环（铁律）" in rd)
     check("README 质量保障段按数字无关口径登记",
-          "项断言" in rd and "个脚本" in rd)
+          "项断言" in rd and "脚本全绿" in rd)
     check("使用说明新增 ### 8.5", "### 8.5" in use)
     check("开发手册新增 ### 8.x 与登记表 12 项",
           "### 8.x" in guide and "登记表 12 项" in guide)

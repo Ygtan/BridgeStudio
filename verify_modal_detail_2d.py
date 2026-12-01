@@ -281,6 +281,10 @@ def defaults() -> None:
           sorted(tabs) == ["modal_detail_table", "modal_shape_table",
                            "modal_table"], str(sorted(tabs)))
     for (kind, dim), b in model_doc.BUILDERS.items():
+        if b == "discrete":
+            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
+            continue
         dat = model_doc.ModelDoc(
             kind, dict(model_doc.DEFAULTS[b]), dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]

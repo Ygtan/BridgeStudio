@@ -379,6 +379,10 @@ def wide_numbering() -> None:
     """紧凑分块编号：默认哈希已刷新、宽参数号段自洽、live 闭式解同源。"""
     print("\n[5] 紧凑编号：默认 .dat 黄金哈希 + 宽参数自洽 + live 闭式解")
     for (kind, dim), b in BUILDERS.items():
+        if b == "discrete":
+            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
+            continue
         dat = ModelDoc(kind, dict(DEFAULTS[b]), dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]
         check(f"默认 .dat 黄金哈希：{b}", h == DEFAULT_DAT_SHA[b],

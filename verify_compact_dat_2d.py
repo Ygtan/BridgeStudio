@@ -253,6 +253,10 @@ def group_full_models() -> None:
 def group_zero_pollution() -> None:
     print("\n[6] 默认零污染")
     for (kind, dim), builder in model_doc.BUILDERS.items():
+        if builder == "discrete":
+            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
+            continue
         dat = model_doc.ModelDoc(
             kind, dict(model_doc.DEFAULTS[builder]), dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]
