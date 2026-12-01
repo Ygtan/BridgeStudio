@@ -7,7 +7,7 @@
 2. 2D 10 个 + 3D 10 个算例逐行均 PASS；
 3. 全量盘点 A/B/C/D 四类计数分别为 21/1/14/10；
 4. 3D 口径章节覆盖局部轴、固端力、自重、Timoshenko 等关键坑位；
-5. IND01 独立 APDL、CB01/CB3D01 三方一致性与 C 类 5 项可比子集已写回报告；
+5. IND01 独立 APDL、10 个 2D + CB3D01 三方一致性与 C 类 5 项可比子集已写回报告；
 6. 当前源码不含 JWT 形式明文密钥，且 .gitignore 已忽略 midas_api_config.json。
 
 本守卫不调用 Midas API，不要求云端密钥，适合 CI 运行。
@@ -90,14 +90,16 @@ def main() -> int:
          and "306 项逐值检查，0 失败" in text),
         ("IND01 最差误差", "1.0000147e-06" in text),
         ("三方章节", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解" in text),
-        ("三方 2/2", "**2/2 PASS**" in text),
+        ("三方 11/11", "**11/11 PASS**" in text
+         and "**2521 项逐值检查，0 失败**" in text),
         ("三方 CB3D01 186 项",
-         "| CB3D01 | 186 项，worst `3.762e-08` | 186 项，worst `3.752e-08` |"
+         "| CB3D01 | 186 项，`3.762e-08` | 186 项，`3.752e-08` |"
          in text),
-        ("三方 ANSYS/Midas 交叉",
-         "186 项，worst `4.567e-10`" in text),
+        ("三方 ANSYS/Midas 交叉", "186 项，`4.567e-10`" in text),
         ("三方 b4 口径边界", "普通 `*_disp.csv` 是另一荷载工况" in text
          and "没有反力段" in text),
+        ("三方覆盖 10 个 2D", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解（10 个 2D + CB3D01）"
+         in text and "10 个 2D 算例才有" in text),
         ("独立 APDL 参考口径", "nodalized_force_ref(\"CB01\")" in text),
         ("CB3D14 尝试边界", "### 10.3 CB3D14 Midas 可表达性尝试" in text
          and "不把 CB3D14 计入 Midas 已对拍算例" in text
@@ -110,6 +112,11 @@ def main() -> int:
         ("C 类车道边界", "不等于 Midas 移动荷载包络验证" in text),
         ("C 类 8 项剩余", "### 11.3 仍无 Midas 可比子集的 8 项" in text),
     ))
+    for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
+                        ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),
+                        ("NL05", 75), ("NL06", 63), ("CB3D01", 186)):
+        checks.append((f"三方行 {name}",
+                       bool(re.search(rf"^\|\s*{name}\s*\|\s*{count} 项，", text, re.M))))
     for c in ("CB3D24", "CB3D26", "CB3D30", "NL02", "NL07"):
         checks.append((f"C 类 {c} 行 PASS",
                        bool(re.search(rf"^\|\s*{c}\s*\|.*\|\s*PASS\s*\|$",

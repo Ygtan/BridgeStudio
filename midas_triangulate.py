@@ -13,14 +13,14 @@
   2. FEM vs Midas  （自研内核 vs 商业软件 B）
   3. ANSYS vs Midas（两个商业软件互相印证）
 
-当前覆盖 CB01（2D，FEM .result 全量位移/反力）与 CB3D01（3D，FEM report
+当前覆盖 10 个 2D 算例（FEM .result 全量位移/反力）与 CB3D01（3D，FEM report
 全量位移）。3D 的 FEM report 无反力段，故 3D 反力组以 ANSYS b4 反力为共同
 参考，比较 ANSYS vs Midas，不冒充 FEM 反力。内力因 Midas 走一致节点荷载、
 与真实分布荷载端口径不同，单独用 nodalized FEM 参考，见 2D/3D 对拍器，
 不在此三方位移/反力表内。
 
 用法::
-    python midas_triangulate.py [--case CB01|CB3D01|--all]
+    python midas_triangulate.py [--case CB01|...|CB3D01|--all]
                                 [--out out/midas_triangulate_result.txt]
 """
 from __future__ import annotations
@@ -46,10 +46,22 @@ from midas_batch_compare_3d import (  # noqa: E402
 from export_2d_formats import read_mct_2d_text  # noqa: E402
 
 MCT_DIR = ROOT / "out" / "midas_cases"
-CASES = {
+CASES_2D = {
     "CB01": ("CB01_two_span_continuous_beam", "cb01_2span"),
+    "CB02": ("CB02_three_span_continuous_beam", "cb02_3span"),
+    "CB03": ("CB03_selfweight", "cb03_selfweight"),
+    "CB04": ("CB04_point_loads", "cb04_point_loads"),
+    "CB05": ("CB05_elastic_support", "cb05_elastic_support"),
+    "NL01": ("NL01_nl_driven_two_span", "nl01_2span"),
+    "NL03": ("NL03_nl_multi_point_loads", "nl03_multi_point"),
+    "NL04": ("NL04_nl_mixed_supports", "nl04_mixed_support"),
+    "NL05": ("NL05_nl_unequal_supports", "nl05_unequal"),
+    "NL06": ("NL06_nl_partial_udl", "nl06_partial_udl"),
+}
+CASES_3D = {
     "CB3D01": ("CB3D01_three_span_box_beam_3d", "cb3d01_3span"),
 }
+CASES = {**CASES_2D, **CASES_3D}
 ATOL, RTOL = 1e-9, 1e-3
 
 
@@ -80,17 +92,17 @@ def _summarize(case: str, groups: dict) -> dict:
                    and all(s["checks"] > 0 for s in summary.values())}
 
 
-def cb01(api: MidasAPI) -> dict:
-    cdir, stem = CASES["CB01"]
+def case_2d(case: str, api: MidasAPI) -> dict:
+    cdir, stem = CASES_2D[case]
     res = parse_fem_result(CASES_DIR / cdir / f"{stem}.result")
     fem_disp = res["disp"]                      # {node: {u,v,rot}}
     fem_reac = res["reaction"]                  # {(node,dof): val}
     ansys_disp = read_fem(CASES_DIR / cdir / f"{stem}_disp.csv", 3)
 
-    # Midas 侧：同构 CB01 MCT 建模求解
-    mct = sorted((MCT_DIR / "CB01").glob("*.mct"))[0]
+    # Midas 侧：同构算例 MCT 建模求解
+    mct = sorted((MCT_DIR / case).glob("*.mct"))[0]
     r = read_mct_2d_text(mct.read_text(encoding="utf-8"))
-    build_model(api, r.spec, "CB01")
+    build_model(api, r.spec, case)
     api.post("/doc/anal", {}, timeout=180)
     drows = _table_rows(api, "DISPLACEMENTG",
                         ["Node", "Load", "DX", "DY", "DZ", "RX", "RY", "RZ"],
@@ -121,7 +133,7 @@ def cb01(api: MidasAPI) -> dict:
             continue
         groups["reac_midas"].append(_cmp(f"N{nid}-{fld[dof]}", fv,
                                           float(m[fld[dof]])))
-    return _summarize("CB01", groups)
+    return _summarize(case, groups)
 
 
 def cb3d01(api: MidasAPI) -> dict:
@@ -173,7 +185,10 @@ def cb3d01(api: MidasAPI) -> dict:
     return _summarize("CB3D01", groups)
 
 
-RUNNERS = {"CB01": cb01, "CB3D01": cb3d01}
+from functools import partial  # noqa: E402
+
+RUNNERS = {name: partial(case_2d, name) for name in CASES_2D}
+RUNNERS["CB3D01"] = cb3d01
 
 
 def main() -> int:
