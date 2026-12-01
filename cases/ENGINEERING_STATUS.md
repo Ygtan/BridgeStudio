@@ -15,7 +15,9 @@
 > 完成 2D 平面梁 10 个算例（CB01~CB05 / NL01 / NL03~NL06）与 3D 线弹性静力
 > 10 个算例（CB3D01/02/03/04/06/07/08/09/18/32）的位移、反力、内力数值对拍：
 > 2D **10/10 PASS、3121 项、0 失败**，3D **10/10 PASS、3198 项、0 失败**；
-> 详见 `cases/midas_validation_report.md`。这不等于全量算例通过：施工/成桥态、
+> IND01 独立手写 APDL 另做 Midas 交叉验证 **306 项、0 失败**；
+> CB01 / CB3D01 三方（FEM↔ANSYS↔Midas）一致性 **2/2 PASS**，详见
+> `cases/midas_validation_report.md` §10。这不等于全量算例通过：施工/成桥态、
 > 非线性路径、组合体系与自定义动力单元仍未逐项对拍，盘点见该报告 §4。
 
 ## 1. 已实证打通的四个环节
@@ -33,8 +35,8 @@
 | 校核报告 → 分档计算书 | `merge_calcbook.py` 35 份 `*_calcbook.html`（每章标注 A/B/C/B\* 档），`verify_calcbook.py` 181/181；只做文档合流、不重算力学、报告 SHA 未变 | ✅ 已打通（阶段 I/N，CB3D18 加入后 35/181） |
 | 映射层剩余工况 | **已落地（阶段 J/N）**：NL03 多集中力（`extract_loads` 逐条定位修复了全局串位 bug）、NL04 混合支座（fixed 在 2D 竖向弯曲退化为 pinned）、NL05 非等跨支座、NL06 局部 UDL（三弯矩闭式解直打 CSV）；原降级 note 降为解析失败时的兜底 | ✅ 可表达工况全部打通 |
 | 统一自然语言入口（阶段 K，B4 覆盖 CB05） | `run_cases.py` 的 CB01~CB04 改由等价中文描述经 `parse_full → model_spec_to_bridge` 生成；`verify_unified_entry.py` 逐位比对生成的 `.dat/.inp` 与冻结归档（CB02 显式写腹板2cm/翼缘2.5cm，CB03 自重由算例开关显式开启，CB04 按位置落节点6/16）。**阶段 B4** 起 CB05 弹性支座由 `ModelSpec.Support.k`（N/m，记数与 kN/m 换算均支持）表达、映射层落到 node 11，守卫 12/12 逐位比对；`verify_spring_support.py` 25/25（默认零污染、位置重合才落地、刚度不误读为荷载、非等跨透传） | ✅ 可表达工况全部统一，无手写入口 |
-| 独立 APDL 生成路径对拍（阶段 M） | `independent_apdl.py` 手写参数化 APDL（不经 `spec_to_apdl`）→ `IND01_independent_apdl`，真跑 ANSYS；`verify_independent_apdl.py` 12/12：两 `.inp` 结构不同（参数化 *DO vs 逐条 N/E + 独立数组/ETABLE 名），结果 CSV 与 CB01 逐位一致（最大差 0），闭式解锚点全过 | ✅ 已打通（阶段 M 本身仍 ANSYS BEAM3；第三方验证由下行 MIDAS 对拍补上） |
-| MIDAS 第三方数值对拍（2026-12-01，含 B 类 3D） | `midas_batch_compare.py --all`：2D CB01~CB05、NL01、NL03~NL06 比对 `DISPLACEMENTG`/`REACTIONG`/`BEAMFORCE`，**10/10 PASS、3121 项、0 失败**（位移 ≤4.16e-10、反力 ≤6.42e-09、梁内力 ≤4.36e-06）；`midas_batch_compare_3d.py --all`：3D CB3D01/02/03/04/06/07/08/09/18/32 建 VALUE 截面、折算一致节点荷载与自重、桁架轴力走 `TRUSSFORCE`，**10/10 PASS、3198 项、0 失败**（最差 ≤4.74e-08）；报告 `cases/midas_validation_report.md` §3.3/§9，守卫 `cases/verify_midas_report.py` 50/50 | ✅ 已打通（**2D 10 + 3D 10 算例**；非线性/自定义单元见报告 §4，不扩大结论） |
+| 独立 APDL 生成路径对拍（阶段 M） | `independent_apdl.py` 手写参数化 APDL（不经 `spec_to_apdl`）→ `IND01_independent_apdl`，真跑 ANSYS；`verify_independent_apdl.py` 12/12：两 `.inp` 结构不同（参数化 *DO vs 逐条 N/E + 独立数组/ETABLE 名），结果 CSV 与 CB01 逐位一致（最大差 0），闭式解锚点全过；`midas_compare_ind01.py` 另做 Midas 交叉验证 306 项 0 失败 | ✅ 已打通（阶段 M 本身仍 ANSYS BEAM3；第三方 Midas 验证已完成） |
+| MIDAS 第三方数值对拍（2026-12-01，含 B 类 3D） | `midas_batch_compare.py --all`：2D CB01~CB05、NL01、NL03~NL06 比对 `DISPLACEMENTG`/`REACTIONG`/`BEAMFORCE`，**10/10 PASS、3121 项、0 失败**（位移 ≤4.16e-10、反力 ≤6.42e-09、梁内力 ≤4.36e-06）；`midas_batch_compare_3d.py --all`：3D CB3D01/02/03/04/06/07/08/09/18/32 建 VALUE 截面、折算一致节点荷载与自重、桁架轴力走 `TRUSSFORCE`，**10/10 PASS、3198 项、0 失败**（最差 ≤4.74e-08）；`midas_compare_ind01.py` 独立 APDL 306 项 0 失败；`midas_triangulate.py --all` 对 CB01/CB3D01 做 FEM↔ANSYS↔Midas 三方一致性 **2/2 PASS**（位移 worst ≤3.8e-08、ANSYS↔Midas ≤4.6e-10）；报告 `cases/midas_validation_report.md` §3.3/§9/§10，守卫 `cases/verify_midas_report.py` 61/61 | ✅ 已打通（**2D 10 + 3D 10 算例**，另含 IND01 与 2 个三方算例；非线性/自定义单元见报告 §4，不扩大结论） |
 | 预应力 / 徐变 / 车道荷载专项复核（2026-12-01） | 预应力 6 组守卫 **640/640 PASS**；徐变 `verify_creep_kappa_3d` 46/46 + CB3D31 真跑 8/8（θ₂=0.2926502、φκ=0.91731475、Eeff=1153501.1 Pa）；车道荷载 `verify_lane_load` 20/20、`verify_pk_span_basis` 30/30，真跑 NL02/NL07 各 1683 项 0 坏值；三类 Midas 可表达性均记 C（仅等效子集可比）。顺带修复 14 个守卫因新增 `discrete` 触发的 `DEFAULT_DAT_SHA` 缺键回归，并同步 5 处过时 MIDAS 断言；详见 `cases/midas_validation_report.md` §7 | ✅ 可执行验证全绿；Midas 整例 1:1 对拍仍不可宣称，能力矩阵 P/N 不升格 |
 | 非等跨支座 / 局部 UDL 端到端（阶段 N） | `nl_parser` 正向识别「支座 0m 15m 40m」与「0~20m 均布」，`nl_to_bridge` 在 build 之后落地 `BoundaryDef` / 多条 `ElemLoadDef`（分数精确对齐网格：15 m 在 40 m 梁上取 24 单元→node10，不就近到 16 m）；NL05/NL06 FEM+ANSYS 双求解器 PASS，三弯矩闭式解 14 项直打 CSV（锚点 50/50）；`verify_nl_to_cases.py` 16/16 把原降级断言改为正向落地断言 | ✅ 原降级工况已打通；弹簧刚度 `k` 于阶段 B4 纳入 ModelSpec |
 

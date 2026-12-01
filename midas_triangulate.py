@@ -1,0 +1,217 @@
+# -*- coding: utf-8 -*-
+"""三方一致性验证：同一组 FEM 值，同时与 ANSYS 和 Midas 逐值比对。
+
+回答的问题是「FEM 是否同时与 ANSYS 和 Midas 相同」。做法：以 FEM-Eigen
+``.result`` / ``.report.txt`` 为**唯一参考**，各取一份同一物理量：
+
+* ANSYS 侧：读归档 ``*_disp.csv``（3D 用与 FEM 节点化荷载同口径的
+  ``*_b4_disp.csv``），与 FEM 位移逐值比。
+* Midas 侧：云端 API 建模求解后读 ``DISPLACEMENTG`` / ``REACTIONG``。
+
+因此每个量都有 (FEM, ANSYS, Midas) 三列，能同时回答：
+  1. FEM vs ANSYS  （自研内核 vs 商业软件 A）
+  2. FEM vs Midas  （自研内核 vs 商业软件 B）
+  3. ANSYS vs Midas（两个商业软件互相印证）
+
+当前覆盖 CB01（2D，FEM .result 全量位移/反力）与 CB3D01（3D，FEM report
+全量位移）。3D 的 FEM report 无反力段，故 3D 反力组以 ANSYS b4 反力为共同
+参考，比较 ANSYS vs Midas，不冒充 FEM 反力。内力因 Midas 走一致节点荷载、
+与真实分布荷载端口径不同，单独用 nodalized FEM 参考，见 2D/3D 对拍器，
+不在此三方位移/反力表内。
+
+用法::
+    python midas_triangulate.py [--case CB01|CB3D01|--all]
+                                [--out out/midas_triangulate_result.txt]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+CASES_DIR = ROOT / "cases"
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(CASES_DIR))
+
+from ansys_bridge import parse_fem_result  # noqa: E402
+from ansys_bridge_3d import parse_fem_report_3d, parse_ansys_csv_3d  # noqa: E402
+from midas_batch_compare import (  # noqa: E402
+    MidasAPI, build_model, _table_rows, read_fem,
+)
+from midas_batch_compare_3d import (  # noqa: E402
+    parse_dat_3d, build_model_3d, DISP_FIELDS,
+)
+from export_2d_formats import read_mct_2d_text  # noqa: E402
+
+MCT_DIR = ROOT / "out" / "midas_cases"
+CASES = {
+    "CB01": ("CB01_two_span_continuous_beam", "cb01_2span"),
+    "CB3D01": ("CB3D01_three_span_box_beam_3d", "cb3d01_3span"),
+}
+ATOL, RTOL = 1e-9, 1e-3
+
+
+def _cmp(name: str, fem: float, other: float) -> dict:
+    diff = abs(fem - other)
+    scale = max(abs(fem), abs(other))
+    return {"name": name, "fem": fem, "other": other, "diff": diff,
+            "rel": diff / scale if scale > 1e-9 else 0.0,
+            "ok": diff <= ATOL + RTOL * scale}
+
+
+def _cross(name: str, a: float, m: float) -> dict:
+    diff = abs(a - m)
+    scale = max(abs(a), abs(m))
+    return {"name": name, "a": a, "m": m, "diff": diff,
+            "rel": diff / scale if scale > 1e-9 else 0.0,
+            "ok": diff <= ATOL + RTOL * scale}
+
+
+def _summarize(case: str, groups: dict) -> dict:
+    summary = {}
+    for k, items in groups.items():
+        bad = sum(1 for x in items if not x["ok"])
+        worst = max((x["rel"] for x in items), default=0.0)
+        summary[k] = {"checks": len(items), "bad": bad, "worst_rel": worst}
+    return {"case": case, "summary": summary,
+            "ok": all(s["bad"] == 0 for s in summary.values())
+                   and all(s["checks"] > 0 for s in summary.values())}
+
+
+def cb01(api: MidasAPI) -> dict:
+    cdir, stem = CASES["CB01"]
+    res = parse_fem_result(CASES_DIR / cdir / f"{stem}.result")
+    fem_disp = res["disp"]                      # {node: {u,v,rot}}
+    fem_reac = res["reaction"]                  # {(node,dof): val}
+    ansys_disp = read_fem(CASES_DIR / cdir / f"{stem}_disp.csv", 3)
+
+    # Midas 侧：同构 CB01 MCT 建模求解
+    mct = sorted((MCT_DIR / "CB01").glob("*.mct"))[0]
+    r = read_mct_2d_text(mct.read_text(encoding="utf-8"))
+    build_model(api, r.spec, "CB01")
+    api.post("/doc/anal", {}, timeout=180)
+    drows = _table_rows(api, "DISPLACEMENTG",
+                        ["Node", "Load", "DX", "DY", "DZ", "RX", "RY", "RZ"],
+                        unit={"DIST": "M"})
+    rrows = _table_rows(api, "REACTIONG", ["Node", "Load", "FX", "FY", "MZ"])
+    midas_disp = {int(float(d["Node"])): d for d in drows}
+    midas_reac = {int(float(d["Node"])): d for d in rrows}
+
+    groups = {"disp_ansys": [], "disp_midas": [], "reac_midas": [],
+              "ansys_vs_midas_disp": []}
+    for nid in sorted(fem_disp):
+        f = fem_disp[nid]
+        a = ansys_disp.get(nid)
+        m = midas_disp.get(nid)
+        for key, fld in (("u", "DX"), ("v", "DY"), ("rot", "RZ")):
+            fv = f[key]
+            av = {"u": a[0], "v": a[1], "rot": a[2]}[key] if a else None
+            mv = float(m[fld]) if m else None
+            if av is None or mv is None:
+                continue
+            groups["disp_ansys"].append(_cmp(f"N{nid}-{key}", fv, av))
+            groups["disp_midas"].append(_cmp(f"N{nid}-{key}", fv, mv))
+            groups["ansys_vs_midas_disp"].append(_cross(f"N{nid}-{key}", av, mv))
+    fld = {1: "FX", 2: "FY", 3: "MZ"}
+    for (nid, dof), fv in sorted(fem_reac.items()):
+        m = midas_reac.get(nid)
+        if m is None or dof not in fld:
+            continue
+        groups["reac_midas"].append(_cmp(f"N{nid}-{fld[dof]}", fv,
+                                          float(m[fld[dof]])))
+    return _summarize("CB01", groups)
+
+
+def cb3d01(api: MidasAPI) -> dict:
+    """3D 箱梁：FEM report vs ANSYS b4 / Midas，反力组为 ANSYS b4 vs Midas。"""
+    cdir, stem = CASES["CB3D01"]
+    base = CASES_DIR / cdir / stem
+    model = parse_dat_3d(Path(f"{base}.dat"))
+    build_model_3d(api, model, "CB3D01")
+    api.post("/doc/anal", {}, timeout=180)
+
+    fem_disp = parse_fem_report_3d(Path(f"{base}.report.txt"))["disp"]
+    ansys_disp = parse_ansys_csv_3d(Path(f"{base}_b4_disp.csv"))
+    ansys_reac = parse_ansys_csv_3d(Path(f"{base}_b4_reac.csv"))
+
+    drows = _table_rows(api, "DISPLACEMENTG",
+                        ["Node", "Load"] + DISP_FIELDS, unit={"DIST": "M"})
+    rrows = _table_rows(api, "REACTIONG",
+                        ["Node", "Load", "FX", "FY", "FZ", "MX", "MY", "MZ"])
+    midas_disp = {int(float(d["Node"])): d for d in drows}
+    midas_reac = {int(float(d["Node"])): d for d in rrows}
+
+    groups = {"disp_ansys": [], "disp_midas": [], "reac_ansys": [],
+              "ansys_vs_midas_disp": []}
+    for nid in sorted(fem_disp):
+        f = fem_disp[nid]
+        a = ansys_disp.get(nid)
+        m = midas_disp.get(nid)
+        if a is None or m is None:
+            continue
+        for i, fld in enumerate(DISP_FIELDS):
+            av, mv = a[i], float(m[fld])
+            groups["disp_ansys"].append(_cmp(f"N{nid}-{fld}", f[i], av))
+            groups["disp_midas"].append(_cmp(f"N{nid}-{fld}", f[i], mv))
+            groups["ansys_vs_midas_disp"].append(_cross(f"N{nid}-{fld}", av, mv))
+
+    rfields = ["FX", "FY", "FZ", "MX", "MY", "MZ"]
+    for nid, ref in sorted(ansys_reac.items()):
+        m = midas_reac.get(nid)
+        constrained = model["bounds"].get(nid, set())
+        if m is None:
+            continue
+        for i, fld in enumerate(rfields):
+            # 与 3D 对拍器同口径：ANSYS 在无约束自由度写的是荷载残差，
+            # 只比较实际约束自由度上的反力。
+            if (i + 1) not in constrained:
+                continue
+            groups["reac_ansys"].append(_cross(f"N{nid}-{fld}", ref[i],
+                                                float(m[fld])))
+    return _summarize("CB3D01", groups)
+
+
+RUNNERS = {"CB01": cb01, "CB3D01": cb3d01}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--case", choices=list(CASES))
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--out")
+    args = ap.parse_args()
+    cases = list(CASES) if args.all else ([args.case] if args.case else ["CB01"])
+    api = MidasAPI()
+    results, lines = [], []
+    for case in cases:
+        try:
+            res = RUNNERS[case](api)
+        except Exception as exc:
+            res = {"case": case, "ok": False,
+                   "error": f"{type(exc).__name__}: {exc}"}
+        results.append(res)
+        lines.append(json.dumps(res, ensure_ascii=False))
+        print(lines[-1], flush=True)
+    lines.append("\n=== 汇总 ===")
+    for r in results:
+        if not r["ok"]:
+            detail = r.get("error", "bad=" + str(
+                sum(s["bad"] for s in r.get("summary", {}).values())))
+        else:
+            detail = ", ".join(
+                f"{k}={s['checks']}/{s['bad']} worst={s['worst_rel']:.2e}"
+                for k, s in r["summary"].items())
+        lines.append(f"  {r['case']:8} {'PASS' if r['ok'] else 'FAIL'}  {detail}")
+    lines.append(f"  合计: {sum(r['ok'] for r in results)}/{len(results)} PASS")
+    print("\n".join(lines[-len(results) - 2:]), flush=True)
+    if args.out:
+        p = Path(args.out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return 0 if all(r["ok"] for r in results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

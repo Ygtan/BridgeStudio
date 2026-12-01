@@ -13,6 +13,11 @@ CB05 另做接地弹簧力专项对拍：
   （梁内力参考由 FEM-Eigen 重新真跑节点化模型得到，受其 8 位有效数字输出精度限制）。
 - 3D 最差相对误差约 `4.74e-08`（CB3D07 位移），内力约 `4.39e-08`（CB3D09）；
   参考来自 FEM-Eigen `<stem>.report.txt` 与 ANSYS 归档 CSV。
+- IND01 独立手写 APDL 另送 Midas 对拍：**306 项逐值检查，0 失败**，
+  最差相对误差 `1.0000147e-06`（受 FEM 节点化参考 8 位有效数字限制）。
+- 三方一致性：CB01（2D）与 CB3D01（3D）以 FEM 为唯一参考，同时与 ANSYS、
+  Midas 对照，**2/2 PASS**，位移最差相对误差约 `3.8e-08`，ANSYS vs Midas
+  交叉印证约 `4.6e-10`，详见 §10。
 - 未改动任何既有冻结 `golden.csv`、`.dat`、`.result`。
 - 前处理 2D Midas 导出链已补齐接地弹簧：`BoundaryDef.k>0` 写出 MCT
   `*SPRING LINEAR`，对应自由度不再写进 `*CONSTRAINT`，Midas 可直接读取。
@@ -37,6 +42,8 @@ CB05 另做接地弹簧力专项对拍：
 | 3D 批量脚本 | `midas_batch_compare_3d.py --all --out out/midas_3d_batch_result.txt` |
 | 单算例脚本 | `midas_batch_compare.py --case CB01` / `midas_compare_cb01.py` |
 | 3D 单算例脚本 | `midas_batch_compare_3d.py --case CB3D09` |
+| 独立 APDL 脚本 | `midas_compare_ind01.py --out out/midas_ind01_result.txt` |
+| 三方一致性脚本 | `midas_triangulate.py --all --out out/midas_triangulate_result.txt` |
 
 ### 2.1 建模端点
 
@@ -150,22 +157,24 @@ CB3D03/04/09 的 CABLE/TRUSS 轴力走 Midas `TRUSSFORCE` 表，不混入 `BEAMF
 
 当前 `cases/` 下 46 个一级算例目录（不含 `.regression`）：
 
-### A. 已完成数值对拍（20）
+### A. 已完成数值对拍（21）
 
 2D（10）：`CB01`, `CB02`, `CB03`, `CB04`, `CB05`, `NL01`, `NL03`, `NL04`, `NL05`, `NL06`
 
 3D（10）：`CB3D01`, `CB3D02`, `CB3D03`, `CB3D04`, `CB3D06`, `CB3D07`,
 `CB3D08`, `CB3D09`, `CB3D18`, `CB3D32`
 
+补充（1）：`IND01_independent_apdl`（独立手写 APDL，与 CB01 同构，另做
+Midas 交叉验证 306 项、0 失败，见 §10.2）。
+
 2D 为平面梁/连续梁，CB05 另完成接地弹簧力专项对拍；3D 为线弹性静力，
 覆盖 VALUE 截面、一致节点荷载、密度/自重、斜拉索与拱、空间桁架和 Timoshenko。
 
-### B. 可表达但本轮未做（2）
+### B. 可表达但本轮未做（1）
 
 | 算例 | 可表达路径 | 未做原因 |
 | --- | --- | --- |
-| CB3D14_cable_sag_ernst | 索单元 + Ernst 等效弹性模量 | 需索单元参数口径校准；归档无普通 3D `.dat` |
-| IND01_independent_apdl | 与 CB01 同构 | 已做独立 APDL 路径对拍；尚未单独送 Midas |
+| CB3D14_cable_sag_ernst | 索单元 + Ernst 等效弹性模量 | 已尝试 Midas `TENSTR` + `NLCT` 几何非线性建模（见 §10.3），`/doc/anal` 超过 300 s 未返回，未取得可比结果；FEM 闭式解 vs ANSYS 80 段 LINK180 已 PASS |
 
 ### C. 部分可表达 / 需专项映射（14）
 
@@ -201,8 +210,9 @@ CB3D03/04/09 的 CABLE/TRUSS 轴力走 Midas `TRUSSFORCE` 表，不混入 `BEAMF
 
 ## 5. 未覆盖项与后续顺序
 
-1. B 类剩余 2 项：`CB3D14_cable_sag_ernst` 需 Ernst 等效模量与索垂度专项映射；
-   `IND01_independent_apdl` 与 CB01 同构，可单独送 Midas 做交叉验证。
+1. B 类剩余 1 项：`CB3D14_cable_sag_ernst` 需 Ernst 等效模量与索垂度专项映射，
+   本轮已做建模尝试但未取得 Midas 可比结果（§10.3）；
+   `IND01_independent_apdl` 已完成 Midas 交叉验证（306 项、0 失败）。
 2. 再对 C 类逐项定义“可比子集”，只报告可比项，不扩大结论。
 3. D 类需确认 Midas 非线性/阶段分析 API 能力与许可范围后再立项。
 4. 所有新增对拍结果必须写回本报告并更新 `ENGINEERING_STATUS.md`，
@@ -336,3 +346,79 @@ CB05 实际写出：
    `*_ansys_reac.csv`；无约束自由度上归档 CSV 写的是残差，只取实际约束自由度。
 10. **worst_rel 显著性**：低于 `1e-6` 的力/弯矩参考值按数值噪声处理，
     与 2D 对拍器一致，避免 `1.8e-9 N·m` 的近零项显示成 4% 误差。
+
+---
+
+## 10. 三方一致性与独立 APDL 交叉验证
+
+### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解（CB01 / CB3D01）
+
+用户关心的问题是「FEM 是否能与 ANSYS 和 Midas 都相同」。`midas_triangulate.py`
+以 FEM 为**唯一参考**，对同一算例同时取三列数值，不做“两两互相比对后取大意”
+的近似：
+
+- FEM 侧：2D 读 `.result`，3D 读 `<stem>.report.txt`；
+- ANSYS 侧：3D 必须用与 FEM 节点化荷载同口径的 `*_b4_disp.csv`。
+  普通 `*_disp.csv` 是另一荷载工况（如 CB3D01 节点 2 为 `-4.724e-04`，
+  b4 为 `-4.581e-04`），不能混用；
+- Midas 侧：与 §2 同构建模，读 `DISPLACEMENTG` / `REACTIONG`。
+
+| 算例 | FEM vs ANSYS 位移 | FEM vs Midas 位移 | 反力对照 | ANSYS vs Midas 位移 | 判定 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| CB01 | 63 项，worst `2.245e-08` | 63 项，worst `2.275e-08` | 3 项（FEM vs Midas），worst `0` | 63 项，worst `3.367e-10` | PASS |
+| CB3D01 | 186 项，worst `3.762e-08` | 186 项，worst `3.752e-08` | 8 项（ANSYS b4 vs Midas），worst `0` | 186 项，worst `4.567e-10` | PASS |
+| **合计** | **249** | **249** | **11** | **249** | **2/2 PASS** |
+
+口径边界（不扩大结论）：
+
+1. 3D 的 FEM report **没有反力段**，因此 CB3D01 的反力组是
+   「ANSYS b4 反力 vs Midas 反力」，不是 FEM 反力；2D 的 CB01 才有
+   FEM `.result` 反力逐值对照。
+2. 两个商业软件之间的位移交叉印证达到 `1e-10` 量级，FEM 与两者分别为
+   `1e-8` 量级，差值在 FEM 报告 8 位有效数字的舍入范围内。
+3. 内力口径不同：Midas 表走一致节点荷载，ANSYS 归档为真实分布荷载端力。
+   内力对拍需用 nodalized FEM 参考，已在 §3.1、§9.6 单独登记，不在本表内。
+4. 三方结论目前覆盖 CB01、CB3D01 两个算例，不推及全部 20 个对拍算例。
+
+### 10.2 IND01 独立手写 APDL 与 Midas 交叉验证
+
+`midas_compare_ind01.py` 用 CB01 同构 MCT 在 Midas 建模，把结果与 IND01
+**独立手写**（非 `spec_to_apdl` 产物）的 APDL 输出逐值对拍：
+
+| 类别 | 项数 | 坏值 | 最差相对误差 |
+| --- | ---: | ---: | ---: |
+| 位移 | 63 | 0 | `3.367e-10` |
+| 反力 | 3 | 0 | `0` |
+| 梁内力 | 240 | 0 | `1.0000147e-06` |
+| **合计** | **306** | **0** | **PASS** |
+
+反力参考取 CB01 `.result`（IND01 的 `*_reac.csv` 为 APDL 数组写出的累计量，
+非支座节点不可逐值比）；梁内力取 `nodalized_force_ref("CB01")`，因为 MCT
+使用一致节点荷载，而 IND01 原始 `*_elem.csv` 是真实分布荷载端力。
+最差项 `E13:2/4-M` 的 `1e-06` 来自 FEM 节点化参考的 8 位有效数字输出精度，
+不是求解器差异。
+
+### 10.3 CB3D14 Midas 可表达性尝试（未完成，不宣称通过）
+
+CB3D14 不是普通 3D `.dat` 算例：它是单根 CABLE 单元的 Ernst 等效弹模探针，
+FEM 侧为 `cable_sag_probe.exe` 调内核闭式，ANSYS 侧为 80 段 LINK180 +
+`NLGEOM,ON` + 逐段 `INISTATE,EPEL` 初应变 + 水平均布节点自重，
+对比量是 `T(L0)` 曲线、跨中垂度 `f` 与 Ernst 切线 `dT/dL0`。
+
+本轮按官方 API schema 做了建模可行性验证（探针 `out/_cb3d14_probe.py`，
+非正式对拍脚本）：
+
+| 环节 | API 字段 | 结果 |
+| --- | --- | --- |
+| 材料 / 截面 | `/db/MATL` E=195 GPa；`/db/SECT` VALUE A=0.006 | 接受 |
+| 节点 / 约束 | 81 节点 X-Z 平面；全节点锁 Y，两端锁 X/Z | 接受 |
+| 索单元 | `/db/ELEM` `TYPE=TENSTR`, `STYPE=3`, `CABLE=3`, `NON_LEN=L0_seg/L_seg≈0.9992` | 接受 |
+| 荷载 | `/db/CNLD` 逐节点 FZ（端点半载 -288.78 N，内部 -577.56 N） | 接受 |
+| 几何非线性 | `/db/NLCT` `NONLINEAR_TYPE=GEOM`, `ITERATION_METHOD=NEWTON`, 100 步 / 200 迭代 | 接受 |
+| 求解 | `/doc/saveas` 成功，`/doc/anal` **300 s 超时** | 未取得结果 |
+
+因此**不把 CB3D14 计入 Midas 已对拍算例**，也不宣称三方一致。
+其既有结论仍是：FEM 闭式解与 ANSYS 分段索链 7/7 PASS（见
+`cases/CB3D14_cable_sag_ernst/cb3d14_cable_sag_compare_report.txt`）。
+后续若继续，需先确认 Midas GUI 无模态弹窗、几何非线性许可可用，
+并把分析步数/收敛判据缩到可接受时长后重跑；在此之前维持 C/B 边界不变。

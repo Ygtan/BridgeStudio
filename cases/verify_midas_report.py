@@ -5,9 +5,10 @@
 检查：
 1. cases/midas_validation_report.md 存在且声明 2D 10/10、3121 项与 3D 10/10、3198 项；
 2. 2D 10 个 + 3D 10 个算例逐行均 PASS；
-3. 全量盘点 A/B/C/D 四类计数分别为 20/2/14/10；
+3. 全量盘点 A/B/C/D 四类计数分别为 21/1/14/10；
 4. 3D 口径章节覆盖局部轴、固端力、自重、Timoshenko 等关键坑位；
-5. 当前源码不含 JWT 形式明文密钥，且 .gitignore 已忽略 midas_api_config.json。
+5. IND01 独立 APDL 与 CB01/CB3D01 三方一致性结果已写回报告；
+6. 当前源码不含 JWT 形式明文密钥，且 .gitignore 已忽略 midas_api_config.json。
 
 本守卫不调用 Midas API，不要求云端密钥，适合 CI 运行。
 """
@@ -25,6 +26,8 @@ SCRIPTS = [
     ROOT / "midas_batch_compare.py",
     ROOT / "midas_batch_compare_3d.py",
     ROOT / "midas_compare_cb01.py",
+    ROOT / "midas_compare_ind01.py",
+    ROOT / "midas_triangulate.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -60,7 +63,7 @@ def main() -> int:
         ("3D 桁架轴力路径", "TRUSSFORCE.Force-I" in text),
     ))
 
-    for tag, want in (("A", 20), ("B", 2), ("C", 14), ("D", 10)):
+    for tag, want in (("A", 21), ("B", 1), ("C", 14), ("D", 10)):
         m = re.search(rf"^### {tag}\.[^\n]*（(\d+)）", text, re.M)
         checks.append((f"{tag} 类计数 {want}", bool(m and int(m.group(1)) == want)))
 
@@ -80,6 +83,26 @@ def main() -> int:
         ("弹簧项 2 项 PASS", "弹簧项 2 项 PASS" in text),
     ))
 
+    checks.extend((
+        ("IND01 章节", "## 10. 三方一致性与独立 APDL 交叉验证" in text),
+        ("IND01 306 项", "**306** | **0** | **PASS**" in text
+         and "306 项逐值检查，0 失败" in text),
+        ("IND01 最差误差", "1.0000147e-06" in text),
+        ("三方章节", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解" in text),
+        ("三方 2/2", "**2/2 PASS**" in text),
+        ("三方 CB3D01 186 项",
+         "| CB3D01 | 186 项，worst `3.762e-08` | 186 项，worst `3.752e-08` |"
+         in text),
+        ("三方 ANSYS/Midas 交叉",
+         "186 项，worst `4.567e-10`" in text),
+        ("三方 b4 口径边界", "普通 `*_disp.csv` 是另一荷载工况" in text
+         and "没有反力段" in text),
+        ("独立 APDL 参考口径", "nodalized_force_ref(\"CB01\")" in text),
+        ("CB3D14 尝试边界", "### 10.3 CB3D14 Midas 可表达性尝试" in text
+         and "不把 CB3D14 计入 Midas 已对拍算例" in text
+         and "`/doc/anal` **300 s 超时**" in text),
+    ))
+
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
     for p in SCRIPTS:
@@ -91,7 +114,7 @@ def main() -> int:
         print("FAIL verify_midas_report:", ", ".join(bad))
         return 1
     print(f"PASS verify_midas_report: {len(checks)}/{len(checks)} "
-          "2D/3D 各 10/10 对拍结果、盘点计数与密钥卫生均通过")
+          "2D/3D 各 10/10 对拍结果、IND01/三方结论、盘点计数与密钥卫生均通过")
     return 0
 
 
