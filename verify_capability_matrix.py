@@ -582,10 +582,10 @@ def fifteenth() -> None:
           all(k in text for k in (
               "1 个 `2D=N` + 6 个 `2D=P`", "B2 剩余 2 项",
               "B2 剩余 1 项", "仅剩被 X20")))
-    check("第十五次：矩阵如实边界 P ≠ Y / 不等于 3D [OPT] / MIDAS 2D 已对拍 3D 未覆盖 / 无 GUI 入口",
+    check("矩阵如实边界 P ≠ Y / 不等于 3D [OPT] / MIDAS 2D/3D 各 10 算例已对拍 / 无 GUI 入口",
           all(k in text for k in (
               "P ≠ Y", "不等于 3D `[OPT]`",
-              "MIDAS 2D 10 算例已对拍、3D 未覆盖", "无 GUI 入口")))
+              "MIDAS 2D 10 + 3D 10 算例已对拍", "无 GUI 入口")))
     check("第十五次：矩阵写明 DEFAULT_DAT_SHA 不刷新 / 逐位不变",
           "DEFAULT_DAT_SHA" in text and "不刷新" in text
           and "逐位不变" in text)

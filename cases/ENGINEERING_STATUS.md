@@ -11,11 +11,12 @@
 > aod-2026 对拍落地后 FEM-Eigen 已注册第 50 项 `aod2026_ce_benchmark`，
 > 当前全量为 **50/50**（以 FEM-Eigen `CMakeLists.txt` 为准）。
 
-> **MIDAS 对拍更新（2026-12-01）**：已用 Midas Civil NX 云端 API 完成
-> 2D 平面梁 9 个算例（CB01~CB04 / NL01 / NL03~NL06）的位移、反力、梁内力
-> 数值对拍，**10/10 PASS、3121 项、0 失败**；详见 `cases/midas_validation_report.md`。
-> 这不等于全量算例通过：3D、施工/成桥态、非线性路径与自定义动力单元
-> 仍未逐项对拍，可表达性盘点见该报告 §4。
+> **MIDAS 对拍更新（2026-12-01，B 类 3D 收口）**：已用 Midas Civil NX 云端 API
+> 完成 2D 平面梁 10 个算例（CB01~CB05 / NL01 / NL03~NL06）与 3D 线弹性静力
+> 10 个算例（CB3D01/02/03/04/06/07/08/09/18/32）的位移、反力、内力数值对拍：
+> 2D **10/10 PASS、3121 项、0 失败**，3D **10/10 PASS、3198 项、0 失败**；
+> 详见 `cases/midas_validation_report.md`。这不等于全量算例通过：施工/成桥态、
+> 非线性路径、组合体系与自定义动力单元仍未逐项对拍，盘点见该报告 §4。
 
 ## 1. 已实证打通的四个环节
 
@@ -33,7 +34,7 @@
 | 映射层剩余工况 | **已落地（阶段 J/N）**：NL03 多集中力（`extract_loads` 逐条定位修复了全局串位 bug）、NL04 混合支座（fixed 在 2D 竖向弯曲退化为 pinned）、NL05 非等跨支座、NL06 局部 UDL（三弯矩闭式解直打 CSV）；原降级 note 降为解析失败时的兜底 | ✅ 可表达工况全部打通 |
 | 统一自然语言入口（阶段 K，B4 覆盖 CB05） | `run_cases.py` 的 CB01~CB04 改由等价中文描述经 `parse_full → model_spec_to_bridge` 生成；`verify_unified_entry.py` 逐位比对生成的 `.dat/.inp` 与冻结归档（CB02 显式写腹板2cm/翼缘2.5cm，CB03 自重由算例开关显式开启，CB04 按位置落节点6/16）。**阶段 B4** 起 CB05 弹性支座由 `ModelSpec.Support.k`（N/m，记数与 kN/m 换算均支持）表达、映射层落到 node 11，守卫 12/12 逐位比对；`verify_spring_support.py` 25/25（默认零污染、位置重合才落地、刚度不误读为荷载、非等跨透传） | ✅ 可表达工况全部统一，无手写入口 |
 | 独立 APDL 生成路径对拍（阶段 M） | `independent_apdl.py` 手写参数化 APDL（不经 `spec_to_apdl`）→ `IND01_independent_apdl`，真跑 ANSYS；`verify_independent_apdl.py` 12/12：两 `.inp` 结构不同（参数化 *DO vs 逐条 N/E + 独立数组/ETABLE 名），结果 CSV 与 CB01 逐位一致（最大差 0），闭式解锚点全过 | ✅ 已打通（阶段 M 本身仍 ANSYS BEAM3；第三方验证由下行 MIDAS 对拍补上） |
-| MIDAS 第三方数值对拍（2026-12-01） | `midas_batch_compare.py --all`：Midas Civil NX 云端 API 建模/求解/读表，对 CB01~CB05、NL01、NL03~NL06 逐值比对位移 `DISPLACEMENTG`、反力 `REACTIONG`、梁内力 `BEAMFORCE`；**10/10 PASS、3121 项、0 失败**，位移 worst_rel ≤4.16e-10、反力 ≤6.42e-09、梁内力 ≤4.36e-06；报告 `cases/midas_validation_report.md`，守卫 `cases/verify_midas_report.py` 20/20 | ✅ 已打通（**仅 2D 平面梁 10 算例**；3D/非线性/自定义单元见报告 §4，不扩大结论） |
+| MIDAS 第三方数值对拍（2026-12-01，含 B 类 3D） | `midas_batch_compare.py --all`：2D CB01~CB05、NL01、NL03~NL06 比对 `DISPLACEMENTG`/`REACTIONG`/`BEAMFORCE`，**10/10 PASS、3121 项、0 失败**（位移 ≤4.16e-10、反力 ≤6.42e-09、梁内力 ≤4.36e-06）；`midas_batch_compare_3d.py --all`：3D CB3D01/02/03/04/06/07/08/09/18/32 建 VALUE 截面、折算一致节点荷载与自重、桁架轴力走 `TRUSSFORCE`，**10/10 PASS、3198 项、0 失败**（最差 ≤4.74e-08）；报告 `cases/midas_validation_report.md` §3.3/§9，守卫 `cases/verify_midas_report.py` 50/50 | ✅ 已打通（**2D 10 + 3D 10 算例**；非线性/自定义单元见报告 §4，不扩大结论） |
 | 预应力 / 徐变 / 车道荷载专项复核（2026-12-01） | 预应力 6 组守卫 **640/640 PASS**；徐变 `verify_creep_kappa_3d` 46/46 + CB3D31 真跑 8/8（θ₂=0.2926502、φκ=0.91731475、Eeff=1153501.1 Pa）；车道荷载 `verify_lane_load` 20/20、`verify_pk_span_basis` 30/30，真跑 NL02/NL07 各 1683 项 0 坏值；三类 Midas 可表达性均记 C（仅等效子集可比）。顺带修复 14 个守卫因新增 `discrete` 触发的 `DEFAULT_DAT_SHA` 缺键回归，并同步 5 处过时 MIDAS 断言；详见 `cases/midas_validation_report.md` §7 | ✅ 可执行验证全绿；Midas 整例 1:1 对拍仍不可宣称，能力矩阵 P/N 不升格 |
 | 非等跨支座 / 局部 UDL 端到端（阶段 N） | `nl_parser` 正向识别「支座 0m 15m 40m」与「0~20m 均布」，`nl_to_bridge` 在 build 之后落地 `BoundaryDef` / 多条 `ElemLoadDef`（分数精确对齐网格：15 m 在 40 m 梁上取 24 单元→node10，不就近到 16 m）；NL05/NL06 FEM+ANSYS 双求解器 PASS，三弯矩闭式解 14 项直打 CSV（锚点 50/50）；`verify_nl_to_cases.py` 16/16 把原降级断言改为正向落地断言 | ✅ 原降级工况已打通；弹簧刚度 `k` 于阶段 B4 纳入 ModelSpec |
 
@@ -87,7 +88,7 @@
 | **自然语言 → APDL/ANSYS 一键校核** | **已落地，含全部可表达工况**：`nl_to_bridge.py` 映射层 + NL01（等跨 UDL）/ NL03（多集中力）/ NL04（混合支座）/ NL05（非等跨支座）/ NL06（局部 UDL）端到端 PASS（见第 1 节）。阶段 K 起 CB01~CB04 并入同一映射入口；**阶段 B4** 起 CB05 弹性支座由 `ModelSpec.Support.k` 表达后并入（`verify_unified_entry.py` 12/12 逐位复现归档），全系列不再有两套建模入口 | 弹簧为接地弹簧（`*BOUNDARY K=` / COMBIN14），非任意方向耦合单元；非等跨/局部 UDL 已于阶段 N 消除降级 |
 | **JTG D60 组合进入 CB 算例链** | **已落地，含真实 S_Q**：`emit_combo_section.py` 生成独立 `<stem>_combo.txt`，不碰冻结的 `compare_report.txt`。无车道算例（CB01/NL01）显式声明「S_Q 缺项、不是组合验算」；带车道算例 NL02 读 `combo_summary.json` 出真实三组合控制值（has_live=True，S_Q 由 example_influence.exe 影响线包络提供）。默认不调用则零产出 | 完整承载力验算仍需配筋/截面（capacity_2d / capacity_axial_2d，opt-in）；本附件只给组合内力，不给「验算通过」结论 |
 | **计算书与 ANSYS 对比报告合流** | **已落地（阶段 I/N）**：`cases/merge_calcbook.py` 读 golden.csv 的 34 份冻结报告（纯标准库、只读、不重算力学），生成 34 份独立 `*_calcbook.html`（A:7/B:24/B\*:1/C:2）；**每章标注档位口径**，原文逐字搬运，附冻结 SHA / 判定行清单 / 口径边界声明。`cases/verify_calcbook.py` 176/176 校验档位全覆盖、原文完整、判定行无遗漏、报告 SHA 未变；CI 加两步（守卫 + 重生成无 diff）。力学图表仍走 `report_3d` 四出口（吃 SolveResult），本合流只做"校核报告→计算书"的文档转换，二者互补 | 完整力学计算书（含图表/截面验算）仍走 `report_2d/3d` 四出口；本合流不替代求解，也不把 C 档 PASS 升格 |
-| **非同源独立建模对拍（MIDAS）** | **2D 已完成**：阶段 M 的独立 APDL 证明结果不依赖 `spec_to_apdl`；2026-12-01 起 Midas Civil NX 云端 API 对 10 个 2D 算例完成位移/反力/梁内力对拍（3121 项、0 失败），是真正的第三方软件数值验证，见 `cases/midas_validation_report.md` | 3D / 施工阶段 / 非线性路径 / 惯容·CE·变速比尚未逐项对拍；按报告 §4 的 A/B/C/D 分类推进，不覆盖既有归档 |
+| **非同源独立建模对拍（MIDAS）** | **2D 与 3D 线弹性静力均已完成**：阶段 M 的独立 APDL 证明结果不依赖 `spec_to_apdl`；2026-12-01 起 Midas Civil NX 云端 API 对 10 个 2D 算例（3121 项）和 10 个 3D 静力算例（3198 项）完成位移/反力/内力对拍，0 失败，是真正的第三方软件数值验证，见 `cases/midas_validation_report.md` | 施工阶段 / 非线性路径 / 组合体系 / 惯容·CE·变速比尚未逐项对拍；按报告 §4 的 A/B/C/D 分类推进，不覆盖既有归档 |
 
 ## 3. 能力矩阵项：保持原口径
 
@@ -296,4 +297,4 @@
 5. ~~统一 CB 系列自然语言入口~~ **已完成 2026-11-19（阶段 K），2026-11-24 阶段 B4 覆盖 CB05**：CB01~CB05 全部由等价中文描述经映射层生成，`.dat/.inp` 与冻结归档逐位一致（守卫 12/12）；CB05 弹性支座由 `ModelSpec.Support.k` 表达，无手写入口；
 6. ~~非等跨支座 / 局部 UDL 端到端~~ **已完成 2026-11-19（阶段 N）**：NL05（15+25 非等跨）/ NL06（仅首跨 UDL）双求解器 PASS，三弯矩闭式解直打 CSV（锚点 50/50），原降级 note 改正向落地断言（16/16）；
 7. ~~运行产物清理（阶段 O）~~ **已完成 2026-11-19**：`clean_artifacts.py` 白名单清理 4422 文件 / 990 MB，全绿、环境诊断五项 OK；
-8. ~~非同源 MIDAS 对拍待外部软件环境就绪后单独立项~~ **已完成 2D 部分（2026-12-01）**：云端 API 对 10 个平面梁算例 3121 项 PASS；3D/非线性/自定义单元按 `cases/midas_validation_report.md` §4 继续推进。
+8. ~~非同源 MIDAS 对拍待外部软件环境就绪后单独立项~~ **已完成 2D + 3D 线弹性静力（2026-12-01）**：云端 API 对 10 个平面梁算例 3121 项 + 10 个 3D 静力算例 3198 项 PASS；非线性/自定义单元按 `cases/midas_validation_report.md` §4 继续推进。

@@ -3,15 +3,15 @@
 
 背景
 ----
-MIDAS 本机受账号授权拦截，无法建模求解；商业软件对比改用已打通的
-ANSYS 18.0 通道。每个算例目录里都有 compare_report.txt，记录
+MIDAS 数值对拍另见 `cases/midas_validation_report.md`（2D 10 + 3D 10 算例）；
+本报告只汇总已打通的 ANSYS 18.0 通道。每个算例目录里都有 compare_report.txt，记录
 「FEM-Eigen 自研内核 vs ANSYS 18.0」逐项对比与闭式解锚点，全部真跑产出。
 
 本脚本把所有 compare_report.txt 集中汇总为一份报告：
   * 每个算例的类型/规模/荷载（从报告头部抽）
   * 逐项判定的最坏相对误差（从所有 PASS/FAIL 行里的相对量级抽）
   * 总判定 + 口径档位（A/B/C/B*）
-  * 覆盖统计与缺口声明（MIDAS 未纳入原因）
+  * 覆盖统计与缺口声明（MIDAS 另有独立对拍报告）
 
 只读：不重算力学、不改任何 compare_report.txt / golden.csv。
 用法::
@@ -222,7 +222,7 @@ def build(out_dir: Path) -> dict:
         "cases": rows,
         "boundary": {
             "commercial_software": "ANSYS 18.0（BEAM3/BEAM4/LINK180/BEAM188/NLGEOM）",
-            "midas_status": "本机 MIDAS Civil 9.1 受在线账号授权拦截（新建/导入弹“用户名或密码错误”并跳找回密码页），无法建模求解，未纳入本次对拍。加密狗已插且 Sentinel 服务正常，但软件走账号校验路径，属许可配置问题，非脚本可绕过。",
+            "midas_status": "已改用 Midas Civil NX 9.8.0.1 云端 API 通道完成独立对拍：2D 10 算例 3121 项 + 3D 线弹性静力 10 算例 3198 项、均 0 失败，详见 cases/midas_validation_report.md；本报告只汇总 ANSYS 链，不重复计入 MIDAS。",
             "not_third_party": "除 ANSYS 通道外，另用独立闭式解（Euler-Bernoulli / 三弯矩 / JTG D60 规范公式）正交锚定，不依赖同一导出层。",
             "read_only": "本汇总只读 compare_report.txt，不重算力学、不改冻结归档与 golden.csv。",
             "bridge_gap": (
@@ -292,7 +292,7 @@ def render_markdown(d: dict) -> str:
         "",
         "## 口径边界（如实声明）",
         "",
-        f"- **MIDAS 未纳入**：{d['boundary']['midas_status']}",
+        f"- **MIDAS 另见独立报告**：{d['boundary']['midas_status']}",
         f"- **非同源锚定**：{d['boundary']['not_third_party']}",
         f"- **只读汇总**：{d['boundary']['read_only']}",
         "- 本汇总的 PASS 沿用各算例冻结报告的判定，不擅自升格；档位 P/N 项保持原口径。",

@@ -3,10 +3,11 @@
 """MIDAS 对拍报告与密钥卫生守卫（纯离线、只读）。
 
 检查：
-1. cases/midas_validation_report.md 存在且声明 10/10 PASS、3121 项、0 失败；
-2. 10 个算例逐行均 PASS；
-3. 全量盘点 A/B/C/D 四类计数分别为 10/10/16/10；
-4. 当前源码不含 JWT 形式明文密钥，且 .gitignore 已忽略 midas_api_config.json。
+1. cases/midas_validation_report.md 存在且声明 2D 10/10、3121 项与 3D 10/10、3198 项；
+2. 2D 10 个 + 3D 10 个算例逐行均 PASS；
+3. 全量盘点 A/B/C/D 四类计数分别为 20/2/14/10；
+4. 3D 口径章节覆盖局部轴、固端力、自重、Timoshenko 等关键坑位；
+5. 当前源码不含 JWT 形式明文密钥，且 .gitignore 已忽略 midas_api_config.json。
 
 本守卫不调用 Midas API，不要求云端密钥，适合 CI 运行。
 """
@@ -22,10 +23,13 @@ REPORT = HERE / "midas_validation_report.md"
 SCRIPTS = [
     ROOT / "midas_api_client.py",
     ROOT / "midas_batch_compare.py",
+    ROOT / "midas_batch_compare_3d.py",
     ROOT / "midas_compare_cb01.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
+CASES_3D = ["CB3D01", "CB3D02", "CB3D03", "CB3D04", "CB3D06", "CB3D07",
+            "CB3D08", "CB3D09", "CB3D18", "CB3D32"]
 JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}")
 
 
@@ -40,12 +44,23 @@ def main() -> int:
         ("3121 项", "**3121 项逐值检查，0 失败**" in text),
         ("未扩大结论", "不应写成“所有桥梁算例均已完成 Midas 对拍”" in text),
     ]
-    for c in CASES:
+    for c in CASES + CASES_3D:
         checks.append((f"{c} 行 PASS",
                        bool(re.search(rf"^\|\s*{c}\s*\|.*\|\s*PASS\s*\|$",
                                       text, re.M))))
 
-    for tag, want in (("A", 10), ("B", 10), ("C", 16), ("D", 10)):
+    checks.extend((
+        ("3D 3198 项", "**3198 项逐值检查，0 失败**" in text),
+        ("3D 结果章节", "### 3.3 3D 线弹性静力算例（10）" in text),
+        ("3D 口径章节", "## 9. 3D 对拍口径与踩坑（B 类）" in text),
+        ("3D 局部轴映射", "Shear-z→−Vy" in text and "Moment-y→Mz" in text),
+        ("3D 固端力修正", "K·u − f_eq" in text),
+        ("3D 自重口径", "DENS·A + ADDMASS" in text),
+        ("3D Timoshenko", "ASY=KY·A" in text),
+        ("3D 桁架轴力路径", "TRUSSFORCE.Force-I" in text),
+    ))
+
+    for tag, want in (("A", 20), ("B", 2), ("C", 14), ("D", 10)):
         m = re.search(rf"^### {tag}\.[^\n]*（(\d+)）", text, re.M)
         checks.append((f"{tag} 类计数 {want}", bool(m and int(m.group(1)) == want)))
 
@@ -76,7 +91,7 @@ def main() -> int:
         print("FAIL verify_midas_report:", ", ".join(bad))
         return 1
     print(f"PASS verify_midas_report: {len(checks)}/{len(checks)} "
-          "10/10 对拍结果、盘点计数与密钥卫生均通过")
+          "2D/3D 各 10/10 对拍结果、盘点计数与密钥卫生均通过")
     return 0
 
 

@@ -785,8 +785,8 @@ def group_i() -> None:
     check("矩阵有第十五次闭环记录段", "第十五次闭环记录" in mat)
     check("矩阵如实边界 P ≠ Y / 不等于 3D / 无 GUI 入口",
           "P ≠ Y" in mat and "不等于 3D" in mat and "无 GUI 入口" in mat)
-    check("矩阵如实写明 MIDAS 2D 已对拍 3D 未覆盖",
-          "MIDAS 2D 10 算例已对拍" in mat and "3D 未覆盖" in mat)
+    check("矩阵如实写明 MIDAS 2D/3D 各 10 算例已对拍",
+          "MIDAS 2D 10 + 3D 10 算例已对拍" in mat)
     cloud = [ln for ln in mat.splitlines()
              if ln.startswith("| 3D 活载包络结构云图")]
     check("矩阵云图格仍 | N | Y |（P4 成果层，未计入 9P）",

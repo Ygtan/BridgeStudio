@@ -2,20 +2,25 @@
 
 ## 1. 结论
 
-本轮已打通 **Midas Civil NX 2026 云端 API** 通道，并完成 10 个 2D 桥梁算例的
-位移、支座反力、梁端/截面内力数值对拍；CB05 另做接地弹簧力专项对拍：
+本轮已打通 **Midas Civil NX 2026 云端 API** 通道，并完成 20 个桥梁算例的
+位移、支座反力、梁端/截面内力数值对拍（10 个 2D + 10 个 3D）；
+CB05 另做接地弹簧力专项对拍：
 
-- **10/10 PASS**
-- **3121 项逐值检查，0 失败**
-- 位移最差相对误差约 `4.16e-10`；反力约 `6.42e-09`；梁内力约 `4.36e-06`；
+- 2D：**10/10 PASS**，**3121 项逐值检查，0 失败**
+- 3D：**10/10 PASS**，**3198 项逐值检查，0 失败**
+- 2D 位移最差相对误差约 `4.16e-10`；反力约 `6.42e-09`；梁内力约 `4.36e-06`；
   接地弹簧力约 `1.87e-08`
   （梁内力参考由 FEM-Eigen 重新真跑节点化模型得到，受其 8 位有效数字输出精度限制）。
+- 3D 最差相对误差约 `4.74e-08`（CB3D07 位移），内力约 `4.39e-08`（CB3D09）；
+  参考来自 FEM-Eigen `<stem>.report.txt` 与 ANSYS 归档 CSV。
 - 未改动任何既有冻结 `golden.csv`、`.dat`、`.result`。
 - 前处理 2D Midas 导出链已补齐接地弹簧：`BoundaryDef.k>0` 写出 MCT
   `*SPRING LINEAR`，对应自由度不再写进 `*CONSTRAINT`，Midas 可直接读取。
 
 > 当前结论的准确表述是：
-> **“2D 平面梁 10 个算例（含 CB05 弹性支承）已完成 Midas 第三方数值对拍；3D、施工/成桥态、非线性路径及自定义动力单元算例尚未逐项对拍。”**
+> **“2D 平面梁 10 个算例（含 CB05 弹性支承）与 3D 线弹性静力 10 个算例
+> （含分布荷载、自重、斜拉索、拱、桁架、Timoshenko）已完成 Midas 第三方数值对拍；
+> 施工/成桥态、非线性路径、组合体系及自定义动力单元算例尚未逐项对拍。”**
 > 不应写成“所有桥梁算例均已完成 Midas 对拍”。
 
 ---
@@ -29,7 +34,9 @@
 | 鉴权 | 请求头 `MAPI-Key`，密钥存 `midas_api_config.json`（已 `.gitignore`） |
 | 客户端 | `midas_api_client.py::MidasAPI` |
 | 批量脚本 | `midas_batch_compare.py --all --out out/midas_batch_result.txt` |
+| 3D 批量脚本 | `midas_batch_compare_3d.py --all --out out/midas_3d_batch_result.txt` |
 | 单算例脚本 | `midas_batch_compare.py --case CB01` / `midas_compare_cb01.py` |
+| 3D 单算例脚本 | `midas_batch_compare_3d.py --case CB3D09` |
 
 ### 2.1 建模端点
 
@@ -113,44 +120,58 @@ ANSYS 归档 `*_spring.csv` 写 COMBIN14 SMISC1（与“向上为正”反号）
 两项均 PASS，最差相对误差约 `1.86e-08`。前处理 MCT 已同步写出
 `*SPRING LINEAR`，不是对拍脚本临时注入。
 
+### 3.3 3D 线弹性静力算例（10）
+
+3D 对拍器 `midas_batch_compare_3d.py` 直接读 FEM `.dat` 建模
+（`MATL → SECT → NODE → ELEM → CONS → STLD → CNLD → /doc/saveas → /doc/anal`），
+避免 `model.json` 与归档 `.dat` 不一致；参考来自 `<stem>.report.txt`
+（位移 + 单元 i 端内力）与 ANSYS `*_reac.csv`。
+
+| 算例 | 位移项 | 反力项 | 内力项 | 合计 | 最差相对误差 | 判定 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| CB3D01 | 186 | 24 | 180 | 390 | 3.752e-08 | PASS |
+| CB3D02 | 186 | 24 | 180 | 390 | 3.264e-08 | PASS |
+| CB3D03 | 78 | 18 | 78 | 174 | 3.721e-08 | PASS |
+| CB3D04 | 144 | 12 | 155 | 311 | 3.828e-08 | PASS |
+| CB3D06 | 186 | 24 | 180 | 390 | 3.562e-08 | PASS |
+| CB3D07 | 186 | 24 | 180 | 390 | 4.737e-08 | PASS |
+| CB3D08 | 186 | 24 | 180 | 390 | 4.387e-08 | PASS |
+| CB3D09 | 120 | 18 | 114 | 252 | 4.391e-08 | PASS |
+| CB3D18 | 102 | 48 | 109 | 259 | 3.836e-08 | PASS |
+| CB3D32 | 126 | 6 | 120 | 252 | 3.571e-08 | PASS |
+| **合计** | **1500** | **222** | **1476** | **3198** | — | **10/10 PASS** |
+
+CB3D18 为纯桁架，只有 3 个平动自由度（位移 102 项），反力按实际约束自由度取；
+CB3D03/04/09 的 CABLE/TRUSS 轴力走 Midas `TRUSSFORCE` 表，不混入 `BEAMFORCE`。
+
 ---
 
 ## 4. 全量算例 Midas 可表达性盘点
 
 当前 `cases/` 下 46 个一级算例目录（不含 `.regression`）：
 
-### A. 已完成数值对拍（10）
+### A. 已完成数值对拍（20）
 
-`CB01`, `CB02`, `CB03`, `CB04`, `CB05`, `NL01`, `NL03`, `NL04`, `NL05`, `NL06`
+2D（10）：`CB01`, `CB02`, `CB03`, `CB04`, `CB05`, `NL01`, `NL03`, `NL04`, `NL05`, `NL06`
 
-全部为 2D 平面梁/连续梁，已用 Midas API 完成位移 + 反力 + 梁内力对拍；
-CB05 另完成接地弹簧力专项对拍。
+3D（10）：`CB3D01`, `CB3D02`, `CB3D03`, `CB3D04`, `CB3D06`, `CB3D07`,
+`CB3D08`, `CB3D09`, `CB3D18`, `CB3D32`
 
-### B. 可表达但本轮未做（10）
+2D 为平面梁/连续梁，CB05 另完成接地弹簧力专项对拍；3D 为线弹性静力，
+覆盖 VALUE 截面、一致节点荷载、密度/自重、斜拉索与拱、空间桁架和 Timoshenko。
 
-这些算例在 Midas 中有对应对象，但需要扩展 3D API 建模或专用荷载映射，
-本轮未执行，不能计为已验证：
+### B. 可表达但本轮未做（2）
 
 | 算例 | 可表达路径 | 未做原因 |
 | --- | --- | --- |
-| CB3D01_three_span_box_beam_3d | 3D BEAM + VALUE 截面 | 需 3D MCT/API 生成器 |
-| CB3D02_space_effects | 3D BEAM 空间布置 | 需 3D MCT/API 生成器 |
-| CB3D06_distributed_udl | 3D BEAM + 分布荷载 | 需 API 分布荷载端点 |
-| CB3D07_distributed_selfweight | 3D BEAM + 自重 | 需材料密度/重力口径校准 |
-| CB3D08_trapezoidal_loads | 3D BEAM + 梯形荷载 | 需 API 变分布荷载端点 |
-| CB3D09_real_tower_3d | 3D BEAM 框架 | 需 3D MCT/API 生成器 |
-| CB3D14_cable_sag_ernst | 索单元 + Ernst 等效弹性模量 | 需索单元参数口径校准 |
-| CB3D18_truss_3d | TRUSS/LINK 单元 | 需 3D 桁架 API 生成器 |
-| CB3D32_timoshenko | 3D BEAM + 剪切变形 | 需 Midas 剪切变形开关与 FEM opt-in 口径校准 |
+| CB3D14_cable_sag_ernst | 索单元 + Ernst 等效弹性模量 | 需索单元参数口径校准；归档无普通 3D `.dat` |
 | IND01_independent_apdl | 与 CB01 同构 | 已做独立 APDL 路径对拍；尚未单独送 Midas |
 
-### C. 部分可表达 / 需专项映射（16）
+### C. 部分可表达 / 需专项映射（14）
 
 这些算例的主体结构可在 Midas 中建立，但核心验证量依赖本程序特有口径，
 需先定义“可比子集”，不得整例宣称通过：
 
-- `CB3D03_cable_stayed_3d`、`CB3D04_arch_bridge_3d`：索/拱体系静力可建，
-  成桥态找形与无应力状态需专项映射。
 - `CB3D11_suspension_earth_anchored`、`CB3D12_suspension_self_anchored`、
   `CB3D15_suspension_cable_selfweight`：悬索体系静力可建，
   找形/索长迭代需专项映射。
@@ -180,8 +201,8 @@ CB05 另完成接地弹簧力专项对拍。
 
 ## 5. 未覆盖项与后续顺序
 
-1. 继续把 3D 线弹性静力算例（B 类 10 个 3D）接入 Midas API，
-   复用本报告口径，优先做位移/反力。
+1. B 类剩余 2 项：`CB3D14_cable_sag_ernst` 需 Ernst 等效模量与索垂度专项映射；
+   `IND01_independent_apdl` 与 CB01 同构，可单独送 Midas 做交叉验证。
 2. 再对 C 类逐项定义“可比子集”，只报告可比项，不扩大结论。
 3. D 类需确认 Midas 非线性/阶段分析 API 能力与许可范围后再立项。
 4. 所有新增对拍结果必须写回本报告并更新 `ENGINEERING_STATUS.md`，
@@ -282,3 +303,36 @@ CB05 实际写出：
 
 该改动只作用于 2D Midas 写出器；FEM/ANSYS/Abaqus 写出器仍按原 `dofs` 输出，
 既有冻结算例逐位结果未变。CB05 全量对拍 307 项、0 失败，其中弹簧项 2 项 PASS。
+
+---
+
+## 9. 3D 对拍口径与踩坑（B 类）
+
+`midas_batch_compare_3d.py` 映射 FEM `.dat` 到 Midas API 时，以下几处口径经实测校准：
+
+1. **材料泊松比**：FEM 3D 的 `G` 来自 `*R`，Midas 由 `E/(2(1+ν))` 推导 `G`，
+   因此按 `ν = E/(2G) − 1` 反算；固定取 0.3 会让扭转/转角类位移失配（CB3D02）。
+2. **截面**：`SECTTYPE=VALUE`，`STIFF={AREA, RXX=J, RYY=IY, RZZ=IZ}`；
+   CABLE/TRUSS 在 Midas 里建为 TRUSS，轴力读 `TRUSSFORCE.Force-I`。
+3. **梁局部轴**：FEM 与 Midas 局部轴约定不同，按单元主轴分类映射：
+   - 水平梁（主梁）：`Shear-y→−Vy`、`Shear-z→−Vz`、`Moment-y→−My`、`Moment-z→Mz`；
+   - 竖向梁（塔柱，如 CB3D09 单元 13~18）：FEM 局部 y 指向全局 X、局部 z 指向全局 Y，
+     故 `Shear-z→−Vy`、`Moment-y→Mz`，不能照搬水平梁映射。
+4. **分布荷载**：`*ELEMENT_LOAD` 折算为一致节点荷载再写 `/db/CNLD`。
+   弯矩符号踩坑：内核 `fem_3d.hpp::distributedLoadEquivalent3D` 对 local-z 弯曲取
+   `fl(4)=−L²(3w1+2w2)/60`、`fl(10)=+L²(2w1+3w2)/60`，与教科书 local-y 式反号，
+   起初照搬导致 CB3D06 位移差 40%（修正后 worst_rel `3.56e-08`）。
+5. **自重**：`w = (DENS·A + ADDMASS)·|g|` 与 `*SELF_WEIGHT` 的 `MASS`/`RHO` 规则叠加，
+   不能只解析 `*SELF_WEIGHT`（CB3D07 初版漏掉 `DENS=2500` 造成位移差 115%）。
+6. **固端力**：Midas 荷载已节点化，`BEAMFORCE` 输出 `K·u`；FEM report 输出截面内力
+   `K·u − f_eq`。内力对拍需把 Midas 映射值减去 i 端等效节点荷载
+   （Vz 减 `eq_FZ`，My 加 `eq_MY`），否则剪力/弯矩稳定偏差一个固端力。
+7. **Timoshenko**：Midas 用剪切面积 `ASY/ASZ` 而非修正系数，
+   `ASY=KY·A`、`ASZ=KZ·A` 与 FEM 的 `1/(K·G·A)` 柔度等价；
+   需同时置 `USE_SHEAR_DEFORM=true`（CB3D32）。
+8. **纯桁架**：report 位移段只有 3 个平动分量，用 `parse_fem_report_truss` 补零，
+   只比 `DX/DY/DZ`；反力文件名带 `_ansys_` 前缀（CB3D18）。
+9. **反力参考优先级**：`*_b4_reac.csv`（FEM 节点化荷载口径）> `*_reac.csv` >
+   `*_ansys_reac.csv`；无约束自由度上归档 CSV 写的是残差，只取实际约束自由度。
+10. **worst_rel 显著性**：低于 `1e-6` 的力/弯矩参考值按数值噪声处理，
+    与 2D 对拍器一致，避免 `1.8e-9 N·m` 的近零项显示成 4% 误差。
