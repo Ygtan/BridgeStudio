@@ -59,6 +59,9 @@ CASES = {
     "NL04": ("NL04_nl_mixed_supports", "nl04_mixed_support"),
     "NL05": ("NL05_nl_unequal_supports", "nl05_unequal"),
     "NL06": ("NL06_nl_partial_udl", "nl06_partial_udl"),
+    # C 类可比子集：仅导出车道荷载的等效静力节点荷载工况。
+    "NL02": ("NL02_jtg_d60_lane", "nl02_lane"),
+    "NL07": ("NL07_pk_main_span", "nl07_pk_main"),
 }
 
 

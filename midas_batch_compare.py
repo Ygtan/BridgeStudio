@@ -64,6 +64,10 @@ CASES = {
     "NL04": ("NL04_nl_mixed_supports", "nl04_mixed_support"),
     "NL05": ("NL05_nl_unequal_supports", "nl05_unequal"),
     "NL06": ("NL06_nl_partial_udl", "nl06_partial_udl"),
+    # C 类可比子集：车道荷载按等效静力节点荷载送 Midas，
+    # 不等于在 Midas 里跑 JTG D60 移动荷载包络。
+    "NL02": ("NL02_jtg_d60_lane", "nl02_lane"),
+    "NL07": ("NL07_pk_main_span", "nl07_pk_main"),
 }
 
 ATOL_DISP, RTOL_DISP = 1e-9, 1e-3
@@ -295,7 +299,15 @@ def compare_disp(api: MidasAPI, case: str, cdir: str, stem: str):
     rows = _table_rows(api, "DISPLACEMENTG",
                        ["Node", "Load", "DX", "DY", "DZ", "RX", "RY", "RZ"],
                        unit={"DIST": "M"})
-    fem = read_fem(CASES_DIR / cdir / f"{stem}_disp.csv", 3)
+    disp_csv = CASES_DIR / cdir / f"{stem}_disp.csv"
+    if disp_csv.exists():
+        fem = read_fem(disp_csv, 3)
+    else:
+        # NL02/NL07 归档未写 ANSYS 位移 CSV，直接用 FEM .result 作权威参考。
+        from ansys_bridge import parse_fem_result
+        fem = {int(n): [v["u"], v["v"], v["rot"]]
+               for n, v in parse_fem_result(
+                   CASES_DIR / cdir / f"{stem}.result")["disp"].items()}
     state, check = _checker("disp")
     for d in rows:
         n = int(float(d["Node"]))

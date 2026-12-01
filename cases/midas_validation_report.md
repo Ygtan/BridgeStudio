@@ -18,6 +18,8 @@ CB05 另做接地弹簧力专项对拍：
 - 三方一致性：CB01（2D）与 CB3D01（3D）以 FEM 为唯一参考，同时与 ANSYS、
   Midas 对照，**2/2 PASS**，位移最差相对误差约 `3.8e-08`，ANSYS vs Midas
   交叉印证约 `4.6e-10`，详见 §10。
+- C 类可比子集：曲率 3 项 + 车道荷载 2 项完成 Midas 对照，**737 项逐值检查、
+  0 失败**，详见 §11；其余 8 项仍维持 C/B 边界，不整例升格。
 - 未改动任何既有冻结 `golden.csv`、`.dat`、`.result`。
 - 前处理 2D Midas 导出链已补齐接地弹簧：`BoundaryDef.k>0` 写出 MCT
   `*SPRING LINEAR`，对应自由度不再写进 `*CONSTRAINT`，Midas 可直接读取。
@@ -44,6 +46,8 @@ CB05 另做接地弹簧力专项对拍：
 | 3D 单算例脚本 | `midas_batch_compare_3d.py --case CB3D09` |
 | 独立 APDL 脚本 | `midas_compare_ind01.py --out out/midas_ind01_result.txt` |
 | 三方一致性脚本 | `midas_triangulate.py --all --out out/midas_triangulate_result.txt` |
+| C 类曲率脚本 | `midas_compare_curvature.py --all --out out/midas_curvature_result.txt` |
+| C 类车道脚本 | `midas_batch_compare.py --case NL02` / `--case NL07` |
 
 ### 2.1 建模端点
 
@@ -189,8 +193,12 @@ Midas 交叉验证 306 项、0 失败，见 §10.2）。
 - `CB3D24_unstressed_curvature`、`CB3D26_curvature_cr`、
   `CB3D30_fullbridge_curvature`、`CB3D31_creep_kappa`：
   无应力曲率/徐变耦合需逐项定义输出量口径。
+  前三项已按等效节点力矩形成可比子集并通过（§11.1）；CB3D31 仍只有
+  FEM+ANSYS+闭式解专项复核（§7.2），Midas 整例不可宣称。
 - `NL02_jtg_d60_lane`、`NL07_pk_main_span`：
   规范车道荷载与主跨口径属于后处理/组合层，Midas 静态工况只能对等效节点荷载。
+  两项已按等效静力节点荷载形成可比子集并通过（§11.2），
+  不等于 Midas 移动荷载包络验证。
 - `aod_2026`：位移相关变速比机构为自定义离散单元，Midas 无同构单元；
   仅可对时程外荷载/等效节点力做有限比较。
 - `inerter_ce`：惯容 / CE 缩聚为本程序 opt-in 内核能力，Midas Civil 无直接对等单元。
@@ -213,7 +221,8 @@ Midas 交叉验证 306 项、0 失败，见 §10.2）。
 1. B 类剩余 1 项：`CB3D14_cable_sag_ernst` 需 Ernst 等效模量与索垂度专项映射，
    本轮已做建模尝试但未取得 Midas 可比结果（§10.3）；
    `IND01_independent_apdl` 已完成 Midas 交叉验证（306 项、0 失败）。
-2. 再对 C 类逐项定义“可比子集”，只报告可比项，不扩大结论。
+2. C 类已完成 5 项可比子集（曲率 3 + 车道 2，§11），剩余 8 项因找形/
+   内核专用机制/自定义离散单元仍无对等口径；只报告可比项，不扩大结论。
 3. D 类需确认 Midas 非线性/阶段分析 API 能力与许可范围后再立项。
 4. 所有新增对拍结果必须写回本报告并更新 `ENGINEERING_STATUS.md`，
    不覆盖既有冻结基线。
@@ -422,3 +431,63 @@ FEM 侧为 `cable_sag_probe.exe` 调内核闭式，ANSYS 侧为 80 段 LINK180 +
 `cases/CB3D14_cable_sag_ernst/cb3d14_cable_sag_compare_report.txt`）。
 后续若继续，需先确认 Midas GUI 无模态弹窗、几何非线性许可可用，
 并把分析步数/收敛判据缩到可接受时长后重跑；在此之前维持 C/B 边界不变。
+
+---
+
+## 11. C 类可比子集验证（2026-12-01）
+
+C 类的 14 项都含本程序特有口径，**不能整例宣称 Midas 通过**。本轮按
+「只比可比量」的原则，先完成 5 项：
+
+| 算例 | 可比子集 | 项数 | 坏值 | 最差相对误差 | 判定 |
+| --- | --- | ---: | ---: | ---: | --- |
+| CB3D24 | κ0→等效节点力矩，位移 + 反力 | 18 | 0 | `0` | PASS |
+| CB3D30 | 阶梯 κ0→等效节点力矩，位移 + 反力 | 109 | 0 | `1.279e-13` | PASS |
+| CB3D26 | 小转角共转 κ0，Midas 线性 vs FEM 探针 + ANSYS | 4 | 0 | `4.167e-06` | PASS |
+| NL02 | JTG D60 车道等效静力节点荷载，位移 + 梁内力 | 303 | 0 | `0` | PASS |
+| NL07 | 主跨 Pk 口径等效静力节点荷载，位移 + 梁内力 | 303 | 0 | `0` | PASS |
+| **合计** | — | **737** | **0** | — | **5/5 PASS** |
+
+### 11.1 无应力曲率 κ0 的 Midas 表达
+
+FEM 内核把 `*EN ... K0Z=` 折算为单元固端力矩
+`MZ(i)=−EIz·κ0z`、`MZ(j)=+EIz·κ0z`（见
+`ansys_bridge_curvature.py::curvature_equivalent_loads`）。Midas 无原生
+「无应力曲率」参数，故把这一对力矩写进 `/db/CNLD`，再比较：
+
+- **位移**：Midas `DISPLACEMENTG` 对 FEM `<stem>.report.txt`（CB3D24/30）；
+- **反力**：Midas `REACTIONG` 对 ANSYS `*_ansys_reac.csv`，
+  只取实际约束自由度（CB3D24/30）；
+- **CB3D26**：Midas 线性解只对 FEM 共转探针与 ANSYS NLGEOM 的
+  `UY(节点2)`、`ROTZ(节点2)` 两项。共转几何缩短 `UX≈−1.25e-4`
+  属线性模型不具备的量，**明确不列入**；大转动工况仍只认 FEM 圆弧闭式锚点。
+
+该子集证明的是「κ0→等效节点力矩」映射与 Midas 线弹性解一致，
+不表示 Midas 支持无应力曲率本构。
+
+### 11.2 车道荷载的 Midas 表达
+
+NL02/NL07 通过 `cases/midas_case_export.py` 导出 MCT。两个算例的
+`elem_loads`/自重折算项均为 0（车道荷载已在 `.result` 前处理成节点荷载），
+FEM 折算等价性复核 `0.00e+00`。Midas 对拍取：
+
+- 位移：FEM `.result` 的 `(node,{u,v,rot})`（归档无 ANSYS `_disp.csv`）；
+- 反力：FEM `.result` 的 `reaction`，两例均为空集合，故反力项为 0；
+- 梁内力：`nodalized_force_ref` 的 I 端与 1/4、2/4、3/4 截面，
+  与 §3.1 同口径排除 J 端。
+
+这只验证**等效静力节点荷载**下的线弹性响应；JTG D60 影响线包络、
+冲击系数、组合仍是本程序后处理层，Midas 移动荷载未参与，不扩大结论。
+`Pk=340 kN`（全桥）与 `Pk=300 kN`（主跨）的口径差异见 §7.3。
+
+### 11.3 仍无 Midas 可比子集的 8 项
+
+| 算例 | 未做原因 |
+| --- | --- |
+| `CB3D11_suspension_earth_anchored`、`CB3D12_suspension_self_anchored`、`CB3D15_suspension_cable_selfweight` | 核心量是 `cable_solver.exe` 找形/无应力索长与成桥态，Midas 静态工况无对等 API 路径；`.dat` 的 `*FILL`/`*DO`/`*HANGER` 展开后也只是找形输入，不是同一工况 |
+| `CB3D25_combo_cooperative`、`CB3D27_combo_dual_plane`、`CB3D29_combo_kernel_find` | 协作体系内力分担与内核找形为专用机制，Midas 需未知荷载系数/施工阶段另行定义，当前 API 通道未打通 |
+| `aod_2026` | 位移相关变速比机构为自定义离散单元，Midas 无同构单元 |
+| `inerter_ce` | 惯容/CE 缩聚为 opt-in 内核能力，Midas Civil 无对等单元 |
+
+`CB3D31_creep_kappa` 已在 §7.2 以 FEM+ANSYS+闭式解完成专项复核（54/54 中
+含其 8/8），但不计入 Midas 对拍项。

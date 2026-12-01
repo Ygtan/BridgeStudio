@@ -7,7 +7,7 @@
 2. 2D 10 个 + 3D 10 个算例逐行均 PASS；
 3. 全量盘点 A/B/C/D 四类计数分别为 21/1/14/10；
 4. 3D 口径章节覆盖局部轴、固端力、自重、Timoshenko 等关键坑位；
-5. IND01 独立 APDL 与 CB01/CB3D01 三方一致性结果已写回报告；
+5. IND01 独立 APDL、CB01/CB3D01 三方一致性与 C 类 5 项可比子集已写回报告；
 6. 当前源码不含 JWT 形式明文密钥，且 .gitignore 已忽略 midas_api_config.json。
 
 本守卫不调用 Midas API，不要求云端密钥，适合 CI 运行。
@@ -28,6 +28,7 @@ SCRIPTS = [
     ROOT / "midas_compare_cb01.py",
     ROOT / "midas_compare_ind01.py",
     ROOT / "midas_triangulate.py",
+    ROOT / "midas_compare_curvature.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -101,7 +102,18 @@ def main() -> int:
         ("CB3D14 尝试边界", "### 10.3 CB3D14 Midas 可表达性尝试" in text
          and "不把 CB3D14 计入 Midas 已对拍算例" in text
          and "`/doc/anal` **300 s 超时**" in text),
+        ("C 类章节", "## 11. C 类可比子集验证" in text),
+        ("C 类 737 项", "**737** | **0** | — | **5/5 PASS**" in text),
+        ("C 类曲率映射", "MZ(i)=−EIz·κ0z" in text
+         and "MZ(j)=+EIz·κ0z" in text),
+        ("C 类小转角边界", "共转几何缩短" in text and "明确不列入" in text),
+        ("C 类车道边界", "不等于 Midas 移动荷载包络验证" in text),
+        ("C 类 8 项剩余", "### 11.3 仍无 Midas 可比子集的 8 项" in text),
     ))
+    for c in ("CB3D24", "CB3D26", "CB3D30", "NL02", "NL07"):
+        checks.append((f"C 类 {c} 行 PASS",
+                       bool(re.search(rf"^\|\s*{c}\s*\|.*\|\s*PASS\s*\|$",
+                                      text, re.M))))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
@@ -114,7 +126,7 @@ def main() -> int:
         print("FAIL verify_midas_report:", ", ".join(bad))
         return 1
     print(f"PASS verify_midas_report: {len(checks)}/{len(checks)} "
-          "2D/3D 各 10/10 对拍结果、IND01/三方结论、盘点计数与密钥卫生均通过")
+          "2D/3D 各 10/10、IND01/三方/C 类可比子集、盘点计数与密钥卫生均通过")
     return 0
 
 

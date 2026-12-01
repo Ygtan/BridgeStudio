@@ -121,8 +121,10 @@ def parse_dat_3d(path: Path) -> dict:
         elif ln.startswith("*EN,"):
             f = [x.strip() for x in ln.split(",")]
             if len(f) >= 4:
+                # *EN,eid,n1,n2 后可带 K0Y=/K0Z= 等附加项，节点号取首段。
                 elems[int(f[1])] = {"etype": current,
-                                    "n1": int(f[2]), "n2": int(f[3])}
+                                    "n1": int(f[2].split()[0]),
+                                    "n2": int(f[3].split()[0])}
 
     bounds: dict[int, set[int]] = {}
     for ln in _section(text, "BOUNDARY"):

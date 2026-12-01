@@ -43,7 +43,7 @@ jobs:
             discrete_spec.py discrete_nl.py discrete_solve.py \
             discrete_topology.py \
             midas_api_client.py midas_batch_compare.py midas_batch_compare_3d.py midas_compare_cb01.py \
-            midas_compare_ind01.py midas_triangulate.py \
+            midas_compare_ind01.py midas_triangulate.py midas_compare_curvature.py \
             app.py ui_discrete.py \
             cases/*.py
 
