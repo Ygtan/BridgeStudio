@@ -38,6 +38,7 @@ sys.path.insert(0, str(CASES_DIR))
 
 from ansys_bridge import parse_fem_result  # noqa: E402
 from ansys_bridge_3d import parse_fem_report_3d, parse_ansys_csv_3d  # noqa: E402
+from ansys_bridge_truss import parse_fem_report_truss  # noqa: E402
 from midas_batch_compare import (  # noqa: E402
     MidasAPI, build_model, _table_rows, read_fem,
 )
@@ -45,6 +46,7 @@ from midas_batch_compare_3d import (  # noqa: E402
     parse_dat_3d, build_model_3d, DISP_FIELDS,
 )
 from export_2d_formats import read_mct_2d_text  # noqa: E402
+from midas_compare_curvature import parse_k0  # noqa: E402
 
 MCT_DIR = ROOT / "out" / "midas_cases"
 CASES_2D = {
@@ -62,7 +64,19 @@ CASES_2D = {
 CASES_3D = {
     "CB3D01": ("CB3D01_three_span_box_beam_3d", "cb3d01_3span"),
     "CB3D02": ("CB3D02_space_effects", "cb3d02_space"),
+    "CB3D03": ("CB3D03_cable_stayed_3d", "cb3d03_cable_stayed"),
+    "CB3D04": ("CB3D04_arch_bridge_3d", "cb3d04_arch_bridge"),
+    "CB3D06": ("CB3D06_distributed_udl", "cb3d06_udl"),
+    "CB3D07": ("CB3D07_distributed_selfweight", "cb3d07_selfweight"),
+    "CB3D08": ("CB3D08_trapezoidal_loads", "cb3d08_trapezoid"),
+    "CB3D09": ("CB3D09_real_tower_3d", "cb3d09_real_tower"),
+    "CB3D18": ("CB3D18_truss_3d", "cb3d18_truss"),
+    "CB3D24": ("CB3D24_unstressed_curvature", "cb3d24_curvature"),
+    "CB3D30": ("CB3D30_fullbridge_curvature", "cb3d30_fullbridge_k0"),
 }
+# CB3D32 的 ANSYS 普通 disp 与 FEM report 有 19 项 8.6e-03 偏差（Timoshenko
+# 剪切口径不同），且归档无 b4 口径位移，不能按同荷载口径做三方，不列入。
+TRUSS_CASES = {"CB3D18"}
 CASES = {**CASES_2D, **CASES_3D}
 ATOL, RTOL = 1e-9, 1e-3
 
@@ -75,19 +89,30 @@ def _cmp(name: str, fem: float, other: float) -> dict:
             "ok": diff <= ATOL + RTOL * scale}
 
 
-def _cross(name: str, a: float, m: float) -> dict:
+def _cross(name: str, a: float, m: float, *, atol: float = ATOL,
+           rtol: float = RTOL) -> dict:
     diff = abs(a - m)
     scale = max(abs(a), abs(m))
     return {"name": name, "a": a, "m": m, "diff": diff,
             "rel": diff / scale if scale > 1e-9 else 0.0,
-            "ok": diff <= ATOL + RTOL * scale}
+            "ok": diff <= atol + rtol * scale}
 
 
 def _summarize(case: str, groups: dict) -> dict:
     summary = {}
     for k, items in groups.items():
         bad = sum(1 for x in items if not x["ok"])
-        worst = max((x["rel"] for x in items), default=0.0)
+        # 与 3D 对拍器一致：反力低于 1e-2 N 的近零残差不统计 worst_rel。
+        if k.startswith("reac"):
+            def mag(x: dict) -> float:
+                if "a" in x:
+                    return max(abs(x["a"]), abs(x["m"]))
+                return max(abs(x["fem"]), abs(x["other"]))
+
+            sig = (x for x in items if mag(x) > 1e-2)
+        else:
+            sig = iter(items)
+        worst = max((x["rel"] for x in sig), default=0.0)
         summary[k] = {"checks": len(items), "bad": bad, "worst_rel": worst}
     return {"case": case, "summary": summary,
             "ok": all(s["bad"] == 0 for s in summary.values())
@@ -139,16 +164,52 @@ def case_2d(case: str, api: MidasAPI) -> dict:
 
 
 def case_3d(case: str, api: MidasAPI) -> dict:
-    """3D：FEM report vs ANSYS b4 / Midas，反力组为 ANSYS b4 vs Midas。"""
+    """3D：FEM report vs ANSYS 位移/反力 vs Midas。
+
+    优先用 b4（FEM 节点化荷载）口径归档；无 b4 时用普通 ANSYS CSV
+    （已逐例验证与 FEM report 同荷载口径，worst ≤4.7e-08）。
+    反力组均为「ANSYS vs Midas」，因 3D FEM report 无反力段。
+    """
     cdir, stem = CASES_3D[case]
     base = CASES_DIR / cdir / stem
-    model = parse_dat_3d(Path(f"{base}.dat"))
+    dat = Path(f"{base}.dat")
+    model = parse_dat_3d(dat)
+    # 无应力曲率：K0Z/K0Y 折算为 Midas 节点力矩，与曲率对拍器同口径。
+    for eid, kv in parse_k0(dat).items():
+        e = model["elements"][eid]
+        et = model["etypes"].get(e["etype"], {})
+        real = model["reals"].get(et.get("real", 1), {})
+        mat_e = model["mats"].get(et.get("mat", 1), 0.0)
+        if "K0Z" in kv:
+            mz = mat_e * real.get("IZ", 0.0) * kv["K0Z"]
+            model["loads"].append((e["n1"], 6, -mz))
+            model["loads"].append((e["n2"], 6, mz))
+        if "K0Y" in kv:
+            my = mat_e * real.get("IY", 0.0) * kv["K0Y"]
+            model["loads"].append((e["n1"], 5, -my))
+            model["loads"].append((e["n2"], 5, my))
     build_model_3d(api, model, case)
     api.post("/doc/anal", {}, timeout=180)
 
-    fem_disp = parse_fem_report_3d(Path(f"{base}.report.txt"))["disp"]
-    ansys_disp = parse_ansys_csv_3d(Path(f"{base}_b4_disp.csv"))
-    ansys_reac = parse_ansys_csv_3d(Path(f"{base}_b4_reac.csv"))
+    report = Path(f"{base}.report.txt")
+    all_truss = case in TRUSS_CASES
+    parser = parse_fem_report_truss if all_truss else parse_fem_report_3d
+    fem_disp = parser(report)["disp"]
+    if all_truss:
+        fem_disp = {n: list(v) + [0.0] * (6 - len(v))
+                    for n, v in fem_disp.items()}
+
+    def pick(suffixes: tuple[str, ...]) -> Path:
+        p = next((Path(f"{base}{s}") for s in suffixes
+                  if Path(f"{base}{s}").exists()), None)
+        if p is None:
+            raise FileNotFoundError(f"{case}: none of {suffixes} in {base.parent}")
+        return p
+
+    ansys_disp = parse_ansys_csv_3d(pick(
+        ("_b4_disp.csv", "_disp.csv", "_ansys_disp.csv")))
+    ansys_reac = parse_ansys_csv_3d(pick(
+        ("_b4_reac.csv", "_reac.csv", "_ansys_reac.csv")))
 
     drows = _table_rows(api, "DISPLACEMENTG",
                         ["Node", "Load"] + DISP_FIELDS, unit={"DIST": "M"})
@@ -159,13 +220,14 @@ def case_3d(case: str, api: MidasAPI) -> dict:
 
     groups = {"disp_ansys": [], "disp_midas": [], "reac_ansys": [],
               "ansys_vs_midas_disp": []}
+    disp_fields = DISP_FIELDS[:3] if all_truss else DISP_FIELDS
     for nid in sorted(fem_disp):
         f = fem_disp[nid]
         a = ansys_disp.get(nid)
         m = midas_disp.get(nid)
         if a is None or m is None:
             continue
-        for i, fld in enumerate(DISP_FIELDS):
+        for i, fld in enumerate(disp_fields):
             av, mv = a[i], float(m[fld])
             groups["disp_ansys"].append(_cmp(f"N{nid}-{fld}", f[i], av))
             groups["disp_midas"].append(_cmp(f"N{nid}-{fld}", f[i], mv))
@@ -182,8 +244,11 @@ def case_3d(case: str, api: MidasAPI) -> dict:
             # 只比较实际约束自由度上的反力。
             if (i + 1) not in constrained:
                 continue
+            # 反力用 3D 对拍器的力容差（1e-2 N 绝对底噪），避免近零残差
+            # 被位移的 1e-9 绝对容差误判。
             groups["reac_ansys"].append(_cross(f"N{nid}-{fld}", ref[i],
-                                                float(m[fld])))
+                                                float(m[fld]),
+                                                atol=1e-2, rtol=1e-4))
     return _summarize(case, groups)
 
 
