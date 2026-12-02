@@ -45,6 +45,7 @@ jobs:
             midas_api_client.py midas_batch_compare.py midas_batch_compare_3d.py midas_compare_cb01.py \
             midas_compare_ind01.py midas_triangulate.py midas_compare_curvature.py \
             midas_compare_temperature.py midas_compare_release.py midas_links.py \
+            beam7_results.py midas_compare_beam7.py \
             app.py ui_discrete.py \
             cases/*.py
 
@@ -161,6 +162,9 @@ jobs:
 
       - name: 8f/9 Midas 连接边界 payload 守卫（FRLS/ELNK/RIGD/OFFS）
         run: python cases/verify_midas_links.py
+
+      - name: 8g/9 BEAM7 七自由度结果闭环守卫（φ/双力矩 + 边界登记）
+        run: python cases/verify_beam7_results.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

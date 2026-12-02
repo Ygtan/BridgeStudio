@@ -31,6 +31,10 @@ SCRIPTS = [
     ROOT / "midas_compare_ind01.py",
     ROOT / "midas_triangulate.py",
     ROOT / "midas_compare_curvature.py",
+    ROOT / "midas_compare_temperature.py",
+    ROOT / "midas_compare_release.py",
+    ROOT / "midas_links.py",
+    ROOT / "midas_compare_beam7.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -99,6 +103,12 @@ def main() -> int:
          and "**5 项逐值检查、0 失败**" in text),
         ("连接 API 边界", "`/db/FRLS`" in text and "`/db/ELNK`" in text
          and "`/db/RIGD`" in text and "`/db/OFFS`" in text),
+        ("BEAM7 章节", "### 3.6 BEAM7 七自由度梁结果闭环与 Midas 6DOF 子集（P0-3）"
+         in text and "| 126 | PASS |" in text),
+        ("BEAM7 边界", "φ/B 是 FEM-only 结果" in text
+         and "翘曲正应力/剪应力" in text and "T_sv/T_w" in text),
+        ("BEAM7 闭式锚点", "1.831543878e-05" in text
+         and "4.278e-08" in text),
         ("三方章节", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解" in text),
         ("三方 21/21", "**21/21 PASS**" in text
          and "**6465 项逐值检查，0 失败**" in text),
@@ -160,6 +170,20 @@ def main() -> int:
                        len(detail) == 21 and all(detail.values())))
         checks.append(("三方结果汇总一致", bool(detail) and summary == detail))
         checks.append(("三方结果合计 21/21", "合计: 21/21 PASS" in "\n".join(lines)))
+
+    beam7_result = ROOT / "out" / "midas_beam7_result.json"
+    if beam7_result.exists():
+        b7 = json.loads(beam7_result.read_text(encoding="utf-8"))
+        checks.append(("BEAM7 结果全绿",
+                       b7.get("case") == "BEAM7_MIDAS_6DOF_SUBSET"
+                       and bool(b7.get("ok")) and b7.get("bad") == 0))
+        checks.append(("BEAM7 结果 126 项",
+                       b7.get("checks") == 126
+                       and b7.get("n_disp_checks") == 66
+                       and b7.get("n_force_checks") == 60))
+        checks.append(("BEAM7 不扩大结论",
+                       b7.get("warping_comparable") is False
+                       and b7.get("bimoment_comparable") is False))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

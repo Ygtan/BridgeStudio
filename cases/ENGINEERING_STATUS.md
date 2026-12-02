@@ -40,6 +40,15 @@
 > 连接显式拒绝，不静默丢弃。守卫 `cases/verify_beam_release.py` 7/7、
 > `cases/verify_midas_links.py` 8/8。FEM-Eigen 无 ELNK/RIGD/OFFS 同构单元，
 > 不把表达层写成 FEM 已可求解。
+>
+> **P0-3 BEAM7 七自由度结果闭环（2026-12-02）**：`beam7_results.py` 接通
+> FEM-Eigen `example_3d_report.exe` 已输出的第 7 自由度 φ 与双力矩 B，进
+> `SolveResult.beam7`、统一结果表、CSV/Markdown；`fem_eigen_3d.py` 在含
+> BEAM7 时追加 report 入口，`solver_3d.py`/`result_3d.py` 负责适配与出表。
+> 约束扭转闭式 θ(L) 真跑相对误差 `4.278e-08`。`midas_compare_beam7.py`
+> 对纯弯曲悬臂梁完成 Midas 6DOF 共有子集 126 项 0 失败；φ/B 明确登记为
+> FEM-only，翘曲正应力/剪应力与 T_sv/T_w 分解仍为边界。守卫
+> `cases/verify_beam7_results.py` 22/22。
 
 ## 1. 已实证打通的四个环节
 

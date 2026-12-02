@@ -8,7 +8,8 @@
 - x：桥梁纵向（顺桥向）
 - y：横桥向
 - z：竖向（向上为正）
-- 节点 6 自由度：1=u(x) 2=v(y) 3=w(z) 4=θx 5=θy 6=θz
+- 节点自由度：1=u(x) 2=v(y) 3=w(z) 4=θx 5=θy 6=θz；
+  BEAM7 节点另有第 7 自由度 7=φ=dθx/dx（翘曲率），与 FEM-Eigen 保持一致
 
 竖向弯曲说明（重要，源自 fem.hpp BeamElement::transformation）
 --------------------------------------------------------------
@@ -350,7 +351,7 @@ class Element3D(BaseModel):
 
 
 class Boundary3D(BaseModel):
-    """约束（*BOUNDARY）。dofs 为 1..6 的闭区间 [a, b]。"""
+    """约束（*BOUNDARY）。dofs 为闭区间 [a, b]；BEAM7 节点可用 1..7。"""
     node: int
     dofs: tuple[int, int]
     value: float = 0.0              # 支座沉降/强制位移
@@ -359,7 +360,7 @@ class Boundary3D(BaseModel):
 
 class NodalLoad3D(BaseModel):
     node: int
-    dof: int                        # 1..6
+    dof: int                        # 1..6；BEAM7 节点的 dof7 为广义双力矩荷载
     value: float                    # N 或 N·m
 
 
@@ -742,6 +743,13 @@ class ModelSpec3D(BaseModel):
 
         kind_of = {t.id: t.kind for t in self.etypes}
         real_of = {r.id: r for r in self.reals}
+        # BEAM7 节点按内核 buildDofMap3D 的 need=7 处理；其余节点仍是 6DOF。
+        # dof7 只允许出现在真正挂了 BEAM7 的节点上，避免普通 6DOF 梁写出
+        # 内核无法装配的第 7 个自由度。
+        beam7_nodes = {
+            nd for e in self.elements
+            if kind_of[e.etype] == "BEAM7" for nd in (e.n1, e.n2)
+        }
         for e in self.elements:
             kind = kind_of[e.etype]
             r = real_of[self._etype(e.etype).real]
@@ -765,14 +773,20 @@ class ModelSpec3D(BaseModel):
         for b in self.boundaries:
             if b.node not in node_ids:
                 raise ValueError(f"约束引用了不存在的节点 {b.node}")
-            if not (1 <= b.dofs[0] <= b.dofs[1] <= 6):
-                raise ValueError(f"约束自由度区间非法: {b.node} {b.dofs}")
+            max_dof = 7 if b.node in beam7_nodes else 6
+            if not (1 <= b.dofs[0] <= b.dofs[1] <= max_dof):
+                raise ValueError(
+                    f"约束自由度区间非法: {b.node} {b.dofs}；"
+                    f"仅 BEAM7 节点可用 dof7（本节点上限 {max_dof}）")
 
         for ld in self.loads:
             if ld.node not in node_ids:
                 raise ValueError(f"节点荷载引用了不存在的节点 {ld.node}")
-            if not (1 <= ld.dof <= 6):
-                raise ValueError(f"节点荷载自由度非法: {ld.dof}")
+            max_dof = 7 if ld.node in beam7_nodes else 6
+            if not (1 <= ld.dof <= max_dof):
+                raise ValueError(
+                    f"节点荷载自由度非法: 节点 {ld.node} dof{ld.dof}；"
+                    f"仅 BEAM7 节点可用 dof7（本节点上限 {max_dof}）")
 
         # LOSSREF 必须指向真实存在的表：做不到就在这里报错，不让内核用
         # 「找不到编号」的兜底值把有效比悄悄改成 1.0。

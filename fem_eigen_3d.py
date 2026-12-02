@@ -2,6 +2,8 @@
 =================
 调 FEM-Eigen 3D 内核求解 ModelSpec3D，并读回 `example_3d_grillage.exe`
 产出的 `<stem>_summary.txt`（阶段位移包络 + 梁内力包络 + 活载包络）。
+模型含 BEAM7 时追加调用 `example_3d_report.exe`，把内核已有但 summary
+不输出的第 7 自由度 φ 与双力矩 B 解析到 `raw["beam7"]`。
 
 复用 fem_eigen_export 的内核目录探测（环境变量 FEM_EIGEN_DIR 优先，
 候选目录逐一检查 build/example_3d_grillage.exe）。
@@ -43,6 +45,12 @@ def _find_exe() -> Path:
         "未找到 FEM-Eigen 3D 求解器 example_3d_grillage.exe，"
         f"期望目录: {FEM_EIGEN_DIR}（可用环境变量 FEM_EIGEN_DIR 指定）"
     )
+
+
+def _has_beam7(model) -> bool:
+    kinds = {t.id: t.kind for t in getattr(model, "etypes", [])}
+    return any(kinds.get(e.etype) == "BEAM7"
+               for e in getattr(model, "elements", []))
 
 
 def parse_summary(path: Path) -> dict:
@@ -220,7 +228,9 @@ def parse_summary(path: Path) -> dict:
 def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict:
     """导出 .dat → 调 example_3d_grillage.exe → 读回 summary。
 
-    返回 {"dat": 路径, "summary": 路径, "disp":…, "beam":…, "live":…}。
+    模型含 BEAM7 时额外调用 example_3d_report.exe，追加
+    ``beam7``（φ/双力矩解析结果）与 ``beam7_report``（报告路径）。
+    返回的其余键与既有模型逐字段不变。
     """
     exe = _find_exe()
     out = Path(out_dir).resolve()
@@ -243,6 +253,23 @@ def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict
     parsed = parse_summary(summary)
     parsed["dat"] = dat
     parsed["summary"] = summary
+    if _has_beam7(model):
+        # grillage summary 的梁力没有 B；report 是内核已有的 7DOF/B 入口。
+        from beam7_results import parse_report, report_exe
+
+        exe7 = report_exe()
+        proc7 = subprocess.run(
+            [str(exe7), str(dat)], capture_output=True, text=True,
+            cwd=str(out), timeout=120)
+        if proc7.returncode != 0:
+            raise RuntimeError(
+                f"FEM-Eigen BEAM7 报告器失败 (code={proc7.returncode}):\n"
+                f"{proc7.stdout}\n{proc7.stderr}")
+        report = dat.with_suffix(".report.txt")
+        if not report.is_file():
+            raise RuntimeError(f"BEAM7 报告器未产出 report: {report}")
+        parsed["beam7"] = parse_report(report)
+        parsed["beam7_report"] = report
     return parsed
 
 

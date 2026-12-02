@@ -190,6 +190,24 @@ Midas 侧 `midas_compare_release.py` 用 `/db/FRLS` 释放单元 1 的 J 端 Mz�
 并由 `verify_midas_links.py` 锁定形状；FEM-Eigen 2D 无同构单元，
 `BridgeSpec.to_dat()` 遇到这些 Midas-only 连接会显式拒绝，不会静默丢弃。
 
+### 3.6 BEAM7 七自由度梁结果闭环与 Midas 6DOF 子集（P0-3）
+
+`beam7_results.py` 调用 FEM-Eigen 已有的 `example_3d_report.exe`，把 BEAM7
+节点的第 7 自由度 φ=dθx/dx 与单元 i 端双力矩 B 解析到
+`SolveResult.beam7`，再统一进结果表、CSV 与 Markdown；主线 summary 原本
+没有 B，BridgeStudio 此前只保留 6 个位移分量。约束扭转算例 50 单元真跑的
+θ(L)=`1.8315438e-05`，闭式 `TL/(GJ)·[1−tanh(λL)/(λL)]=1.831543878e-05`，
+相对误差 `4.278e-08`。
+
+Midas 侧用普通 6DOF BEAM 对同一纯弯曲悬臂梁（φ=0、B=0）比 6DOF 共有子集：
+
+| 算例 | 位移项 | 单元力项 | 合计 | 判定 |
+| --- | ---: | ---: | ---: | --- |
+| BEAM7_MIDAS_6DOF_SUBSET | 66 | 60 | 126 | PASS |
+
+这只是 6DOF 共有子集：φ/B 是 FEM-only 结果；内核不输出翘曲正应力/剪应力，
+也不拆分约束扭矩 T_sv/T_w。不写成 Midas A7 全量对拍通过。
+
 ---
 
 ## 4. 全量算例 Midas 可表达性盘点

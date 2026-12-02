@@ -74,9 +74,15 @@ class SolverSpec:
 
 
 def _dofs(model: Any) -> int:
-    """模型自由度：6×节点数 减 被约束的自由度个数。"""
+    """模型自由度：普通节点 6、BEAM7 节点 7；约束扣除沿用既有口径。"""
     try:
-        return 6 * len(model.nodes) - sum(len(b.dofs) for b in model.boundaries)
+        kinds = {t.id: t.kind for t in getattr(model, "etypes", [])}
+        beam7_nodes = {
+            nd for e in getattr(model, "elements", [])
+            if kinds.get(e.etype) == "BEAM7" for nd in (e.n1, e.n2)
+        }
+        return (sum(7 if n.id in beam7_nodes else 6 for n in model.nodes)
+                - sum(len(b.dofs) for b in model.boundaries))
     except AttributeError:
         return 0
 
@@ -101,6 +107,9 @@ def _adapt_grillage(model: Any, raw: dict, res: SolveResult) -> None:
                          empty_cable_opt("no_optimization_requested"))
     res.disp = dict(raw.get("disp") or {})
     res.beam = {int(k): dict(v) for k, v in (raw.get("beam") or {}).items()}
+    # BEAM7 的 φ/B 由 fem_eigen_3d 追加的 report 入口解析；非 BEAM7 模型
+    # 没有这个键，结果层保持空 dict，不摆空表也不冒充已算。
+    res.beam7 = dict(raw.get("beam7") or {})
     res.live = {int(k): tuple(v) for k, v in (raw.get("live") or {}).items()}
     res.final_beam = {(int(e), str(d)): dict(v)
                       for (e, d), v in (raw.get("final_beam") or {}).items()}
@@ -161,6 +170,11 @@ def _adapt_grillage(model: Any, raw: dict, res: SolveResult) -> None:
         res.diagnostics.append(
             "模型含 CABLE 单元，但线性内核把它们当 TRUSS 处理（可压）。"
             "要按只受拉 + 垂度算成桥态，请走 cable_stayed 内核。")
+    if res.beam7:
+        res.diagnostics.append(
+            "BEAM7 结果取自 example_3d_report：第 7 自由度 φ 与双力矩 B 已接通。"
+            "内核不输出翘曲正应力/剪应力，也不拆分约束扭矩 T_w；"
+            "Midas 普通 BEAM 只对 6DOF 共有子集可比，φ/B 不写成 Midas 已对拍。")
 
 
 

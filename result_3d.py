@@ -278,6 +278,9 @@ class SolveResult:
     disp: dict[tuple[int, int], tuple[float, float]] = field(default_factory=dict)
     # 梁内力包络：{elem: {Nmin,Nmax,MzMin,MzMax}}。本内核没有则为空。
     beam: dict[int, dict[str, float]] = field(default_factory=dict)
+    # BEAM7 专用结果：内核 report 入口回读的 {node_dof, element, n_dof,
+    # has_bimoment}。只有 BEAM7 模型非空；空 dict 表示本次未产出，不摆空表。
+    beam7: dict[str, Any] = field(default_factory=dict)
     # 活载包络：{stage: (max, min)}
     live: dict[int, tuple[float, float]] = field(default_factory=dict)
 
@@ -597,6 +600,12 @@ class SolveResult:
             Metric("节点 / 单元", f"{st.get('nodes', 0)} / {st.get('elements', 0)}",
                    hint=f"{st.get('dofs', '—')} 自由度"),
         ]
+        if self.beam7:
+            b7 = self.beam7
+            out.append(Metric(
+                "BEAM7 翘曲结果",
+                f"{len(b7.get('node_dof', {}))} φ / {len(b7.get('element', {}))} B",
+                hint="第 7 自由度与双力矩已闭合；无 T_w 分解、无翘曲应力"))
         if self.kind == "cable_stayed":
             m = self.meta
             out += [
@@ -2503,6 +2512,12 @@ class SolveResult:
                           _r(max(abs(v.get("Tmin", 0)), abs(v.get("Tmax", 0))) / 1e3, 1)]
                          for e, v in sorted(self.beam.items())],
             }
+
+        if self.beam7:
+            # BEAM7 结果与 SolveResult 其余表同源：报告、界面、CSV 下载都吃
+            # beam7_results.tables() 这一份，不在表现层另算一遍。
+            from beam7_results import tables as beam7_tables
+            out.update(beam7_tables(self.beam7))
 
         # ---- 悬索桥四张专项表 --------------------------------------------
         if self.main_cable:
