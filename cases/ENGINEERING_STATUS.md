@@ -28,6 +28,12 @@
 > `cases/midas_validation_report.md` 的 PASS 结论；守卫为
 > `cases/verify_midas_feature_gap.py`。
 
+> **P0-1 温度荷载（2026-12-02）**：2D ModelSpec / BridgeSpec / `.dat` 已 opt-in 接通
+> `*TEMPERATURE` / `*ELEMENT_TEMPERATURE`，默认零污染；Midas `/db/ETMP` 均匀温度
+> 专项 5 项 0 失败（FEM=Midas=解析 `N=720000 N`）。梯度温度已有导出与
+> `M=EIαΔT/H` 解析锚点，尚未做 `/db/GTMP` 对拍；3D 温度入口仍 N。
+> 新守卫 `cases/verify_temperature_load.py`，真跑脚本 `midas_compare_temperature.py`。
+
 ## 1. 已实证打通的四个环节
 
 | 环节 | 证据 | 状态 |

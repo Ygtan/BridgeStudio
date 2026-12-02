@@ -26,6 +26,7 @@ from __future__ import annotations
 import math
 import re
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -173,6 +174,14 @@ class ElemLoadDef(BaseModel):
     e_from: int
     e_to: int | None = None
     q: float = 0.0
+
+
+class ElementTempDef(BaseModel):
+    """`*ELEMENT_TEMPERATURE`。温差 ℃；正值为升温。"""
+
+    elements: str = Field(..., description="单元号/区间/ALL")
+    kind: Literal["UNIFORM", "GRADIENT"] = "UNIFORM"
+    dT: float = Field(..., description="温差 ℃")
 
 
 class StageLoadDef(BaseModel):
@@ -546,6 +555,9 @@ class BridgeSpec(BaseModel):
     # 2D 平面索力优化（第十四次 opt-in）：默认 None，to_dat() 一个字节不多写。
     # 真源在本 BridgeSpec，同样不进 model_doc.DEFAULTS / FIELDS，X20 不参与。
     opt_2d: OptSpec2D | None = None
+    # 2D 温度荷载（opt-in）：None / 空表时 to_dat() 一个字节都不多写。
+    uniform_temperature: float | None = None
+    element_temperatures: list[ElementTempDef] = Field(default_factory=list)
 
     # ------------------------------------------------------------ 校验
 
@@ -578,6 +590,10 @@ class BridgeSpec(BaseModel):
                 errs.append(f"单元类型 {t.id}（BEAM）缺少惯性矩 I —— 梁单元必填")
             if t.kind in (ElemKind.TRUSS, ElemKind.CABLE, ElemKind.STRUT) and not t.A:
                 errs.append(f"单元类型 {t.id}（{t.kind.value}）缺少截面积 A")
+        if any(t.kind == "GRADIENT" for t in self.element_temperatures):
+            if not any(t.kind == ElemKind.BEAM and (t.H or 0.0) > 0.0
+                       for t in self.elem_types):
+                errs.append("梁温度梯度需要至少一个 BEAM 单元类型给出截面高度 H")
 
         for e in self.elements:
             if e.type_id not in type_ids:
@@ -933,6 +949,19 @@ class BridgeSpec(BaseModel):
                 f"RH={self.creep_rh:.6g}{h_bit} "
                 f"FCM={self.creep_fcm:.6g} T0={self.creep_t0:.6g}"
                 + (f" TS={self.shrinkage_ts:.6g}" if self.shrinkage_ts > 0.0 else ""))
+            out.append("")
+
+        # 2D 温度荷载（opt-in）：默认 None / 空表时一个字节都不多写。
+        if self.uniform_temperature is not None:
+            out.append("! 全桥均匀温度荷载（℃）")
+            out.append("*TEMPERATURE")
+            out.append(f"{self.uniform_temperature:.6g}")
+            out.append("")
+        if self.element_temperatures:
+            out.append("! 单元温度荷载（UNIFORM/GRADIENT，℃）")
+            out.append("*ELEMENT_TEMPERATURE")
+            for t in self.element_temperatures:
+                out.append(f"{t.elements} {t.kind} {t.dT:.6g}")
             out.append("")
 
         out.append("! 自重开关（必须显式给出：求解器 gy 默认 -9.81）")

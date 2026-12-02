@@ -91,6 +91,10 @@ def main() -> int:
         ("IND01 306 项", "**306** | **0** | **PASS**" in text
          and "306 项逐值检查，0 失败" in text),
         ("IND01 最差误差", "1.0000147e-06" in text),
+        ("均匀温度专项", "### 3.4 2D 均匀温度荷载专项（P0-1）" in text
+         and "**5 项逐值检查、0 失败**" in text),
+        ("温度 API 口径", "`/db/ETMP`" in text and "`TEMP(ST)`" in text),
+        ("温度解析锚点", "720000 N" in text and "`M=EIαΔT/H`" in text),
         ("三方章节", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解" in text),
         ("三方 21/21", "**21/21 PASS**" in text
          and "**6465 项逐值检查，0 失败**" in text),

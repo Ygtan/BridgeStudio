@@ -34,8 +34,8 @@ from math import ceil, gcd
 from typing import Optional
 
 from model_spec import ModelSpec
-from bridge_spec import (BoundaryDef, BridgeSpec, ElemLoadDef, NodalLoadDef,
-                         build_beam_bridge, _nearest_node)
+from bridge_spec import (BoundaryDef, BridgeSpec, ElemLoadDef, ElementTempDef,
+                         NodalLoadDef, build_beam_bridge, _nearest_node)
 
 _EPS = 1e-9
 
@@ -204,6 +204,15 @@ def model_spec_to_bridge(ms: ModelSpec, *, n_elem: Optional[int] = None,
                                   self_weight=self_weight, notes=nt)
     spec = build_beam_bridge(**kw)
     ne = int(kw["n_elem"])
+
+    # ---- 温度荷载（opt-in）：ModelSpec 为真源，忠实映射到 BridgeSpec ----
+    if getattr(ms, "uniform_temperature", None) is not None:
+        spec.uniform_temperature = float(ms.uniform_temperature)
+    for t in getattr(ms, "element_temperatures", []):
+        spec.element_temperatures.append(ElementTempDef(
+            elements=t.elements, kind=t.kind, dT=float(t.dT)))
+    if spec.uniform_temperature is not None or spec.element_temperatures:
+        nt.append("温度荷载已映射到 BridgeSpec（FEM-Eigen 2D opt-in，默认零污染）")
 
     # ---- 阶段 S：Pk 按主跨跨径内插（opt-in，默认关，零污染） ----
     # 内核 applyJtgD60LaneLoads2D 用车道首尾节点距作 Pk 的 L；多跨连续梁

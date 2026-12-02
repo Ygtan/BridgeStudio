@@ -54,6 +54,19 @@ class Load(BaseModel):
         return f"集中力 {self.value:g} kN（{self.position:g}m 处）"
 
 
+class ElementTemperatureDef(BaseModel):
+    """单元温度荷载（opt-in）。
+
+    ``elements`` 用 FEM-Eigen 的区间写法：``1``、``1-10`` 或 ``ALL``。
+    ``kind=UNIFORM`` 为整体升降温；``kind=GRADIENT`` 为梁高方向线性梯度，
+    需要单元类型给出截面高度 H。
+    """
+
+    elements: str = Field(..., description="单元号/区间/ALL")
+    kind: Literal["UNIFORM", "GRADIENT"] = "UNIFORM"
+    dT: float = Field(..., description="温差 ℃（正=升温）")
+
+
 class Section(BaseModel):
     """梁截面。h=高度/直径(m)，b=宽度(m)；i_beam/box 用 tw,tf 定义腹板/翼缘厚(m)。"""
 
@@ -110,6 +123,11 @@ class ModelSpec(BaseModel):
     # 仍由内核按竖向一阶频率自动算（resolveLaneImpact2D 与 autoCode 无关）。
     # 默认 False 保持既有内核口径，所有既有模型 .dat 逐位不变。
     lane_pk_main: bool = False
+    # 温度荷载（opt-in）：None / 空表时导出器一个字节都不多写。
+    uniform_temperature: float | None = Field(
+        default=None, description="全桥均匀温差 ℃；0 也表示显式写 0")
+    element_temperatures: list[ElementTemperatureDef] = Field(
+        default_factory=list, description="单元均匀/梯度温差 ℃")
 
     @property
     def main_span_m(self) -> float:
@@ -147,4 +165,8 @@ class ModelSpec(BaseModel):
             "支座：" + "；".join(s.to_zh() for s in self.supports),
             "荷载：" + ("；".join(l.to_zh() for l in self.loads) or "无"),
         ]
+        if self.uniform_temperature is not None:
+            lines.append(f"温度：全桥均匀 ΔT={self.uniform_temperature:g} ℃")
+        for t in self.element_temperatures:
+            lines.append(f"温度：单元 {t.elements} {t.kind} ΔT={t.dT:g} ℃")
         return "\n".join(lines)

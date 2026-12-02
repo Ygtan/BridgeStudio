@@ -44,6 +44,7 @@ jobs:
             discrete_topology.py \
             midas_api_client.py midas_batch_compare.py midas_batch_compare_3d.py midas_compare_cb01.py \
             midas_compare_ind01.py midas_triangulate.py midas_compare_curvature.py \
+            midas_compare_temperature.py \
             app.py ui_discrete.py \
             cases/*.py
 
@@ -151,6 +152,9 @@ jobs:
 
       - name: 8c/9 MIDAS 功能差距报告守卫（纯离线，锁定功能/对拍/边界口径）
         run: python cases/verify_midas_feature_gap.py
+
+      - name: 8d/9 温度荷载 2D 接通守卫（默认零污染 + 解析锚点 + 可选真跑）
+        run: python cases/verify_temperature_load.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

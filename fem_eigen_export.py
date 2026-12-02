@@ -314,6 +314,19 @@ def spec_to_dat(
     out.append(f"0 {_fmt(gy)}")
     out.append("")
 
+    # 温度荷载（opt-in）：None / 空表时一个字节都不多写，既有 .dat 逐位不变。
+    if spec.uniform_temperature is not None:
+        out.append("! 全桥均匀温度荷载（℃）")
+        out.append("*TEMPERATURE")
+        out.append(_fmt(spec.uniform_temperature))
+        out.append("")
+    if spec.element_temperatures:
+        out.append("! 单元温度荷载（UNIFORM/GRADIENT，℃）")
+        out.append("*ELEMENT_TEMPERATURE")
+        for t in spec.element_temperatures:
+            out.append(f"{t.elements} {t.kind} {_fmt(t.dT)}")
+        out.append("")
+
     out.append("*END")
     return "\n".join(out) + "\n"
 

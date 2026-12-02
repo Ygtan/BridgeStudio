@@ -20,6 +20,8 @@ CB05 另做接地弹簧力专项对拍：
   `1.05e-06`，ANSYS vs Midas 交叉印证约 `2.26e-09`，详见 §10。
 - C 类可比子集：曲率 3 项 + 车道荷载 2 项完成 Midas 对照，**737 项逐值检查、
   0 失败**，详见 §11；其余 8 项仍维持 C/B 边界，不整例升格。
+- 均匀温度专项：2D 单跨两端固结梁，FEM / Midas / 解析 `N=720000 N` 三方一致，
+  **5 项逐值检查、0 失败**，详见 §3.4。
 - 未改动任何既有冻结 `golden.csv`、`.dat`、`.result`。
 - 前处理 2D Midas 导出链已补齐接地弹簧：`BoundaryDef.k>0` 写出 MCT
   `*SPRING LINEAR`，对应自由度不再写进 `*CONSTRAINT`，Midas 可直接读取。
@@ -154,6 +156,22 @@ ANSYS 归档 `*_spring.csv` 写 COMBIN14 SMISC1（与“向上为正”反号）
 
 CB3D18 为纯桁架，只有 3 个平动自由度（位移 102 项），反力按实际约束自由度取；
 CB3D03/04/09 的 CABLE/TRUSS 轴力走 Midas `TRUSSFORCE` 表，不混入 `BEAMFORCE`。
+
+### 3.4 2D 均匀温度荷载专项（P0-1）
+
+`cases/verify_temperature_load.py` 把 FEM-Eigen 2D 已有温度入口接通到
+`ModelSpec` / `BridgeSpec` / `.dat` 导出：默认 `None` / 空表时逐字节不写，
+显式给值时写 `*TEMPERATURE` 或 `*ELEMENT_TEMPERATURE`。Midas 侧
+`midas_compare_temperature.py` 用官方 `/db/ETMP` 施加单元温度，
+温度工况在结果表中的名字是 `TEMP(ST)`（不是 DB 中的 `TEMP`）。
+
+| 算例 | 模型 | 解析锚点 | FEM 反力 | Midas 反力 | 判定 |
+| --- | --- | ---: | ---: | ---: | --- |
+| TEMP_UNIFORM_2D | 10 m 单跨梁、两端固结、E=2e11 Pa、A=0.01 m²、α=1.2e-5/℃、ΔT=30℃ | 720000 N | 720000 N | 720000 N | PASS |
+
+5 项检查为：FEM 两项反力、Midas 两项反力、FEM=解析、Midas=解析、Midas=FEM；
+最差相对误差 `0`。本专项只覆盖**2D 均匀温度**；梯度温度已有导出和解析锚点
+`M=EIαΔT/H`，尚未做 Midas `/db/GTMP` 对拍，3D 温度入口仍为 N，不扩大结论。
 
 ---
 
