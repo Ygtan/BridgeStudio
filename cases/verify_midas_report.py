@@ -8,12 +8,14 @@
 3. 全量盘点 A/B/C/D 四类计数分别为 21/1/14/10；
 4. 3D 口径章节覆盖局部轴、固端力、自重、Timoshenko 等关键坑位；
 5. IND01 独立 APDL、10 个 2D + 11 个 3D 三方一致性与 C 类 5 项可比子集已写回报告；
-6. 当前源码不含 JWT 形式明文密钥，且 .gitignore 已忽略 midas_api_config.json。
+6. 当前源码不含 JWT 形式明文密钥，且 .gitignore 已忽略 midas_api_config.json；
+7. 若本地存在 out/midas_triangulate_result.txt，锁定 21 条 JSON 明细与汇总文本一致。
 
 本守卫不调用 Midas API，不要求云端密钥，适合 CI 运行。
 """
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -130,6 +132,26 @@ def main() -> int:
         checks.append((f"C 类 {c} 行 PASS",
                        bool(re.search(rf"^\|\s*{c}\s*\|.*\|\s*PASS\s*\|$",
                                       text, re.M))))
+
+    # out/ 为忽略目录；本地有三方结果文件时，额外锁定 JSON 明细与汇总文本一致，
+    # 避免“合计 21/21 PASS”但某行仍残留旧 FAIL 的假绿。
+    result_path = ROOT / "out" / "midas_triangulate_result.txt"
+    if result_path.exists():
+        lines = result_path.read_text(encoding="utf-8").splitlines()
+        detail: dict[str, bool] = {}
+        summary: dict[str, bool] = {}
+        for ln in lines:
+            if ln.startswith("{"):
+                row = json.loads(ln)
+                detail[str(row["case"])] = bool(row.get("ok"))
+            else:
+                m = re.match(r"^\s+(\S+)\s+(PASS|FAIL)\b", ln)
+                if m:
+                    summary[m.group(1)] = m.group(2) == "PASS"
+        checks.append(("三方结果明细 21 PASS",
+                       len(detail) == 21 and all(detail.values())))
+        checks.append(("三方结果汇总一致", bool(detail) and summary == detail))
+        checks.append(("三方结果合计 21/21", "合计: 21/21 PASS" in "\n".join(lines)))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
