@@ -101,6 +101,7 @@ import newton_2d
 import opt_2d
 import prestress_loss_2d as loss2d
 import strength_2d
+import vehicle_load_2d
 
 
 class SolverUnavailable2D(RuntimeError):
@@ -184,6 +185,9 @@ class Solve2DResult:
     live_disp: dict[int, tuple[float, float]] = field(default_factory=dict)
     # 自动冲击的放大系数（只作用于内力包络）。未自动计算时为 1。
     impact_factor: float = 1.0
+    # 车辆列阵 opt-in 后处理：由内核影响线文件 + BridgeSpec.moving_load_cases
+    # 生成包络/Tracer。默认空 dict；无车队工况时整链不读影响线、结果不变。
+    moving_load: dict[str, Any] = field(default_factory=dict)
     # 2D 自振 / 线性屈曲（opt-in）：modal_2d.parse_modal_txt 的结果。
     # 默认 "not_requested"；不重算 K/M、缺段不补零。
     modal: dict[str, Any] = field(
@@ -313,6 +317,10 @@ class Solve2DResult:
     def combinations(self) -> list[combination.BeamCombo]:
         """JTG D60 基本/频遇/准永久三种组合。无成桥态内力时返回空表。"""
         return combination.beam_combinations(self)
+
+    def moving_load_tables(self) -> dict[str, dict[str, Any]]:
+        """车辆列阵 opt-in 表。无车队工况 / 影响线缺失时为空 dict。"""
+        return vehicle_load_2d.moving_load_tables(self.moving_load)
 
     def max_vertical_deflection(self) -> tuple[int, float] | None:
         """竖向（dof=2）挠度绝对值最大者 → (节点号, 值 m)。负号保留原向。"""
@@ -784,6 +792,10 @@ def solve_2d(
             else:
                 res.diagnostics.append(
                     f"example_influence.exe 未写出活载包络，组合只出恒载项。\n{stdout}")
+    # ②b 车辆列阵 opt-in：只读同一次 example_influence.exe 写出的影响线，
+    #    不改 .dat、不改①②的包络与组合输入。
+    vehicle_load_2d.apply_vehicle_cases(spec, res, out)
+
     if not res.live_beam:
         res.diagnostics.append(
             "模型未定义车道荷载或内核未产出活载包络，无活载内力，"

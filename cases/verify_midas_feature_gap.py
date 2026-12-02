@@ -50,6 +50,9 @@ def main() -> int:
         ("P1-1 已完成", "P1-1 已完成" in text
          and "spectrum_response" in text and "_newmark_mode" in text
          and "Midas 动力对拍" in text and "不查 JTG 表" in text),
+        ("P1-2 已完成", "P1-2 已完成" in text
+         and "vehicle_load_2d.py" in text and "移动荷载 Tracer" in text
+         and "二维影响面" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

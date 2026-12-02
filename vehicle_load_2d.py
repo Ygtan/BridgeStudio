@@ -1,0 +1,284 @@
+"""vehicle_load_2d.py —— 2D 车辆列阵 / 移动荷载 Tracer（opt-in 后处理）。
+
+定位
+----
+**这里不重算影响线。** 单位荷载影响线由 FEM-Eigen `example_influence.exe`
+求出并写到 `<stem>_influence_lane1.txt`；本模块只读取那条曲线，把用户给出的
+轴重列阵沿里程逐位置扫过去，得到响应包络与 Tracer（位置–响应时程）。
+
+为什么不是改内核
+----------------
+零污染：车队只作为 `BridgeSpec.moving_load_cases` 的数据位，**不写进 `.dat`**，
+既有车道荷载（q/P 布载）与 JTG 组合链逐位不变。没有车队工况时，本模块不读
+影响线、不产生结果。
+
+诚实边界
+--------
+1. 影响线是 2D 单车道纵向曲线，横向偏载仍按既有 `Lane3D`/`Lane2D` 系数，
+   不是 Midas 式二维影响面；真正的 2D 网格影响面只在内核探针里，未接主链。
+2. 逐轴荷载按线性叠加；不考虑车–桥耦合、动力冲击、轴重随速度变化。
+3. 响应峰值来自离散步长扫描，步长由用户给定；报告里必须写步长。
+4. Midas 移动荷载端点未接通，不能写成已与 Midas 对拍。
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+from typing import Any, Iterable
+
+from pydantic import BaseModel, Field, field_validator
+
+SCOPE_NOTE = (
+    "车辆列阵为 opt-in 后处理：单位荷载影响线仍由 FEM-Eigen 内核求出，"
+    "这里只按用户给定轴重/轴距逐位置线性叠加，给出响应包络与 Tracer。"
+    "响应峰值取决于扫描步长；不含车桥耦合、冲击与二维横向影响面，"
+    "Midas 移动荷载端点未验证，不能写成已与 Midas 对拍。"
+)
+
+_RE_HEADER = re.compile(
+    r"^#\s*(DISP|REACTION|FORCE|STRESS)\b(.*)$", re.IGNORECASE)
+_RE_KV = re.compile(r"([A-Za-z]\w*)=(\S+)")
+_RE_MAXMIN = re.compile(
+    r"^#\s*max=(\S+)\s+@s=(\S+)\s+min=(\S+)\s+@s=(\S+)")
+
+
+class Axle2D(BaseModel):
+    """一根轴。``load`` 为轴重 N（正值），``offset`` 为相对车头后方的距离 m。"""
+
+    load: float = Field(gt=0.0)
+    offset: float = Field(default=0.0, ge=0.0)
+
+
+class MovingLoadCase2D(BaseModel):
+    """一条车队工况。``label`` 为影响线块标签，如 ``E1_M1`` / ``D3_2``。"""
+
+    name: str
+    label: str
+    axles: list[Axle2D] = Field(min_length=1)
+    step_m: float = Field(default=0.5, gt=0.0)
+    speed_mps: float = Field(default=0.0, ge=0.0)
+    direction: str = "FORWARD"
+
+    @field_validator("direction")
+    @classmethod
+    def _dir(cls, v: str) -> str:
+        d = str(v).strip().upper()
+        if d not in ("FORWARD", "BACKWARD"):
+            raise ValueError(f"移动方向必须是 FORWARD/BACKWARD，收到 {v!r}")
+        return d
+
+
+# ---------------------------------------------------------------- 影响线解析
+
+
+def parse_influence_file(path: str | Path) -> dict[str, dict[str, Any]]:
+    """解析 `<stem>_influence_lane1.txt`。
+
+    返回 ``{label: {"kind","meta","s":[...],"eta":[...],"max","min","smax","smin"}}``。
+    只认内核写出的 ``s<TAB>eta`` 数值行；注释、空行、表头一律跳过。
+    """
+    p = Path(path)
+    text = p.read_text(encoding="utf-8", errors="replace")
+    out: dict[str, dict[str, Any]] = {}
+    cur: dict[str, Any] | None = None
+    need_xy = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = _RE_HEADER.match(line)
+        if m:
+            meta = {k: v for k, v in _RE_KV.findall(m.group(2))}
+            label = meta.pop("id", None)
+            if not label:
+                cur = None
+                continue
+            cur = {"kind": m.group(1).upper(), "meta": meta,
+                   "s": [], "eta": [], "max": None, "min": None,
+                   "smax": None, "smin": None}
+            out[str(label)] = cur
+            need_xy = False
+            continue
+        m = _RE_MAXMIN.match(line)
+        if m and cur is not None:
+            cur["max"], cur["smax"] = float(m.group(1)), float(m.group(2))
+            cur["min"], cur["smin"] = float(m.group(3)), float(m.group(4))
+            continue
+        if line.lower().startswith("s\t") or line.lower().startswith("s "):
+            need_xy = True
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        try:
+            s, eta = float(parts[0]), float(parts[1])
+        except ValueError:
+            continue
+        if cur is None or not need_xy or not math.isfinite(s) or not math.isfinite(eta):
+            continue
+        cur["s"].append(s)
+        cur["eta"].append(eta)
+    for label, curve in out.items():
+        if not curve["s"]:
+            raise ValueError(f"影响线标签 {label} 没有数值点")
+        if len(curve["s"]) != len(curve["eta"]):
+            raise ValueError(f"影响线标签 {label} 的 s/eta 点数不一致")
+    return out
+
+
+def eta_at(curve: dict[str, Any], s: float) -> float:
+    """线性插值；里程以外按零（轮重不在桥上就不产生该响应）。"""
+    xs, ys = curve["s"], curve["eta"]
+    if s < xs[0] or s > xs[-1]:
+        return 0.0
+    for i in range(len(xs) - 1):
+        if xs[i] <= s <= xs[i + 1]:
+            dx = xs[i + 1] - xs[i]
+            if dx <= 0.0:
+                return ys[i]
+            r = (s - xs[i]) / dx
+            return ys[i] + r * (ys[i + 1] - ys[i])
+    return ys[-1]
+
+
+# ---------------------------------------------------------------- 车队扫描
+
+
+def moving_load_response(curve: dict[str, Any],
+                         case: MovingLoadCase2D) -> dict[str, Any]:
+    """逐位置扫描车队，返回包络与 Tracer（里程、时间、响应）。"""
+    xs = curve["s"]
+    lo, hi = xs[0], xs[-1]
+    if hi <= lo:
+        raise ValueError("影响线里程区间为空")
+    axles: list[tuple[float, float]] = [
+        (float(a.load), float(a.offset)) for a in case.axles]
+    n = int(math.floor((hi - lo) / case.step_m)) + 1
+    positions = [lo + i * case.step_m for i in range(n)]
+    if positions[-1] < hi - 1e-12:
+        positions.append(hi)
+    tracer: list[list[float]] = []
+    best = (0.0, lo)
+    worst = (0.0, lo)
+    for s in positions:
+        total = 0.0
+        for load, off in axles:
+            pos = s - off if case.direction == "FORWARD" else s + off
+            total += load * eta_at(curve, pos)
+        t = s / case.speed_mps if case.speed_mps > 0.0 else 0.0
+        tracer.append([s, t, total])
+        if total > best[0]:
+            best = (total, s)
+        if total < worst[0]:
+            worst = (total, s)
+    return {
+        "name": case.name, "label": case.label, "direction": case.direction,
+        "axles": len(axles), "total_load_N": sum(p for p, _ in axles),
+        "step_m": case.step_m, "speed_mps": case.speed_mps,
+        "s_lo": lo, "s_hi": hi,
+        "max_N": best[0], "s_max": best[1],
+        "min_N": worst[0], "s_min": worst[1],
+        "tracer": tracer,
+        "note": (f"扫描 {len(tracer)} 个位置，步长 {case.step_m:g} m；"
+                 + (f"速度 {case.speed_mps:g} m/s。"
+                    if case.speed_mps > 0.0 else "未给速度，Tracer 时间列为 0。")),
+    }
+
+
+def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
+    """模型声明了车队工况时，从同目录影响线文件算包络并挂 ``res.moving_load``。
+
+    影响线文件缺失 / 标签不存在时显式写 status=skipped 与 diagnostic，
+    不摆一张空表，也不冒充 Midas 移动荷载已验证。
+    """
+    cases = list(getattr(spec, "moving_load_cases", []) or [])
+    if not cases:
+        return res
+    stem = Path(getattr(res, "dat_path", "") or "").stem
+    if not stem:
+        stem = "model"
+    path = Path(out_dir) / f"{stem}_influence_lane1.txt"
+    if not path.is_file():
+        res.moving_load = {"status": "skipped", "reason": "no_influence_file",
+                           "detail": str(path)}
+        res.diagnostics.append(
+            "车辆列阵工况已声明，但未找到内核影响线文件 "
+            + str(path) + "；未生成车队包络/Tracer。")
+        return res
+    curves = parse_influence_file(path)
+    results: list[dict[str, Any]] = []
+    for c in cases:
+        curve = curves.get(c.label)
+        if curve is None:
+            raise ValueError(
+                f"车队工况 {c.name!r} 引用了不存在的影响线标签 {c.label!r}；"
+                f"可用标签：{', '.join(sorted(curves))}")
+        results.append(moving_load_response(curve, c))
+    res.moving_load = {"status": "ok", "source": str(path), "cases": results}
+    res.diagnostics.append(SCOPE_NOTE)
+    return res
+
+
+def validate_moving_load(moving: dict[str, Any]) -> list[str]:
+    """数据自检。空列表 = 数据自洽，不是移动荷载设计合格判定。"""
+    if not moving:
+        return []
+    if moving.get("status") == "skipped":
+        return ["车队工况已声明但未计算：" + str(moving.get("detail") or "影响线缺失")]
+    out: list[str] = []
+    for c in moving.get("cases") or []:
+        name = str(c.get("name") or "未命名")
+        for key in ("max_N", "min_N"):
+            if not math.isfinite(float(c.get(key) or 0.0)):
+                out.append(f"工况 {name} 的 {key} 非有限值")
+        tr = c.get("tracer") or []
+        if len(tr) < 2:
+            out.append(f"工况 {name} 的 Tracer 点数不足 2")
+            continue
+        if tr[-1][0] <= tr[0][0]:
+            out.append(f"工况 {name} 的 Tracer 里程非递增")
+    return out
+
+
+# ---------------------------------------------------------------- 报告表
+
+
+def _fmt(v: float, n: int = 2) -> str:
+    return f"{float(v):,.{n}f}"
+
+
+def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """只在真有车队结果时给表；缺影响线时不摆空表。"""
+    cases = moving.get("cases") or []
+    if not cases:
+        return {}
+    summary: list[list[Any]] = []
+    tracer: list[list[Any]] = []
+    for c in cases:
+        summary.append([
+            c["name"], c["label"], c["direction"], c["axles"],
+            _fmt(c["total_load_N"] / 1e3, 1), _fmt(c["step_m"], 3),
+            c["speed_mps"] or "—", _fmt(c["max_N"] / 1e3, 1),
+            _fmt(c["s_max"], 2), _fmt(c["min_N"] / 1e3, 1),
+            _fmt(c["s_min"], 2), c["note"],
+        ])
+        for s, t, r in c["tracer"]:
+            tracer.append([c["name"], _fmt(s, 3),
+                           _fmt(t, 3) if c["speed_mps"] > 0 else "—",
+                           _fmt(r / 1e3, 3)])
+    return {
+        "vehicle_envelope_table": {
+            "title": "车辆列阵响应包络",
+            "headers": ["工况", "影响线", "方向", "轴数", "总轴重 (kN)",
+                        "步长 (m)", "速度 (m/s)", "最大 (kN)", "位置 s (m)",
+                        "最小 (kN)", "位置 s (m)", "说明"],
+            "rows": summary,
+        },
+        "vehicle_tracer_table": {
+            "title": "移动荷载 Tracer（逐位置响应）",
+            "headers": ["工况", "位置 s (m)", "时间 (s)", "响应 (kN)"],
+            "rows": tracer,
+        },
+    }

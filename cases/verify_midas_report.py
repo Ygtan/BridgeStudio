@@ -142,6 +142,12 @@ def main() -> int:
          and "1.2e-06" in text),
         ("动力 Midas 边界", "Midas `/db/SPECTR`" in text
          and "动力结果没有 Midas 对拍" in text),
+        ("车辆列阵章节", "## 14. P1-2 车辆列阵与 Tracer" in text
+         and "不属 Midas 对拍" in text),
+        ("车辆列阵锚点", "P·ηmax" in text and "37950 N" in text
+         and "26/26" in text),
+        ("车辆列阵 Midas 边界", "移动荷载\n端点未验证" in text
+         and "本节不并入前面任何 Midas PASS 计数" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),

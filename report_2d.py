@@ -38,6 +38,7 @@ import capacity_axial_2d
 import length_2d
 import opt_2d
 import report_3d as R
+import vehicle_load_2d
 from result_3d import Check, Metric
 
 SOURCE = "Solve2DResult + BridgeSpec -> report_3d.Report（四出口同源）"
@@ -334,6 +335,15 @@ def build_2d_document(res: Any, spec: Any,
         add("stage_age_table", age)
         add("stage_envelope_table", env)
         add("live_beam_table", live)
+
+    # ③b 车辆列阵 / 移动荷载 Tracer（opt-in；无工况时整章不出现）
+    vt = res.moving_load_tables() if hasattr(res, "moving_load_tables") else {}
+    if vt:
+        blocks.append({"type": "h1", "text": "车辆列阵与移动荷载 Tracer"})
+        add("vehicle_envelope_table", vt.get("vehicle_envelope_table"))
+        add("vehicle_tracer_table", vt.get("vehicle_tracer_table"))
+        blocks.append({"type": "note",
+                       "text": vehicle_load_2d.SCOPE_NOTE})
 
     # ④ 规范组合
     combo, no_live = _combo_table(res)

@@ -60,6 +60,14 @@
 > 边界：谱由用户给定不查 JTG 表，Γ 取正幅值使 CQC 偏保守，不含多点激励、
 > 风振、直接积分与非线性动力；Midas 动力端点未验证，动力结果无 Midas 对拍。
 > 能力矩阵 3D 两格升 Y，均限定为「模态后处理」口径。
+>
+> **P1-2 车辆列阵 / Tracer（2026-12-02）**：`vehicle_load_2d.py` 复用内核
+> 单位荷载影响线，按 `BridgeSpec.moving_load_cases` 的轴重/轴距逐位置扫描，
+> 出 2D 响应包络与 Tracer，`moving_load_cases` **不写进 `.dat`**；默认链
+> 逐位不变。守卫 `cases/verify_vehicle_load_2d.py` 26/26，含单轴/双轴
+> 解析锚点、负例、缺文件 skipped、报告章 opt-in 与内核真跑同链。
+> 边界：仍是 1D 纵向影响线 + 既有横向系数，不是 2D 影响面；不含车桥耦合、
+> 动力冲击；Midas 移动荷载端点未验证，本节不并入 Midas PASS 计数。
 
 ## 1. 已实证打通的四个环节
 

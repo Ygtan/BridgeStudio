@@ -31,6 +31,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 import compact_dat_2d  # 第十七次：2D .dat opt-in 紧凑导出（默认关闭）
+from vehicle_load_2d import MovingLoadCase2D
 
 # ---------------------------------------------------------------- 基础定义
 
@@ -588,6 +589,9 @@ class BridgeSpec(BaseModel):
     elem_loads: list[ElemLoadDef] = Field(default_factory=list)
     stages: list[Stage2D] = Field(default_factory=list)
     lanes: list[Lane2D] = Field(default_factory=list)
+    # 车辆列阵 opt-in：只作为车队后处理输入，**不写进 .dat**，
+    # 既有 q/P 影响线包络与 JTG 组合链逐位不变。
+    moving_load_cases: list[MovingLoadCase2D] = Field(default_factory=list)
     # 三者都大于 0 且阶段写了 TIME 时，二维施工阶段按 JTG 3362 附录 C.2.1 徐变。
     creep_rh: float = 0.0
     creep_h: float = 0.0

@@ -46,7 +46,7 @@ jobs:
             midas_compare_ind01.py midas_triangulate.py midas_compare_curvature.py \
             midas_compare_temperature.py midas_compare_release.py midas_links.py \
             beam7_results.py midas_compare_beam7.py \
-            dynamic_3d.py \
+            dynamic_3d.py vehicle_load_2d.py \
             app.py ui_discrete.py \
             cases/*.py
 
@@ -169,6 +169,9 @@ jobs:
 
       - name: 8h/9 动力后处理守卫（反应谱 SRSS/CQC + 模态叠加时程 + 零污染）
         run: python cases/verify_dynamic_3d.py
+
+      - name: 8i/9 车辆列阵与 Tracer 守卫（影响线复用 + 零污染 + 内核真跑）
+        run: python cases/verify_vehicle_load_2d.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
