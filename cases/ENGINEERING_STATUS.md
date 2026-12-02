@@ -34,6 +34,13 @@
 > `M=EIαΔT/H` 解析锚点，尚未做 `/db/GTMP` 对拍；3D 温度入口仍 N。
 > 新守卫 `cases/verify_temperature_load.py`，真跑脚本 `midas_compare_temperature.py`。
 
+> **P0-2 梁端释放 / Midas 连接边界（2026-12-02）**：2D `BridgeSpec.releases`
+> 写出 FEM `*RELEASE`，Midas `/db/FRLS` 两跨梁 5 项对拍 0 失败；ELNK/RIGD/OFFS
+> 由 `midas_links.py` 生成 Midas payload，`BridgeSpec.to_dat()` 对 Midas-only
+> 连接显式拒绝，不静默丢弃。守卫 `cases/verify_beam_release.py` 7/7、
+> `cases/verify_midas_links.py` 8/8。FEM-Eigen 无 ELNK/RIGD/OFFS 同构单元，
+> 不把表达层写成 FEM 已可求解。
+
 ## 1. 已实证打通的四个环节
 
 | 环节 | 证据 | 状态 |

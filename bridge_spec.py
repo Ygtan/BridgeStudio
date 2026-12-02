@@ -143,6 +143,58 @@ class ElemDef(BaseModel):
     n2: int
 
 
+class ReleaseDef(BaseModel):
+    """`*RELEASE` 梁端释放。仅对 BEAM 有效。
+
+    ``end`` 用 ``I``/``J``（或 1/2）指定端；``types`` 为 N/V/M 组合，
+    对应轴力 / 剪力 / 弯矩释放。默认空表时 `.dat` 一个字节不多写。
+    """
+
+    elem: int
+    end: Literal["I", "J", 1, 2] = "J"
+    types: list[Literal["N", "V", "M"]] = Field(
+        default_factory=list, min_length=1)
+
+    @property
+    def end_code(self) -> str:
+        return "I" if str(self.end).upper() in ("I", "1") else "J"
+
+
+class ElasticLinkDef(BaseModel):
+    """Midas-only 弹性连接 `/db/ELNK`（FEM-Eigen 2D 无同构单元）。
+
+    ``stiffness`` 顺序为 [SDx, SDy, SDz, SRx, SRy, SRz]；``link`` 取
+    GEN/TENS/COMP。该字段只进 Midas payload，不写 FEM `.dat`。
+    """
+
+    node_i: int
+    node_j: int
+    stiffness: list[float] = Field(default_factory=lambda: [0.0] * 6)
+    link: Literal["GEN", "TENS", "COMP"] = "GEN"
+    rigid: list[bool] = Field(default_factory=lambda: [False] * 6)
+    angle: float = 0.0
+
+
+class RigidLinkDef(BaseModel):
+    """Midas-only 刚性连接 `/db/RIGD`（FEM-Eigen 2D 无输入对等单元）。
+
+    ``dof`` 是 Midas 六位编码：Rigid=1 / Free=0，位序 DX DY DZ RX RY RZ。
+    """
+
+    master: int
+    slaves: list[int] = Field(default_factory=list, min_length=1)
+    dof: int = 111111
+
+
+class BeamOffsetDef(BaseModel):
+    """Midas-only 梁端刚域 `/db/OFFS`（FEM-Eigen 2D 无对等输入）。"""
+
+    elem: int
+    type: Literal["GLOBAL", "ELEMENT"] = "ELEMENT"
+    i: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    j: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+
+
 class BoundaryDef(BaseModel):
     """`*BOUNDARY`。dofs 写法："1-2" 铰、"2" 竖向辊、"1-3" 固结。
 
@@ -558,6 +610,12 @@ class BridgeSpec(BaseModel):
     # 2D 温度荷载（opt-in）：None / 空表时 to_dat() 一个字节都不多写。
     uniform_temperature: float | None = None
     element_temperatures: list[ElementTempDef] = Field(default_factory=list)
+    # 2D 梁端释放（`*RELEASE`，opt-in）：默认空表时 to_dat() 一个字节不多写。
+    releases: list[ReleaseDef] = Field(default_factory=list)
+    # Midas-only 连接边界：只导出 /db/ELNK /db/RIGD /db/OFFS，不写 FEM .dat。
+    elastic_links: list[ElasticLinkDef] = Field(default_factory=list)
+    rigid_links: list[RigidLinkDef] = Field(default_factory=list)
+    beam_offsets: list[BeamOffsetDef] = Field(default_factory=list)
 
     # ------------------------------------------------------------ 校验
 
@@ -602,6 +660,16 @@ class BridgeSpec(BaseModel):
                 errs.append(f"单元 {e.id} 引用了不存在的节点 ({e.n1},{e.n2})")
             if e.n1 == e.n2:
                 errs.append(f"单元 {e.id} 两端节点相同")
+
+        elem_by_id = {e.id: e for e in self.elements}
+        for r in self.releases:
+            e = elem_by_id.get(r.elem)
+            if e is None:
+                errs.append(f"梁端释放引用了不存在的单元 {r.elem}")
+                continue
+            et = next((t for t in self.elem_types if t.id == e.type_id), None)
+            if et is None or et.kind != ElemKind.BEAM:
+                errs.append(f"梁端释放仅适用于 BEAM 单元，单元 {r.elem} 不是梁")
 
         for b in self.boundaries:
             if b.node not in node_ids:
@@ -839,6 +907,10 @@ class BridgeSpec(BaseModel):
         37 个黄金基线都不刷新。单梁 `fem_eigen_export.spec_to_dat` 不在本轮
         覆盖范围内，仍逐行写出。
         """
+        if self.elastic_links or self.rigid_links or self.beam_offsets:
+            raise ValueError(
+                "弹性连接/刚性连接/梁端刚域是 Midas-only 边界，FEM-Eigen 2D "
+                "没有同构输入；请用 midas_links.py 导出 Midas payload，不要静默丢进 .dat")
         out: list[str] = []
         out.append("# 由 fe_nl_preprocessor 自动生成（桥梁规范模型 BridgeSpec）")
         out.append("# 目标格式：FEM-Eigen new format，见 FEM-Eigen/input_format.md")
@@ -923,6 +995,14 @@ class BridgeSpec(BaseModel):
                 line += f" K={b.k:.6g}"
             out.append(line)
         out.append("")
+
+        # 2D 梁端释放（opt-in）：默认空表时一个字节都不多写。
+        if self.releases:
+            out.append("! 梁端释放（I/J；N/V/M）")
+            out.append("*RELEASE")
+            for r in self.releases:
+                out.append(f"{r.elem} {r.end_code} " + " ".join(r.types))
+            out.append("")
 
         if self.nodal_loads:
             out.append("! 节点集中荷载（N，向下为负）")

@@ -95,6 +95,10 @@ def main() -> int:
          and "**5 项逐值检查、0 失败**" in text),
         ("温度 API 口径", "`/db/ETMP`" in text and "`TEMP(ST)`" in text),
         ("温度解析锚点", "720000 N" in text and "`M=EIαΔT/H`" in text),
+        ("梁端释放专项", "### 3.5 2D 梁端释放专项（P0-2）" in text
+         and "**5 项逐值检查、0 失败**" in text),
+        ("连接 API 边界", "`/db/FRLS`" in text and "`/db/ELNK`" in text
+         and "`/db/RIGD`" in text and "`/db/OFFS`" in text),
         ("三方章节", "### 10.1 FEM ↔ ANSYS ↔ Midas 三方同解" in text),
         ("三方 21/21", "**21/21 PASS**" in text
          and "**6465 项逐值检查，0 失败**" in text),

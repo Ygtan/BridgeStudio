@@ -44,6 +44,7 @@ def main() -> int:
         ("P/N 不自动升格", "P/N 不自动升格" in text),
         ("对拍口径固定", "每一项新对标先定义口径" in text),
         ("P0-1 已完成", "P0-1 已完成" in text and "`/db/ETMP`" in text),
+        ("P0-2 已完成", "P0-2 已完成" in text and "`/db/FRLS`" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

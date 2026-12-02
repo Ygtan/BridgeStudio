@@ -22,6 +22,8 @@ CB05 另做接地弹簧力专项对拍：
   0 失败**，详见 §11；其余 8 项仍维持 C/B 边界，不整例升格。
 - 均匀温度专项：2D 单跨两端固结梁，FEM / Midas / 解析 `N=720000 N` 三方一致，
   **5 项逐值检查、0 失败**，详见 §3.4。
+- 梁端释放专项：2D 两跨梁单元 1 的 J 端释放 Mz，FEM `*RELEASE` 与 Midas
+  `/db/FRLS` 对拍，**5 项逐值检查、0 失败**，详见 §3.5。
 - 未改动任何既有冻结 `golden.csv`、`.dat`、`.result`。
 - 前处理 2D Midas 导出链已补齐接地弹簧：`BoundaryDef.k>0` 写出 MCT
   `*SPRING LINEAR`，对应自由度不再写进 `*CONSTRAINT`，Midas 可直接读取。
@@ -172,6 +174,21 @@ CB3D03/04/09 的 CABLE/TRUSS 轴力走 Midas `TRUSSFORCE` 表，不混入 `BEAMF
 5 项检查为：FEM 两项反力、Midas 两项反力、FEM=解析、Midas=解析、Midas=FEM；
 最差相对误差 `0`。本专项只覆盖**2D 均匀温度**；梯度温度已有导出和解析锚点
 `M=EIαΔT/H`，尚未做 Midas `/db/GTMP` 对拍，3D 温度入口仍为 N，不扩大结论。
+
+### 3.5 2D 梁端释放专项（P0-2）
+
+`BridgeSpec.releases` 写出 FEM-Eigen `*RELEASE`（`<elem> I|J N/V/M`，静态凝聚），
+Midas 侧 `midas_compare_release.py` 用 `/db/FRLS` 释放单元 1 的 J 端 Mz。
+算例为 10 m + 10 m 两跨梁：node1 固结、node3 竖向支承，node2 竖向力
+`-10000 N`；释放端弯矩在 FEM 真跑中为 0。
+
+| 算例 | 位移项 | 反力项 | 合计 | 判定 |
+| --- | ---: | ---: | ---: | --- |
+| BEAM_END_RELEASE_2D | 3 | 2 | 5 | PASS |
+
+`/db/ELNK`、`/db/RIGD`、`/db/OFFS` 已由 `midas_links.py` 生成 Midas payload
+并由 `verify_midas_links.py` 锁定形状；FEM-Eigen 2D 无同构单元，
+`BridgeSpec.to_dat()` 遇到这些 Midas-only 连接会显式拒绝，不会静默丢弃。
 
 ---
 
