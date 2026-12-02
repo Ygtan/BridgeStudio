@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""MIDAS 功能差距报告守卫（纯离线、只读）。
+
+锁定：
+1. cases/midas_feature_gap.md 存在；
+2. 对标基线为 Midas Civil NX 2026 功能表 A0-A8 / M1-M5，并引用官方来源；
+3. 明确区分功能实现状态、第三方对拍状态与规范设计闭环；
+4. 15 组差距条目 G01~G15 均存在；
+5. P0/P1/P2 优先级与对标纪律均保留；
+6. 不把 Midas 未对拍误写成 FEM 未实现，也不把可比子集写成整例通过。
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPORT = HERE / "midas_feature_gap.md"
+GAP_IDS = [f"G{i:02d}" for i in range(1, 16)]
+
+
+def main() -> int:
+    if not REPORT.exists():
+        print("FAIL 缺少 Midas 功能差距报告:", REPORT)
+        return 1
+    text = REPORT.read_text(encoding="utf-8")
+
+    checks = [
+        ("基线 A0-A8", "A0-A8" in text),
+        ("基线 M1-M5", "M1-M5" in text),
+        ("官方中文来源", "product.midasit.cn" in text),
+        ("官方英文来源", "midasuser.com" in text),
+        ("已对拍结果", "21/21 PASS、6465 项" in text),
+        ("功能实现状态", "功能实现状态" in text),
+        ("第三方对拍状态", "第三方对拍状态" in text),
+        ("规范设计闭环", "规范/工程设计闭环" in text),
+        ("禁止全量宣称", "不能写成“所有 Midas 功能均已实现”" in text),
+        ("P0 优先级", "### P0" in text),
+        ("P1 优先级", "### P1" in text),
+        ("P2 优先级", "### P2" in text),
+        ("未对拍不等于未实现", "功能缺 ≠ 未验证" in text),
+        ("可比子集不等于整例", "可比子集 ≠ 整例通过" in text),
+        ("P/N 不自动升格", "P/N 不自动升格" in text),
+        ("对拍口径固定", "每一项新对标先定义口径" in text),
+    ]
+    for gid in GAP_IDS:
+        checks.append((f"{gid} 差距条目",
+                       bool(re.search(rf"^### {gid}\b", text, re.M))))
+
+    bad = [name for name, ok in checks if not ok]
+    if bad:
+        print("FAIL verify_midas_feature_gap:", ", ".join(bad))
+        return 1
+    print(f"PASS verify_midas_feature_gap: {len(checks)}/{len(checks)} "
+          "Midas 功能差距、官方基线、优先级与口径边界均通过")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -149,6 +149,9 @@ jobs:
       - name: 8b/9 MIDAS 对拍报告与密钥卫生守卫（纯离线，不调用云端 API）
         run: python cases/verify_midas_report.py
 
+      - name: 8c/9 MIDAS 功能差距报告守卫（纯离线，锁定功能/对拍/边界口径）
+        run: python cases/verify_midas_feature_gap.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all

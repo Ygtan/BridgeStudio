@@ -21,6 +21,13 @@
 > §10/§11。这不等于全量算例通过：施工/成桥态、非线性路径、组合体系与
 > 自定义动力单元仍未逐项对拍，盘点见该报告 §4/§11.3。
 
+> **MIDAS 功能差距盘点（2026-12-02）**：以 Midas Civil NX 2026 功能表
+> A0-A8 / M1-M5 为基线，新增 `cases/midas_feature_gap.md`，逐项登记 FEM
+> 已实现、部分实现、未实现以及第三方对拍状态，并给出 P0/P1/P2 优先级。
+> 该文只做功能差距盘点，不改写 `能力边界矩阵.md` 的 Y/P/N，也不扩大
+> `cases/midas_validation_report.md` 的 PASS 结论；守卫为
+> `cases/verify_midas_feature_gap.py`。
+
 ## 1. 已实证打通的四个环节
 
 | 环节 | 证据 | 状态 |
