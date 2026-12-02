@@ -49,6 +49,17 @@
 > 对纯弯曲悬臂梁完成 Midas 6DOF 共有子集 126 项 0 失败；φ/B 明确登记为
 > FEM-only，翘曲正应力/剪应力与 T_sv/T_w 分解仍为边界。守卫
 > `cases/verify_beam7_results.py` 22/22。
+>
+> **P1-1 反应谱 / 线性时程（2026-12-02）**：按 P1 优先级补齐桥梁主链 opt-in
+> 动力后处理。`ModelSpec3D.spectrum_cases` / `time_history_cases` 只作数据位，
+> **不写进 `.dat`**；求解后 `dynamic_3d.apply_dynamic_cases()` 基于内核模态
+> 做 T–Sa 谱 SRSS/CQC 与模态坐标 Newmark 积分，结果挂 `SolveResult.dynamic`，
+> 进统一结果表与报告动力章。单阶谱锚点 `V=m·Sa`、`u=Sa/ω²` 精确；
+> 无阻尼阶跃时程 vs 闭式解 rel `1.2e-06`。守卫
+> `cases/verify_dynamic_3d.py` 32/32（含零污染、负例与真跑同链）。
+> 边界：谱由用户给定不查 JTG 表，Γ 取正幅值使 CQC 偏保守，不含多点激励、
+> 风振、直接积分与非线性动力；Midas 动力端点未验证，动力结果无 Midas 对拍。
+> 能力矩阵 3D 两格升 Y，均限定为「模态后处理」口径。
 
 ## 1. 已实证打通的四个环节
 

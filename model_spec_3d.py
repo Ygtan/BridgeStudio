@@ -37,6 +37,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from dynamic_3d import SpectrumCase, TimeHistoryCase
+
 ElemKind3D = Literal["BEAM", "BEAM7", "TRUSS", "CABLE",
                      "SPRING", "MASS", "DAMP", "INERTER"]
 
@@ -660,6 +662,10 @@ class ModelSpec3D(BaseModel):
     elements: list[Element3D] = Field(default_factory=list)
     boundaries: list[Boundary3D] = Field(default_factory=list)
     loads: list[NodalLoad3D] = Field(default_factory=list)  # 仅静力求解用
+    # opt-in 动力工况：只作为模态后处理的输入，**不写进 .dat**。
+    # 两者全空时求解链逐位不变；有工况时才在 SolveResult.dynamic 出结果。
+    spectrum_cases: list[SpectrumCase] = Field(default_factory=list)
+    time_history_cases: list[TimeHistoryCase] = Field(default_factory=list)
     # 真实单元分布荷载 / 重力加速度（3D 线性内核已支持）。
     # 默认全空 / 全零：不含这两段的既有 .dat 逐字节不变。
     # 3D 内核的 g 默认就是 0（与 2D 的 gy=-9.81 不同），必须显式写

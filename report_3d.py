@@ -59,6 +59,7 @@ from typing import Any, Iterable, Sequence
 import buckling_3d
 import cable_length_3d
 import cable_opt_3d
+import dynamic_3d
 import envelope_3d
 import modal_3d
 import newton_3d
@@ -1128,6 +1129,10 @@ CAPACITY_TABLE_KEYS = (
 MODAL_TABLE_KEY = "modal_table"
 MODAL_FIGURE_PREFIX = "mode_shape_"
 
+#: opt-in 动力章：只在 SolveResult.dynamic 真有工况时出，既有报告逐位不变。
+DYNAMIC_SUMMARY_TABLE_KEY = "dynamic_summary_table"
+DYNAMIC_MODE_TABLE_KEY = "spectrum_mode_table"
+
 #: 屈曲章：λ 表与 λ 柱状图跟着章节走，不塞进通用图循环或文末明细表。
 BUCKLING_TABLE_KEY = "buckling_table"
 BUCKLING_FIGURE_KEY = "buckling_factors"
@@ -1844,6 +1849,9 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     stage_chapter = bool(res.stage_cables) and STAGE_TABLE_KEY in tabs
     skip_fig = set()
     modal_chapter = MODAL_TABLE_KEY in tabs
+    dynamic_chapter = DYNAMIC_SUMMARY_TABLE_KEY in tabs
+    if dynamic_chapter:
+        skip_fig.update({DYNAMIC_SUMMARY_TABLE_KEY, DYNAMIC_MODE_TABLE_KEY})
     modal_fig_keys = [k for k in figs if k.startswith(MODAL_FIGURE_PREFIX)]
     if modal_chapter:
         skip_fig.update(modal_fig_keys)   # 振型图只在模态章出现一次
@@ -1911,9 +1919,22 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             blocks.append({"type": "figure", "key": key})
         blocks.append({"type": "note", "text": (
             "φᵀMφ ≈ 1 表示振型按质量归一；有效参与质量 Γ_d²/(φᵀMφ) 的"
-            "逐阶累计越接近该方向平动总质量，截断阶数越充分。本程序只给"
+            "逐阶累计越接近该方向平动总质量，截断阶数越充分。默认只给"
             "自振频率、周期与振型，不做反应谱、模态叠加、时程或风致振动"
-            "分析；累计占比不足时不得把前几阶当作全模态使用。")})
+            "分析；只有模型显式声明 opt-in 动力工况时才另出动力章。"
+            "累计占比不足时不得把前几阶当作全模态使用。")})
+
+    if dynamic_chapter:
+        blocks.append({"type": "h1", "text": "动力工况（opt-in 模态后处理）"})
+        blocks.append({"type": "p", "text": (
+            "本章只在模型显式声明反应谱/线性时程工况时出现。特征值仍由 "
+            "FEM-Eigen 内核求出，这里只对已解析的模态结果做后处理："
+            "反应谱按给定 T–Sa 谱取 Sa、Sd=Sa/ω² 后 SRSS/CQC 组合；"
+            "线性时程在模态坐标上做平均加速度 Newmark 再叠加。")})
+        blocks.append({"type": "table", "key": DYNAMIC_SUMMARY_TABLE_KEY})
+        if DYNAMIC_MODE_TABLE_KEY in tabs:
+            blocks.append({"type": "table", "key": DYNAMIC_MODE_TABLE_KEY})
+        blocks.append({"type": "note", "text": dynamic_3d.DYNAMIC_SCOPE_NOTE})
 
     if buckling_chapter:
         blocks.append({"type": "h1", "text": "线性屈曲与稳定"})
@@ -2177,6 +2198,8 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     rest.pop("stage_prestress_table", None)  # 已跟着「施工阶段预应力」章走
     rest.pop(ENVELOPE_PEAK_KEY, None)       # 已跟着「3D 包络视图」章走
     rest.pop(MODAL_TABLE_KEY, None)      # 已跟着「模态与自振特性」章走
+    rest.pop(DYNAMIC_SUMMARY_TABLE_KEY, None)  # 已跟着「动力工况」章走
+    rest.pop(DYNAMIC_MODE_TABLE_KEY, None)     # 同上
     rest.pop(BUCKLING_TABLE_KEY, None)   # 已跟着「线性屈曲与稳定」章走
     rest.pop(LENGTH_TABLE_KEY, None)     # 逐轮表已跟着「索长迭代」章走
     # LENGTH_CABLES_TABLE_KEY（逐索终值，几十行）故意留在文末明细表。

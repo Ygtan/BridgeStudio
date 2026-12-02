@@ -46,6 +46,7 @@ jobs:
             midas_compare_ind01.py midas_triangulate.py midas_compare_curvature.py \
             midas_compare_temperature.py midas_compare_release.py midas_links.py \
             beam7_results.py midas_compare_beam7.py \
+            dynamic_3d.py \
             app.py ui_discrete.py \
             cases/*.py
 
@@ -165,6 +166,9 @@ jobs:
 
       - name: 8g/9 BEAM7 七自由度结果闭环守卫（φ/双力矩 + 边界登记）
         run: python cases/verify_beam7_results.py
+
+      - name: 8h/9 动力后处理守卫（反应谱 SRSS/CQC + 模态叠加时程 + 零污染）
+        run: python cases/verify_dynamic_3d.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

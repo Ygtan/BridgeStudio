@@ -47,6 +47,9 @@ def main() -> int:
         ("P0-2 已完成", "P0-2 已完成" in text and "`/db/FRLS`" in text),
         ("P0-3 已完成", "P0-3 已完成" in text and "φ" in text
          and "126 项" in text and "翘曲正应力" in text),
+        ("P1-1 已完成", "P1-1 已完成" in text
+         and "spectrum_response" in text and "_newmark_mode" in text
+         and "Midas 动力对拍" in text and "不查 JTG 表" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

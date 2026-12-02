@@ -45,6 +45,7 @@ import cable_length_3d
 import cable_opt_3d
 import combination
 import code_material
+import dynamic_3d
 import envelope_3d
 import modal_3d
 import newton_3d
@@ -359,6 +360,13 @@ class SolveResult:
     # 此时不产生模态校核，也不假装"验过了"；真实求解总有这一段，
     # 内核算不出时会带 error 并给出 warn。
     modal: dict[str, Any] = field(default_factory=dict)
+
+    # ---- opt-in 动力后处理（反应谱 / 模态叠加线性时程）-----------------
+    # 空 dict = 模型没有动力工况，或模态不可用而 skipped；两种都不出表，
+    # 由 diagnostics/checks 写明原因。形状见 dynamic_3d.apply_dynamic_cases：
+    #   {"status": "ok"|"skipped", "cases": [...]}。
+    # 这里只存后处理结果，不改 modal / dat_text，也不反向影响静力结果。
+    dynamic: dict[str, Any] = field(default_factory=dict)
 
     # ---- 线性屈曲荷载因子 ----------------------------------------------
     # (K + λ·Kg)φ = 0 由 FEM-Eigen 线性内核求解；形状见
@@ -878,6 +886,7 @@ class SolveResult:
         out += self._checks_stage_cable(model)
         out += self._checks_stage_prestress(model)
         out += self._checks_modal()
+        out += self._checks_dynamic()
         out += self._checks_buckling()
         out += self._checks_cable_length()
         out += self._checks_newton()
@@ -1060,6 +1069,28 @@ class SolveResult:
                 modal_3d.participation_note(md),
                 value=ratios[-1], unit="1", level="info"))
         return out
+
+    def _checks_dynamic(self) -> list[Check]:
+        """opt-in 动力工况的数据自检。空结果不摆空校核，也不假装验过。
+
+        只判数据自洽（峰值有限、截断是否够）；**不做规范抗震合格判定**——
+        设计谱由用户提供，本程序不查规范表、不代表设防烈度验算。
+        """
+        dy = self.dynamic or {}
+        if not dy:
+            return []
+        issues = dynamic_3d.validate_dynamic(dy)
+        if issues:
+            return [Check("动力工况数据自检", False, "；".join(issues),
+                          level="warn")]
+        cases = dy.get("cases") or []
+        n_spec = sum(1 for c in cases if c.get("kind") == "spectrum")
+        n_th = sum(1 for c in cases if c.get("kind") == "timehistory")
+        return [Check(
+            "动力工况数据自检", True,
+            f"反应谱 {n_spec} 项、线性时程 {n_th} 项；"
+            + dynamic_3d.DYNAMIC_SCOPE_NOTE,
+            level="info")]
 
     def _checks_buckling(self) -> list[Check]:
         """线性屈曲结果的自检与工程提示。
@@ -2204,6 +2235,10 @@ class SolveResult:
         md = self.modal or {}
         if md.get("modes") and not md.get("error"):
             out["modal_table"] = modal_3d.modal_table(md)
+        # opt-in 动力表：只有真算了工况才给；modal_unavailable 的 skipped
+        # 结果没有 cases，这里不给表，由 checks/diagnostics 写明原因。
+        if self.dynamic:
+            out.update(dynamic_3d.dynamic_tables(self.dynamic))
         # 屈曲表：只在内核确实给出 λ 时给。no_compression / ERROR 段不给表，
         # 由 checks() 的 info/warn 写明原因，不摆一张只有表头的空表。
         bk = self.buckling or {}

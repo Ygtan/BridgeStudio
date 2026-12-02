@@ -603,3 +603,33 @@ Midas 证据只覆盖 §3/§3.3 的 20 个算例、IND01、5 个 C 类可比子�
 见 `cases/midas_feature_gap.md`。该文件以 Midas Civil NX 2026 功能表 A0-A8 / M1-M5 为基线，
 逐项区分**功能实现状态**、**第三方对拍状态**与**规范设计闭环**，并给出 P0/P1/P2 优先级。
 它不改写本报告任何 PASS 结论，也不自动升格 `能力边界矩阵.md` 的 Y/P/N。
+
+---
+
+## 13. P1-1 动力后处理闭环（2026-12-02，不属 Midas 对拍）
+
+按 `cases/midas_feature_gap.md` 的 P1 顺序，先补齐反应谱与线性时程的
+**桥梁主链 opt-in 后处理**。本节明确不是 Midas 对拍结果，不并入前面任何
+PASS 计数。
+
+- 实现：`ModelSpec3D.spectrum_cases` / `time_history_cases` 只作为数据位，
+  **不写进 `.dat`**；`solver_3d.solve()` 在模态结果出来后调用
+  `dynamic_3d.apply_dynamic_cases()`，结果只挂 `SolveResult.dynamic`，
+  静力/模态/屈曲与既有报告逐位不变。
+- 反应谱：`dynamic_3d.spectrum_response()` 逐阶取用户给定 T–Sa 谱的
+  `Sa`、`Sd=Sa/ω²`，按 SRSS / CQC 组合节点位移与基底剪力。单阶解析锚点
+  `V=m·Sa`、`u=Sa/ω²` 精确命中。
+- 线性时程：`dynamic_3d._newmark_mode()` 在模态坐标上做平均加速度
+  Newmark（β=1/4、γ=1/2），再叠加回节点。无阻尼阶跃荷载与闭式解
+  `u_max=2a₀/ω²` 相对误差 `1.2e-06`。
+- 结果出口：`result_3d.tables()` 出 `dynamic_summary_table` /
+  `spectrum_mode_table`，`report_3d.build_document()` 只在真有工况时出
+  「动力工况（opt-in 模态后处理）」章；无工况时报告与校核不变。
+- 守卫：`cases/verify_dynamic_3d.py` **32/32**（含零污染、负例、解析锚点、
+  真跑同链）。能力矩阵 3D 的「反应谱」「线性时程」两格升为 Y，均限定为
+  **模态后处理口径**。
+
+边界（不得写成已实现或已对拍）：谱由用户给定，程序不查 JTG 设计谱；
+内核只给非负有效参与质量，Γ 取正幅值，CQC 交叉项不抵消负相关振型，
+结果偏保守；不含多点激励、行波、风振、逐自由度直接积分与非线性动力；
+Midas `/db/SPECTR` 等动力端点尚未验证，动力结果没有 Midas 对拍。

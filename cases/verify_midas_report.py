@@ -136,6 +136,12 @@ def main() -> int:
         ("C 类 8 项剩余", "### 11.3 仍无 Midas 可比子集的 8 项" in text),
         ("剩余 18 项证据总表", "### 11.4 其余 18 项的现有验证证据（非 Midas）"
          in text and "并非完全未验证" in text),
+        ("动力后处理章节", "## 13. P1-1 动力后处理闭环" in text
+         and "不属 Midas 对拍" in text),
+        ("动力解析锚点", "`V=m·Sa`" in text and "`u=Sa/ω²`" in text
+         and "1.2e-06" in text),
+        ("动力 Midas 边界", "Midas `/db/SPECTR`" in text
+         and "动力结果没有 Midas 对拍" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),
