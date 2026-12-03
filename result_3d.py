@@ -44,6 +44,7 @@ import buckling_3d
 import cable_length_3d
 import cable_opt_3d
 import combination
+import diagram_tables
 import code_material
 import dynamic_3d
 import envelope_3d
@@ -367,6 +368,13 @@ class SolveResult:
     #   {"status": "ok"|"skipped", "cases": [...]}。
     # 这里只存后处理结果，不改 modal / dat_text，也不反向影响静力结果。
     dynamic: dict[str, Any] = field(default_factory=dict)
+
+    # ---- SFD/BMD 统一明细表（opt-in 后处理）------------------------------
+    # 只整理 `beam` 中已有纵梁包络，与 report_3d 弯矩/剪力图同口径；
+    # 不写 .dat、不重算力学量，默认 not_requested 时所有出口不出现。
+    diagram: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": diagram_tables.SOURCE})
 
     # ---- 线性屈曲荷载因子 ----------------------------------------------
     # (K + λ·Kg)φ = 0 由 FEM-Eigen 线性内核求解；形状见
@@ -2547,6 +2555,8 @@ class SolveResult:
                           _r(max(abs(v.get("Tmin", 0)), abs(v.get("Tmax", 0))) / 1e3, 1)]
                          for e, v in sorted(self.beam.items())],
             }
+        if (self.diagram or {}).get("status") == "ok":
+            out.update(diagram_tables.tables_3d(self, model))
 
         if self.beam7:
             # BEAM7 结果与 SolveResult 其余表同源：报告、界面、CSV 下载都吃

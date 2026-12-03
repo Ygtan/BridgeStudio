@@ -34,6 +34,7 @@ from typing import Any, Callable
 
 from cable_opt_3d import empty_cable_opt
 from dynamic_3d import apply_dynamic_cases
+import diagram_tables as dg_tables
 from newton_3d import empty_bundle as empty_newton_bundle
 from result_3d import KIND_LABELS, SolveResult, _impact_note
 
@@ -496,6 +497,7 @@ def solve(
     kind: str | None = None,
     out_dir: str | Path = "out/solve3d",
     dat_name: str | None = None,
+    diagram_tables: bool = False,
 ) -> SolveResult:
     """求解一个 ModelSpec3D，返回统一的 SolveResult。
 
@@ -531,6 +533,8 @@ def solve(
     # opt-in 动力后处理：只在模型声明了反应谱/时程工况时动，既不改 .dat
     # 也不改静力/模态/屈曲结果。无工况时这一句直接返回，既有算例逐位不变。
     apply_dynamic_cases(model, res)
+    if diagram_tables:
+        res.diagram = {"status": "ok", "source": dg_tables.SOURCE}
     if not res.stats.get("nodes"):
         res.stats.update({k2: v for k2, v in (model.stats() or {}).items()
                           if k2 not in res.stats})

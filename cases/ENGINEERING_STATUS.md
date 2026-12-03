@@ -68,6 +68,14 @@
 > 解析锚点、负例、缺文件 skipped、报告章 opt-in 与内核真跑同链。
 > 边界：仍是 1D 纵向影响线 + 既有横向系数，不是 2D 影响面；不含车桥耦合、
 > 动力冲击；Midas 移动荷载端点未验证，本节不并入 Midas PASS 计数。
+>
+> **P1-3 SFD/BMD 与动态计算书（2026-12-03）**：`diagram_tables.py` 把 2D
+> `final_beam/live_beam` 与 3D `beam` 包络整理成统一 SFD/BMD 明细表，2D/3D
+> 报告、CSV 四出口同源；不做单元内插值，3D 只列纵梁。`calcbook_regen.py`
+> 用当前模型 + `SolveResult` 同源重生成 HTML/DOCX/CSV/PDF，模型 `.dat`
+> 与结果指纹不一致时默认拒绝。守卫 `cases/verify_diagram_calcbook.py`
+> 15/15（含 2D/3D 真跑、四出口与旧结果拒绝）。边界：不是 Midas SFD/BMD
+> 图形/动画，也不是 Midas M3 全动态计算书，本节不并入 Midas PASS 计数。
 
 ## 1. 已实证打通的四个环节
 

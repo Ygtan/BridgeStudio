@@ -148,6 +148,9 @@ def main() -> int:
          and "26/26" in text),
         ("车辆列阵 Midas 边界", "移动荷载\n端点未验证" in text
          and "本节不并入前面任何 Midas PASS 计数" in text),
+        ("SFD/BMD 与动态计算书章节", "### 3.7 SFD/BMD 统一明细表与动态计算书重生成（P1-3）"
+         in text and "15/15" in text
+         and "不并入任何 Midas PASS 计数" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),

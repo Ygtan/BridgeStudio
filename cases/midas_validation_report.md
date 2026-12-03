@@ -208,6 +208,20 @@ Midas 侧用普通 6DOF BEAM 对同一纯弯曲悬臂梁（φ=0、B=0）比 6DOF
 这只是 6DOF 共有子集：φ/B 是 FEM-only 结果；内核不输出翘曲正应力/剪应力，
 也不拆分约束扭矩 T_sv/T_w。不写成 Midas A7 全量对拍通过。
 
+### 3.7 SFD/BMD 统一明细表与动态计算书重生成（P1-3）
+
+`diagram_tables.py` 不新增力学量，只把求解器已经输出的单元端内力/包络
+整理成统一表：2D 读 `final_beam` / `live_beam`，3D 读与弯矩图、剪力图同源的
+`beam` 包络；3D 按既有图形规则只列纵梁，横梁与桥塔不混入主梁 SFD/BMD。
+`calcbook_regen.regenerate()` 用当前模型 + `SolveResult` 走同一份 `Report`
+重生成 HTML/DOCX/CSV(zip)/PDF；模型 `.dat` 与结果记录不一致时默认拒绝，
+`allow_stale=True` 只作旧结果对照并在清单中如实标注。
+
+守卫 `cases/verify_diagram_calcbook.py` 15/15：含单轴端值/活载包络锚点、
+3D 纵梁过滤、默认零污染、2D/3D 内核真跑同链表、四出口落盘与旧结果拒绝。
+本节是后处理/归档链能力，**不并入任何 Midas PASS 计数**；Midas SFD/BMD
+图形、动画导出与 M3 全动态计算书仍为边界。
+
 ---
 
 ## 4. 全量算例 Midas 可表达性盘点

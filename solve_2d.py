@@ -102,6 +102,7 @@ import opt_2d
 import prestress_loss_2d as loss2d
 import strength_2d
 import vehicle_load_2d
+import diagram_tables as dg_tables
 
 
 class SolverUnavailable2D(RuntimeError):
@@ -188,6 +189,11 @@ class Solve2DResult:
     # 车辆列阵 opt-in 后处理：由内核影响线文件 + BridgeSpec.moving_load_cases
     # 生成包络/Tracer。默认空 dict；无车队工况时整链不读影响线、结果不变。
     moving_load: dict[str, Any] = field(default_factory=dict)
+    # SFD/BMD 统一明细表（opt-in）：只整理已有 final_beam/live_beam，
+    # 不写 .dat、不做单元内插值；默认 not_requested 时报告整章不出现。
+    diagram: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": dg_tables.SOURCE})
     # 2D 自振 / 线性屈曲（opt-in）：modal_2d.parse_modal_txt 的结果。
     # 默认 "not_requested"；不重算 K/M、缺段不补零。
     modal: dict[str, Any] = field(
@@ -522,6 +528,7 @@ def solve_2d(
     length_detail: bool = False,
     opt_detail: bool = False,
     compact_dat: bool = False,
+    diagram_tables: bool = False,
 ) -> Solve2DResult:
     """求解一个 BridgeSpec，返回 `Solve2DResult`。
 
@@ -1014,6 +1021,11 @@ def solve_2d(
                         "status": "solver_error", "source": _op_src,
                         "reason": str(e)}
         res.diagnostics.append(opt_2d.status_text(res.opt))
+
+    # ②c SFD/BMD 明细表（opt-in）：纯读已有单元端内力，不改 .dat、不改
+    #    任何求解/组合输入；默认关闭，既有算例与报告逐位不变。
+    if diagram_tables:
+        res.diagram = {"status": "ok", "source": dg_tables.SOURCE}
     return res
 
 

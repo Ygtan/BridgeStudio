@@ -39,6 +39,7 @@ import length_2d
 import opt_2d
 import report_3d as R
 import vehicle_load_2d
+import diagram_tables
 from result_3d import Check, Metric
 
 SOURCE = "Solve2DResult + BridgeSpec -> report_3d.Report（四出口同源）"
@@ -325,6 +326,17 @@ def build_2d_document(res: Any, spec: Any,
     blocks.append({"type": "h1", "text": "成桥态内力与挠度"})
     add("final_beam_table", _final_beam_table(res))
     blocks.append({"type": "note", "text": _defl_note(res)})
+
+    # ②b SFD/BMD 统一明细表（opt-in；无请求时整章不出现）
+    dg = getattr(res, "diagram", None) or {}
+    if dg.get("status") == "ok":
+        dgt = diagram_tables.tables_2d(res, spec, include_live=True)
+        if dgt:
+            blocks.append({"type": "h1", "text": "剪力图 / 弯矩图明细表（SFD/BMD）"})
+            for key in ("sfd_table", "bmd_table", "live_sfd_table",
+                        "live_bmd_table"):
+                add(key, dgt.get(key))
+            blocks.append({"type": "note", "text": diagram_tables.SCOPE_NOTE})
 
     # ③ 施工阶段与车道活载（三张表都没有就不出这一章）
     age = _stage_age_table(spec)
