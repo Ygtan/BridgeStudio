@@ -84,6 +84,18 @@
 > 中文别名归一、不支持工法拒绝、默认建造器不变、2D 逐跨真跑有内力）。
 > 边界：不等于 Midas ILM/FCM/MSS/FSM；组合截面 MAT/SECT 阶段切换与一般
 > 顶推工法无 FEM 同构输入，显式拒绝，不并入 Midas PASS 计数。
+>
+> **P1-5 钢束几何对象与 PSC 辅助表（2026-12-03）**：`tendon_geometry.py`
+> 新增 3D opt-in `TendonDef` / `TendonPoint3D`，支持抛物线/折线中心线采样、
+> 束长积分、按跨和横向偏移批量生成；`prestress_kwargs()` 只把共线、首尾等高
+> 的抛物线束映射为 `Prestress3D` 候选，折线、变高、缺单元链显式拒绝。
+> `ModelSpec3D.tendons` 默认空，**不写 `.dat`、不参与求解**；有钢束时
+> `result_3d.tables()` 出钢束清单、线形采样、等效荷载候选、PSC 信息表，
+> `report_3d.build_document()` 同步出章。守卫
+> `cases/verify_tendon_geometry.py` 40/40（解析锚点、负例、零污染、结果表同源）。
+> 边界：不是 Midas PSC 向导 / Tendon Profile Converter / 规范验算；
+> `Ap/fpk/Ep` 不进内核，σpe=Pe/Ap 与平均力弹性伸长量只作信息性整理，
+> 不并入 Midas PASS 计数。
 
 ## 1. 已实证打通的四个环节
 

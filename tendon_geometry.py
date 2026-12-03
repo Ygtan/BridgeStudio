@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""tendon_geometry.py —— 钢束几何对象、批量生成与 PSC 设计辅助表（opt-in）。
+
+边界（必须先读）
+----------------
+本模块**不是** Midas Tendon Profile Converter，也不是 PSC 箱梁桥向导。
+它只在 Python 侧描述钢束中心线、束体参数和施工阶段序号，并把 FEM-Eigen
+已经回传的有效预加力 Pe 整理成设计辅助表。
+
+三层能力严格分开：
+
+1. FEM 真跑结果：``*STAGE ... PRESTRESS=`` 的等效荷载（轴压 + 端弯矩 +
+   曲线筋跨内均布与锚固竖向力）与 ``stage prestress force`` 的 Pe。
+2. 本模块辅助表：钢束清单、线形采样、等效荷载候选、σpe=Pe/Ap 与平均力
+   弹性伸长量粗估。只整理模型与本批结果，不重算力学量、不反向修改结果。
+3. Midas 专属能力：钢束属性库、管道/锚具对象、Tendon Profile Converter、
+   PSC 向导与规范应力/伸长量验算。本模块**不具备**，也不得借本表升格。
+
+默认零污染：``ModelSpec3D.tendons`` 默认空，空时不给表、不写 ``.dat``、
+不改既有算例逐位结果。``Ap`` / ``fpk`` / ``Ep`` 只在本模块和结果表出现，
+不写进内核输入，也不参与求解。
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, model_validator
+
+TOL = 1e-9
+DEFAULT_FPK = 1.86e9       # Pa，与 result_3d 的默认口径一致
+DEFAULT_CONTROL_RATIO = 0.75
+SCOPE_NOTE = (
+    "钢束几何与 PSC 表为 Python 侧设计辅助：不从几何反推等效荷载、不建力筋"
+    "单元、不算次内力与筋-混凝土协同；σpe=Pe/Ap 与平均力弹性伸长量均为"
+    "信息性整理，不是 Midas PSC 验算，也不构成规范合格判定。")
+
+
+def _r(v: float | None, n: int = 3) -> str:
+    if v is None or not math.isfinite(float(v)):
+        return "—"
+    return f"{float(v):.{n}f}"
+
+
+def _int_ranges(vals: list[int]) -> str:
+    """把单元号压成 `a-b,c`，只为表的可读性，不改变候选内容。"""
+    xs = sorted(set(int(v) for v in vals))
+    if not xs:
+        return "—"
+    parts: list[str] = []
+    a = b = xs[0]
+    for v in xs[1:]:
+        if v == b + 1:
+            b = v
+        else:
+            parts.append(str(a) if a == b else f"{a}-{b}")
+            a = b = v
+    parts.append(str(a) if a == b else f"{a}-{b}")
+    return ",".join(parts)
+
+
+class TendonPoint3D(BaseModel):
+    """折线束的控制点。x 必须严格递增，y/z 为同一全局坐标系下的位置。"""
+    x: float
+    y: float = 0.0
+    z: float = 0.0
+
+
+class TendonDef(BaseModel):
+    """一条钢束的几何与束体参数（3D，opt-in，不写 ``.dat``）。
+
+    ``PARABOLIC``：在首尾弦上定义二次抛物线
+    ``z(x) = z0 + (z1-z0)·t + 4·sag·t(1-t)``，``t=(x-x0)/(x1-x0)``。
+    ``sag`` 与 ``Prestress3D.s`` 同号：向上为正；``sag<0`` 为常见下挠束线。
+
+    ``POLYLINE``：由 ``points`` 给出空间折线，只做采样/长度/清单；由于
+    FEM-Eigen 的 ``Prestress3D`` 只接受共线抛物线或直线，折线**不生成**
+    等效荷载候选，除非调用方另行给出可表达的简化几何。
+
+    ``e`` 是端部偏心（m，形心上方为正），与 ``Prestress3D.e`` 同口径；
+    ``z0/z1`` 是几何坐标。映射到等效荷载时要求 ``z0 == z1``，因为内核
+    只有一个端部偏心参数，无法表达两端不同偏心。
+    """
+    id: str = Field(min_length=1)
+    label: str = ""
+    profile: Literal["PARABOLIC", "POLYLINE"] = "PARABOLIC"
+    x0: float
+    x1: float
+    y: float = 0.0
+    z0: float = 0.0
+    z1: float = 0.0
+    sag: float = 0.0
+    points: list[TendonPoint3D] = Field(default_factory=list)
+    elems: list[int] = Field(default_factory=list)
+    stage: int = Field(default=0, ge=0)
+    ordinal: int = Field(default=0, ge=0)
+    P: float = Field(gt=0)
+    e: float = 0.0
+    loss: float = Field(default=1.0, gt=0.0, le=1.0)
+    loss_ref: int = Field(default=0, ge=0)
+    Ap: float = Field(default=0.0, ge=0.0)
+    fpk: float = Field(default=0.0, ge=0.0)
+    Ep: float = Field(default=1.95e11, gt=0.0)
+
+    @model_validator(mode="after")
+    def _check_geometry(self) -> "TendonDef":
+        if not math.isfinite(self.x0) or not math.isfinite(self.x1):
+            raise ValueError(f"钢束 {self.id} 的 x0/x1 必须是有限数")
+        if self.x1 <= self.x0:
+            raise ValueError(f"钢束 {self.id} 必须满足 x1 > x0")
+
+        if self.loss_ref > 0 and self.loss != 1.0:
+            raise ValueError(
+                f"钢束 {self.id} 同时给了 loss={self.loss} 与 "
+                f"loss_ref={self.loss_ref}；两者只能指定一个")
+
+        if self.elems:
+            if any(int(v) <= 0 for v in self.elems):
+                raise ValueError(f"钢束 {self.id} 的 elems 必须为正整数")
+            if len(set(self.elems)) != len(self.elems):
+                raise ValueError(f"钢束 {self.id} 的 elems 有重复编号")
+
+        if self.profile == "PARABOLIC":
+            if self.points:
+                raise ValueError(
+                    f"钢束 {self.id} 的 PARABOLIC 线形不接受 points；"
+                    "请只用 x0/x1/y/z0/z1/sag 定义")
+            return self
+
+        if len(self.points) < 2:
+            raise ValueError(f"折线钢束 {self.id} 至少需要 2 个控制点")
+        xs = [float(p.x) for p in self.points]
+        if any(b <= a for a, b in zip(xs, xs[1:])):
+            raise ValueError(f"折线钢束 {self.id} 的控制点 x 必须严格递增")
+        if (abs(xs[0] - self.x0) > TOL or abs(xs[-1] - self.x1) > TOL):
+            raise ValueError(f"折线钢束 {self.id} 的首末 x 与 x0/x1 不一致")
+        if (abs(self.points[0].z - self.z0) > TOL
+                or abs(self.points[-1].z - self.z1) > TOL):
+            raise ValueError(f"折线钢束 {self.id} 的首末 z 与 z0/z1 不一致")
+        if (abs(self.points[0].y - self.y) > TOL
+                or abs(self.points[-1].y - self.y) > TOL):
+            raise ValueError(
+                f"折线钢束 {self.id} 的首末 y 与恒定 y 不一致；横桥向变位"
+                "需逐点记录，但当前等效荷载候选仍不支持")
+        return self
+
+    # ------------------------------------------------------------ 线形
+    def _par_z(self, x: float) -> float:
+        t = (float(x) - self.x0) / (self.x1 - self.x0)
+        return self.z0 + (self.z1 - self.z0) * t + 4.0 * self.sag * t * (1.0 - t)
+
+    def _par_slope(self, x: float) -> float:
+        L = self.x1 - self.x0
+        t = (float(x) - self.x0) / L
+        return (self.z1 - self.z0) / L + 4.0 * self.sag * (1.0 - 2.0 * t) / L
+
+    def sample(self, n: int = 21) -> list[dict[str, float]]:
+        """按 x 等距采样；返回 x/y/z/斜率，供清单与图形核对。"""
+        if n < 2:
+            raise ValueError("采样点数 n 必须 >= 2")
+        xs = [self.x0 + (self.x1 - self.x0) * i / (n - 1) for i in range(n)]
+        out: list[dict[str, float]] = []
+        if self.profile == "PARABOLIC":
+            for x in xs:
+                out.append({"x": x, "y": self.y,
+                            "z": self._par_z(x), "slope": self._par_slope(x)})
+            return out
+
+        seg = 0
+        for x in xs:
+            while (seg < len(self.points) - 2
+                   and x > self.points[seg + 1].x + TOL):
+                seg += 1
+            a, b = self.points[seg], self.points[seg + 1]
+            dx = b.x - a.x
+            t = min(1.0, max(0.0, (x - a.x) / dx))
+            out.append({
+                "x": x,
+                "y": a.y + (b.y - a.y) * t,
+                "z": a.z + (b.z - a.z) * t,
+                "slope": (b.z - a.z) / dx,
+            })
+        return out
+
+    def length(self, n: int = 200) -> float:
+        """束长 m。抛物线用 Simpson 积分，折线按控制点逐段求和。"""
+        if self.profile == "POLYLINE":
+            return sum(math.dist(
+                (a.x, a.y, a.z), (b.x, b.y, b.z))
+                for a, b in zip(self.points, self.points[1:]))
+        steps = max(2, int(n) // 2 * 2)
+        h = (self.x1 - self.x0) / steps
+        total = 0.0
+        for i in range(steps + 1):
+            x = self.x0 + i * h
+            f = math.sqrt(1.0 + self._par_slope(x) ** 2)
+            w = 1.0 if i in (0, steps) else (4.0 if i % 2 else 2.0)
+            total += w * f
+        return total * h / 3.0
+
+    def chord_length(self) -> float:
+        return math.dist((self.x0, self.y, self.z0),
+                         (self.x1, self.y, self.z1))
+
+    # -------------------------------------------------------- 等价候选
+    def prestress_kwargs(self) -> dict[str, Any]:
+        """生成 ``Prestress3D`` 的构造参数；不写任何文件，不修改模型。
+
+        只接受可由内核共线抛物线口径逐字表达的几何。其余一律显式拒绝，
+        不把折线“拍平”成直线后假装等价。
+        """
+        if self.profile != "PARABOLIC":
+            raise ValueError(
+                f"钢束 {self.id} 是 POLYLINE；FEM-Eigen 的 Prestress3D "
+                "只有共线抛物线/直线等效荷载，无法表达空间折线")
+        if abs(self.z1 - self.z0) > TOL:
+            raise ValueError(
+                f"钢束 {self.id} 的端点高差 {self.z1 - self.z0:.6g} m 不为零；"
+                "Prestress3D 只有一个端部偏心 e，不能表达两端不同偏心")
+        if not self.elems:
+            raise ValueError(f"钢束 {self.id} 没有 elems，无法定位张拉单元链")
+        if self.loss_ref > 0 and self.loss != 1.0:
+            raise ValueError(f"钢束 {self.id} 的 loss 与 loss_ref 互斥")
+        return {
+            "elems": sorted(int(v) for v in self.elems),
+            "P": self.P,
+            "e": self.e,
+            "s": 0.0 if abs(self.sag) <= TOL else self.sag,
+            "loss": self.loss,
+            "loss_ref": self.loss_ref,
+            "Ap": self.Ap,
+            "fpk": self.fpk,
+        }
+
+    def candidate_row(self) -> list[str]:
+        """表格化候选；失败时写明原因，不生成空候选。"""
+        try:
+            kw = self.prestress_kwargs()
+        except ValueError as exc:
+            return [self.id, "拒绝", "—", _r(self.P / 1e3, 1), "—", "—",
+                    "—", str(exc)]
+        loss = (f"LOSSREF={kw['loss_ref']}" if kw["loss_ref"] > 0
+                else _r(float(kw["loss"]), 3))
+        return [
+            self.id, "可表达", _int_ranges(kw["elems"]),
+            _r(float(kw["P"]) / 1e3, 1), _r(float(kw["e"]), 3),
+            _r(float(kw["s"]), 3), loss,
+            "候选仅作人工核对；需调用方显式构造 Prestress3D 才进入求解",
+        ]
+
+
+def generate_tendons(
+    spans: list[tuple[float, float]],
+    y_offsets: list[float],
+    *,
+    P: float,
+    e: float,
+    z0: float | None = None,
+    sag: float = 0.0,
+    elems_per_span: list[list[int]] | None = None,
+    stage: int = 1,
+    loss: float = 1.0,
+    loss_ref: int = 0,
+    Ap: float = 0.0,
+    fpk: float = 0.0,
+    Ep: float = 1.95e11,
+    id_prefix: str = "T",
+    label: str = "",
+    start_index: int = 1,
+    start_ordinal: int = 1,
+) -> list[TendonDef]:
+    """按跨与横向偏移批量生成抛物线束；编号、序号、阶段序号完全确定。
+
+    ``z0`` 缺省取 ``e``，即把形心作为 z=0 参考；有纵横坡时应显式给全局
+    几何高程，并保证同一束首尾等高，否则等效荷载候选会拒绝映射。
+    """
+    if not spans:
+        raise ValueError("至少给一跨 (x0, x1)")
+    if not y_offsets:
+        raise ValueError("至少给一个横向偏移")
+    if elems_per_span is not None and len(elems_per_span) != len(spans):
+        raise ValueError("elems_per_span 必须与 spans 等长")
+    if len({float(y) for y in y_offsets}) != len(y_offsets):
+        raise ValueError("y_offsets 有重复，批量生成会产生重合钢束")
+    z_start = e if z0 is None else z0
+    out: list[TendonDef] = []
+    idx = int(start_index)
+    ordinal = int(start_ordinal)
+    for si, (x0, x1) in enumerate(spans):
+        elems = list(elems_per_span[si]) if elems_per_span is not None else []
+        for yi, y in enumerate(y_offsets, 1):
+            out.append(TendonDef(
+                id=f"{id_prefix}{idx}",
+                label=label or f"第{si + 1}跨第{yi}束",
+                profile="PARABOLIC",
+                x0=float(x0), x1=float(x1), y=float(y),
+                z0=z_start, z1=z_start, sag=sag,
+                elems=elems, stage=int(stage), ordinal=ordinal,
+                P=P, e=e, loss=loss, loss_ref=loss_ref,
+                Ap=Ap, fpk=fpk, Ep=Ep,
+            ))
+            idx += 1
+            ordinal += 1
+    return out
+
+
+# ---------------------------------------------------------------- 辅助表
+
+
+def schedule_table(tendons: list[TendonDef]) -> dict[str, Any]:
+    rows = []
+    for t in sorted(tendons, key=lambda x: (x.stage, x.ordinal, x.id)):
+        rows.append([
+            t.id,
+            t.label or "—",
+            f"{t.stage} / {t.ordinal}" if t.ordinal else str(t.stage),
+            _r(t.x0, 2), _r(t.x1, 2), _r(t.y, 3),
+            t.profile,
+            _r(t.Ap * 1e6, 0),
+            _r((t.fpk or DEFAULT_FPK) / 1e6, 0),
+            _r(t.Ep / 1e9, 1),
+            _r(t.P / 1e3, 1),
+            f"LOSSREF={t.loss_ref}" if t.loss_ref > 0 else _r(t.loss, 3),
+            _r(t.length(), 3),
+        ])
+    return {
+        "title": "钢束几何清单（opt-in）",
+        "headers": ["束号", "名称", "阶段/序号", "x0 (m)", "x1 (m)", "y (m)",
+                    "线形", "Ap (mm²)", "fpk (MPa)", "Ep (GPa)",
+                    "P (kN)", "loss", "束长 (m)"],
+        "rows": rows,
+        "note": ("束长按抛物线积分/折线逐段求和；Ap、fpk、Ep 只在本表与 "
+                 "PSC 辅助表出现，不写 .dat、不参与求解。z0/z1/sag 见线形采样表。"),
+    }
+
+
+def profile_table(tendons: list[TendonDef], *, n_samples: int = 21) -> dict[str, Any]:
+    rows: list[list[Any]] = []
+    for t in tendons:
+        for s in t.sample(n_samples):
+            rows.append([t.id, _r(s["x"], 3), _r(s["y"], 3),
+                         _r(s["z"], 4), _r(s["slope"], 6)])
+    return {
+        "title": "钢束中心线采样（设计辅助）",
+        "headers": ["束号", "x (m)", "y (m)", "z (m)", "dz/dx"],
+        "rows": rows,
+        "note": ("按 x 等距采样；抛物线 z=z0+(z1-z0)t+4·sag·t(1-t)，"
+                 "t=(x-x0)/(x1-x0)。采样只供布置核对，不反推等效荷载。"),
+    }
+
+
+def equivalence_table(tendons: list[TendonDef]) -> dict[str, Any]:
+    return {
+        "title": "钢束→FEM 等效荷载候选（需显式采用）",
+        "headers": ["束号", "状态", "张拉单元链", "P (kN)", "e (m)", "s (m)",
+                    "loss", "说明"],
+        "rows": [t.candidate_row() for t in tendons],
+        "note": ("只有 PARABOLIC、首尾等高、给了 elems 的束才给候选；"
+                 "折线/空间姿态与两端不同偏心均显式拒绝，不做静默简化。"
+                 "本表不自动写 .dat，须由调用方显式构造 Prestress3D。"),
+    }
+
+
+def psc_check_table(
+    tendons: list[TendonDef],
+    stage_prestress: dict[tuple[int, int], dict[str, Any]] | None = None,
+    *,
+    control_ratio: float = DEFAULT_CONTROL_RATIO,
+) -> dict[str, Any]:
+    """把 FEM 同批 Pe 整理成应力/伸长量信息表；缺结果或面积就写“未做”。"""
+    src = stage_prestress or {}
+    rows: list[list[Any]] = []
+    for t in sorted(tendons, key=lambda x: (x.stage, x.ordinal, x.id)):
+        key = (t.stage, t.ordinal)
+        rec = src.get(key) or {}
+        pe = rec.get("Pe")
+        pe_f = float(pe) if pe is not None else None
+        if t.Ap <= 0.0:
+            rows.append([t.id, f"{t.stage} / {t.ordinal}", "—",
+                         _r(pe_f / 1e3, 1) if pe_f is not None else "—",
+                         "—", "—", "—", "未做：未给 Ap"])
+            continue
+        if pe_f is None:
+            rows.append([t.id, f"{t.stage} / {t.ordinal}",
+                         _r(t.Ap * 1e6, 0), "—", "—", "—", "—",
+                         "未做：无同阶段有效预加力结果"])
+            continue
+        fpk = t.fpk if t.fpk > 0 else DEFAULT_FPK
+        limit = control_ratio * fpk
+        sigma = pe_f / t.Ap
+        elong = 0.5 * (t.P + pe_f) * t.length() / (t.Ap * t.Ep)
+        rows.append([
+            t.id, f"{t.stage} / {t.ordinal}", _r(t.Ap * 1e6, 0),
+            _r(pe_f / 1e3, 1), _r(sigma / 1e6, 2), _r(limit / 1e6, 1),
+            _r(elong * 1000.0, 2),
+            "信息性通过" if sigma <= limit else "信息性超限",
+        ])
+    return {
+        "title": "PSC 钢束应力与伸长量辅助表（信息性）",
+        "headers": ["束号", "阶段/序号", "Ap (mm²)", "Pe (kN)",
+                    "σpe (MPa)", "0.75fpk (MPa)", "弹性伸长量 (mm)", "状态"],
+        "rows": rows,
+        "note": ("Pe 取自 FEM-Eigen stage prestress force 同批结果；"
+                 "σpe=Pe/Ap；弹性伸长量按平均力粗估 "
+                 "(P+Pe)·L/(2·Ap·Ep)，未计摩阻、锚具回缩、孔道偏差与温差。"
+                 + SCOPE_NOTE),
+    }
+
+
+def tables(
+    tendons: list[TendonDef],
+    stage_prestress: dict[tuple[int, int], dict[str, Any]] | None = None,
+    *,
+    n_samples: int = 21,
+) -> dict[str, dict[str, Any]]:
+    """统一结果表入口；空束列表返回空字典，保证默认零污染。"""
+    if not tendons:
+        return {}
+    return {
+        "tendon_schedule_table": schedule_table(tendons),
+        "tendon_profile_table": profile_table(tendons, n_samples=n_samples),
+        "tendon_equivalence_table": equivalence_table(tendons),
+        "tendon_psc_table": psc_check_table(tendons, stage_prestress),
+    }
+
+
+if __name__ == "__main__":
+    demo = generate_tendons(
+        [(0.0, 20.0), (20.0, 40.0)], [0.0, 0.6],
+        P=1.2e6, e=-0.2, sag=-0.4, elems_per_span=[[1, 2], [3, 4]],
+        Ap=1400e-6, fpk=1.86e9)
+    for key, tab in tables(demo).items():
+        print(key, len(tab["rows"]), "行")

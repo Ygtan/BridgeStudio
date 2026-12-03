@@ -51,6 +51,7 @@ import envelope_3d
 import modal_3d
 import newton_3d
 import section_strength
+import tendon_geometry
 
 
 def deck_node_ids(model: Any) -> set[int]:
@@ -2456,6 +2457,15 @@ class SolveResult:
                             "s (m)", "loss", "Pe (kN)"],
                 "rows": rows,
             }
+
+        # ---- P1-5 钢束几何 / PSC 辅助表（opt-in）-------------------------
+        # 模型没有显式 tendons 时一张表也不给：默认算例逐位不变。
+        # 有钢束时才整理几何清单、采样、等效荷载候选与信息性 PSC 表。
+        if model is not None:
+            tendons = list(getattr(model, "tendons", []) or [])
+            if tendons:
+                out.update(tendon_geometry.tables(
+                    tendons, self.stage_prestress))
 
         # ---- 施工阶段：索力全过程 ----------------------------------------
         # 行 = 索，列 = 各阶段末索力。这个形状是刻意的：施工控制问的是

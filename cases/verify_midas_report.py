@@ -154,6 +154,13 @@ def main() -> int:
         ("工法向导章节", "## 15. P1-4 施工工法向导" in text
          and "29/29" in text and "ILM/FCM/MSS/FSM" in text
          and "不并入任何 Midas PASS 计数" in text),
+        ("钢束几何章节", "## 16. P1-5 钢束几何对象与 PSC 辅助表" in text
+         and "40/40" in text and "不属 Midas 对拍" in text),
+        ("钢束映射边界", "折线、两端不同偏心、缺单元链都写明原因拒绝" in text
+         and "候选表不自动写 `.dat`" in text),
+        ("PSC 信息性边界", "`Ap/fpk/Ep` 不写进内核输入" in text
+         and "伸长量规范验算" in text
+         and "不并入任何 Midas PASS 计数" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),

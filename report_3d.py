@@ -2077,6 +2077,24 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         blocks.append({"type": "note",
                        "text": tabs["stage_prestress_table"]["note"]})
 
+    # P1-5：钢束几何与 PSC 辅助表只在模型显式给 tendons 时出现。
+    # 这是设计辅助/信息性整理，不与上面的等效荷载张拉记录混为一谈。
+    if "tendon_schedule_table" in tabs:
+        blocks.append({"type": "h1", "text": "钢束几何与 PSC 辅助表（设计辅助）"})
+        blocks.append({"type": "p", "text": (
+            "本章按 Python 侧钢束几何对象列出束号、线形采样与可映射到 "
+            "FEM-Eigen Prestress3D 的等效荷载候选。折线/空间姿态或两端"
+            "不同偏心的束会被显式拒绝，不静默拍平；候选表也不会自动写回 "
+            ".dat。σpe=Pe/Ap 与平均力弹性伸长量只整理同批 Pe 与本批束参，"
+            "不是 Midas PSC 规范验算，不构成合格判定。")})
+        for _key in ("tendon_schedule_table", "tendon_profile_table",
+                     "tendon_equivalence_table", "tendon_psc_table"):
+            if _key not in tabs:
+                continue
+            blocks.append({"type": "table", "key": _key})
+            if tabs[_key].get("note"):
+                blocks.append({"type": "note", "text": tabs[_key]["note"]})
+
     # 预应力分项损失单列一章：只在 LOSSREF 路径有结果时出现。
     # 只给 LOSS= 的束内核没有算过分项，不给空表也不给一章空话。
     # 2A：只有显式传 l2_profile 时才改表注口径；默认报告逐位不变。

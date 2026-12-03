@@ -38,6 +38,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from dynamic_3d import SpectrumCase, TimeHistoryCase
+from tendon_geometry import TendonDef
 
 ElemKind3D = Literal["BEAM", "BEAM7", "TRUSS", "CABLE",
                      "SPRING", "MASS", "DAMP", "INERTER"]
@@ -683,6 +684,10 @@ class ModelSpec3D(BaseModel):
     # 分项预应力损失表：编号 → 参数。只有束写了 `loss_ref` 才会被引用；
     # 空表不输出任何内容，既有 .dat 逐位不变。
     prestress_losses: dict[int, PrestressLoss3D] = Field(default_factory=dict)
+    # P1-5 opt-in：钢束几何对象只作 Python 侧布置/辅助表真源，
+    # **不写进 .dat、不参与求解**。默认空时全部导出与结果表逐位不变。
+    # 只有显式用 tendon_geometry 生成的 Prestress3D 才进入阶段预应力。
+    tendons: list[TendonDef] = Field(default_factory=list)
     influences: list[Influence3D] = Field(default_factory=list)
     lanes: list[Lane3D] = Field(default_factory=list)
     cable_bridge: "CableBridge3D | None" = None
@@ -808,6 +813,16 @@ class ModelSpec3D(BaseModel):
                     raise ValueError(
                         f"阶段 {s.id} 的预应力束同时给了 loss={ps.loss} 与 "
                         f"LOSSREF={ps.loss_ref}；两者只能指定一个")
+
+        # 钢束几何是辅助层，但编号与阶段序号必须可核对，否则 PSC 辅助表
+        # 会把不同束的 Pe 串到同一行。空列表不触发任何检查。
+        tendon_ids = [t.id for t in self.tendons]
+        if len(set(tendon_ids)) != len(tendon_ids):
+            raise ValueError("钢束编号重复")
+        tendon_keys = [(t.stage, t.ordinal) for t in self.tendons
+                       if t.stage > 0 and t.ordinal > 0]
+        if len(set(tendon_keys)) != len(tendon_keys):
+            raise ValueError("同一阶段的钢束序号重复，无法对应 stage prestress force")
 
         stage_ids = [s.id for s in self.stages]
         if len(set(stage_ids)) != len(stage_ids):

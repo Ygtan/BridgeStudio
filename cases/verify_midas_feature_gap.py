@@ -59,6 +59,10 @@ def main() -> int:
         ("P1-4 已完成", "P1-4 已完成" in text
          and "construction_wizard.py" in text and "ILM/FCM/MSS/FSM" in text
          and "组合截面阶段激活" in text),
+        ("P1-5 已完成", "P1-5 已完成" in text
+         and "tendon_geometry.py" in text and "generate_tendons" in text
+         and "psc_check_table" in text and "Tendon Profile Converter" in text
+         and "不构成规范合格判定" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

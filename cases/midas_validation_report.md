@@ -687,3 +687,30 @@ Midas `/db/SPECTR` 等动力端点尚未验证，动力结果没有 Midas 对拍
 边界：这是既有阶段序列的参数化向导，**不是 Midas ILM/FCM/MSS/FSM 工法向导**；
 组合截面阶段切换 MAT/SECT 与一般顶推工法在 FEM-Eigen 无同构输入，显式拒绝。
 本节不并入任何 Midas PASS 计数。
+
+---
+
+## 16. P1-5 钢束几何对象与 PSC 辅助表（2026-12-03，不属 Midas 对拍）
+
+按推荐顺序继续第三项。`tendon_geometry.py` 只补 Python 侧钢束几何与信息性
+结果表，不改 FEM-Eigen 内核，也不把已有等效荷载/分项损失重新包装成新能力：
+
+- 几何对象：`TendonDef` / `TendonPoint3D` 支持抛物线
+  `z=z0+(z1-z0)t+4·sag·t(1-t)` 与空间折线；`sample()` 出 x/y/z/斜率，
+  `length()` 对抛物线做 Simpson 积分、对折线逐段求和，直线束长与弦长一致。
+- 批量生成：`generate_tendons()` 按跨表与横向偏移生成确定编号/阶段序号，
+  重复偏移显式拒绝；同参两次生成逐字段一致。
+- 等效荷载候选：只有 `PARABOLIC`、首尾等高、给了 `elems` 的束才给
+  `Prestress3D` 候选；折线、两端不同偏心、缺单元链都写明原因拒绝，
+  候选表不自动写 `.dat`，须调用方显式构造才会进入求解。
+- PSC 辅助表：`psc_check_table()` 取同批 FEM `stage prestress force` 的 Pe，
+  出 σpe=Pe/Ap、0.75fpk 信息性比较与平均力弹性伸长量粗估
+  `(P+Pe)·L/(2·Ap·Ep)`；缺结果或缺面积写“未做”，不摆零值空表。
+- 接入：`ModelSpec3D.tendons` 默认空，空时 `.dat` 与结果表逐位不变；
+  非空时 `result_3d.tables()` 出四张表，`report_3d.build_document()` 出
+  「钢束几何与 PSC 辅助表（设计辅助）」章。守卫
+  `cases/verify_tendon_geometry.py` **40/40**。
+
+边界：不是 Midas Tendon Profile Converter / PSC 箱梁桥向导 / 钢束应力与
+伸长量规范验算；`Ap/fpk/Ep` 不写进内核输入，等效荷载法仍不建力筋单元、
+不算次内力与筋-混凝土协同。本节不并入任何 Midas PASS 计数。
