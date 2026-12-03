@@ -168,6 +168,10 @@ def main() -> int:
         ("性能基准不比 Midas", "不调用\nMidas" in text
          and "不与 Midas 比性能" in text
          and "不并入\n任何 Midas PASS 计数" in text),
+        ("UI 工作台章节", "## 18. P1-UI Streamlit 工作台" in text
+         and "50/50" in text and "不属 Midas 对拍" in text),
+        ("UI 工作台边界", "不是 Midas GUI 等价物" in text
+         and "不并入\n任何 Midas PASS 计数" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),

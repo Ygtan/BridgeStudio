@@ -170,7 +170,7 @@
 | --- | --- | --- | --- |
 | 64 位多核求解、大规模模型性能 | P | **P1-6 已完成 FEM 内部三档基准**：`performance_benchmark.py` 记录 414/1350/3738 DOF 的墙钟、子进程峰值 RSS、exe SHA256 与线程口径；不与 Midas 比性能 | 保持边界；多核可扩展性与 Midas 性能仍未知 |
 | 批处理分析、重启、自动校验 | P | FEM 有 run_all/guard，但不是 Midas 式分析任务管理 | P2 |
-| GUI 建模、结果交互、快捷键与工作流 | P | Streamlit 界面偏前处理与结果摘要，不等同 Midas GUI | P2 |
+| GUI 建模、结果交互、快捷键与工作流 | P | **P1-UI 已把 Streamlit 升级为自然语言 + 结构化高级输入 + 专业结果视图工作台**：新增温度/释放/动力/车辆/钢束/施工/性能 opt-in 页签、JSON/CSV 导入导出与分组结果表；仍无模型树、图上点选、钢束绘制、动画与快捷键，不等同 Midas GUI | 保持边界；CAD 式交互留 P2 |
 
 ## 4. 建议优先级
 
@@ -189,6 +189,7 @@
 4. 钢束几何对象、批量生成、PSC 信息性辅助表（**P1-5 MVP 已完成**：3D `TendonDef` 与 `generate_tendons` 已出清单/采样/等效荷载候选/PSC 信息表；Midas PSC 向导、Tendon Profile Converter 与规范验算仍为边界）；
 5. SFD/BMD、动画、动态计算书重生成（**P1-3 MVP 已完成**：统一 SFD/BMD 明细表 + 带指纹守卫的四出口重生成；动画导出与 Midas M3 全动态仍为边界）；
 6. 大规模求解性能基准（**P1-6 已完成**：FEM 内部小/中/大三档绝对基准；不比 Midas 性能）。
+7. Streamlit 工作台高级输入与专业结果视图（**P1-UI 已完成**：结构化输入 + JSON/CSV 归档 + 分组结果表；不是 Midas GUI 等价交互）。
 
 **P1-5 已完成（2026-12-03，信息性辅助层）**：`tendon_geometry.py` 新增 3D
 `TendonDef` / `TendonPoint3D`，支持抛物线与折线中心线采样、束长积分、按跨和
@@ -209,6 +210,16 @@ tracemalloc 峰值、CPU/线程环境变量与 exe SHA256，写独立 `out/` 子
 本机实测墙钟 `0.111 / 0.277 / 0.705 s`，峰值 RSS `8.5 / 10.2 / 16.1 MB`。
 守卫 `cases/verify_performance_benchmark.py` 18/18。边界：只给绝对规模—耗时—
 内存关系，不调用 Midas、不与 Midas 比性能，也不构成数值正确性或规范判定。
+
+**P1-UI 已完成（2026-12-03，Streamlit 工作台）**：保留自然语言与基础参数面板，
+新增 `workbench_config.py` / `ui_workbench.py` 作为结构化高级输入真源：
+温度与梁端释放走已有 FEM 段；动力工况、车辆列阵、钢束几何、Midas-only
+连接、施工预览与性能基准全部 opt-in，默认空配置不写 `.dat`。
+界面提供表格编辑、CSV/JSON 导入导出、`diagram_tables` 开关和分组专业结果视图
+（动力 / 车辆 / 钢束 PSC / SFD-BMD / 7DOF-预应力），可同源重生成四出口计算书。
+`cases/verify_workbench_ui.py` 50/50，含零污染、字段互斥、CSV 解析、求解开关
+签名与 UI 接线守卫。边界：无模型树、图上点选、钢束绘制、动画、快捷键与
+Midas GUI 工作流，不替代 CAD 式前后处理界面。
 
 ### P2：完整商业软件替代才需要
 

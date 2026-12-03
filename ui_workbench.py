@@ -1,0 +1,511 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ui_workbench.py —— Streamlit 工作台高级输入与专业结果视图。
+
+只负责“摆控件 / 摆表”，力学与配置校验都在 ``workbench_config.py``：
+
+* ``render_inputs(doc)``：自然语言与基础参数之后、求解之前的结构化输入；
+* ``render_advanced_results(doc, res, cfg)``：求解之后的分组专业结果视图。
+
+默认全部 opt-in：空配置不改变任何既有算例，也不写默认 ``.dat``。
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import streamlit as st
+
+import workbench_config as wc
+
+SS_CONFIG = "workbench_config"
+SS_ERECTION = "workbench_erection_tables"
+SS_PERF = "workbench_perf_rows"
+
+
+def _csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(headers)
+    w.writerows(rows)
+    return ("\ufeff" + buf.getvalue()).encode("utf-8")
+
+
+def _config() -> dict[str, Any]:
+    cfg = st.session_state.get(SS_CONFIG)
+    if not isinstance(cfg, dict):
+        cfg = wc.default_config()
+        st.session_state[SS_CONFIG] = cfg
+    return wc.normalize_config(cfg)
+
+
+def _save(cfg: dict[str, Any]) -> dict[str, Any]:
+    cfg = wc.normalize_config(cfg)
+    st.session_state[SS_CONFIG] = cfg
+    return cfg
+
+
+def _records(edited: Any) -> list[dict[str, Any]]:
+    if edited is None:
+        return []
+    if hasattr(edited, "to_dict"):
+        rows = edited.to_dict("records")
+    elif isinstance(edited, list):
+        rows = edited
+    else:
+        return []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        clean = {k: v for k, v in row.items()
+                 if v is not None and not (isinstance(v, float) and v != v)}
+        if clean:
+            out.append(clean)
+    return out
+
+
+def _editor(rows: list[dict[str, Any]], columns: dict[str, Any],
+            label: str) -> list[dict[str, Any]]:
+    st.caption(label)
+    # Streamlit 1.45 的参数名是 column_config，不是 columns。
+    return _records(st.data_editor(rows, column_config=columns,
+                                   num_rows="dynamic",
+                                   use_container_width=True, hide_index=True))
+
+
+def _download_template(name: str, section: str) -> None:
+    st.download_button(
+        f"下载 {name} 模板 (.json)",
+        data=json.dumps(wc.config_template(section), ensure_ascii=False,
+                        indent=2) + "\n",
+        file_name=f"workbench_{section}.json", mime="application/json",
+        key=f"wb_tpl_{section}")
+
+
+# ---------------------------------------------------------------- 各页签
+
+
+def _tab_boundary(cfg: dict[str, Any], doc: Any) -> None:
+    temp = cfg["temperature"]
+    temp["enabled"] = st.checkbox(
+        "启用温度荷载（仅 2D，已有 FEM 输入段）",
+        value=bool(temp.get("enabled")), key="wb_temp_enable",
+        help="全桥均匀 ΔT 与单元温度写 *TEMPERATURE / *ELEMENT_TEMPERATURE。"
+             "3D 没有热膨胀系数入口，勾选也只会给出中文说明，不建假字段。")
+    temp["uniform_dT"] = st.number_input(
+        "全桥均匀温差 ΔT（℃，正=升温）",
+        value=float(temp.get("uniform_dT") or 0.0), step=1.0,
+        key="wb_temp_uniform", format="%.2f")
+    temp["elements"] = _editor(
+        temp.get("elements") or [],
+        {
+            "elements": st.column_config.TextColumn(
+                "单元号 / 区间 / ALL", help="如 1-10、ALL"),
+            "kind": st.column_config.SelectboxColumn(
+                "类型", options=["UNIFORM", "GRADIENT"]),
+            "dT": st.column_config.NumberColumn("温差 ℃", format="%.2f"),
+        },
+        "单元温度表（空表=不启用）")
+
+    st.divider()
+    b = cfg["boundary"]
+    b["releases"] = _editor(
+        b.get("releases") or [],
+        {
+            "elem": st.column_config.NumberColumn("梁单元号", format="%d"),
+            "end": st.column_config.SelectboxColumn("端", options=["I", "J"]),
+            "types": st.column_config.TextColumn(
+                "释放自由度", help="N/V/M，逗号分隔；如 M 或 N,V,M"),
+        },
+        "梁端释放表（*RELEASE，2D BEAM；空表=不启用）")
+
+    st.caption("Midas-only 连接边界（ELNK/RIGD/OFFS）：只生成 payload 数据位，"
+               "FEM-Eigen 2D 无同构求解单元，不写 .dat。")
+    raw_links = st.text_area(
+        "连接边界 JSON（留空 = 不启用）",
+        value=json.dumps(b["midas_links"], ensure_ascii=False, indent=2),
+        height=130, key="wb_links_json")
+    try:
+        b["midas_links"] = wc.normalize_config(
+            {"boundary": {"midas_links": json.loads(raw_links)}}
+        )["boundary"]["midas_links"]
+    except Exception as e:                           # noqa: BLE001
+        st.error(f"连接边界 JSON 无效：{e}")
+    links = b["midas_links"]
+    if any(links.values()):
+        try:
+            from bridge_spec import (BeamOffsetDef, ElasticLinkDef,
+                                     RigidLinkDef)
+            from midas_links import (beam_offset_payload, elastic_link_payload,
+                                     rigid_link_payload)
+
+            payload = {
+                "ELNK": elastic_link_payload(
+                    [ElasticLinkDef(**r) for r in links["elastic_links"]]),
+                "RIGD": rigid_link_payload(
+                    [RigidLinkDef(**r) for r in links["rigid_links"]]),
+                "OFFS": beam_offset_payload(
+                    [BeamOffsetDef(**r) for r in links["beam_offsets"]]),
+            }
+            st.caption("Midas API payload 预览（不写 FEM .dat）")
+            st.code(json.dumps(payload, ensure_ascii=False, indent=2),
+                    language="json")
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"连接边界 payload 生成失败：{e}")
+    _download_template("连接边界", "boundary")
+
+
+def _tab_dynamic(cfg: dict[str, Any]) -> None:
+    dyn = cfg["dynamic"]
+    st.caption(wc.SCOPE_NOTE)
+    st.markdown("**反应谱（T–Sa，m/s²）**")
+    name = st.text_input("工况名", value="SX", key="wb_spec_name")
+    direction = st.selectbox("方向", ["X", "Y", "Z"], key="wb_spec_dir")
+    damping = st.number_input("阻尼比", value=0.05, min_value=0.0,
+                              max_value=1.0, step=0.01, key="wb_spec_zeta")
+    combo = st.selectbox("组合", ["SRSS", "CQC"], key="wb_spec_combo")
+    scale = st.number_input("谱缩放", value=1.0, min_value=0.0,
+                            step=0.1, key="wb_spec_scale")
+    up = st.file_uploader("导入 T–Sa CSV（T,sa）", type=["csv"],
+                          key="wb_spec_csv")
+    points = dyn["spectrum_cases"][0]["points"] if dyn["spectrum_cases"] else []
+    if up is not None:
+        try:
+            points = wc.csv_to_spectrum_points(
+                up.getvalue().decode("utf-8-sig"))
+            st.success(f"已读取 {len(points)} 个谱点")
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"反应谱 CSV 无效：{e}")
+    points = _editor(
+        points,
+        {
+            "T": st.column_config.NumberColumn("T (s)", format="%.4f"),
+            "sa": st.column_config.NumberColumn("Sa (m/s²)", format="%.4f"),
+        },
+        "谱点表")
+    if points:
+        dyn["spectrum_cases"] = [{
+            "name": name, "direction": direction, "damping": damping,
+            "combination": combo, "scale": scale, "points": points,
+        }]
+    else:
+        dyn["spectrum_cases"] = []
+
+    st.divider()
+    st.markdown("**线性时程（地面加速度 m/s²）**")
+    hname = st.text_input("工况名", value="THX", key="wb_hist_name")
+    hdir = st.selectbox("方向", ["X", "Y", "Z"], key="wb_hist_dir")
+    dt = st.number_input("时间步 dt (s)", value=0.02, min_value=1e-6,
+                         step=0.01, key="wb_hist_dt", format="%.6f")
+    hzeta = st.number_input("阻尼比", value=0.05, min_value=0.0,
+                            max_value=1.0, step=0.01, key="wb_hist_zeta")
+    hcombo = st.selectbox("组合", ["SRSS", "CQC"], key="wb_hist_combo")
+    out_node = st.text_input("输出节点号（留空=自动取峰值节点）",
+                             value="", key="wb_hist_node")
+    hup = st.file_uploader("导入时程 CSV（time,accel）", type=["csv"],
+                           key="wb_hist_csv")
+    hist = dyn["time_history_cases"][0] if dyn["time_history_cases"] else {}
+    if hup is not None:
+        try:
+            parsed = wc.csv_to_time_history(
+                hup.getvalue().decode("utf-8-sig"), dt)
+            hist.update(parsed)
+            st.success(f"已读取 {len(parsed['accelerations'])} 个加速度点")
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"时程 CSV 无效：{e}")
+    acc = hist.get("accelerations") or []
+    if acc:
+        st.caption(f"时程点数：{len(acc)}；前 6 点："
+                   + ", ".join(f"{float(v):.4g}" for v in acc[:6]))
+        dyn["time_history_cases"] = [{
+            "name": hname, "direction": hdir, "dt": float(hist.get("dt", dt)),
+            "accelerations": [float(v) for v in acc], "damping": hzeta,
+            "combination": hcombo, "scale": 1.0,
+            "output_node": (int(out_node) if out_node.strip().isdigit() else None),
+        }]
+    else:
+        dyn["time_history_cases"] = []
+    if st.button("清空动力工况", key="wb_dyn_clear"):
+        dyn["spectrum_cases"] = []
+        dyn["time_history_cases"] = []
+
+
+def _tab_vehicle(cfg: dict[str, Any]) -> None:
+    cases = cfg["moving_load"]["cases"]
+    st.caption("影响线标签必须匹配内核输出（如 E1_M1 / D3_2）。"
+               "本工作台只做车队线性叠加，不是二维影响面。")
+    name = st.text_input("工况名", value="TRUCK", key="wb_veh_name")
+    label = st.text_input("影响线标签", value="E1_M1", key="wb_veh_label")
+    step = st.number_input("扫描步长 (m)", value=0.5, min_value=1e-3,
+                           step=0.1, key="wb_veh_step", format="%.3f")
+    speed = st.number_input("车速 (m/s，0=不计时间列)", value=0.0,
+                            min_value=0.0, step=1.0, key="wb_veh_speed")
+    direction = st.selectbox("方向", ["FORWARD", "BACKWARD"],
+                             key="wb_veh_dir")
+    up = st.file_uploader("导入轴列 CSV（load_N,offset_m）", type=["csv"],
+                          key="wb_veh_csv")
+    axles = cases[0]["axles"] if cases else []
+    if up is not None:
+        try:
+            axles = wc.csv_to_vehicle_axles(
+                up.getvalue().decode("utf-8-sig"))
+            st.success(f"已读取 {len(axles)} 根轴")
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"车辆轴列 CSV 无效：{e}")
+    axles = _editor(
+        axles,
+        {
+            "load": st.column_config.NumberColumn("轴重 N", format="%.0f"),
+            "offset": st.column_config.NumberColumn("距车头 m", format="%.3f"),
+        },
+        "车辆轴列表")
+    if axles:
+        cfg["moving_load"]["cases"] = [{
+            "name": name, "label": label,
+            "axles": [{"load": float(a["load"]), "offset": float(a["offset"])}
+                      for a in axles],
+            "step_m": step, "speed_mps": speed, "direction": direction,
+        }]
+    else:
+        cfg["moving_load"]["cases"] = []
+    if st.button("清空车辆工况", key="wb_veh_clear"):
+        cfg["moving_load"]["cases"] = []
+
+
+def _tab_tendon(cfg: dict[str, Any]) -> None:
+    g = cfg["tendons"]["generator"]
+    st.caption("批量生成抛物线钢束；仅共线、首尾等高且有单元链时可映射为"
+               "FEM 等效荷载候选。折线/变高只做清单与采样。")
+    g["spans"] = st.text_input("跨径节点 / 跨段", value=str(g["spans"]),
+                               key="wb_ten_spans",
+                               help="0,30,60 表示两跨；也支持 0-30,30-60")
+    g["y_offsets"] = st.text_input("横向偏移 y (m，逗号分隔)",
+                                   value=str(g["y_offsets"]), key="wb_ten_y")
+    g["P_kN"] = st.number_input("张拉控制力 P (kN)",
+                                value=float(g["P_kN"]), min_value=0.0,
+                                key="wb_ten_p")
+    g["e_m"] = st.number_input("端部偏心 e (m，形心上方为正)",
+                               value=float(g["e_m"]), key="wb_ten_e")
+    g["sag_m"] = st.number_input("矢高 sag (m，上拱为正)",
+                                 value=float(g["sag_m"]), key="wb_ten_sag")
+    g["elems_per_span"] = st.text_input(
+        "每跨单元链（分号分隔；留空=不生成候选）",
+        value=str(g["elems_per_span"]), key="wb_ten_elems",
+        help="如 1-5;6-10，段数必须与跨数一致")
+    g["stage"] = st.number_input("张拉阶段", value=int(g["stage"]),
+                                 min_value=0, key="wb_ten_stage")
+    g["Ap_mm2"] = st.number_input("束面积 Ap (mm²，信息性)",
+                                  value=float(g["Ap_mm2"]), min_value=0.0,
+                                  key="wb_ten_ap")
+    g["fpk_MPa"] = st.number_input("fpk (MPa，信息性)",
+                                   value=float(g["fpk_MPa"]), min_value=0.0,
+                                   key="wb_ten_fpk")
+    g["Ep_GPa"] = st.number_input("Ep (GPa，信息性)",
+                                  value=float(g["Ep_GPa"]), min_value=1.0,
+                                  key="wb_ten_ep")
+    if st.button("生成并写入钢束配置", key="wb_ten_gen"):
+        try:
+            cfg["tendons"]["items"] = wc.generate_tendon_items(g)
+            st.success(f"已生成 {len(cfg['tendons']['items'])} 束")
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"钢束批量生成失败：{e}")
+
+    items = cfg["tendons"]["items"]
+    if items:
+        from tendon_geometry import TendonDef, schedule_table
+
+        tb = schedule_table([TendonDef(**r) for r in items])
+        st.dataframe([dict(zip(tb["headers"], r)) for r in tb["rows"]],
+                     use_container_width=True, hide_index=True)
+        st.caption(tb["note"])
+    st.download_button(
+        "下载钢束配置 (.json)",
+        data=json.dumps({"tendons": {"items": items}}, ensure_ascii=False,
+                        indent=2) + "\n",
+        file_name="workbench_tendons.json", mime="application/json",
+        key="wb_ten_dl")
+    if st.button("清空钢束配置", key="wb_ten_clear"):
+        cfg["tendons"]["items"] = []
+
+
+def _tab_build_perf(cfg: dict[str, Any], doc: Any) -> None:
+    import construction_wizard as cw
+
+    cfg["solver"]["diagram_tables"] = st.checkbox(
+        "结果中生成 SFD/BMD 明细表（opt-in，默认关闭）",
+        value=bool(cfg["solver"].get("diagram_tables")),
+        key="wb_solver_diagram",
+        help="只整理内核已输出的单元端值/包络，不做单元内插值；"
+             "不写 .dat，不改变既有算例逐位结果。")
+
+    st.markdown("**施工工法向导（阶段计划预览）**")
+    labels = {k: v["label"] for k, v in cw.METHODS.items()}
+    methods = list(labels)
+    method = st.selectbox(
+        "工法", methods, format_func=lambda k: labels[k],
+        key="wb_build_method",
+        help="只复用既有建造器的 *STAGE 序列，不等于 Midas ILM/FCM/MSS/FSM。")
+    if st.button("生成阶段计划预览", key="wb_build_plan"):
+        try:
+            plan = wc.construction_preview(doc, method)
+            st.session_state[SS_ERECTION] = plan.tables()
+            st.success(f"已生成 {plan.label} 阶段计划")
+        except Exception as e:                       # noqa: BLE001
+            st.session_state.pop(SS_ERECTION, None)
+            st.error(f"阶段计划预览失败：{e}")
+    for tb in (st.session_state.get(SS_ERECTION) or {}).values():
+        st.markdown(f"**{tb['title']}**")
+        st.dataframe([dict(zip(tb["headers"], r)) for r in tb["rows"]],
+                     use_container_width=True, hide_index=True)
+        st.caption(tb.get("note", ""))
+
+    st.divider()
+    st.markdown("**FEM 内部性能基准**")
+    cfg["performance"]["real_run"] = st.checkbox(
+        "本机真跑（显式调用内核 exe；默认只做离线规模扫描）",
+        value=bool(cfg["performance"].get("real_run")),
+        key="wb_perf_real",
+        help="真跑只写 out/performance_benchmark/，不调用 Midas、"
+             "不与 Midas 比性能。")
+    if st.button("运行性能基准", key="wb_perf_run"):
+        with st.spinner("性能基准运行中…"):
+            try:
+                rows = wc.performance_rows(
+                    real_run=bool(cfg["performance"].get("real_run")))
+                st.session_state[SS_PERF] = rows
+            except Exception as e:                   # noqa: BLE001
+                st.session_state.pop(SS_PERF, None)
+                st.error(f"性能基准失败：{e}")
+    rows = st.session_state.get(SS_PERF) or []
+    if rows:
+        st.dataframe(rows, use_container_width=True, hide_index=True)
+        st.caption(wc.SCOPE_NOTE)
+
+
+def _tab_config(cfg: dict[str, Any], doc: Any) -> None:
+    st.download_button(
+        "导出完整高级配置 (.json)", data=wc.dump_config(cfg),
+        file_name="workbench_config.json", mime="application/json",
+        key="wb_cfg_dl")
+    up = st.file_uploader("导入完整高级配置 (.json)", type=["json"],
+                          key="wb_cfg_up")
+    if up is not None:
+        try:
+            _save(wc.normalize_config(up.getvalue()))
+            st.success("高级配置已导入，界面将刷新")
+            st.rerun()
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"高级配置导入失败：{e}")
+    if st.button("恢复零污染默认配置", key="wb_cfg_reset"):
+        _save(wc.default_config())
+        st.success("已恢复默认空配置")
+        st.rerun()
+    report = wc.validate_config(cfg, doc.model)
+    if report["applied"]:
+        st.markdown("**本次将应用**")
+        for item in report["applied"]:
+            st.markdown(f"- {item}")
+    if report["notes"]:
+        st.markdown("**边界说明**")
+        for note in report["notes"]:
+            st.caption(f"· {note}")
+    if report["errors"]:
+        st.error("；".join(report["errors"]))
+
+
+# ---------------------------------------------------------------- 对外入口
+
+
+def render_inputs(doc: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    """在基础参数面板之后、校验/求解之前渲染高级输入。"""
+    cfg = _config()
+    st.markdown("### ②B 高级输入工作台（结构化 / 可归档 / opt-in）")
+    st.caption(wc.SCOPE_NOTE)
+    with st.expander("展开高级输入（温度与边界 / 动力 / 车辆 / 钢束 / 施工 / 配置）",
+                     expanded=False):
+        tabs = st.tabs(["温度与边界", "动力工况", "车辆列阵",
+                        "钢束 / PSC", "施工与性能", "配置与校验"])
+        with tabs[0]:
+            _tab_boundary(cfg, doc)
+        with tabs[1]:
+            _tab_dynamic(cfg)
+        with tabs[2]:
+            _tab_vehicle(cfg)
+        with tabs[3]:
+            _tab_tendon(cfg)
+        with tabs[4]:
+            _tab_build_perf(cfg, doc)
+        with tabs[5]:
+            _tab_config(cfg, doc)
+    cfg = _save(cfg)
+    report = wc.validate_config(cfg, doc.model)
+    if report["notes"]:
+        with st.expander(f"高级输入边界说明（{len(report['notes'])} 条）",
+                         expanded=False):
+            for note in report["notes"]:
+                st.caption(f"· {note}")
+    if report["errors"]:
+        st.error("高级输入配置有误：" + "；".join(report["errors"]))
+    return cfg, report
+
+
+def render_advanced_results(doc: Any, res: Any, cfg: dict[str, Any]) -> None:
+    """求解后的分组专业结果视图；只取已有结果，不改数值。"""
+    tables = wc.collect_advanced_tables(
+        res, doc.model, is_3d=bool(getattr(doc, "is_3d", False)))
+    st.markdown("### 专业结果视图（opt-in）")
+    if not tables:
+        st.info("本次没有启用高级工况，或内核未产出对应结果。"
+                "在「②B 高级输入工作台」勾选后重新求解即可出现分组表。")
+        return
+    groups = wc.group_tables(tables)
+    tabs = st.tabs(list(groups))
+    for tab, title in zip(tabs, groups):
+        with tab:
+            for key in groups[title]:
+                tb = tables[key]
+                st.markdown(f"**{tb['title']}**")
+                st.dataframe(
+                    [dict(zip(tb["headers"], r)) for r in tb["rows"]],
+                    use_container_width=True, hide_index=True)
+                if tb.get("note"):
+                    st.caption(tb["note"])
+                st.download_button(
+                    f"下载 {tb['title']} (.csv)",
+                    data=_csv_bytes(tb["headers"], tb["rows"]),
+                    file_name=f"{key}.csv", mime="text/csv",
+                    key=f"wb_dl_{key}")
+    with st.expander("同源重生成计算书（当前模型 + 当前结果）", expanded=False):
+        if st.button("重生成四出口计算书", key="wb_calcbook_regen"):
+            try:
+                from calcbook_regen import regenerate
+
+                info = regenerate(
+                    res, doc.model, Path("out/workbench/calcbook"),
+                    stem=f"{doc.kind}_calcbook", pdf=True)
+                st.session_state["wb_calcbook"] = info
+            except Exception as e:                   # noqa: BLE001
+                st.session_state.pop("wb_calcbook", None)
+                st.error(f"计算书重生成失败：{e}")
+        got = st.session_state.get("wb_calcbook")
+        if got and str(got["info"].get("result_fingerprint", "")) != str(
+                getattr(res, "fingerprint", "")):
+            got = None
+        if got:
+            info = got["info"]
+            if info.get("stale"):
+                st.warning("结果记录与当前模型不一致；这次是旧结果对照导出。")
+            cols = st.columns(4)
+            for col, (key, label) in zip(
+                    cols, (("html", "HTML"), ("docx", "Word"),
+                           ("zip", "CSV 数据包"), ("pdf", "PDF"))):
+                path = Path(got["paths"].get(key, ""))
+                if path.is_file():
+                    col.download_button(
+                        f"下载 {label}", data=path.read_bytes(),
+                        file_name=path.name, key=f"wb_calcbook_{key}")
+    st.caption(wc.SCOPE_NOTE)

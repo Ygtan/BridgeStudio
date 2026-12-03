@@ -66,6 +66,10 @@ def main() -> int:
         ("P1-6 已完成", "P1-6 已完成" in text
          and "performance_benchmark.py" in text and "scale_scan" in text
          and "不与 Midas 比性能" in text and "exe SHA256" in text),
+        ("P1-UI 已完成", "P1-UI 已完成" in text
+         and "workbench_config.py" in text and "ui_workbench.py" in text
+         and "diagram_tables" in text and "JSON/CSV" in text
+         and "不等同 Midas GUI" in text and "50/50" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

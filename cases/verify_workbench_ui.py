@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""P1-UI 工作台守卫：结构化输入、零污染、求解开关与结果视图（离线可跑）。
+
+锁定五件事：
+1. 默认高级配置不改模型、不写 .dat；非法配置显式拒绝；
+2. 温度/释放走已有 FEM 段，动力/车辆/钢束/连接只做 opt-in 数据位；
+3. 钢束批量生成、CSV 导入、施工预览与性能规模扫描可复现；
+4. `diagram_tables` 开关传到 ModelDoc.solve → solve_2d/solver_3d；
+5. 专业结果视图只整理已有结果，UI 入口确实接进 app.py / ui_3d.py。
+
+不调用 Midas，不依赖 GUI，不改 FEM-Eigen 内核。
+"""
+from __future__ import annotations
+
+import copy
+import inspect
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
+
+import workbench_config as wc  # noqa: E402
+from bridge_spec import build_beam_bridge  # noqa: E402
+from model_spec_3d import (  # noqa: E402
+    Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
+    Node3D, RealConst3D,
+)
+
+
+class Holder:
+    def __init__(self, model):
+        self.model = model
+
+
+def _bridge():
+    return build_beam_bridge(span=30.0, n_spans=3, n_elem=4,
+                             staged=True, lane=True)
+
+
+def _model3d():
+    return ModelSpec3D(
+        title="workbench_guard",
+        nodes=[Node3D(id=1, x=0.0, y=0.0, z=0.0),
+               Node3D(id=2, x=20.0, y=0.0, z=0.0)],
+        materials=[Material3D(id=1, E=3.45e10)],
+        reals=[RealConst3D(id=1, A=1.0, IY=0.01, J=0.01)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6)),
+                    Boundary3D(node=2, dofs=(1, 6))],
+    )
+
+
+def _raises(fn, needle: str) -> bool:
+    try:
+        fn()
+    except Exception as e:                           # noqa: BLE001
+        return needle in str(e)
+    return False
+
+
+def main() -> int:
+    checks: list[tuple[str, bool]] = []
+
+    # ---- 默认零污染 ----
+    b0 = _bridge()
+    dat0 = b0.to_dat()
+    rep = wc.apply_config(Holder(b0), wc.default_config())
+    checks.append(("默认配置无操作", not rep["applied"] and not rep["errors"]))
+    checks.append(("默认配置不写 .dat", b0.to_dat() == dat0))
+    checks.append(("solve_options 默认关闭",
+                   wc.solve_options(wc.default_config()) == {"diagram_tables": False}))
+    checks.append(("坏 JSON 显式拒绝",
+                   _raises(lambda: wc.normalize_config("{"), "JSON 解析失败")))
+    checks.append(("未知字段显式拒绝",
+                   _raises(lambda: wc.normalize_config({"oops": 1}), "未知字段")))
+    checks.append(("错误版本显式拒绝",
+                   _raises(lambda: wc.normalize_config({"schema": "v0"}),
+                           "版本不支持")))
+
+    # ---- 温度 / 释放：走已有 FEM 段 ----
+    b1 = _bridge()
+    cfg = wc.default_config()
+    cfg["temperature"].update(enabled=True, uniform_dT=12.5)
+    cfg["boundary"]["releases"] = [{"elem": 1, "end": "J", "types": ["M"]}]
+    rep = wc.apply_config(Holder(b1), cfg)
+    dat1 = b1.to_dat()
+    checks.append(("温度+释放已应用", len(rep["applied"]) == 2))
+    checks.append(("温度写 *TEMPERATURE", "*TEMPERATURE" in dat1 and "12.5" in dat1))
+    checks.append(("释放写 *RELEASE", "*RELEASE" in dat1))
+    b1s = _bridge()
+    cfg_s = wc.default_config()
+    cfg_s["boundary"]["releases"] = [{"elem": 1, "end": "J",
+                                      "types": "N,V,M"}]
+    wc.apply_config(Holder(b1s), cfg_s)
+    checks.append(("释放文本列解析", "*RELEASE" in b1s.to_dat()))
+    checks.append(("3D 温度不建假字段",
+                   "热膨胀系数" in wc.apply_config(
+                       Holder(_model3d()), cfg)["notes"][0]))
+
+    # ---- 车辆 / 钢束 / 动力：只做数据位 ----
+    b2 = _bridge()
+    dat2 = b2.to_dat()
+    cfg2 = wc.default_config()
+    cfg2["moving_load"]["cases"] = [{
+        "name": "TRUCK", "label": "E1_M1",
+        "axles": [{"load": 100000.0, "offset": 0.0},
+                  {"load": 100000.0, "offset": 4.0}],
+        "step_m": 0.5, "speed_mps": 0.0, "direction": "FORWARD",
+    }]
+    cfg2["boundary"]["midas_links"]["elastic_links"] = [{
+        "node_i": 1, "node_j": 2, "stiffness": [1e6] + [0.0] * 5}]
+    rep2 = wc.apply_config(Holder(b2), cfg2)
+    checks.append(("车辆列阵已挂", len(b2.moving_load_cases) == 1))
+    checks.append(("车辆不写 .dat", b2.to_dat() == dat2))
+    checks.append(("ELNK 不写 .dat", "ELNK" not in b2.to_dat()))
+    checks.append(("ELNK 明确边界", any("无同构" in n for n in rep2["notes"])))
+
+    m3 = _model3d()
+    dat3 = m3.to_dat()
+    cfg3 = wc.default_config()
+    cfg3["dynamic"]["spectrum_cases"] = [{
+        "name": "SX", "direction": "X", "damping": 0.05,
+        "combination": "SRSS", "scale": 1.0,
+        "points": [{"T": 0.2, "sa": 1.0}, {"T": 1.0, "sa": 0.5}],
+    }]
+    cfg3["dynamic"]["time_history_cases"] = [{
+        "name": "THX", "direction": "X", "dt": 0.02,
+        "accelerations": [0.0, 0.1, 0.0], "damping": 0.05,
+        "combination": "SRSS", "scale": 1.0,
+    }]
+    rep3 = wc.apply_config(Holder(m3), cfg3)
+    checks.append(("动力工况已挂", len(m3.spectrum_cases) == 1
+                   and len(m3.time_history_cases) == 1))
+    checks.append(("动力不写 .dat", m3.to_dat() == dat3))
+    checks.append(("动力已登记应用", any("动力工况" in a for a in rep3["applied"])))
+
+    # ---- 钢束批量生成 ----
+    gen = wc.default_config()["tendons"]["generator"]
+    gen.update(spans="0,20", y_offsets="0,0.6", elems_per_span="1",
+               P_kN=1000.0, e_m=-0.2, sag_m=-0.4)
+    items1 = wc.generate_tendon_items(gen)
+    items2 = wc.generate_tendon_items(gen)
+    checks.append(("钢束批量数量", len(items1) == 2))
+    checks.append(("钢束生成可复现", items1 == items2))
+    checks.append(("钢束编号确定", [t["id"] for t in items1] == ["T1", "T2"]))
+    checks.append(("钢束 P 换算正确", abs(items1[0]["P"] - 1e6) < 1.0))
+    checks.append(("跨段写法可用", len(wc.generate_tendon_items(
+        {**gen, "spans": "0-20,20-40", "elems_per_span": "1;2"})) == 4))
+    checks.append(("跨数不匹配拒绝",
+                   _raises(lambda: wc.generate_tendon_items(
+                       {**gen, "elems_per_span": "1;2"}), "段数")))
+    m4 = _model3d()
+    dat4 = m4.to_dat()
+    cfg4 = wc.default_config()
+    cfg4["tendons"]["items"] = items1
+    rep4 = wc.apply_config(Holder(m4), cfg4)
+    checks.append(("钢束对象已挂", len(m4.tendons) == 2))
+    checks.append(("钢束不写 .dat", m4.to_dat() == dat4))
+    checks.append(("钢束信息性边界", any("设计辅助" in n for n in rep4["notes"])))
+
+    # ---- CSV 导入 ----
+    spec_pts = wc.csv_to_spectrum_points("T,sa\n0.2,1.0\n1.0,0.5\n")
+    checks.append(("反应谱 CSV", len(spec_pts) == 2 and spec_pts[0]["T"] == 0.2))
+    hist = wc.csv_to_time_history("time,accel\n0,0\n0.02,0.1\n0.04,0\n", 0.0)
+    checks.append(("时程 CSV 自动 dt", abs(hist["dt"] - 0.02) < 1e-12
+                   and len(hist["accelerations"]) == 3))
+    axles = wc.csv_to_vehicle_axles("load_N,offset_m\n100000,0\n100000,4\n")
+    checks.append(("轴列 CSV", len(axles) == 2 and axles[1]["offset"] == 4.0))
+
+    # ---- 施工 / 性能只做预览与规模扫描 ----
+    from model_doc import ModelDoc
+
+    doc = ModelDoc.from_text(
+        "三跨连续箱梁，边跨30米中跨50米，梁高2.5米，箱宽12米，逐跨施工")[0]
+    plan = wc.construction_preview(doc, "SPAN_2D")
+    stages = plan.tables()["stage_plan_table"]["rows"]
+    checks.append(("施工预览有阶段", len(stages) >= 2))
+    checks.append(("施工预览不换当前模型", doc.builder_key == "grillage3d"))
+    rows = wc.performance_rows()
+    checks.append(("规模扫描三档", len(rows) == 3
+                   and [r["tier"] for r in rows] == ["small", "medium", "large"]))
+    checks.append(("规模扫描只读不调 exe",
+                   all(r["dofs"] > 0 and "wall_s" not in r for r in rows)))
+
+    # ---- 专业结果视图取数分组 ----
+    class Fake3D:
+        def tables(self, model):
+            return {
+                "dynamic_summary_table": {"title": "动力", "headers": ["a"],
+                                          "rows": [["1"]]},
+                "tendon_schedule_table": {"title": "钢束", "headers": ["b"],
+                                          "rows": [["T1"]]},
+                "sfd_table": {"title": "SFD", "headers": ["c"], "rows": [["0"]]},
+                "combo_summary": {"title": "组合", "headers": ["d"],
+                                  "rows": [["x"]]},
+            }
+
+    tabs = wc.collect_advanced_tables(Fake3D(), m3, is_3d=True)
+    checks.append(("高级表只取白名单",
+                   set(tabs) == {"dynamic_summary_table",
+                                 "tendon_schedule_table", "sfd_table"}))
+    grouped = wc.group_tables(tabs)
+    checks.append(("结果分组完整", set(grouped) == {"动力工况", "钢束 / PSC",
+                                                "SFD / BMD"}))
+
+    class Fake2D:
+        diagram = {"status": "ok"}
+
+        def moving_load_tables(self):
+            return {"vehicle_envelope_table": {"title": "包络",
+                                               "headers": ["x"], "rows": [["1"]]}}
+
+    tabs2d = wc.collect_advanced_tables(Fake2D(), b2, is_3d=False)
+    checks.append(("2D 高级表取车辆", "vehicle_envelope_table" in tabs2d))
+
+    # ---- UI 接入文本守卫 ----
+    app_txt = (ROOT / "app.py").read_text(encoding="utf-8")
+    ui3_txt = (ROOT / "ui_3d.py").read_text(encoding="utf-8")
+    uw_txt = (ROOT / "ui_workbench.py").read_text(encoding="utf-8")
+    md_txt = (ROOT / "model_doc.py").read_text(encoding="utf-8")
+    checks.append(("data_editor 参数正确", "column_config=columns" in uw_txt
+                   and "columns=columns" not in uw_txt))
+    checks.append(("app 渲染高级输入", "ui_workbench.render_inputs(doc)" in app_txt))
+    checks.append(("app 应用高级配置", "wc.apply_config(doc, wb_cfg)" in app_txt))
+    checks.append(("app 专业结果视图",
+                   "ui_workbench.render_advanced_results(doc, _r2d, wb_cfg)" in app_txt))
+    checks.append(("3D 接收配置", "def render(doc: ModelDoc, cfg:" in ui3_txt))
+    checks.append(("3D 跳过重复表", "wc.ADVANCED_TABLE_KEYS" in ui3_txt))
+    checks.append(("3D 专业结果视图",
+                   "ui_workbench.render_advanced_results(doc, res, cfg)" in ui3_txt))
+    checks.append(("solve 接收图表开关", "diagram_tables: bool = False" in md_txt))
+    checks.append(("solve 传给 3D", "diagram_tables=bool(diagram_tables)" in md_txt))
+    checks.append(("solve 传给 2D", "diagram_tables=bool(diagram_tables))" in md_txt))
+    from model_doc import ModelDoc
+    from solve_2d import solve_2d
+    from solver_3d import solve as solve_3d
+
+    checks.append(("ModelDoc.solve 签名含开关",
+                   "diagram_tables" in inspect.signature(ModelDoc.solve).parameters))
+    checks.append(("solve_2d 签名含开关",
+                   "diagram_tables" in inspect.signature(solve_2d).parameters))
+    checks.append(("solver_3d.solve 签名含开关",
+                   "diagram_tables" in inspect.signature(solve_3d).parameters))
+
+    failed = [n for n, ok in checks if not ok]
+    for name in failed:
+        print(f"FAIL {name}")
+    print(f"PASS verify_workbench_ui: {len(checks) - len(failed)}/{len(checks)}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

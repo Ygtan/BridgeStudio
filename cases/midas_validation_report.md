@@ -743,3 +743,27 @@ FEM-Eigen 3D 梁格 exe 的绝对规模—耗时—内存关系：
 psutil 缺失时 `peak_rss_mb` 记 `null`，不写 0 冒充测量值。本基准不调用
 Midas、不与 Midas 比性能，也不构成数值正确性或规范合格判定，不并入
 任何 Midas PASS 计数。
+
+---
+
+## 18. P1-UI Streamlit 工作台（2026-12-03，不属 Midas 对拍）
+
+把 P0/P1 后端能力接进 Streamlit，但不改 FEM-Eigen 内核、不改既有算例：
+
+- 保留原「自然语言 → 参数面板 → 求解 → 报告」主链；新增
+  `workbench_config.py` / `ui_workbench.py` 作为结构化高级输入真源与
+  专业结果视图。
+- 高级输入分六页：温度与边界、动力工况、车辆列阵、钢束 / PSC、
+  施工与性能、配置与校验。支持表格编辑、T–Sa / 时程 / 轴列 CSV 导入、
+  完整配置 JSON 导入导出、Midas payload 预览与施工阶段计划预览。
+- 温度与梁端释放走 FEM 已有 `.dat` 段；动力 / 车辆 / 钢束 / ELNK-RIGD-OFFS /
+  施工 / 性能全部是 opt-in 数据位或后处理，默认空配置不改 `.dat`。
+- `diagram_tables` 开关接入 `ModelDoc.solve → solve_2d / solver_3d`，
+  结果页新增分组专业视图：动力、车辆、钢束 / PSC、SFD / BMD、
+  7DOF / 预应力；可同源重生成四出口计算书。
+- 守卫 `cases/verify_workbench_ui.py` **50/50**，覆盖零污染、非法配置、
+  CSV 解析、钢束批量可复现、求解开关签名、UI 接线与结果分组。
+
+边界：这是 Streamlit 工作台升级，不是 Midas GUI 等价物；没有模型树、
+图上点选、钢束绘制、云图动画、快捷键与 Midas 式工作流。本节不并入
+任何 Midas PASS 计数。

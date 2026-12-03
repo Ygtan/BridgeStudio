@@ -1,0 +1,630 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""workbench_config.py —— Streamlit 工作台的结构化高级输入真源（opt-in）。
+
+定位
+----
+本模块不重算力学、不改 FEM-Eigen 内核，也不把 P0/P1 后端能力虚报成产品功能。
+它只做三件明确的事：
+
+1. 定义一份可 JSON 归档的高级配置 ``bridgestudio.workbench.v1``；
+2. 把配置**显式**应用到已经由 ``ModelDoc`` 构建出的 2D/3D 模型对象；
+3. 从 ``SolveResult`` / ``Solve2DResult`` 汇总出专业结果视图分组。
+
+零污染约定
+----------
+* 默认配置所有工况为空，``apply_config()`` 不改变模型任何字段；
+* 温度、梁端释放会写现有 FEM-Eigen 输入段（已有能力，非新增力学）；
+* 动力、车辆、钢束、连接、施工、性能都只作为 opt-in 数据位或后处理，
+  不偷偷写进默认 ``.dat``；
+* 3D 温度入口、2D 动力入口等不存在的通道只记 note，不建假字段。
+
+配置形状（v1）::
+
+    {
+      "schema": "bridgestudio.workbench.v1",
+      "temperature": {"enabled": false, "uniform_dT": 0.0, "elements": []},
+      "boundary": {"releases": [], "midas_links": {...}},
+      "dynamic": {"spectrum_cases": [], "time_history_cases": []},
+      "moving_load": {"cases": []},
+      "tendons": {"items": [], "generator": {...}},
+      "solver": {"diagram_tables": false},
+      "construction": {"method": "SPAN_2D"},
+      "performance": {"real_run": false}
+    }
+"""
+from __future__ import annotations
+
+import copy
+import inspect
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "bridgestudio.workbench.v1"
+
+SCOPE_NOTE = (
+    "高级输入工作台为 opt-in：默认配置不改变任何既有算例；温度与梁端释放走"
+    "FEM-Eigen 已有输入段，动力/车辆/钢束/连接/施工/性能只作数据位或后处理。"
+    "本工作台不替代 Midas GUI、规范设计验算或几何非线性求解。"
+)
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "schema": SCHEMA,
+    "temperature": {
+        "enabled": False,
+        "uniform_dT": 0.0,
+        "elements": [],
+    },
+    "boundary": {
+        "releases": [],
+        "midas_links": {
+            "elastic_links": [],
+            "rigid_links": [],
+            "beam_offsets": [],
+        },
+    },
+    "dynamic": {
+        "spectrum_cases": [],
+        "time_history_cases": [],
+    },
+    "moving_load": {"cases": []},
+    "tendons": {
+        "items": [],
+        "generator": {
+            "spans": "0,30,60",
+            "y_offsets": "0,0.6",
+            "P_kN": 1200.0,
+            "e_m": -0.2,
+            "sag_m": -0.4,
+            "elems_per_span": "",
+            "stage": 1,
+            "Ap_mm2": 1400.0,
+            "fpk_MPa": 1860.0,
+            "Ep_GPa": 195.0,
+        },
+    },
+    "solver": {"diagram_tables": False},
+    "construction": {"method": "SPAN_2D"},
+    "performance": {"real_run": False},
+}
+
+SECTIONS = tuple(k for k in DEFAULT_CONFIG if k != "schema")
+
+#: 由专业结果视图单独呈现的表键；普通明细表区应跳过，避免重复摆两遍。
+ADVANCED_TABLE_KEYS: tuple[str, ...] = (
+    "dynamic_summary_table", "spectrum_mode_table",
+    "vehicle_envelope_table", "vehicle_tracer_table",
+    "tendon_schedule_table", "tendon_profile_table",
+    "tendon_equivalence_table", "tendon_psc_table",
+    "sfd_table", "bmd_table", "live_sfd_table", "live_bmd_table",
+    "beam7_warping_dof", "beam7_bimoment",
+    "stage_prestress_table", "stage_prestress_loss_table",
+    "stage_prestress_force_table",
+)
+
+TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("动力工况", ("dynamic_summary_table", "spectrum_mode_table")),
+    ("车辆列阵", ("vehicle_envelope_table", "vehicle_tracer_table")),
+    ("钢束 / PSC", ("tendon_schedule_table", "tendon_profile_table",
+                    "tendon_equivalence_table", "tendon_psc_table")),
+    ("SFD / BMD", ("sfd_table", "bmd_table",
+                   "live_sfd_table", "live_bmd_table")),
+    ("7DOF / 预应力", ("beam7_warping_dof", "beam7_bimoment",
+                       "stage_prestress_table", "stage_prestress_loss_table",
+                       "stage_prestress_force_table")),
+)
+
+
+class WorkbenchConfigError(ValueError):
+    """高级配置非法；消息必须能被 Streamlit 直接显示给工程师。"""
+
+
+def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
+
+
+def default_config() -> dict[str, Any]:
+    return copy.deepcopy(DEFAULT_CONFIG)
+
+
+def normalize_config(raw: str | bytes | dict[str, Any] | None) -> dict[str, Any]:
+    """解析并校验配置；空输入返回默认零污染配置。"""
+    if raw is None or raw == "":
+        return default_config()
+    if isinstance(raw, (str, bytes)):
+        try:
+            obj = json.loads(raw)
+        except Exception as e:                       # noqa: BLE001
+            raise WorkbenchConfigError(f"高级配置 JSON 解析失败：{e}") from e
+    elif isinstance(raw, dict):
+        obj = copy.deepcopy(raw)
+    else:
+        raise WorkbenchConfigError("高级配置必须是 JSON 对象")
+    if not isinstance(obj, dict):
+        raise WorkbenchConfigError("高级配置必须是 JSON 对象")
+    if "schema" in obj and obj["schema"] != SCHEMA:
+        raise WorkbenchConfigError(
+            f"高级配置版本不支持：{obj['schema']}；应为 {SCHEMA}")
+    unknown = sorted(set(obj) - set(DEFAULT_CONFIG) - {"schema"})
+    if unknown:
+        raise WorkbenchConfigError(
+            "高级配置含未知字段：" + "、".join(unknown)
+            + "；请使用工作台模板重新导出")
+    cfg = _merge(DEFAULT_CONFIG, {k: v for k, v in obj.items() if k != "schema"})
+    for sec in SECTIONS:
+        if not isinstance(cfg[sec], dict):
+            raise WorkbenchConfigError(f"高级配置字段 {sec} 必须是对象")
+    list_fields = (
+        ("temperature", "elements"),
+        ("boundary", "releases"),
+        ("dynamic", "spectrum_cases"),
+        ("dynamic", "time_history_cases"),
+        ("moving_load", "cases"),
+        ("tendons", "items"),
+    )
+    for sec, key in list_fields:
+        if not isinstance(cfg[sec].get(key), list):
+            raise WorkbenchConfigError(f"高级配置 {sec}.{key} 必须是数组")
+    links = cfg["boundary"].get("midas_links")
+    if not isinstance(links, dict):
+        raise WorkbenchConfigError("高级配置 boundary.midas_links 必须是对象")
+    for key in ("elastic_links", "rigid_links", "beam_offsets"):
+        if not isinstance(links.get(key), list):
+            raise WorkbenchConfigError(
+                f"高级配置 boundary.midas_links.{key} 必须是数组")
+    return cfg
+
+
+def dump_config(cfg: dict[str, Any]) -> str:
+    cfg = normalize_config(cfg)
+    return json.dumps(cfg, ensure_ascii=False, indent=2) + "\n"
+
+
+def config_template(section: str) -> dict[str, Any]:
+    """给 UI 的“下载模板”；只给本节，避免把空配置误写成全量。"""
+    key = str(section).strip()
+    if key not in SECTIONS:
+        raise WorkbenchConfigError(
+            f"未知高级配置模板 {section!r}；可选：{', '.join(SECTIONS)}")
+    return {key: copy.deepcopy(DEFAULT_CONFIG[key])}
+
+
+def has_any_input(cfg: dict[str, Any]) -> bool:
+    cfg = normalize_config(cfg)
+    t = cfg["temperature"]
+    if t["enabled"] and (t.get("uniform_dT") or t.get("elements")):
+        return True
+    b = cfg["boundary"]
+    if b["releases"] or any(b["midas_links"].values()):
+        return True
+    if cfg["dynamic"]["spectrum_cases"] or cfg["dynamic"]["time_history_cases"]:
+        return True
+    if cfg["moving_load"]["cases"] or cfg["tendons"]["items"]:
+        return True
+    if cfg["solver"]["diagram_tables"]:
+        return True
+    return False
+
+
+def solve_options(cfg: dict[str, Any]) -> dict[str, bool]:
+    cfg = normalize_config(cfg)
+    return {"diagram_tables": bool(cfg["solver"].get("diagram_tables"))}
+
+
+# ---------------------------------------------------------------- CSV 小工具
+
+
+def _csv_rows(text: str) -> list[list[str]]:
+    import csv
+    import io
+
+    reader = csv.reader(io.StringIO(str(text or "").strip()))
+    return [[c.strip() for c in row] for row in reader
+            if row and any(str(c).strip() for c in row)]
+
+
+def csv_to_spectrum_points(text: str) -> list[dict[str, float]]:
+    rows = _csv_rows(text)
+    out: list[dict[str, float]] = []
+    for i, row in enumerate(rows):
+        if i == 0 and row and row[0].lower() in ("t", "period"):
+            continue
+        if len(row) < 2:
+            raise WorkbenchConfigError(f"反应谱第 {i + 1} 行需要 T,sa 两列")
+        out.append({"T": float(row[0]), "sa": float(row[1])})
+    return out
+
+
+def csv_to_time_history(text: str, dt: float) -> dict[str, Any]:
+    rows = _csv_rows(text)
+    acc: list[float] = []
+    for i, row in enumerate(rows):
+        if i == 0 and row and row[0].lower() in ("t", "time"):
+            continue
+        if len(row) < 2:
+            raise WorkbenchConfigError(f"时程第 {i + 1} 行需要 time,accel 两列")
+        acc.append(float(row[1]))
+    if len(acc) >= 2 and dt <= 0:
+        t = [float(r[0]) for r in rows[1:] if len(r) >= 2]
+        if len(t) == len(acc):
+            span = (t[-1] - t[0]) / (len(t) - 1)
+            if span > 0:
+                dt = span
+    return {"dt": float(dt), "accelerations": acc}
+
+
+def csv_to_vehicle_axles(text: str) -> list[dict[str, float]]:
+    rows = _csv_rows(text)
+    out: list[dict[str, float]] = []
+    for i, row in enumerate(rows):
+        if i == 0 and row and row[0].lower() in ("load_n", "load"):
+            continue
+        if len(row) < 2:
+            raise WorkbenchConfigError(f"车辆轴列第 {i + 1} 行需要 load_N,offset_m 两列")
+        out.append({"load": float(row[0]), "offset": float(row[1])})
+    return out
+
+
+# ---------------------------------------------------------------- 钢束生成
+
+
+def _parse_spans(text: str) -> list[tuple[float, float]]:
+    raw = str(text or "").strip()
+    if not raw:
+        raise WorkbenchConfigError("批量钢束必须给跨径节点，如 0,30,60 或 0-30,30-60")
+    parts = [p.strip() for p in raw.replace("，", ",").split(",") if p.strip()]
+    if len(parts) >= 2 and all("-" not in p for p in parts):
+        xs = [float(p) for p in parts]
+        return list(zip(xs[:-1], xs[1:]))
+    spans: list[tuple[float, float]] = []
+    for p in parts:
+        bits = p.split("-")
+        if len(bits) != 2:
+            raise WorkbenchConfigError(f"跨段写法无效：{p}；应为 x0-x1")
+        spans.append((float(bits[0]), float(bits[1])))
+    return spans
+
+
+def _parse_float_list(text: str, label: str) -> list[float]:
+    parts = [p.strip() for p in str(text or "").replace("，", ",").split(",")
+             if p.strip()]
+    if not parts:
+        raise WorkbenchConfigError(f"{label} 不能为空")
+    return [float(p) for p in parts]
+
+
+def _parse_elem_groups(text: str) -> list[list[int]] | None:
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    groups: list[list[int]] = []
+    for part in raw.split(";"):
+        vals: list[int] = []
+        for chunk in part.replace("，", ",").split(","):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            if "-" in chunk:
+                a, b = chunk.split("-", 1)
+                vals.extend(range(int(a), int(b) + 1))
+            else:
+                vals.append(int(chunk))
+        groups.append(vals)
+    return groups
+
+
+def generate_tendon_items(gen: dict[str, Any]) -> list[dict[str, Any]]:
+    """按生成器表单产生 ``TendonDef`` 的可归档 JSON 列表。"""
+    from tendon_geometry import generate_tendons
+
+    g = dict(gen or {})
+    spans = _parse_spans(g.get("spans"))
+    y_offsets = _parse_float_list(g.get("y_offsets"), "钢束横向偏移 y_offsets")
+    elems = _parse_elem_groups(g.get("elems_per_span", ""))
+    if elems is not None and len(elems) != len(spans):
+        raise WorkbenchConfigError(
+            "elems_per_span 的段数必须与跨数一致（用分号分隔）")
+    tendons = generate_tendons(
+        spans, y_offsets,
+        P=float(g.get("P_kN", 0.0)) * 1e3,
+        e=float(g.get("e_m", 0.0)),
+        sag=float(g.get("sag_m", 0.0)),
+        elems_per_span=elems,
+        stage=int(g.get("stage", 1)),
+        Ap=float(g.get("Ap_mm2", 0.0)) * 1e-6,
+        fpk=float(g.get("fpk_MPa", 0.0)) * 1e6,
+        Ep=float(g.get("Ep_GPa", 195.0)) * 1e9,
+    )
+    return [t.model_dump(mode="json") for t in tendons]
+
+
+# ---------------------------------------------------------------- 配置应用
+
+
+class _Holder:
+    def __init__(self, model: Any):
+        self.model = model
+
+
+def _number(value: Any, label: str) -> float:
+    try:
+        out = float(value)
+    except (TypeError, ValueError) as e:
+        raise WorkbenchConfigError(f"{label} 必须是数字") from e
+    if not math.isfinite(out):
+        raise WorkbenchConfigError(f"{label} 必须是有限数")
+    return out
+
+
+def _release_types(value: Any) -> list[str]:
+    """表格里是一列文本（N,V,M），JSON 里也可以是数组；两者都接受。"""
+    import re
+
+    if isinstance(value, str):
+        return [p.strip().upper() for p in re.split(r"[,，\s]+", value)
+                if p.strip()]
+    return [str(v).strip().upper() for v in (value or []) if str(v).strip()]
+
+
+def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[str, Any]:
+    """把高级配置应用到已构建的 ``doc.model``。
+
+    返回 ``{"applied": [...], "notes": [...], "errors": [...]}``。
+    出错时不返回静默成功；调用方应把 errors 显示出来并禁止求解。
+    """
+    cfg = normalize_config(raw)
+    model = getattr(doc_or_holder, "model", None)
+    if model is None:
+        raise WorkbenchConfigError("没有可应用高级配置的模型")
+    report: dict[str, Any] = {"applied": [], "notes": [], "errors": []}
+
+    # ---- 温度：只在 2D ModelSpec/BridgeSpec 已有入口上设值 ----
+    t = cfg["temperature"]
+    if t.get("enabled") and (float(t.get("uniform_dT") or 0.0) != 0.0
+                             or t["elements"]):
+        if hasattr(model, "uniform_temperature"):
+            if "stages" in getattr(model, "model_fields", {}):
+                from bridge_spec import ElementTempDef as _ElemT
+            else:
+                from model_spec import ElementTemperatureDef as _ElemT
+            model.uniform_temperature = (
+                None if float(t.get("uniform_dT") or 0.0) == 0.0
+                else _number(t["uniform_dT"], "全桥均匀温差"))
+            model.element_temperatures = [
+                _ElemT(elements=str(r["elements"]),
+                       kind=str(r.get("kind", "UNIFORM")).upper(),
+                       dT=_number(r["dT"], "单元温差"))
+                for r in t["elements"]
+            ]
+            report["applied"].append("温度荷载（写 FEM .dat 已有段）")
+        else:
+            report["notes"].append(
+                "3D 模型没有热膨胀系数 α 与温度入口，温度荷载未启用；"
+                "不建假字段、不写内核。")
+
+    # ---- 梁端释放：FEM 同构 ----
+    rel = cfg["boundary"]["releases"]
+    if rel:
+        if hasattr(model, "releases"):
+            from bridge_spec import ReleaseDef as _Release
+            model.releases = [_Release(
+                elem=int(r["elem"]), end=r.get("end", "J"),
+                types=_release_types(r.get("types"))) for r in rel]
+            report["applied"].append("梁端释放 *RELEASE（写 FEM .dat）")
+        else:
+            report["notes"].append("当前模型不支持 2D 梁端释放，未启用。")
+
+    # ---- Midas-only 连接：只挂数据位/导出 payload，不写 .dat ----
+    links = cfg["boundary"]["midas_links"]
+    link_count = sum(len(links[k]) for k in
+                     ("elastic_links", "rigid_links", "beam_offsets"))
+    if link_count:
+        # 不挂到 BridgeSpec：to_dat() 对 Midas-only 连接是显式拒绝，
+        # 挂上去会让求解链在导出阶段炸掉。配置只留在工作台 JSON 中，
+        # 由 midas_links.py 据此单独生成 payload。
+        report["applied"].append(
+            "Midas 连接边界配置已登记（ELNK/RIGD/OFFS，不写 FEM .dat）")
+        report["notes"].append(
+            "ELNK/RIGD/OFFS 仅生成 Midas payload；FEM-Eigen 2D 无同构求解单元，"
+            "不挂到 BridgeSpec，避免 to_dat() 静默丢弃或误写。")
+
+    # ---- 动力工况：3D 模态后处理数据位，不写 .dat ----
+    dyn = cfg["dynamic"]
+    dyn_count = len(dyn["spectrum_cases"]) + len(dyn["time_history_cases"])
+    if dyn_count:
+        if hasattr(model, "spectrum_cases") and hasattr(model, "time_history_cases"):
+            from dynamic_3d import SpectrumCase as _Spec
+            from dynamic_3d import TimeHistoryCase as _Hist
+            model.spectrum_cases = [_Spec(**r) for r in dyn["spectrum_cases"]]
+            model.time_history_cases = [_Hist(**r) for r in dyn["time_history_cases"]]
+            report["applied"].append("动力工况（反应谱 / 线性时程，不写 FEM .dat）")
+        else:
+            report["notes"].append(
+                "当前 2D 模型没有动力工况入口，动力高级输入未启用。")
+
+    # ---- 车辆列阵：2D 影响线后处理数据位，不写 .dat ----
+    cases = cfg["moving_load"]["cases"]
+    if cases:
+        if hasattr(model, "moving_load_cases"):
+            from vehicle_load_2d import MovingLoadCase2D as _Case
+            model.moving_load_cases = [_Case(**r) for r in cases]
+            report["applied"].append("车辆列阵（影响线后处理，不写 FEM .dat）")
+        else:
+            report["notes"].append(
+                "当前模型不是 2D 桥型，车辆列阵未启用；本工作台不建假影响线。")
+
+    # ---- 钢束几何：3D opt-in 辅助层，不写 .dat ----
+    items = cfg["tendons"]["items"]
+    if items:
+        if hasattr(model, "tendons"):
+            from tendon_geometry import TendonDef as _Tendon
+            model.tendons = [_Tendon(**r) for r in items]
+            report["applied"].append("钢束几何与 PSC 辅助表（不写 FEM .dat）")
+            report["notes"].append(
+                "钢束表为设计辅助；Ap/fpk/Ep 不进内核，不构成规范合格判定。")
+        else:
+            report["notes"].append("当前模型不是 3D，钢束几何未启用。")
+
+    if report["errors"]:
+        raise WorkbenchConfigError("；".join(report["errors"]))
+    return report
+
+
+def validate_config(raw: dict[str, Any] | str | None, model: Any) -> dict[str, Any]:
+    """只在深拷贝上试应用；给界面做即时校验，不改真实模型。"""
+    cfg = normalize_config(raw)
+    return apply_config(_Holder(copy.deepcopy(model)), cfg)
+
+
+# ---------------------------------------------------------------- 施工 / 性能
+
+
+_METHOD_BUILDERS = {
+    "SPAN_2D": "bridge_spec.build_beam_bridge",
+    "CANTILEVER_2D": "bridge_spec.build_cable_stayed_2d",
+    "CANTILEVER_3D": "cable_stayed_3d.build_cable_stayed_3d",
+    "ARCH_ERECTION_3D": "arch_3d.build_arch_3d",
+    "GRILLAGE_3D": "grillage_3d.build_box_grillage_3d",
+}
+
+#: 当前 doc.params 与所选工法签名不匹配时的最小预览参数。只用于“阶段计划
+#: 预览”，不替换 doc.model、不写 .dat，也不能被当成完整建模输入。
+_PREVIEW_FALLBACK: dict[str, dict[str, Any]] = {
+    "SPAN_2D": {"span": 30.0, "n_spans": 3, "h": 2.0, "b": 8.0},
+    "CANTILEVER_2D": {"main_span": 200.0, "side_span": 80.0,
+                      "tower_height": 60.0, "n_cable": 12},
+    "CANTILEVER_3D": {"main_span": 200.0, "side_span": 80.0,
+                      "tower_height": 60.0, "n_cable": 12, "B": 12.0},
+    "ARCH_ERECTION_3D": {"span": 300.0, "rise": 60.0},
+    "GRILLAGE_3D": {"spans": (30.0, 50.0, 30.0), "B": 12.0, "h": 2.5},
+}
+
+
+def _preview_params(key: str, params: dict[str, Any]) -> dict[str, Any]:
+    """把当前模型参数尽量映射成所选工法可用的预览参数。"""
+    out = dict(params)
+    if key == "SPAN_2D":
+        if "n_spans" not in out and ("sp1" in out or "sp2" in out):
+            out["n_spans"] = 3
+        if "span" not in out:
+            if "sp1" in out:
+                out["span"] = out["sp1"]
+            elif "sp2" in out:
+                out["span"] = out["sp2"]
+    elif key in ("CANTILEVER_2D", "CANTILEVER_3D"):
+        if "main_span" not in out and "sp2" in out:
+            out["main_span"] = out["sp2"]
+        if "side_span" not in out and "sp1" in out:
+            out["side_span"] = out["sp1"]
+    elif key == "GRILLAGE_3D":
+        if "spans" not in out and "sp1" in out and "sp2" in out:
+            out["spans"] = (out["sp1"], out["sp2"], out["sp1"])
+    return out
+
+
+def _import_path(path: str) -> Any:
+    import importlib
+
+    mod, name = path.rsplit(".", 1)
+    return getattr(importlib.import_module(mod), name)
+
+
+def construction_preview(model_or_doc: Any, method: str) -> Any:
+    """复用当前 doc.params 生成阶段计划预览；不替换当前模型。"""
+    import construction_wizard as cw
+
+    key = cw.normalize_method(method)
+    fn = _import_path(_METHOD_BUILDERS[key])
+    params = getattr(model_or_doc, "params", None) or {}
+    if not isinstance(params, dict):
+        params = {}
+    params = _preview_params(key, params)
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):                  # pragma: no cover
+        sig = None
+
+    def _kw(src: dict[str, Any]) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        if sig is not None:
+            for name in sig.parameters:
+                if name in src and name != "staged":
+                    out[name] = src[name]
+        out["staged"] = True
+        return out
+
+    try:
+        return cw.plan(key, **_kw(params))
+    except ValueError:
+        # 参数签名不匹配时退回工法默认预览；仍由 construction_wizard 硬校验
+        # “必须生成阶段”，不把一次成桥模型冒充阶段计划。
+        return cw.plan(key, **_kw(_PREVIEW_FALLBACK[key]))
+
+
+def performance_rows(*, real_run: bool = False) -> list[dict[str, Any]]:
+    import performance_benchmark as pb
+
+    if not real_run:
+        return pb.scale_scan()
+    data = pb.run_benchmark()
+    out: list[dict[str, Any]] = []
+    for row in data["tiers"]:
+        out.append({
+            "tier": row.get("tier"),
+            "dofs": row.get("dofs"),
+            "wall_s": row.get("wall_s"),
+            "peak_rss_mb": row.get("peak_rss_mb"),
+            "ok": row.get("ok"),
+        })
+    return out
+
+
+# ---------------------------------------------------------------- 结果分组
+
+
+def collect_advanced_tables(
+    res: Any, model: Any, *, is_3d: bool,
+) -> dict[str, dict[str, Any]]:
+    """从已有结果对象取高级表；不重算力学量。"""
+    out: dict[str, dict[str, Any]] = {}
+    if is_3d:
+        tables = res.tables(model) if hasattr(res, "tables") else {}
+        for key in ADVANCED_TABLE_KEYS:
+            if key in tables:
+                out[key] = tables[key]
+    else:
+        mv = getattr(res, "moving_load_tables", None)
+        if callable(mv):
+            for key, tab in mv().items():
+                if key in ADVANCED_TABLE_KEYS:
+                    out[key] = tab
+        if (getattr(res, "diagram", None) or {}).get("status") == "ok":
+            import diagram_tables
+
+            for key, tab in diagram_tables.tables_2d(
+                    res, model, include_live=True).items():
+                if key in ADVANCED_TABLE_KEYS:
+                    out[key] = tab
+    return out
+
+
+def group_tables(tables: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {}
+    seen: set[str] = set()
+    for title, keys in TABLE_GROUPS:
+        hit = [k for k in keys if k in tables]
+        if hit:
+            grouped[title] = hit
+            seen.update(hit)
+    other = [k for k in tables if k not in seen]
+    if other:
+        grouped["其他高级结果"] = other
+    return grouped

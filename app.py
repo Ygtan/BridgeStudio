@@ -35,6 +35,8 @@ import streamlit as st
 
 from llm_parser import LLMConfig, probe
 from model_doc import DIM_LABELS, KIND_LABELS, ModelDoc
+import ui_workbench
+import workbench_config as wc
 from viz import (
     draw_bridge_geometry,
     draw_model,
@@ -452,12 +454,35 @@ if doc.kind == "beam":
             help="参数是纯 JSON：存下来就能原样复现这个模型。",
         )
 
+# --- ②B 高级输入工作台：结构化输入 / JSON 归档 / opt-in 零污染 -----------
+# 离散机构没有温度/动力/钢束等桥梁契约，直接给空配置，避免无意义控件。
+if doc.kind == "discrete":
+    wb_cfg = wc.default_config()
+    wb_report = {"applied": [], "notes": [], "errors": []}
+else:
+    wb_cfg, wb_report = ui_workbench.render_inputs(doc)
+
 # --- 校验：参数问题必须在求解前以中文说清楚 ---
 # validate() 内部自行 build 并把 pydantic/几何异常转成中文错误；不要在这里
 # 裸调 doc.build()，否则非法参数（如 弹簧刚度 0）会直接把 traceback 甩到界面。
 _errs = doc.validate()
 if _errs:
     for _e in _errs:
+        st.error(_e)
+    st.stop()
+
+# validate() 会重建模型；高级配置必须在重建之后应用，否则会被覆盖。
+if doc.kind != "discrete" and wb_report.get("errors"):
+    for _e in wb_report["errors"]:
+        st.error(_e)
+    st.stop()
+try:
+    wb_report = wc.apply_config(doc, wb_cfg)
+except Exception as _e:                              # noqa: BLE001
+    st.error(f"高级配置应用失败：{_e}")
+    st.stop()
+if wb_report.get("errors"):
+    for _e in wb_report["errors"]:
         st.error(_e)
     st.stop()
 
@@ -479,7 +504,7 @@ if doc.kind == "discrete":
 if doc.is_3d:
     import ui_3d
 
-    ui_3d.render(doc)
+    ui_3d.render(doc, wb_cfg)
     st.stop()          # 三维走 ui_3d 独立分支，后面的 2D 区块不适用
 
 # ---------------------------------------------------------------- ③ 模型
@@ -999,8 +1024,10 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                    axial_capacity_2d=_axial2d_on,
                                    length_2d_detail=_length2d_on,
                                    opt_2d_detail=_opt2d_on,
-                                   compact_2d_dat=_compact2d_on)
+                                   compact_2d_dat=_compact2d_on,
+                                   diagram_tables=wc.solve_options(wb_cfg)["diagram_tables"])
                 st.session_state.solve2d = {"dat_text": _dat_now_2d,
+                                            "workbench_cfg": wc.dump_config(wb_cfg),
                                             "modal2d": _modal2d_on,
                                             "modal2ddetail": _modal2d_detail_on,
                                             "strength2d": _strength2d_on,
@@ -1022,6 +1049,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
 
     _s2d = st.session_state.get("solve2d")
     if _s2d and (_s2d.get("dat_text") != _dat_now_2d
+                 or str(_s2d.get("workbench_cfg", "")) != wc.dump_config(wb_cfg)
                  or bool(_s2d.get("modal2d", False)) != _modal2d_on
                  or bool(_s2d.get("modal2ddetail", False)) != _modal2d_detail_on
                  or bool(_s2d.get("strength2d", False)) != _strength2d_on
@@ -1204,6 +1232,10 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 st.caption(opt2d_status_text(_op2))
         for _d in _r2d.diagnostics:
             st.caption(f"· {_d}")
+
+        # P1-UI 专业结果视图：动力/车辆/SFD-BMD/钢束等分组表只在此呈现，
+        # 普通明细表区不重复摆同一批表。
+        ui_workbench.render_advanced_results(doc, _r2d, wb_cfg)
 
         # 2D 同源四出口计算书（opt-in）：默认不勾，勾选后才出现按钮。
         # 与 3D 的 _report_block 同一套降级方式：pdf=False 出三件套，

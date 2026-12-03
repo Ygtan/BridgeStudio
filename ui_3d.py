@@ -33,6 +33,8 @@ from typing import Any
 import streamlit as st
 
 from model_doc import DIM_LABELS, KIND_LABELS, ModelDoc
+import ui_workbench
+import workbench_config as wc
 from report_3d import (PDFExportError, build_document,
                        figures as build_figures, write_all, write_pdf)
 from result_3d import SolveResult
@@ -41,6 +43,7 @@ from result_3d import SolveResult
 SS_RESULT = "r3d_result"
 SS_FIGURES = "r3d_figures"
 SS_REPORT = "r3d_report"
+SS_WORKBENCH_FP = "r3d_workbench_fp"
 
 
 # ---------------------------------------------------------------- 小工具
@@ -767,8 +770,9 @@ def _susp_extras(doc: ModelDoc, res: SolveResult) -> None:
 # ---------------------------------------------------------------- 主入口
 
 
-def render(doc: ModelDoc) -> None:
+def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
     """渲染三维求解区块。调用前 ① ② 已把参数写进 doc.params。"""
+    cfg = wc.normalize_config(cfg)
     cap = doc.capability()
     solver_name = "三维内核"
     try:
@@ -832,8 +836,11 @@ def render(doc: ModelDoc) -> None:
     if st.button(f"求解（{KIND_LABELS[doc.kind]}）", type="primary", key="r3d_solve"):
         with st.spinner("构建模型 → 导出 .dat → 调用内核 …"):
             try:
-                _res = doc.solve(out_dir=f"out/{doc.kind}")
+                _opts = wc.solve_options(cfg)
+                _res = doc.solve(out_dir=f"out/{doc.kind}",
+                                 diagram_tables=_opts["diagram_tables"])
                 st.session_state[SS_RESULT] = _res
+                st.session_state[SS_WORKBENCH_FP] = wc.dump_config(cfg)
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop(SS_RESULT, None)
                 st.error(f"求解失败：{e}")
@@ -850,6 +857,9 @@ def render(doc: ModelDoc) -> None:
         return
     if res.is_stale(doc.to_dat()):
         st.warning("模型参数已修改，结果来自上一次求解，已隐藏。请重新点求解。")
+        return
+    if str(st.session_state.get(SS_WORKBENCH_FP, "")) != wc.dump_config(cfg):
+        st.warning("高级输入配置已修改，结果来自上一次求解，已隐藏。请重新点求解。")
         return
 
     # ---- 三方复核导出（ANSYS APDL / Abaqus / MIDAS）--------------------
@@ -890,8 +900,13 @@ def render(doc: ModelDoc) -> None:
     _figures_block(doc, res)
 
     # ---- 表 ----
-    _tables_block(res, doc.model,
-                  skip=("combo_coef", "combo_summary", "combo_ultimate"))
+    _tables_block(
+        res, doc.model,
+        skip=("combo_coef", "combo_summary", "combo_ultimate")
+        + wc.ADVANCED_TABLE_KEYS)
+
+    # ---- P1-UI 专业结果视图（分组高级表，与普通明细表不重复）------------
+    ui_workbench.render_advanced_results(doc, res, cfg)
 
     # ---- 一轮优化（只对斜拉桥成桥态；力学仍由 cable_solver 做）----
     if res.kind == "cable_stayed":

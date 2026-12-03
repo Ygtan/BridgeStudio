@@ -2215,7 +2215,7 @@ class ModelDoc:
               newton_2d_detail: bool = False, capacity_2d: bool = False,
               axial_capacity_2d: bool = False,
               length_2d_detail: bool = False, opt_2d_detail: bool = False,
-              compact_2d_dat: bool = False):
+              compact_2d_dat: bool = False, diagram_tables: bool = False):
         """求解的唯一入口，按维度路由到对应内核。
 
         三维 → `solver_3d.solve`（SolveResult）；二维桥型 → `solve_2d.solve_2d`
@@ -2293,6 +2293,10 @@ class ModelDoc:
         自检；FE 内核 preprocess 展开后与逐行版是同一个模型，不做力学近似。
         它是**求解选项**而不是模型参数：不进 DEFAULTS / FIELDS，三维与单梁
         分支忽略。默认 False 时写盘 `.dat` / `.result` / 默认 HTML 逐位不变。
+
+        `diagram_tables`（P1-UI 工作台 opt-in，默认 False）把 SFD/BMD 统一
+        明细表开关传给 `solve_2d` / `solver_3d`。它只整理内核已输出的单元
+        端值或包络，不做单元内插值、不写 `.dat`、不改默认报告与黄金哈希。
         """
         # 即使调用方绕过界面校验，也不允许把未知组合体系偷偷送进单一体系
         # 内核。两类已放行：斜拉-悬索协作走 detect_kind → combo 第 5 键；
@@ -2328,11 +2332,13 @@ class ModelDoc:
                     and self.params.get("nonlinear_stages")):
                 return solve_3d_model(
                     self.model, out_dir=out, kind="stage_nl",
-                    dat_name=dat_name or "stage_nl.dat")
+                    dat_name=dat_name or "stage_nl.dat",
+                    diagram_tables=bool(diagram_tables))
             # 不硬传 kind：悬臂施工的斜拉桥（staged）摘掉了 cable_bridge，按
             # detect_kind 该走线性阶段内核（grillage3d），而不是成桥态内核
             # （cable_stayed）。内核键由模型自述决定，不靠 self.kind 猜。
-            return solve_3d_model(self.model, out_dir=out, dat_name=dat_name)
+            return solve_3d_model(self.model, out_dir=out, dat_name=dat_name,
+                                  diagram_tables=bool(diagram_tables))
 
         if self.kind == "beam":
             raise ValueError(
@@ -2353,7 +2359,8 @@ class ModelDoc:
                         axial_capacity=bool(axial_capacity_2d),
                         length_detail=bool(length_2d_detail),
                         opt_detail=bool(opt_2d_detail),
-                        compact_dat=bool(compact_2d_dat))
+                        compact_dat=bool(compact_2d_dat),
+                        diagram_tables=bool(diagram_tables))
 
     # ------------------------------------------------------------ 展示
 
