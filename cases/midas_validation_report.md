@@ -1137,3 +1137,38 @@ FEM 与解析逐位一致）。实测坐标映射沿用 §25 并在本工况补�
 计数，作为 G03 专项独立登记。
 证据：`out/midas_sdsp_result.json`、`out/midas_settle.mcb`、
 `out/sdsp_guard/sdsp_settlement.dat`。
+
+## 27. 3D 支座指定位移 FEM↔Midas 对拍（2026-12-03，G03 3D 侧补齐）
+
+`midas_compare_sdsp_3d.py` 把 §26 的沉降对拍扩到 3D：同一根 10 m 梁
+（3 节点 / 2 BEAM 单元，E=2e11 Pa、A=0.01 m²、IY=IZ=1e-4 m⁴），
+两端固结，右端沿全局 Z 指定位移 **+0.01 m**。FEM 侧用
+`ModelSpec3D.Boundary3D.value` 写 `*BOUNDARY 3 3 0.01`，
+`example_3d_report.exe` 真跑；Midas 侧仍用 `/db/SDSP` 的
+`VALUES[2].DISPLACEMENT=+0.01`，结果表请求名 `SETTLE(ST)`。
+
+解析锚点（与 §26 同幅值，沿全局 Z）：跨中 `|UZ|=Δ/2`、
+`|ROTY|=1.5Δ/L`、I 端 `|Vz|=12EIΔ/L³`、`|My|=6EIΔ/L²`。
+
+| 项目 | 解析 | FEM | Midas | 判定 |
+| --- | ---: | ---: | ---: | --- |
+| 跨中竖向位移 | 0.005 m | +0.005 m | +0.005 m | PASS |
+| 跨中绕 Y 转角 | 0.0015 rad | −0.0015 rad | −0.0015 rad | PASS |
+| 单元 1 I 端剪力 | 2400 N | −2400 N | +2400 N | PASS |
+| 单元 1 I 端弯矩 | 12000 N·m | −12000 N·m | +12000 N·m | PASS |
+| 轴力 | 0 | 0 | 0 | PASS |
+
+**15/15 PASS、0 失败、最差相对误差 `3e-9`**。3D 与 2D 的映射口径不同，
+实测钉死为：全局量同号 `DZ_midas = UZ_fem`、`RY_midas = ROTY_fem`；
+单元内力按既有 3D 对拍口径反号
+`Shear-z_midas = −Vz_fem`、`Moment-y_midas = −My_fem`。
+解析转角按幅值比对（右端上移时跨中绕 Y 为负），不是用绝对值相近放宽。
+`verify_midas_sdsp_3d.py` 17/17 锁住导出、解析锚点与可选真跑证据。
+
+边界：仅 2 单元直梁的**单工况指定位移**，不是 Midas 沉降荷载组 /
+组合链，不是施工阶段时变沉降，也不是曲线梁/大转动；
+本轮不改任何源码与内核，`Boundary3D.value` 与内核 `*BOUNDARY`
+第三列原本就支持，默认 `value=0` 导出格式不变。
+不改写 §1 既有 3D 10/10 计数，作为 G03 专项独立登记。
+证据：`out/midas_sdsp3d_result.json`、`out/midas_sdsp3d.mcb`、
+`out/sdsp3d_guard/sdsp3d_settlement.dat`。

@@ -479,3 +479,15 @@
     不是 Midas 沉降荷载组 / 组合链、施工阶段时变沉降或 3D；
     不改写 §1 既有计数。证据 `out/midas_sdsp_result.json`、
     `out/midas_settle.mcb`、`out/sdsp_guard/sdsp_settlement.dat`。
+17. **3D 支座指定位移 FEM↔Midas 对拍（2026-12-03，§27）**：把沉降对拍扩到
+    3D。`ModelSpec3D.Boundary3D.value` → `*BOUNDARY 3 3 0.01` 对 Midas
+    `/db/SDSP` 的 `DZ=+0.01`：跨中 `UZ=+0.005`、`ROTY=−0.0015`、
+    I 端 `Vz=−2400 N`、`My=−12000 N·m`，Midas 全局量同号、
+    单元内力反号，**15/15 PASS、0 失败、worst_rel=3e-9**。
+    实测映射 `DZ_midas=UZ_fem`、`RY_midas=ROTY_fem`、
+    `Shear-z_midas=−Vz_fem`、`Moment-y_midas=−My_fem`（与 2D 不同）。
+    新增 `midas_compare_sdsp_3d.py` 与 `cases/verify_midas_sdsp_3d.py`
+    17/17；**不改任何源码/内核**。边界：单工况直梁指定位移，
+    不是沉降组/组合链、施工阶段时变沉降或大转动；不改写既有计数。
+    证据 `out/midas_sdsp3d_result.json`、`out/midas_sdsp3d.mcb`、
+    `out/sdsp3d_guard/sdsp3d_settlement.dat`。

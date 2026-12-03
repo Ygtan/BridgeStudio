@@ -37,6 +37,7 @@ SCRIPTS = [
     ROOT / "midas_compare_beam7.py",
     ROOT / "midas_compare_gtmp.py",
     ROOT / "midas_compare_sdsp.py",
+    ROOT / "midas_compare_sdsp_3d.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -371,6 +372,29 @@ def main() -> int:
                        and all(sp.get("detail", {}).values())))
         checks.append(("§26 证据误差 ≤1e-6",
                        float(sp.get("worst_rel", 1.0)) <= 1e-6))
+
+    # §27 3D 支座指定位移专项（2026-12-03）
+    sdsp3_live = ROOT / "midas_compare_sdsp_3d.py"
+    verify_sdsp3 = HERE / "verify_midas_sdsp_3d.py"
+    seg27 = text.split("## 27. ")[-1] if "## 27. " in text else ""
+    checks.extend((
+        ("§27 3D 支座沉降章节", "## 27. 3D 支座指定位移" in text),
+        ("§27 15/15 全绿", "**15/15 PASS、0 失败" in seg27),
+        ("§27 脚本存在", sdsp3_live.is_file() and verify_sdsp3.is_file()),
+        ("§27 3D 映射口径", "`DZ_midas = UZ_fem`" in text
+         and "`Shear-z_midas = −Vz_fem`" in text),
+        ("§27 不改写 3D 10/10", "不改写 §1 既有 3D 10/10" in text),
+    ))
+    sdsp3_result = ROOT / "out" / "midas_sdsp3d_result.json"
+    if sdsp3_result.exists():
+        sp3 = json.loads(sdsp3_result.read_text(encoding="utf-8"))
+        checks.append(("§27 证据全绿",
+                       sp3.get("case") == "SDSP_SETTLEMENT_3D"
+                       and sp3.get("checks") == 15 and sp3.get("bad") == 0
+                       and bool(sp3.get("ok"))
+                       and all(sp3.get("detail", {}).values())))
+        checks.append(("§27 证据误差 ≤1e-6",
+                       float(sp3.get("worst_rel", 1.0)) <= 1e-6))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

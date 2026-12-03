@@ -46,7 +46,7 @@ jobs:
             midas_compare_ind01.py midas_triangulate.py midas_compare_curvature.py \
             midas_compare_temperature.py midas_compare_release.py midas_links.py \
             beam7_results.py midas_compare_beam7.py midas_compare_gtmp.py \
-            midas_compare_sdsp.py \
+            midas_compare_sdsp.py midas_compare_sdsp_3d.py \
             dynamic_3d.py vehicle_load_2d.py \
             diagram_tables.py calcbook_regen.py \
             construction_wizard.py \
@@ -199,6 +199,9 @@ jobs:
 
       - name: 8p/9 支座沉降 FEM↔Midas 守卫（指定位移 + 可选真跑证据）
         run: python cases/verify_midas_sdsp.py
+
+      - name: 8q/9 3D 支座沉降 FEM↔Midas 守卫（指定位移 + 可选真跑证据）
+        run: python cases/verify_midas_sdsp_3d.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
