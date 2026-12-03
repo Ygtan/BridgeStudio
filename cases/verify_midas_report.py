@@ -177,6 +177,19 @@ def main() -> int:
          and "50/50" in text and "不属 Midas 对拍" in text),
         ("UI 工作台边界", "不是 Midas GUI 等价物" in text
          and "不并入\n任何 Midas PASS 计数" in text),
+        ("官方 GUI 算例章节", "## 19. FEM 复现 Midas 官方 GUI 算例" in text
+         and "10_Cable_Stayed_Forward" in text),
+        ("官方 GUI 运行事实", "TOTAL SOLUTION TIME... 6.02 [SEC]" in text
+         and "6.02 [SEC]" in text
+         and "无** `遇到不适当的参数。` 弹窗" in text),
+        ("官方 GUI 与 CB3D14 判别", "API 两通道均失败" in text
+         and "而非“AI 不能驱动 GUI”" in text),
+        ("官方算例位移对拍 7 工况", "7 个工况 × 35 节点 × 6 位移分量，全部 PASS" in text
+         and "`4.08e-05 m`" in text),
+        ("官方算例内力边界", "梁端内力不作逐值 PASS 计数" in text
+         and "局部轴符号约定差" in text),
+        ("官方算例不扩结论", "不构成 CB3D14 通过 Midas 的证据" in text
+         and "不并入 §1 的 2D/3D PASS 计数" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),
@@ -225,6 +238,23 @@ def main() -> int:
         checks.append(("BEAM7 不扩大结论",
                        b7.get("warping_comparable") is False
                        and b7.get("bimoment_comparable") is False))
+
+    # out/ 忽略目录：本地有官方 GUI 算例复现结果时，锁定 7 工况逐行 PASS 与
+    # 报告声明的 4.08e-05 m 最差误差一致，避免"写了全绿但明细残留旧值"。
+    wagle_result = (ROOT / "out" / "midas_reference" / "wagle_fem"
+                    / "comparison_summary.txt")
+    if wagle_result.exists():
+        wl = wagle_result.read_text(encoding="utf-8").splitlines()
+        wrows = [ln for ln in wl if ln and not ln.startswith("#")
+                 and not ln.startswith("case,")]
+        wcases = {r.split(",")[0] for r in wrows}
+        want_cases = {"Self Weight", "Additional Load", "Tension 1", "Tension 2",
+                      "Tension 3", "Tension 4", "Jack Up"}
+        wmax = max(float(r.split(",")[2]) for r in wrows) if wrows else float("inf")
+        checks.append(("官方 GUI 算例 7 工况齐全", wcases == want_cases
+                       and len(wrows) == 7))
+        checks.append(("官方 GUI 算例最差误差", abs(wmax - 4.078103e-05) < 1e-10
+                       and "4.08e-05 m" in text))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

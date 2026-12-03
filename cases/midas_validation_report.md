@@ -780,3 +780,41 @@ Midas、不与 Midas 比性能，也不构成数值正确性或规范合格判�
 边界：这是 Streamlit 工作台升级，不是 Midas GUI 等价物；没有模型树、
 图上点选、钢束绘制、云图动画、快捷键与 Midas 式工作流。本节不并入
 任何 Midas PASS 计数。
+
+---
+
+## 19. FEM 复现 Midas 官方 GUI 算例：10_Cable_Stayed_Forward（2026-12-03）
+
+方向与前面各节相反：前面是「BridgeStudio/FEM 建模 → 送 Midas 对拍」，本节是
+「**Midas 官方教程模型 → 反建 FEM 等价模型 → 与 Midas GUI 结果对拍**」，用于回答
+“GUI 已被驱动、FEM 独立求解器能否复现 Midas 官方斜拉桥算例”这一判别问题。
+
+- **GUI 事实**：`out/midas_reference/official_cable_models/10_Cable_Stayed_Forward.mcb`
+  （Midas 技术支持页官方附件，`MCVL` 头，35 节点 / 40 单元 / 4 材料 / 4 截面）
+  经 GUI「文件 → 打开 → 分析 → 运行分析」成功求解，日志 `TOTAL SOLUTION TIME... 6.02 [SEC]`，
+  **无** `遇到不适当的参数。` 弹窗。对照 §10.3 的 CB3D14 几何非线性单索链：GUI 与
+  API 两通道均失败，证明失败是该模型/路径本身，而非“AI 不能驱动 GUI”或本机 Midas 整体故障。
+- **反建脚本**：`out/midas_reference/wagle_fem/build_and_run.py`（out/ 忽略目录，产物不入库）。
+  经 Midas API `/db/NODE`…`/db/BMLD` 读回节点、BEAM/TRUSS 单元、材料、截面、约束、
+  `*PTNS` 索初张力、`*BMLD` 梁荷载，转 FEM-Eigen 3D `.dat`（`*GRAVITY`/`*ELEMENT_LOAD`/
+  `*CLOAD`/`*SPRING` 两节点弹簧），tonf-m → N-m-Pa（×9806.65）。
+- **弹性连接口径**：Midas ELNK 塔梁连接（SDR 竖向 500000 / 横向 100000000 / 纵向 1000 tonf/m）
+  以塔节点 26/27 → 主梁节点 5/17 的 `*SPRING` 两节点弹簧表达；经 6 组候选映射扫描
+  ，选定全局 `UX=1000 / UZ=500000 / UY=100000000 tonf/m` 组合（默认无弹簧、交换、
+  三种错配组合的 rms 分别高 1~2 个数量级，见脚本注释）。这是本算例的显式建模简化，
+  不是 FEM 内核新产品能力。
+- **对拍结果**：7 个工况 × 35 节点 × 6 位移分量，全部 PASS，**最大绝对误差 `4.08e-05 m`
+  （Self Weight，节点 11 DZ，−0.116152 vs −0.116193 m）**，各工况 rms `9.5e-10 ~ 6.95e-06 m`。
+  自重工况绝对误差约 4e-5 m 对应相对误差 `~3.5e-04`，受 8 位有效数字输出与弹性连接简化限制；
+  张拉 / 顶升工况误差在 `1e-8 m` 量级。明细见
+  `out/midas_reference/wagle_fem/comparison_summary.txt`，可 `build_and_run.py` 逐位复现。
+- **梁内力边界**：FEM `.report.txt` 只给 i 端内力；与 Midas BEAMFORCE 的 `I[节点]` 相比，
+  轴力最大差 `8.6e+03 N`（相对 ~1e6 N 量级约 0.86%，主因是索初张力等效节点力与
+  Midas 索单元张拉的分配差）；剪力/弯矩存在局部轴符号约定差（Vz、My 反号），
+  桥塔竖杆（单元 21/22，沿 Z）的 Mz 分量因两程序局部轴定义不同不可直接对等。
+  故**本节主判据为位移，梁端内力不作逐值 PASS 计数**。
+
+边界：本节是“用 Midas 官方 GUI 算例检验 FEM 独立求解器”的交叉验证，
+不构成 CB3D14 通过 Midas 的证据，不并入 §1 的 2D/3D PASS 计数，也不把
+10_Cable_Stayed_Forward 计为 BridgeStudio 既有算例。它证明：GUI 自动化链路可用、
+FEM-Eigen 3D 梁-索-弹簧线弹性静力链能复现 Midas 官方斜拉桥位移响应。

@@ -403,3 +403,4 @@
 6. ~~非等跨支座 / 局部 UDL 端到端~~ **已完成 2026-11-19（阶段 N）**：NL05（15+25 非等跨）/ NL06（仅首跨 UDL）双求解器 PASS，三弯矩闭式解直打 CSV（锚点 50/50），原降级 note 改正向落地断言（16/16）；
 7. ~~运行产物清理（阶段 O）~~ **已完成 2026-11-19**：`clean_artifacts.py` 白名单清理 4422 文件 / 990 MB，全绿、环境诊断五项 OK；
 8. ~~非同源 MIDAS 对拍待外部软件环境就绪后单独立项~~ **已完成 2D + 3D 线弹性静力（2026-12-01）**：云端 API 对 10 个平面梁算例 3121 项 + 10 个 3D 静力算例 3198 项 PASS；非线性/自定义单元按 `cases/midas_validation_report.md` §4 继续推进。
+9. **FEM 复现 Midas 官方 GUI 算例（2026-12-03，反向交叉验证）**：GUI 打开 Midas 官方附件 `10_Cable_Stayed_Forward.mcb` 并成功运行分析（6.02 s，无参数错误弹窗），证明 GUI 自动化链可用、失败仅限 CB3D14 几何非线性单索链；`out/midas_reference/wagle_fem/build_and_run.py` 经 API 读回模型反建 FEM 等价 `.dat`，7 工况 × 35 节点 × 6 位移分量全 PASS，最大绝对误差 `4.08e-05 m`、各工况 rms `9.5e-10~6.95e-06 m`，可逐位复现。梁内力因局部轴/索张拉分配差只作参考、不计数；不并入 §8 的 2D/3D PASS，不构成 CB3D14 通过证据。详见 `cases/midas_validation_report.md` §19；守卫 `verify_midas_report.py` 141/141。
