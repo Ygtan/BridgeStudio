@@ -304,6 +304,16 @@ def main() -> int:
         ("§22 往返误差", "1.422e-16" in text and "0.000e+00" in text),
     ))
 
+    adapter = ROOT / "midas_cable_solver_adapter.py"
+    verify_nl = HERE / "verify_wizard_nonlinear_rebuild.py"
+    checks.extend((
+        ("§23 非线性重建章节", "## 23. Wizard 悬索 L0 落位与非线性重建" in text),
+        ("§23 适配器与验证存在", adapter.is_file() and verify_nl.is_file()),
+        ("§23 同源重建边界", "同源重建" in text and "不宣称" in text
+         and "独立" in text),
+        ("§23 位移量级", "3.098879e-05" in text and "37946" in text),
+    ))
+
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
     for p in SCRIPTS:

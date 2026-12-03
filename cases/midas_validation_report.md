@@ -954,3 +954,57 @@ payload（NODE/MATL/SECT/ELEM/CONS/CNLD/STLD），`midas_db_to_fem()` 反向还�
 
 **边界**：本层只保证数据字段往返一致，**不宣称** FEM↔Midas 悬索位移 PASS——
 求解通道差异（Midas 几何刚度初始荷载 vs FEM 线性静力无 Kg）仍在，见 §21.4。
+
+## 23. Wizard 悬索 L0 落位与非线性重建（2026-12-03）
+
+用户问：新增的 `fem_midas_transfer.py` 能否进一步验证过去 Midas 非线性走不通的算例。
+结论分层：转换层是「数据口径」钥匙，只解开三把锁中的一把，不是让所有算例复活的开关。
+据此按推荐路径做了第一步（不需要 Midas 在线）：把转换层还原的 L0 落位到 FEM 非线性通道。
+
+### 23.1 三类算例的卡点层级（如实，不混为一谈）
+
+- **CB3D14 / 单索找形：转换层够不着。** Midas GUI 与 API 都报
+  `CIVILNX / 遇到不适当的参数`，降 NLCT 到 20 步/50 迭代仍拒算。对拍需双方都能算，
+  Midas 无基准值，与数据格式无关。
+- **手建裸 TRUSS 悬索 1e11~1e12 病态：不是转换层解决的。** Wizard 的 TENSTR+NON_LEN
+  自带几何刚度初始荷载已绕开（`§21.3`）。转换层的作用是保住 NON_LEN 不被旧
+  `mct_io.py` 丢掉（旧导出退化成几何长）。
+- **Wizard FEM 反建 2e7 m：转换层能推进的一条。** 根因是
+  `wizard_fem_compare.py` 把 N0 翻成等效节点荷载塞进**线性**静力，线性 K 不读 L0、
+  Kg 只在屈曲装配。转换层恰好能做相反的事——按正确口径还原 L0，喂给非线性链。
+
+### 23.2 新增模块与输入链
+
+新增 `midas_cable_solver_adapter.py`（独立、不侵入内核/不改转换层既有 API）：
+把 `CableLength` 的逐索 L0 写到内核真正读的**单元级覆盖** `*EN,id,n1,n2 L0=<m> W=<N/m>`
+（截面级 `*R L0=` 只有 6 个截面、无逐索分辨力，见 fem_3d.hpp 的 `e.L0`/`e.w` 解析）。
+关键坑：初版漏写 `*MAT`/`*REAL` 三元组，内核读不到截面（E/A=0）报「零刚度自由度」；
+按 etype 分组补上后，81 根索 / 4 组三元组正确装配。
+`W = DEN × 9806.65 × A`（tonf/m³→N/m³×m²），取自 Wizard MATL 的 DEN=7.85。
+`MODE=STATIC` 且不写 `*SUSP_BRIDGE`——一旦写悬索段内核会走 `formFindSuspension`
+找形（L0 变输出）且明确拒绝 STATIC，要的是「给定 L0 求非线性平衡」。
+
+### 23.3 结果（`cases/verify_wizard_nonlinear_rebuild.py`）
+
+- 转换层：82 节点 / 81 索 / 43 约束，L0 按 ABS_LENGTH 还原 5.331~57.832 m PASS。
+- 落位：81 条 `*EN`，每条带 L0= 与 W=（769.8~38491.1 N/m）PASS。
+- **非线性求解收敛**：`cable_solver.exe MODE=STATIC`，83 次迭代 19.5 ms，converged=1，
+  不再是线性链的 2e7 m 病态。
+- 位移：82 节点 × 3 平移 = 246 分量，FEM max|U|=0.501972 m vs Midas 0.501976 m，
+  **max|Δ|=3.098879e-05 m、mean|Δ|=4.033811e-06 m、max rel=1.5699e-03**
+  （median rel 6.78e-05）PASS。
+- **反向对照（证明非巧合）**：去掉全部 `*EN ... L0=`（等价旧 mct_io 丢 NON_LEN），
+  max|Δ| 从 3.10e-5 m 退化为 1.1759 m，放大 **37946 倍**——还原的 L0 是复现
+  同一平衡态的关键量。
+- 索力粗算 `EA·(L−L0)/L0=3.0606e7 N`（eps0=3.121e-04）与 Wizard 独立反算
+  `2.94~3.09e7 N` 同量级；`cable_solver` 加载自重后给 7.3e7~9.6e7 N，
+  量级差异源于纯索快照缺梁塔单元、边界与实桥不同，不作精确判据。
+
+### 23.4 边界（严格口径，不虚报）
+
+这是**同源重建**：FEM 的节点坐标、截面、材料、L0 全部来自同一份 Wizard `/db` 快照，
+Midas 位移也来自同一次 Wizard 线性分析（+几何刚度初始荷载）。它证明的是
+「转换层数据口径正确 + FEM 非线性通道能到达同一平衡态」，**不宣称独立 FEM↔Midas
+悬索对拍 PASS**。要真正独立对拍仍缺两块：(a) Midas 形状寻找成桥态基准（需 GUI 建
+「更新节点组/垂点组」，API 的 GROUP/SGRP 均 404）；(b) 一份不共享几何/L0 的独立
+建模。CB3D14 仍不计入。归档 `out/wizard_nonlinear_rebuild_verify.txt`。

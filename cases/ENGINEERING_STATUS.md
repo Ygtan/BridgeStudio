@@ -419,3 +419,17 @@
     仅保证字段往返一致，**不宣称** FEM↔Midas 悬索位移 PASS（求解通道差异仍在，§21.4）；
     证据 `out/fem_midas_transfer_verify.txt`，详见 `cases/midas_validation_report.md` §22；
     守卫 155/155。
+13. **Wizard 悬索 L0 落位与非线性重建（2026-12-03，§23）**：回答「转换层能否解锁
+    过去 Midas 非线性走不通的算例」——分层结论：CB3D14 够不着（Midas 本体拒算）、
+    裸 TRUSS 病态已由 Wizard NON_LEN 绕开、Wizard 反建 2e7 m 才是转换层能推进的一条。
+    新增 `midas_cable_solver_adapter.py`：把转换层还原的逐索 L0 写到内核真正读的
+    单元级 `*EN ... L0= W=`（截面级 *R L0 无逐索分辨力），按 etype 分组补
+    `*TYPE/*MAT/*REAL`（漏写会报零刚度自由度），W 由 MATL DEN=7.85 算。
+    `MODE=STATIC` 不写 `*SUSP_BRIDGE`（否则内核走找形、L0 变输出且拒 STATIC）。
+    `cases/verify_wizard_nonlinear_rebuild.py` 全 PASS：cable_solver 83 次迭代收敛
+    （不再 2e7 m），82 节点×3 平移 max|Δ|=3.098879e-05 m / mean=4.03e-06 m /
+    max rel=1.57e-03；反向对照去掉 L0 后 max|Δ| 放大 37946 倍至 1.1759 m，
+    证明 L0 是复现平衡态的关键量。**边界：同源重建，不宣称独立 FEM↔Midas 对拍 PASS**
+    （节点/截面/L0 与 Midas 位移同源于一份 Wizard 快照）；独立对拍仍缺 Midas 形状
+    寻找成桥态基准（GUI 建组，API 404）与独立建模。CB3D14 仍不计入。
+    证据 `out/wizard_nonlinear_rebuild_verify.txt`；守卫 159/159。
