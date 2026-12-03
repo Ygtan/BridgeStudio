@@ -38,6 +38,8 @@ SCRIPTS = [
     ROOT / "midas_compare_gtmp.py",
     ROOT / "midas_compare_sdsp.py",
     ROOT / "midas_compare_sdsp_3d.py",
+    ROOT / "settlement_combo.py",
+    ROOT / "midas_compare_sdsp_combo.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -395,6 +397,28 @@ def main() -> int:
                        and all(sp3.get("detail", {}).values())))
         checks.append(("§27 证据误差 ≤1e-6",
                        float(sp3.get("worst_rel", 1.0)) <= 1e-6))
+
+    # §28 沉降荷载组 / 组合链专项（2026-12-03）
+    combo_live = ROOT / "midas_compare_sdsp_combo.py"
+    verify_combo = HERE / "verify_midas_sdsp_combo.py"
+    seg28 = text.split("## 28. ")[-1] if "## 28. " in text else ""
+    checks.extend((
+        ("§28 沉降组合链章节", "## 28. 沉降荷载组 / 组合链" in text),
+        ("§28 23/23 全绿", "**23/23 PASS、0 失败" in seg28),
+        ("§28 脚本存在", combo_live.is_file() and verify_combo.is_file()),
+        ("§28 叠加原理口径", "U_comb = Σ c_i·U_i" in text),
+        ("§28 可选真跑边界", "组合真跑为**可选证据**" in text),
+    ))
+    combo_result = ROOT / "out" / "midas_sdsp_combo_result.json"
+    if combo_result.exists():
+        cb = json.loads(combo_result.read_text(encoding="utf-8"))
+        checks.append(("§28 证据全绿",
+                       cb.get("case") == "SDSP_COMBO_2D"
+                       and cb.get("checks") == 23 and cb.get("bad") == 0
+                       and bool(cb.get("ok"))
+                       and all(cb.get("detail", {}).values())))
+        checks.append(("§28 证据误差 ≤1e-6",
+                       float(cb.get("worst_rel", 1.0)) <= 1e-6))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

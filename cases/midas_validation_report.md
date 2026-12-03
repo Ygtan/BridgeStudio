@@ -1172,3 +1172,43 @@ FEM 与解析逐位一致）。实测坐标映射沿用 §25 并在本工况补�
 不改写 §1 既有 3D 10/10 计数，作为 G03 专项独立登记。
 证据：`out/midas_sdsp3d_result.json`、`out/midas_sdsp3d.mcb`、
 `out/sdsp3d_guard/sdsp3d_settlement.dat`。
+
+## 28. 沉降荷载组 / 组合链（线弹性叠加，G03 扩展）
+
+对标 Midas `/db/STLD` 沉降工况组 + 荷载组合系数。FEM-Eigen 没有工况组合
+段，也不改内核：新增 opt-in 纯函数层 `settlement_combo.py`，按线弹性叠加
+原理 `U_comb = Σ c_i·U_i` 组合各单工况的解；每个单工况由 `solve_2d`
+真跑，叠加覆盖位移 / 反力 / 单元力三类量。
+
+两端固结梁（3 节点 / 2 单元，E=2e11、A=0.01、I=1e-4、L=10 m），三个沉降工况：
+- A：右端 node3 +Δ（Δ=0.01 m）；
+- B：左端 node1 +Δ；
+- C：右端 node3 −Δ/2。
+
+两条组合链及解析锚点：
+- `COMB_AB = 1·A + 1·B`：整梁刚体平移，位移全 Δ、转角 0、内力 / 反力全 0；
+- `COMB_AC = 1·A + 0.5·C`：等效右端 `0.75Δ` 单沉降，跨中 `0.375Δ`、
+  端剪力 `12EI·0.75Δ/L³=1800 N`、端矩 `6EI·0.75Δ/L²=9000 N·m`。
+
+| 项目 | 解析 | FEM 组合 | 判定 |
+| --- | ---: | ---: | --- |
+| COMB_AB 跨中位移 | 0.01000 m | +0.01000 m | PASS |
+| COMB_AB 端反力 | 0 N | 0 N | PASS |
+| COMB_AC 跨中位移 | 0.00375 m | +0.00375 m | PASS |
+| COMB_AC 端反力 | 1800 N | 1800 N | PASS |
+| COMB_AC 端反力矩 | 9000 N·m | 9000 N·m | PASS |
+
+**23/23 PASS、0 失败、最差相对误差 `0`**。另验证两条自洽：叠加结果与
+「两端同时沉降」直接求解逐值一致；负例（缺工况引用 / 非线性标志 /
+未知通道）均显式拒绝，不静默补零。
+
+`cases/verify_midas_sdsp_combo.py` 30/30 守卫生效：叠加算子纯函数性质、
+解析锚点、零污染（默认路径不 import 叠加模块、不写 `.dat`）与有证据时
+锁定真跑值。Midas 侧 `/db/STLD` 多工况 + 组合真跑为**可选证据**
+（`midas_compare_sdsp_combo.py --with-midas`），本轮本机 Midas API 通道
+不可用（GUI 进程无法在会话中常驻），未取得真跑 JSON，不虚报 Midas 对拍。
+
+边界：只在线弹性静力成立，几何非线性 / 支座脱空 / 接触时拒绝；单工况
+沉降仍是 §26/§27 的 Midas 真跑对拍，本轮组合链是 FEM 侧叠加能力补齐，
+不与 Midas 逐值对比即不宣称 FEM≡Midas 组合结果。施工阶段时变沉降仍 N。
+证据：`out/midas_sdsp_combo_result.json`、`out/sdsp_combo/sdsp_{A,B,C}.dat`。

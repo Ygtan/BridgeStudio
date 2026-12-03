@@ -491,3 +491,14 @@
     不是沉降组/组合链、施工阶段时变沉降或大转动；不改写既有计数。
     证据 `out/midas_sdsp3d_result.json`、`out/midas_sdsp3d.mcb`、
     `out/sdsp3d_guard/sdsp3d_settlement.dat`。
+18. **沉降荷载组 / 组合链（2026-12-03，§28）**：对标 Midas `/db/STLD`
+    多工况 + 组合系数，新增 opt-in 纯函数层 `settlement_combo.py`，
+    按线弹性叠加 `U_comb=Σc_i·U_i` 组合三个 FEM 真跑单工况
+    （右端 +Δ / 左端 +Δ / 右端 −Δ/2）。`COMB_AB` 刚体平移、
+    `COMB_AC` 等效 0.75Δ 单沉降，**23/23 PASS、worst_rel=0**；
+    叠加结果与两端同时沉降直接解逐值一致，负例显式拒绝。
+    `cases/verify_midas_sdsp_combo.py` 30/30；**不改任何源码/内核，
+    默认路径不 import、不写 `.dat`**。边界：只在线弹性静力成立，
+    非线性/脱空/接触拒绝；Midas 组合真跑为可选证据，本轮 API 通道
+    不可用未取得，不虚报对拍；施工阶段时变沉降仍 N。
+    证据 `out/midas_sdsp_combo_result.json`、`out/sdsp_combo/*.dat`。
