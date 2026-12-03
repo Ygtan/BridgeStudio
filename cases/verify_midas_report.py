@@ -293,6 +293,17 @@ def main() -> int:
                        and "证据 4：FEM 对拍口径" in we
                        and "证据 5：Wizard 成桥态自洽性" in we))
 
+    # §22 数据传递换算层守卫（2026-12-03）
+    transfer = ROOT / "fem_midas_transfer.py"
+    verify_transfer = HERE / "verify_fem_midas_transfer.py"
+    checks.extend((
+        ("§22 数据传递章节", "## 22. FEM↔Midas 专用数据传递换算层" in text),
+        ("§22 NON_LEN 双口径", "LU_RATIO" in text and "ABS_LENGTH" in text
+         and "19.502951" in text),
+        ("§22 换算层存在", transfer.is_file() and verify_transfer.is_file()),
+        ("§22 往返误差", "1.422e-16" in text and "0.000e+00" in text),
+    ))
+
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
     for p in SCRIPTS:

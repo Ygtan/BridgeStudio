@@ -406,3 +406,16 @@
 9. **FEM 复现 Midas 官方 GUI 算例（2026-12-03，反向交叉验证）**：GUI 打开 Midas 官方附件 `10_Cable_Stayed_Forward.mcb` 并成功运行分析（6.02 s，无参数错误弹窗），证明 GUI 自动化链可用、失败仅限 CB3D14 几何非线性单索链；`out/midas_reference/wagle_fem/build_and_run.py` 经 API 读回模型反建 FEM 等价 `.dat`，7 工况 × 35 节点 × 6 位移分量全 PASS，最大绝对误差 `4.08e-05 m`、各工况 rms `9.5e-10~6.95e-06 m`，可逐位复现。梁内力因局部轴/索张拉分配差只作参考、不计数；不并入 §8 的 2D/3D PASS，不构成 CB3D14 通过证据。详见 `cases/midas_validation_report.md` §19；守卫 `verify_midas_report.py` 141/141。
 10. **悬索桥 FEM↔Midas GUI 对拍尝试（2026-12-03，未达逐值 PASS）**：GUI 经 API 建 CB3D11 成桥几何线性模型（`out/midas_susp11_linear.mcb`，50 节点/65 单元）7.5 s 分析成功，证明 GUI/API 线性通道可用。但悬索体系不构成同口径线性对拍模型：FEM 线性静力 K 不含索几何刚度 Kg（仅在屈曲装配），共线/零初应变索奇异；Midas 同构线性 TRUSS 主缆/塔顶位移 1e11~1e12 病态。根因是 Midas 悬索精确平衡态须走非线性通道（本机 CB3D14 已证不可用），非工具/驱动问题。悬索数值正确性仍由 FEM cable_solver↔ANSYS NLGEOM 保证（CB3D11 位移 243 项 6.145e-04、索力 37 项、反力 12 项全 PASS）。不虚报 Midas PASS、不并入计数；证据 `out/susp_gui_fem/evidence.txt`，详见 `cases/midas_validation_report.md` §20；守卫 148/148。
 11. **Suspension Bridge Wizard 建模通道验证（2026-12-03，§21）**：专攻 Wizard 路线——结构 Ribbon→索桥→悬索桥（必须在空文档打开），先用 API 定义 6 材料+6 截面（`wizard_matsec.py`）填充下拉，默认 3 跨自锚式几何点"确认"生成 **82 节点/81 单元全 TENSTR 索**（主缆 42+吊杆 39，带 NON_LEN 无应力长），存 `out/susp_gui_fem/midas_wizard_susp.mcb`。API `/doc/anal` 7.46 s 成功、位移最大 0.502 m、**异常节点 0**——修正 §20 归因：病态来自"手建裸 TRUSS 缺几何刚度初始荷载"，Wizard 自带几何刚度初始荷载的模型不病态，Midas 悬索线性分析通道完整可用。悬索桥分析控制（形状寻找）对话框已探明，须建更新节点组/垂点组，API 不支持结构组表故未执行。FEM 反建（`wizard_fem_compare.py`）把 N0 翻成等效荷载后线性解出 2e7 m，根因精确为 FEM 线性 K 不读 L0、Kg 只在屈曲装配（内核边界，不改内核）。不构成 FEM↔Midas PASS、不并入计数；证据 `out/susp_gui_fem/wizard_evidence.txt`，详见 §21；守卫 151/151。
+12. **FEM↔Midas 专用数据传递换算层（2026-12-03，§22）**：新增 `fem_midas_transfer.py`，
+    只做数据传递、不侵入内核/生产导出链/既有算例。补 `mct_io.py` 不搬运无应力索长
+    的缺口：FEM 绝对 L0 ↔ Midas NON_LEN 双向换算 + 初应变 eps0=(chord−L0)/L0，
+    并整体转换 NODE/MATL/SECT/ELEM/CONS/CNLD。实测钉死两处口径矛盾：
+    (a) Midas NON_LEN 官方写入是 Lu 比值 0.5~1.5、Wizard 回读却是绝对米数
+        （elem1 chord=19.509038 / NON_LEN=19.502951，81 索全 ABS_LENGTH），
+        必须显式声明 convention，`detect_convention()` 只给候选不猜；
+    (b) 初应变分母必须是 L0（与 FEM 共转列式、ANSYS INISTATE 同源）。
+    往返验证 `cases/verify_fem_midas_transfer.py` 全 PASS：纯换算 1.422e-16、
+    模型级 82 节点/81 单元/81 索往返 0.000e+00、误用口径 0.946 相对误差被检出。
+    仅保证字段往返一致，**不宣称** FEM↔Midas 悬索位移 PASS（求解通道差异仍在，§21.4）；
+    证据 `out/fem_midas_transfer_verify.txt`，详见 `cases/midas_validation_report.md` §22；
+    守卫 155/155。

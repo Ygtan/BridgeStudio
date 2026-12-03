@@ -917,3 +917,40 @@ FEM 线性病态、Midas 线性病态、Kg 只在屈曲装配三条，以及现�
   （CB3D11~15，见 §20）。若要真正的 FEM↔Midas 悬索逐值对拍，须为 FEM
   线性静力增加"初始内力几何刚度"通道（涉及内核改动，本阶段不做），
   或让 FEM 走非线性 `cable_solver` 并与 Wizard 形状寻找分析同口径重建。
+
+## 22. FEM↔Midas 专用数据传递换算层（2026-12-03）
+
+用户指出"FEM 与 Midas 数据不是直接对应的，需要把其中一个换算成另一个的数据格式"。
+新增独立模块 `fem_midas_transfer.py`（只做数据传递，不侵入内核、不改生产导出链、
+不改既有算例任何一位结果），专门补齐 `mct_io.py` 不搬运无应力索长的缺口。
+
+### 22.1 三种口径必须显式声明（实测，不猜）
+
+- **L0 唯一权威 = FEM 侧绝对米数**（`*EN ... L0=` / `RealConst3D.L0`）。
+- **Midas `NON_LEN` 同名字段两种单位**：
+  - `LU_RATIO` = L0/chord，官方 `/db/ELEM` 文档规定 `CABLE=3` 区间 0.5~1.5；
+  - `ABS_LENGTH` = 绝对米数，Wizard 建模后回读口径。
+  - 实测 Wizard elem 1：chord=19.509038 m、NON_LEN=19.502951 m（比值 0.999688），
+    81 根索全部为 ABS_LENGTH。`detect_convention()` 只给候选 + 歧义告警，不替用户拍板。
+- **初应变分母是 L0**：`eps0=(chord−L0)/L0`，与 FEM 共转列式、ANSYS `INISTATE,EPEL`
+  同源；写成 `/chord` 就差 O(eps²)。
+
+### 22.2 换算闭环与 API
+
+`l0_to_eps0` / `eps0_to_l0` / `l0_to_nonlen` / `nonlen_to_l0` / `eps0_to_nonlen` /
+`nonlen_to_eps0` 均为纯函数；`fem_to_midas_db()` 产出可直接 POST 到 `/db/*` 的
+payload（NODE/MATL/SECT/ELEM/CONS/CNLD/STLD），`midas_db_to_fem()` 反向还原
+`ModelSpec3D` + 逐索 `CableLength`。材料 E 的 tonf/m²↔Pa（×9806.65）、明荷载合并、
+支座沉降/弹性支承未搬运均有显式 notes/warnings，不静默丢数据。
+
+### 22.3 往返验证（`cases/verify_fem_midas_transfer.py`）
+
+- 纯换算：CB3D14 七个 L0 + Wizard 真实索段，往返最大相对误差 `1.422e-16` PASS；
+- 模型级：Wizard 82 节点 / 81 单元 / 81 索 `/db` JSON → FEM → `/db` payload，
+  节点坐标与索 NON_LEN 往返相对 `0.000e+00`，TYPE/MATL/SECT/STYPE/CABLE 逐字段一致 PASS；
+- 口径守卫：把 Lu 误当 ABS_LENGTH，18.64 m 变 0.999 m（相对误差 0.946）被检出 PASS。
+- 离线快照 `wizard_api/MATL.json`、`SECT.json` 由 `wizard_matsec.py` 同一组参数补齐，
+  验证不依赖 Midas 在线。结果归档 `out/fem_midas_transfer_verify.txt`。
+
+**边界**：本层只保证数据字段往返一致，**不宣称** FEM↔Midas 悬索位移 PASS——
+求解通道差异（Midas 几何刚度初始荷载 vs FEM 线性静力无 Kg）仍在，见 §21.4。
