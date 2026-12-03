@@ -465,3 +465,17 @@
     13/13 回归通过。边界：仅 2D 线性温度梯度，不是 JTG 非线性温度曲线、
     不含 3D 温度入口；不改写 §1 既有 2D 10/10 与 3D 10/10 计数。
     证据 `out/midas_gtmp_result.json`、`out/midas_gtmp_{simple,fixed}.mcb`。
+16. **2D 支座指定位移（沉降）FEM↔Midas 对拍（2026-12-03，§26）**：补 G03
+    "强制位移 / 支座沉降组"2D 可比子集。10 m 梁两端固结，右端沉降
+    Δ=0.01 m：FEM 用既有 `BridgeSpec.BoundaryDef.value` 写
+    `*BOUNDARY 3 2 0.01`，Midas 用 `/db/SDSP` 指定 `DZ=−0.01`；
+    解析 `v_mid=Δ/2`、`θ_mid=1.5Δ/L`、`F=12EIΔ/L³=2400 N`、
+    `M=6EIΔ/L²=12000 N·m`，**15/15 PASS、0 失败、worst_rel=3e-9**。
+    实测映射 `DZ_midas=−v_fem`、`RY_midas=θ_fem`、
+    `FZ_midas=−Fy_fem`、`MY_midas=M_fem(dof3)`；结果表请求名
+    `SETTLE(ST)`、表内 `Load=SETTLE`。**不改任何源码/内核**（既有字段
+    与内核第三列本就支持），新增 `midas_compare_sdsp.py` 与
+    `cases/verify_midas_sdsp.py` 20/20。边界：仅 2D 单工况指定位移，
+    不是 Midas 沉降荷载组 / 组合链、施工阶段时变沉降或 3D；
+    不改写 §1 既有计数。证据 `out/midas_sdsp_result.json`、
+    `out/midas_settle.mcb`、`out/sdsp_guard/sdsp_settlement.dat`。

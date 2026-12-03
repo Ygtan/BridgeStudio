@@ -36,6 +36,7 @@ SCRIPTS = [
     ROOT / "midas_links.py",
     ROOT / "midas_compare_beam7.py",
     ROOT / "midas_compare_gtmp.py",
+    ROOT / "midas_compare_sdsp.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -347,6 +348,29 @@ def main() -> int:
                        and all(gt.get("detail", {}).values())))
         checks.append(("§25 证据逐位一致",
                        float(gt.get("worst_rel", 1.0)) <= 1e-12))
+
+    # §26 支座指定位移专项（2026-12-03）
+    sdsp_live = ROOT / "midas_compare_sdsp.py"
+    verify_sdsp = HERE / "verify_midas_sdsp.py"
+    checks.extend((
+        ("§26 支座沉降章节", "## 26. 2D 支座指定位移（沉降）" in text),
+        ("§26 15/15 全绿", "**15/15 PASS、0 失败" in text),
+        ("§26 脚本存在", sdsp_live.is_file() and verify_sdsp.is_file()),
+        ("§26 坐标映射", "`FZ_midas = −Fy_fem`" in text
+         and "`MY_midas = M_fem(dof3)`" in text),
+        ("§26 不改源码边界", "不改任何源码与内核" in text
+         and "不是 Midas 沉降荷载组" in text),
+    ))
+    sdsp_result = ROOT / "out" / "midas_sdsp_result.json"
+    if sdsp_result.exists():
+        sp = json.loads(sdsp_result.read_text(encoding="utf-8"))
+        checks.append(("§26 证据全绿",
+                       sp.get("case") == "SDSP_SETTLEMENT_2D"
+                       and sp.get("checks") == 15 and sp.get("bad") == 0
+                       and bool(sp.get("ok"))
+                       and all(sp.get("detail", {}).values())))
+        checks.append(("§26 证据误差 ≤1e-6",
+                       float(sp.get("worst_rel", 1.0)) <= 1e-6))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

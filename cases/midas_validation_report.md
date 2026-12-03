@@ -1100,3 +1100,40 @@ opt-in 温度表遇到逗号列表时展开成逐单元行；默认无温度时�
 不改写 §1 既有 2D 10/10 与 3D 10/10 计数，作为 P0-1 专项独立登记。
 证据：`out/midas_gtmp_result.json`、`out/midas_gtmp_simple.mcb`、
 `out/midas_gtmp_fixed.mcb`、`out/gtmp_guard/gtmp_{simple,fixed}.dat`。
+
+## 26. 2D 支座指定位移（沉降）FEM↔Midas 对拍（2026-12-03，G03 空白补齐）
+
+`midas_feature_gap.md` G03 登记的"强制位移 / 支座沉降组"空白已补 2D 可比子集。
+`midas_compare_sdsp.py` 用与 §25 同一根 10 m 梁（3 节点 / 2 单元，
+E=2e11 Pa、A=0.01 m²、I=1e-4 m⁴）：两端固结，右端指定竖向位移
+Δ=0.01 m（FEM +y；Midas `DZ=−0.01 m`）。FEM 侧用已有
+`BridgeSpec.BoundaryDef.value` 写 `*BOUNDARY 3 2 0.01`，`example_mixed.exe`
+真跑；Midas 侧用 `/db/SDSP` 的 `VALUES[2].OPT_FLAG=true / DISPLACEMENT=−0.01`
+真跑，静力工况名 `SETTLE`，结果表请求名仍是 `SETTLE(ST)`（表内 `Load`
+字段显示 `SETTLE`）。
+
+解析锚点（两端固结梁单端沉降 Δ）：跨中 `|v|=Δ/2`、跨中 `|θ|=1.5Δ/L`、
+端竖向反力 `|F|=12EIΔ/L³`、端反力矩 `|M|=6EIΔ/L²`。
+
+| 项目 | 解析 | FEM | Midas | 判定 |
+| --- | ---: | ---: | ---: | --- |
+| 跨中位移 | 0.005 m | +0.005 m | −0.005 m | PASS |
+| 跨中转角 | 0.0015 rad | +0.0015 rad | +0.0015 rad | PASS |
+| 端竖向反力 | 2400 N | −2400 / +2400 N | +2400 / −2400 N | PASS |
+| 端反力矩 | 12000 N·m | −12000 / −12000 N·m | −12000 / −12000 N·m | PASS |
+| 轴力 | 0 | 0 | 0 | PASS |
+
+**15/15 PASS、0 失败、最差相对误差 `3e-9`**（来自 Midas 自身输出精度，
+FEM 与解析逐位一致）。实测坐标映射沿用 §25 并在本工况补两项：
+`DZ_midas = −v_fem`、`RY_midas = θ_fem`、
+`FZ_midas = −Fy_fem`、`MY_midas = M_fem(dof3)`。
+"指定位移节点实测 = 给定值"与"沉降不产生轴力"均为独立判据；
+`verify_midas_sdsp.py` 20/20 锁住导出格式、解析锚点与可选真跑证据。
+
+本轮**不改任何源码与内核**：`BoundaryDef.value` 与 FEM 内核
+`*BOUNDARY` 第三列本来就能表达指定位移，之前只是没有 Midas 对拍。
+边界：只覆盖 2D 单工况指定位移，不是 Midas 沉降荷载组 / 工况组合链，
+不是施工阶段时变沉降，也不是 3D；不改写 §1 既有 2D 10/10 与 3D 10/10
+计数，作为 G03 专项独立登记。
+证据：`out/midas_sdsp_result.json`、`out/midas_settle.mcb`、
+`out/sdsp_guard/sdsp_settlement.dat`。
