@@ -276,6 +276,23 @@ def main() -> int:
         checks.append(("悬索证据不虚报", "全部 PASS" in se
                        and "非 Midas" in se))
 
+    # §21 Wizard 建模通道：报告必须保留"通道可用但不计 PASS"的口径
+    checks.append(("Wizard 通道可用但不虚报", "Suspension Bridge Wizard 建模通道验证" in text
+                   and "82 节点 / 81 单元" in text
+                   and "不构成 FEM↔Midas 悬索位移 PASS" in text
+                   and "不并入 §1 的 2D/3D PASS 计数" in text))
+    checks.append(("Wizard 病态归因精确", "手建裸 TRUSS" in text
+                   and "assembleGeometricStiffness3D" in text
+                   and "完全不读 L0" in text))
+    wizard_evidence = (ROOT / "out" / "susp_gui_fem" / "wizard_evidence.txt")
+    if wizard_evidence.exists():
+        we = wizard_evidence.read_text(encoding="utf-8")
+        checks.append(("Wizard 证据五条", "证据 1：Wizard GUI 建模成功" in we
+                       and "证据 2：Midas 悬索线性分析成功" in we
+                       and "证据 3：悬索桥分析控制" in we
+                       and "证据 4：FEM 对拍口径" in we
+                       and "证据 5：Wizard 成桥态自洽性" in we))
+
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
     for p in SCRIPTS:

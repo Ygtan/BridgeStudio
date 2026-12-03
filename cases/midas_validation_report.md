@@ -855,3 +855,65 @@ FEM-Eigen 3D 梁-索-弹簧线弹性静力链能复现 Midas 官方斜拉桥位�
 FEM 线性病态、Midas 线性病态、Kg 只在屈曲装配三条，以及现有 FEM↔ANSYS 证据。
 后续若要真正的悬索 Midas 对拍，须先让本机 Midas 悬索桥非线性通道可用
 （排查安装/授权/模块），或按官方教程用 Suspension Bridge Wizard 重建模型走非线性。
+
+## 21. Suspension Bridge Wizard 建模通道验证（2026-12-03）
+
+用户要求"专攻 Wizard 建模那条路"。结论：**Wizard 建模通道与 Midas 悬索
+线性分析通道均可用**，且修正了 §20 的归因——病态来自"手建裸 TRUSS 模型
+缺几何刚度初始荷载"，而非 Midas 悬索通道整体不可用。本节是通道可用性验证，
+**不构成 FEM↔Midas 悬索位移 PASS，不并入 §1 的 2D/3D PASS 计数**。
+
+### 21.1 Wizard GUI 建模成功
+
+- 入口：结构 Ribbon → 索桥 SplitButton → 悬索桥（建模助手）。关键坑：
+  **必须在空文档（`/doc/new`）下打开**，载入既有模型时该菜单项被禁用。
+- 空文档缺材料/截面导致 Wizard 下拉为空；先经 API `/db/MATL` + `/db/SECT`
+  定义 6 材料 + 6 截面（`out/susp_gui_fem/wizard_matsec.py`）后重开 Wizard，
+  下拉正常显示"1: Cable Steel"等 6 项。
+- 采用 Wizard 默认 3 跨自锚式几何（X=6.25~543.75 m，塔顶 Z=93.511 m，
+  主跨 300 m，桥面系 25.447 tonf/m，m/tonf 单位）。点"确认"生成：
+  **82 节点 / 81 单元，全部 TENSTR 索单元**（主缆 42 + 吊杆 39），每单元
+  带 `NON_LEN` 无应力索长——几何刚度初始荷载的载体。模型存为
+  `out/susp_gui_fem/midas_wizard_susp.mcb`（193 KB）。
+
+### 21.2 Midas 悬索线性分析成功（无病态）
+
+- API `/doc/anal` 运行 7.46 s、返回 200、无"遇到不适当的参数"弹窗。
+- 位移表 246 行覆盖 82 节点，最大 |位移| `0.502 m`（节点 17），
+  异常节点（>1 m）为 **0**。对比 §20 手建裸 TRUSS 模型 19 节点
+  `1e11~1e12` 病态——差异根因是 Wizard 生成了几何刚度初始荷载，
+  裸 TRUSS 没有，纯线性索在无 Kg 时奇异。
+
+### 21.3 悬索桥分析控制（形状寻找）已探明但未执行
+
+- 菜单"结构 → 索桥 → 悬索桥非线性分析 → 悬索桥分析控制"对话框已打开，
+  默认：迭代 5 次、收敛 1e-5、初始内力法、工况"自重"系数 1。
+- 跑"进行形状寻找分析"须先指定"更新节点组"与"垂点组"；Wizard 不自动建
+  这两个结构组，API 也不暴露结构组表（GROUP/SGRP 均 404）。GUI 树可右键
+  "结构组→新建"建组，但逐节点分配成本高。本轮未走此路，直接用 API
+  `/doc/anal` 已得正常结果。
+
+### 21.4 FEM 对拍口径的精确边界
+
+- 尝试 FEM 反建 Wizard 模型（同节点/单元/材料截面/边界），把初张力
+  `N0=E·A·(L−L0)/L0` 翻成初应变等效节点荷载
+  （`out/susp_gui_fem/wizard_fem_compare.py`）。FEM 线性静力解出
+  `2e7 m` 巨大位移，Midas 为 0.5 m。
+- 根因（`FEM-Eigen/fem_3d.hpp`）：线性静力 `assembleStiffness3D` 把 CABLE
+  当桁架、**完全不读 L0**；几何刚度 `assembleGeometricStiffness3D` 只在
+  屈曲分析（约 1594 行）装配。Midas"几何刚度初始荷载"把初张力 N0 加进
+  线性 K，FEM 线性 K 没有这一项，故仅有等效荷载而无 Kg 平衡即病态。
+  这是内核能力边界（硬约束：不改 FEM-Eigen 内核），非 GUI/建模失败。
+
+### 21.5 边界与证据
+
+- Wizard 成桥态主缆水平分力反算 `2.94e7~3.09e7 N`，与抛物线粗估
+  `H≈wL²/(8f)` 理论 `2.11e7 N` 同量级（比值 1.45，差异来自双索面分摊
+  与跨中定位粗假设），仅作量级确认，不作 PASS 判据。
+- 完整证据 `out/susp_gui_fem/wizard_evidence.txt`（5 条），可复现脚本
+  `wizard_matsec.py`/`wizard_driver.py`/`read_wizard_result.py`/
+  `wizard_fem_compare.py`/`wizard_selfcheck.py`。
+- 悬索桥数值正确性仍由 FEM `cable_solver` ↔ ANSYS NLGEOM 保证
+  （CB3D11~15，见 §20）。若要真正的 FEM↔Midas 悬索逐值对拍，须为 FEM
+  线性静力增加"初始内力几何刚度"通道（涉及内核改动，本阶段不做），
+  或让 FEM 走非线性 `cable_solver` 并与 Wizard 形状寻找分析同口径重建。
