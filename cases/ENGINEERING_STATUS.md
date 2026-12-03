@@ -433,3 +433,19 @@
     （节点/截面/L0 与 Midas 位移同源于一份 Wizard 快照）；独立对拍仍缺 Midas 形状
     寻找成桥态基准（GUI 建组，API 404）与独立建模。CB3D14 仍不计入。
     证据 `out/wizard_nonlinear_rebuild_verify.txt`；守卫 159/159。
+14. **Midas 形状寻找成桥态交叉验证（2026-12-03，§24）**：放行继续攻 Midas 在线
+    那关。关键纠错：结构组 API 端点是 `/db/GRUP`（不是 GROUP/SGRP，那两个 404
+    是查错名字），一次 POST 即可建组并批量分配 N_LIST/E_LIST，彻底绕开 GUI
+    逐节点拖放；API 掉线（client does not exist）在工具→API 设置点"连接"恢复。
+    建更新节点组(主缆节点2~42)、垂点组(10/22/34)、主缆组(单元1~42)，符合
+    官方"更新节点组含垂点组"定义。对话框初始内力法/迭代20/收敛1e-6，工况
+    "自重"须"添加"入列表（否则报输入数据错误），点确定仅保存控制数据、
+    须再 `/doc/anal`(15.09s) 才执行。结果：39 节点坐标更新(max 0.450511m)、
+    81 索 NON_LEN 全重算(max 0.191183m)。`cases/verify_midas_shape_finding.py`
+    9 PASS：FEM cable_solver 用形状寻找收敛 L0 重建位移 max|U| 从 0.501972m
+    降到 **0.000047m**（垂点10/34=0），反向对照形状几何配初始L0=0.173265m
+    （放大3700×）证明 L0 是关键量。**边界：物理平衡态交叉验证，不宣称位移
+    逐值对拍 PASS**（输入同源，但 L0 是 Midas 独立迭代产物）；形状寻找后
+    Midas 无常规位移表（成桥态位移本就近零）。补齐 §21.3/§23 两项未完项。
+    证据 `out/midas_shape_finding_verify.txt`、快照 `out/susp_gui_fem/shape_api/`；
+    守卫 163/163。

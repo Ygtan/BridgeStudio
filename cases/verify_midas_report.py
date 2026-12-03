@@ -314,6 +314,14 @@ def main() -> int:
         ("§23 位移量级", "3.098879e-05" in text and "37946" in text),
     ))
 
+    verify_sf = HERE / "verify_midas_shape_finding.py"
+    checks.extend((
+        ("§24 形状寻找章节", "## 24. Midas 形状寻找成桥态交叉验证" in text),
+        ("§24 验证脚本存在", verify_sf.is_file()),
+        ("§24 平衡态量级", "0.000047" in text and "0.173265" in text),
+        ("§24 GRUP 端点纠错", "/db/GRUP" in text and "404" in text),
+    ))
+
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
     for p in SCRIPTS:
