@@ -63,6 +63,9 @@ def main() -> int:
          and "tendon_geometry.py" in text and "generate_tendons" in text
          and "psc_check_table" in text and "Tendon Profile Converter" in text
          and "不构成规范合格判定" in text),
+        ("G08 GUI 复核边界", "当前 Midas API / GUI 对拍不可用" in text
+         and "CB3D14 `.mcb`" in text and "20 步/50 迭代" in text
+         and "cases/midas_validation_report.md` §10.3" in text),
         ("P1-6 已完成", "P1-6 已完成" in text
          and "performance_benchmark.py" in text and "scale_scan" in text
          and "不与 Midas 比性能" in text and "exe SHA256" in text),

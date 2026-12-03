@@ -127,6 +127,11 @@ def main() -> int:
         ("CB3D14 尝试边界", "### 10.3 CB3D14 Midas 可表达性尝试" in text
          and "不把 CB3D14 计入 Midas 已对拍算例" in text
          and "`/doc/anal` **300 s 超时**" in text),
+        ("CB3D14 GUI 复核", "2026-12-03 GUI 复核" in text
+         and "分析 → 运行分析" in text
+         and "CIVILNX / 遇到不适当的参数。" in text
+         and "GUI 与\nAPI 两条通道都不能求解该几何非线性单索链" in text
+         and "仍不计入 Midas\n已对拍算例" in text),
         ("C 类章节", "## 11. C 类可比子集验证" in text),
         ("C 类 737 项", "**737** | **0** | — | **5/5 PASS**" in text),
         ("C 类曲率映射", "MZ(i)=−EIz·κ0z" in text

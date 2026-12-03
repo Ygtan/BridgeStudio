@@ -20,6 +20,13 @@
 > 车道荷载 2 项可比子集 **737 项、0 失败**，详见 `cases/midas_validation_report.md`
 > §10/§11。这不等于全量算例通过：施工/成桥态、非线性路径、组合体系与
 > 自定义动力单元仍未逐项对拍，盘点见该报告 §4/§11.3。
+>
+> **CB3D14 GUI 复核（2026-12-03）**：直接用 Midas Civil NX GUI 打开
+> `out/midas_cb3d14_probe.mcb`，模型树含 81 节点 / 80 单元 / 非线性分析数据；
+> 「分析 → 运行分析」弹出 `CIVILNX / 遇到不适当的参数。`。把 NLCT 参数降到
+> 20 步 / 50 迭代并仅保留位移控制后仍报同一错误。GUI 与 API 两条通道都不能
+> 求解该几何非线性单索链，CB3D14 仍不计入 Midas PASS；证据见
+> `cases/midas_validation_report.md` §10.3。
 
 > **MIDAS 功能差距盘点（2026-12-02）**：以 Midas Civil NX 2026 功能表
 > A0-A8 / M1-M5 为基线，新增 `cases/midas_feature_gap.md`，逐项登记 FEM

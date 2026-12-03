@@ -531,6 +531,19 @@ FEM 侧为 `cable_sag_probe.exe` 调内核闭式，ANSYS 侧为 80 段 LINK180 +
 分析通道不可用**，不是 CB3D14 索参数单独的问题。悬索/组合成桥态与 D 类
 非线性路径均不能经此通道新增对拍；在此之前维持 B/C/D 边界不变。
 
+**2026-12-03 GUI 复核**：不经过 API，直接用 Midas Civil NX 2026 GUI 打开
+`out/midas_cb3d14_probe.mcb`：窗口标题包含该 `.mcb`，模型树显示 81 节点、
+80 单元、1 材料和「非线性分析数据」；在「分析 → 运行分析」点击后，
+Midas 弹出 `CIVILNX / 遇到不适当的参数。`，没有进入求解。随后在 GUI 的
+「非线性分析控制」中把加载步骤降为 20、子步骤迭代降为 50，并去掉荷载
+控制与能量控制，仅保留位移控制，再次运行仍得到同一错误。截图证据见
+`out/midas_gui_cb3d14_opened.png`、`out/midas_gui_cb3d14_run_analysis.png`、
+`out/midas_gui_cb3d14_nonlinear_dialog2.png` 与
+`out/midas_gui_cb3d14_min_nonlinear_run.png`。因此该失败不是 API payload
+字段问题，也不是 CB3D14 的 100 步/200 迭代参数过大；**当前 Midas GUI 与
+API 两条通道都不能求解该几何非线性单索链**。CB3D14 仍不计入 Midas
+已对拍算例，FEM↔ANSYS 7/7 PASS 的既有结论不变。
+
 ---
 
 ## 11. C 类可比子集验证（2026-12-01）
