@@ -56,6 +56,9 @@ def main() -> int:
         ("P1-3 已完成", "P1-3 已完成" in text
          and "diagram_tables.py" in text and "calcbook_regen.regenerate()" in text
          and "Midas M3" in text),
+        ("P1-4 已完成", "P1-4 已完成" in text
+         and "construction_wizard.py" in text and "ILM/FCM/MSS/FSM" in text
+         and "组合截面阶段激活" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

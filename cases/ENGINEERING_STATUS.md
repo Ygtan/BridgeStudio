@@ -76,6 +76,14 @@
 > 与结果指纹不一致时默认拒绝。守卫 `cases/verify_diagram_calcbook.py`
 > 15/15（含 2D/3D 真跑、四出口与旧结果拒绝）。边界：不是 Midas SFD/BMD
 > 图形/动画，也不是 Midas M3 全动态计算书，本节不并入 Midas PASS 计数。
+>
+> **P1-4 施工工法向导（2026-12-03）**：`construction_wizard.py` 把 2D 逐跨、
+> 2D/3D 斜拉悬臂、3D 拱肋吊装、3D 梁格逐跨这五类既有建造器阶段序列参数化，
+> 出工法摘要与逐阶段计划表，并可写单文件 HTML。守卫
+> `cases/verify_construction_wizard.py` 29/29（五种工法 `.dat` 均含 `*STAGE`、
+> 中文别名归一、不支持工法拒绝、默认建造器不变、2D 逐跨真跑有内力）。
+> 边界：不等于 Midas ILM/FCM/MSS/FSM；组合截面 MAT/SECT 阶段切换与一般
+> 顶推工法无 FEM 同构输入，显式拒绝，不并入 Midas PASS 计数。
 
 ## 1. 已实证打通的四个环节
 

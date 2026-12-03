@@ -151,6 +151,9 @@ def main() -> int:
         ("SFD/BMD 与动态计算书章节", "### 3.7 SFD/BMD 统一明细表与动态计算书重生成（P1-3）"
          in text and "15/15" in text
          and "不并入任何 Midas PASS 计数" in text),
+        ("工法向导章节", "## 15. P1-4 施工工法向导" in text
+         and "29/29" in text and "ILM/FCM/MSS/FSM" in text
+         and "不并入任何 Midas PASS 计数" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),
