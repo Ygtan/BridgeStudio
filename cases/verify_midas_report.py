@@ -35,6 +35,7 @@ SCRIPTS = [
     ROOT / "midas_compare_release.py",
     ROOT / "midas_links.py",
     ROOT / "midas_compare_beam7.py",
+    ROOT / "midas_compare_gtmp.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -321,6 +322,31 @@ def main() -> int:
         ("§24 平衡态量级", "0.000047" in text and "0.173265" in text),
         ("§24 GRUP 端点纠错", "/db/GRUP" in text and "404" in text),
     ))
+
+    # §25 梯度温度专项（2026-12-03）
+    gtmp_live = ROOT / "midas_compare_gtmp.py"
+    verify_gtmp = HERE / "verify_midas_gtmp.py"
+    checks.extend((
+        ("§25 梯度温度章节", "## 25. 2D 梯度温度 FEM↔Midas 对拍" in text),
+        ("§25 11/11 全绿", "**11/11 PASS、0 失败、最差相对误差 `0`**" in text),
+        ("§25 脚本存在", gtmp_live.is_file() and verify_gtmp.is_file()),
+        ("§25 坐标映射", "`DZ_midas = −v_fem`" in text
+         and "`RY_midas = θ_fem`" in text
+         and "`MY_midas = M_fem(dof3)`" in text),
+        ("§25 静默漏载坑", "parseRange" in text
+         and "_expand_elem_selector" in text and "不改内核" in text),
+        ("§25 不扩计数", "不改写 §1 既有 2D 10/10" in text),
+    ))
+    gtmp_result = ROOT / "out" / "midas_gtmp_result.json"
+    if gtmp_result.exists():
+        gt = json.loads(gtmp_result.read_text(encoding="utf-8"))
+        checks.append(("§25 证据全绿",
+                       gt.get("case") == "GTMP_GRADIENT_2D"
+                       and gt.get("checks") == 11 and gt.get("bad") == 0
+                       and bool(gt.get("ok"))
+                       and all(gt.get("detail", {}).values())))
+        checks.append(("§25 证据逐位一致",
+                       float(gt.get("worst_rel", 1.0)) <= 1e-12))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

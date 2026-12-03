@@ -172,8 +172,9 @@ CB3D03/04/09 的 CABLE/TRUSS 轴力走 Midas `TRUSSFORCE` 表，不混入 `BEAMF
 | TEMP_UNIFORM_2D | 10 m 单跨梁、两端固结、E=2e11 Pa、A=0.01 m²、α=1.2e-5/℃、ΔT=30℃ | 720000 N | 720000 N | 720000 N | PASS |
 
 5 项检查为：FEM 两项反力、Midas 两项反力、FEM=解析、Midas=解析、Midas=FEM；
-最差相对误差 `0`。本专项只覆盖**2D 均匀温度**；梯度温度已有导出和解析锚点
-`M=EIαΔT/H`，尚未做 Midas `/db/GTMP` 对拍，3D 温度入口仍为 N，不扩大结论。
+最差相对误差 `0`。本小节只覆盖**2D 均匀温度**；梯度温度已有导出和解析锚点
+`M=EIαΔT/H`，`/db/GTMP` 对拍已于 2026-12-03 补齐，见 §25。3D 温度入口仍为 N，
+不扩大结论。
 
 ### 3.5 2D 梁端释放专项（P0-2）
 
@@ -1063,3 +1064,39 @@ MODE=STATIC（共转列式几何非线性，与 Midas 悬链线索+初始内力�
 力学一致性。索力绝对值因快照缺梁塔单元、边界与实桥不同，不作判据。
 归档 `out/midas_shape_finding_verify.txt`。§21.3"形状寻找已探明但未执行"
 与 §23"独立对拍缺成桥态基准"两项未完项，本轮已补齐。
+
+## 25. 2D 梯度温度 FEM↔Midas 对拍（2026-12-03，P0-1 收口）
+
+§3.4 留下的 `/db/GTMP` 空白已补齐。`midas_compare_gtmp.py` 用同一根
+10 m 梁（3 节点 / 2 单元，E=2e11 Pa、A=0.01 m²、I=1e-4 m⁴、
+α=1.2e-5/℃、梁高 h=1 m、界面温差 ΔT=20℃）跑两条通道：FEM 写逐单元
+`*ELEMENT_TEMPERATURE ... GRADIENT 20` 由 `example_mixed.exe` 真跑；
+Midas 用官方 `/db/GTMP` Beam 型 `TZ=20 / USE_HZ=false / HZ=1` 真跑，
+工况名在结果表里是 `GTMP(ST)`。
+
+| 工况 | 解析锚点 | FEM | Midas | 判定 |
+| --- | ---: | ---: | ---: | --- |
+| 简支跨中位移 | 0.003 m | −0.003 m | +0.003 m | PASS |
+| 简支端转角 | 0.0012 rad | ±0.0012 rad | ±0.0012 rad | PASS |
+| 两端固结端反力矩 | 4800 N·m | +4800 / −4800 N·m | +4800 / −4800 N·m | PASS |
+| 温度轴力 | 0 | 0 | 0 | PASS |
+
+**11/11 PASS、0 失败、最差相对误差 `0`**（逐位一致，不是"同量级"）。
+实测坐标映射：FEM 2D 的 +y 对应 Midas 全局 −Z，故
+`DZ_midas = −v_fem`、`RY_midas = θ_fem`、`MY_midas = M_fem(dof3)`；
+该映射由数值反推后固定为判据，未靠"绝对值相近"放宽。
+
+对拍中查出一个**静默漏载坑**：FEM-Eigen `fem_2d.cpp` 的
+`*ELEMENT_TEMPERATURE` 分支用 `parseRange`（只认单值/区间），不是
+`parseIntList`，所以 `1,2 GRADIENT 20` 会被 `std::stoi` 截成单元 1，
+单元 2 无温度荷载（简支跨中会错成 0.0015 m、固端反力矩错成 6000/1200 N·m）。
+本轮**不改内核**，改 BridgeStudio 导出侧 `bridge_spec._expand_elem_selector()`：
+opt-in 温度表遇到逗号列表时展开成逐单元行；默认无温度时逐字节不变。
+`verify_midas_gtmp.py` 20/20 锁住"两行 GRADIENT、无逗号列表、解析锚点、
+证据 11 项全绿"；`verify_temperature_load.py` 13/13 回归通过。
+
+边界：只覆盖 2D 梁的**线性温度梯度**（截面温差沿梁高线性、等效端弯矩
+`M=EIαΔT/h`），不是 JTG 非线性温度梯度曲线，也不是 3D 温度入口；
+不改写 §1 既有 2D 10/10 与 3D 10/10 计数，作为 P0-1 专项独立登记。
+证据：`out/midas_gtmp_result.json`、`out/midas_gtmp_simple.mcb`、
+`out/midas_gtmp_fixed.mcb`、`out/gtmp_guard/gtmp_{simple,fixed}.dat`。

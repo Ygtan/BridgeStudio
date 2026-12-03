@@ -460,6 +460,32 @@ def _int_ranges(vals: list[int]) -> str:
     return ",".join(parts)
 
 
+def _expand_elem_selector(s: str) -> list[str]:
+    """把 `*ELEMENT_TEMPERATURE` 的单元选择符拆成内核可逐行解析的 token。
+
+    FEM-Eigen `fem_2d.cpp` 该段用 `parseRange`（只认单值/区间），不是
+    `parseIntList`。`1,2` 会被 `std::stoi` 静默截成 1，导致第二单元漏载。
+    这里只对 opt-in 温度表做展开，默认无温度时一个字节不多写。
+    """
+    s = (s or "").strip()
+    if not s or s.upper() == "ALL" or "," not in s:
+        return [s]
+    out: list[str] = []
+    for tok in s.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if "-" in tok[1:]:
+            a, b = tok.split("-", 1)
+            if a.strip().isdigit() and b.strip().isdigit():
+                lo, hi = int(a), int(b)
+                if hi >= lo:
+                    out.extend(str(i) for i in range(lo, hi + 1))
+                    continue
+        out.append(tok)
+    return out or [s]
+
+
 def _dof_set(dofs: str) -> set[int]:
     """解析自由度写法："1-2"→{1,2}，"1-3"→{1,2,3}，"2"→{2}，"1,3"→{1,3}。
 
@@ -1045,7 +1071,8 @@ class BridgeSpec(BaseModel):
             out.append("! 单元温度荷载（UNIFORM/GRADIENT，℃）")
             out.append("*ELEMENT_TEMPERATURE")
             for t in self.element_temperatures:
-                out.append(f"{t.elements} {t.kind} {t.dT:.6g}")
+                for es in _expand_elem_selector(t.elements):
+                    out.append(f"{es} {t.kind} {t.dT:.6g}")
             out.append("")
 
         out.append("! 自重开关（必须显式给出：求解器 gy 默认 -9.81）")

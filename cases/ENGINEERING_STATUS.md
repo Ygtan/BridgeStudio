@@ -37,8 +37,9 @@
 
 > **P0-1 温度荷载（2026-12-02）**：2D ModelSpec / BridgeSpec / `.dat` 已 opt-in 接通
 > `*TEMPERATURE` / `*ELEMENT_TEMPERATURE`，默认零污染；Midas `/db/ETMP` 均匀温度
-> 专项 5 项 0 失败（FEM=Midas=解析 `N=720000 N`）。梯度温度已有导出与
-> `M=EIαΔT/H` 解析锚点，尚未做 `/db/GTMP` 对拍；3D 温度入口仍 N。
+> 专项 5 项 0 失败（FEM=Midas=解析 `N=720000 N`）。梯度温度 `/db/GTMP`
+> 于 2026-12-03 完成 11/11 对拍（`M=EIαΔT/H`，最差相对差 0，§25），
+> 并修正 BridgeSpec 逗号单元列表静默漏载；3D 温度入口仍 N。
 > 新守卫 `cases/verify_temperature_load.py`，真跑脚本 `midas_compare_temperature.py`。
 
 > **P0-2 梁端释放 / Midas 连接边界（2026-12-02）**：2D `BridgeSpec.releases`
@@ -449,3 +450,18 @@
     Midas 无常规位移表（成桥态位移本就近零）。补齐 §21.3/§23 两项未完项。
     证据 `out/midas_shape_finding_verify.txt`、快照 `out/susp_gui_fem/shape_api/`；
     守卫 163/163。
+15. **2D 梯度温度 FEM↔Midas 对拍（2026-12-03，§25）**：补齐 P0-1 的
+    `/db/GTMP` 空白。10 m 梁（3 节点/2 单元）用 FEM 逐单元
+    `*ELEMENT_TEMPERATURE ... GRADIENT` 与 Midas Beam 型 `TZ=20/HZ=1`
+    真跑对拍：简支跨中 0.003 m、端转角 0.0012 rad、固端反力矩 4800 N·m，
+    **11/11 PASS、0 失败、最差相对差 0**。实测坐标映射
+    `DZ_midas=−v_fem`、`RY_midas=θ_fem`、`MY_midas=M_fem(dof3)`，
+    按数值反推固定为判据，不靠绝对值相近放宽。对拍中发现 FEM-Eigen
+    `*ELEMENT_TEMPERATURE` 用 `parseRange`，逗号列表 `1,2` 会被 `std::stoi`
+    静默截成单元 1；**不改内核**，在 `bridge_spec._expand_elem_selector()`
+    导出侧展开为逐单元行（默认无温度零污染）。新增
+    `midas_compare_gtmp.py`、`cases/verify_midas_gtmp.py` 20/20、
+    `cases/verify_midas_report.py` 172/172，`verify_temperature_load.py`
+    13/13 回归通过。边界：仅 2D 线性温度梯度，不是 JTG 非线性温度曲线、
+    不含 3D 温度入口；不改写 §1 既有 2D 10/10 与 3D 10/10 计数。
+    证据 `out/midas_gtmp_result.json`、`out/midas_gtmp_{simple,fixed}.mcb`。
