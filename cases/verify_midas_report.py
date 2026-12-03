@@ -161,6 +161,13 @@ def main() -> int:
         ("PSC 信息性边界", "`Ap/fpk/Ep` 不写进内核输入" in text
          and "伸长量规范验算" in text
          and "不并入任何 Midas PASS 计数" in text),
+        ("性能基准章节", "## 17. P1-6 FEM 内部求解性能基准" in text
+         and "18/18" in text and "不属 Midas 对拍" in text),
+        ("性能基准三档规模", "414 DOF" in text and "1350" in text
+         and "3738" in text and "0.111 / 0.277 / 0.705 s" in text),
+        ("性能基准不比 Midas", "不调用\nMidas" in text
+         and "不与 Midas 比性能" in text
+         and "不并入\n任何 Midas PASS 计数" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),

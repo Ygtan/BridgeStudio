@@ -63,6 +63,9 @@ def main() -> int:
          and "tendon_geometry.py" in text and "generate_tendons" in text
          and "psc_check_table" in text and "Tendon Profile Converter" in text
          and "不构成规范合格判定" in text),
+        ("P1-6 已完成", "P1-6 已完成" in text
+         and "performance_benchmark.py" in text and "scale_scan" in text
+         and "不与 Midas 比性能" in text and "exe SHA256" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

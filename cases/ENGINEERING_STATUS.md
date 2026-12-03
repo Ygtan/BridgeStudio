@@ -96,6 +96,15 @@
 > 边界：不是 Midas PSC 向导 / Tendon Profile Converter / 规范验算；
 > `Ap/fpk/Ep` 不进内核，σpe=Pe/Ap 与平均力弹性伸长量只作信息性整理，
 > 不并入 Midas PASS 计数。
+>
+> **P1-6 FEM 内部求解性能基准（2026-12-03）**：`performance_benchmark.py`
+> 固化小/中/大三档梁格规模（414 / 1350 / 3738 DOF）。`scale_scan()` 纯 Python
+> 规模扫描、CI 可跑且不调 exe；显式 `--run` 才调用现有
+> `example_3d_grillage.exe`，记录墙钟、psutil 子进程峰值 RSS、Python
+> tracemalloc 峰值、CPU/线程环境变量与 exe SHA256，只写独立 `out/` 子目录。
+> 本机实测墙钟 `0.111 / 0.277 / 0.705 s`、峰值 RSS `8.5 / 10.2 / 16.1 MB`。
+> 守卫 `cases/verify_performance_benchmark.py` 18/18。边界：不调用 Midas、
+> 不与 Midas 比性能，不改内核/黄金哈希，不作为数值正确性或规范判定。
 
 ## 1. 已实证打通的四个环节
 

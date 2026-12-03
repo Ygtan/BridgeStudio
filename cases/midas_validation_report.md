@@ -714,3 +714,32 @@ Midas `/db/SPECTR` 等动力端点尚未验证，动力结果没有 Midas 对拍
 边界：不是 Midas Tendon Profile Converter / PSC 箱梁桥向导 / 钢束应力与
 伸长量规范验算；`Ap/fpk/Ep` 不写进内核输入，等效荷载法仍不建力筋单元、
 不算次内力与筋-混凝土协同。本节不并入任何 Midas PASS 计数。
+
+---
+
+## 17. P1-6 FEM 内部求解性能基准（2026-12-03，不属 Midas 对拍）
+
+补齐 P1 最后一项。`performance_benchmark.py` 只建立 BridgeStudio 调现有
+FEM-Eigen 3D 梁格 exe 的绝对规模—耗时—内存关系：
+
+- 三档口径：既有 `build_box_grillage_3d` 固定 3 跨连续箱梁，仅以
+  `panel/n_lines` 分档，规模为 small 69 节点 / 112 单元 / 414 DOF，
+  medium 225 / 400 / 1350，large 623 / 1150 / 3738；同一档两次
+  build + `to_dat()` 的规模与字节数完全一致。
+- 两层运行：`scale_scan()` 纯 Python，CI 可跑且不调用 exe；显式
+  `performance_benchmark.py --run` 才调用 `example_3d_grillage.exe`，
+  记录墙钟、psutil 子进程峰值 RSS、Python tracemalloc 峰值，
+  以及 CPU / 逻辑核数 / OMP·MKL·OPENBLAS 线程环境变量 / exe SHA256。
+- 本机实测：exe SHA256 `b170ba73d63fd335c88698ed63f1cac5fa93a8ecd95012ec4309f34cc06b1ade`，
+  Windows 10 / Python 3.13.5 / 8 逻辑核；墙钟
+  **0.111 / 0.277 / 0.705 s**，峰值 RSS **8.5 / 10.2 / 16.1 MB**，
+  Python tracemalloc 峰值 **3.17 / 2.45 / 7.28 MB**。
+- 产物：`out/performance_benchmark/benchmark.json` 与 `benchmark.md`，
+  独立目录，不改任何既有 `.dat`、归档 golden 或 FEM-Eigen 源码。
+- 守卫：`cases/verify_performance_benchmark.py` **18/18**，含“扫描阶段
+  禁止调用 exe”注入、规模单调、确定性、opt-in 真跑与内存缺失不补零。
+
+边界：墙钟含 exe 启动、模型读入、求解与 summary 落盘，不含模型构建；
+psutil 缺失时 `peak_rss_mb` 记 `null`，不写 0 冒充测量值。本基准不调用
+Midas、不与 Midas 比性能，也不构成数值正确性或规范合格判定，不并入
+任何 Midas PASS 计数。

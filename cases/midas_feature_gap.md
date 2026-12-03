@@ -168,7 +168,7 @@
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 64 位多核求解、大规模模型性能 | 未知 | FEM-Eigen 未做同等规模基准；不能声称达到 Midas 性能 | P1：建立大规模 benchmark |
+| 64 位多核求解、大规模模型性能 | P | **P1-6 已完成 FEM 内部三档基准**：`performance_benchmark.py` 记录 414/1350/3738 DOF 的墙钟、子进程峰值 RSS、exe SHA256 与线程口径；不与 Midas 比性能 | 保持边界；多核可扩展性与 Midas 性能仍未知 |
 | 批处理分析、重启、自动校验 | P | FEM 有 run_all/guard，但不是 Midas 式分析任务管理 | P2 |
 | GUI 建模、结果交互、快捷键与工作流 | P | Streamlit 界面偏前处理与结果摘要，不等同 Midas GUI | P2 |
 
@@ -188,7 +188,7 @@
 3. 施工阶段工法向导与组合截面阶段激活（**P1-4 MVP 已完成**：既有阶段序列已参数化出表；组合截面 MAT/SECT 阶段切换无 FEM 同构输入，显式拒绝）；
 4. 钢束几何对象、批量生成、PSC 信息性辅助表（**P1-5 MVP 已完成**：3D `TendonDef` 与 `generate_tendons` 已出清单/采样/等效荷载候选/PSC 信息表；Midas PSC 向导、Tendon Profile Converter 与规范验算仍为边界）；
 5. SFD/BMD、动画、动态计算书重生成（**P1-3 MVP 已完成**：统一 SFD/BMD 明细表 + 带指纹守卫的四出口重生成；动画导出与 Midas M3 全动态仍为边界）；
-6. 大规模求解性能基准。
+6. 大规模求解性能基准（**P1-6 已完成**：FEM 内部小/中/大三档绝对基准；不比 Midas 性能）。
 
 **P1-5 已完成（2026-12-03，信息性辅助层）**：`tendon_geometry.py` 新增 3D
 `TendonDef` / `TendonPoint3D`，支持抛物线与折线中心线采样、束长积分、按跨和
@@ -199,6 +199,16 @@
 守卫 `cases/verify_tendon_geometry.py` 40/40，含解析锚点、负例、零污染与
 结果表同源。边界：不是 Midas PSC 向导、Tendon Profile Converter 或应力/
 伸长量规范验算；`Ap/fpk/Ep` 不进内核输入，σpe 与伸长量只作信息性整理。
+
+**P1-6 已完成（2026-12-03，FEM 内部基准）**：`performance_benchmark.py`
+把既有 `build_box_grillage_3d` 的 `panel/n_lines` 固化为小/中/大三档
+（414 / 1350 / 3738 自由度）。`scale_scan()` 只做 build + `to_dat()` 规模扫描，
+CI 可跑且不调用 exe；显式 `--run` 才调用现有
+`example_3d_grillage.exe`，记录墙钟、psutil 子进程峰值 RSS、Python
+tracemalloc 峰值、CPU/线程环境变量与 exe SHA256，写独立 `out/` 子目录。
+本机实测墙钟 `0.111 / 0.277 / 0.705 s`，峰值 RSS `8.5 / 10.2 / 16.1 MB`。
+守卫 `cases/verify_performance_benchmark.py` 18/18。边界：只给绝对规模—耗时—
+内存关系，不调用 Midas、不与 Midas 比性能，也不构成数值正确性或规范判定。
 
 ### P2：完整商业软件替代才需要
 

@@ -50,6 +50,7 @@ jobs:
             diagram_tables.py calcbook_regen.py \
             construction_wizard.py \
             tendon_geometry.py \
+            performance_benchmark.py \
             app.py ui_discrete.py \
             cases/*.py
 
@@ -184,6 +185,9 @@ jobs:
 
       - name: 8l/9 钢束几何与 PSC 辅助表守卫（线形锚点 + 候选映射 + 零污染）
         run: python cases/verify_tendon_geometry.py
+
+      - name: 8m/9 FEM 内部性能基准守卫（三档规模 + 离线扫描 + 不比 Midas）
+        run: python cases/verify_performance_benchmark.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
