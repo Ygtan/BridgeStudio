@@ -818,3 +818,40 @@ Midas、不与 Midas 比性能，也不构成数值正确性或规范合格判�
 不构成 CB3D14 通过 Midas 的证据，不并入 §1 的 2D/3D PASS 计数，也不把
 10_Cable_Stayed_Forward 计为 BridgeStudio 既有算例。它证明：GUI 自动化链路可用、
 FEM-Eigen 3D 梁-索-弹簧线弹性静力链能复现 Midas 官方斜拉桥位移响应。
+
+---
+
+## 20. 悬索桥 FEM↔Midas GUI 对拍尝试与边界（2026-12-03，未达逐值 PASS）
+
+承 §19，用户要求“悬索桥也用 FEM 验算 GUI”。本轮结论是：**GUI 建模与线性分析
+通道可用，但悬索体系不构成同口径线性对拍模型，故不给出 Midas 逐值 PASS；
+悬索桥的数值正确性仍由 FEM↔ANSYS 非线性通道保证。**
+
+- **GUI 建模可达**：把 CB3D11 成桥几何（50 节点 / 65 单元 / 37 节点荷载，
+  主缆 CABLE→TRUSS）经 API `/db/NODE`…`/db/CNLD` 送入
+  `out/midas_susp11_linear.mcb`，`/doc/anal` **7.5 s 完成、无参数错误弹窗**，
+  再次证明 GUI/API 链路正常、本机 Midas 线性求解器可用。
+- **线性对拍不成立（两条独立证据）**：
+  1. FEM 线性内核对“共线 `*FILL` 主缆链”与“零初应变抛物线单索”都奇异
+     （`零刚度自由度…节点2 第2自由度`、`相对残差过大 885`）：索的横向刚度来自
+     轴力几何刚度 `Kg=(N/L)·(I−n⊗n)`，而 FEM 静力刚度 K 不含 Kg——
+     `assembleGeometricStiffness3D` 唯一调用点在屈曲求解（约 1594/1624 行）。
+  2. Midas 同构线性 TRUSS 模型在 19 个主缆/塔顶节点位移达 `1e11~1e12`
+     量级（病态），补纯桁架节点转动约束后仍病态。两程序对“仅轴向连接节点”
+     的自由度处理不同（FEM `buildDofMap3D` 给 3 平动并消零刚度，Midas 装配 6 DOF），
+     不构成同口径可比模型。
+- **根因不在工具**：Midas 悬索桥专题教程（§四）明确：索体系精确平衡态必须走
+  “几何刚度初始荷载 + 悬索桥分析控制”的**非线性**通道；该路径与 §10.3 CB3D14
+  一样在本机报“遇到不适当的参数”。这是口径/通道问题，不是 AI 驱动 GUI 失败，
+  也不是 Midas 整体故障（§19 官方斜拉桥模型 6.02 s 正常求解）。
+- **FEM 侧悬索验证证据（非 Midas）**：CB3D11 地锚式成桥态 FEM cable_solver
+  FormFinding ↔ ANSYS BEAM4+LINK180 NLGEOM，位移 243 项相对 `6.145e-04`、
+  索力 37 项相对 `7.129e-06`、反力 12 项相对 `4.496e-06`，全 PASS；
+  CB3D12/13/14/15 同类 FEM↔ANSYS/闭式解对拍见各算例 compare_report。
+
+边界：本节不并入 §1 的 2D/3D PASS 计数，不把 CB3D11 等计为 Midas 已对拍算例，
+也不宣称“悬索桥已通过 Midas 对拍”。可复现证据在
+`out/susp_gui_fem/evidence.txt`（`boundary_evidence.py` 生成，纯离线只读）：
+FEM 线性病态、Midas 线性病态、Kg 只在屈曲装配三条，以及现有 FEM↔ANSYS 证据。
+后续若要真正的悬索 Midas 对拍，须先让本机 Midas 悬索桥非线性通道可用
+（排查安装/授权/模块），或按官方教程用 Suspension Bridge Wizard 重建模型走非线性。

@@ -190,6 +190,17 @@ def main() -> int:
          and "局部轴符号约定差" in text),
         ("官方算例不扩结论", "不构成 CB3D14 通过 Midas 的证据" in text
          and "不并入 §1 的 2D/3D PASS 计数" in text),
+        ("悬索对拍边界章节", "## 20. 悬索桥 FEM↔Midas GUI 对拍尝试与边界" in text
+         and "未达逐值 PASS" in text),
+        ("悬索 GUI 建模可达", "out/midas_susp11_linear.mcb" in text
+         and "**7.5 s 完成、无参数错误弹窗**" in text),
+        ("悬索线性对拍两证据", "相对残差过大 885" in text
+         and "1e11~1e12" in text
+         and "assembleGeometricStiffness3D" in text),
+        ("悬索不虚报 PASS", "不把 CB3D11 等计为 Midas 已对拍算例" in text
+         and "不宣称“悬索桥已通过 Midas 对拍”" in text),
+        ("悬索 FEM-ANSYS 证据", "位移 243 项相对 `6.145e-04`" in text
+         and "索力 37 项相对 `7.129e-06`" in text),
     ))
     for name, count in (("CB01", 63), ("CB02", 93), ("CB03", 63), ("CB04", 63),
                         ("CB05", 63), ("NL01", 63), ("NL03", 63), ("NL04", 33),
@@ -255,6 +266,15 @@ def main() -> int:
                        and len(wrows) == 7))
         checks.append(("官方 GUI 算例最差误差", abs(wmax - 4.078103e-05) < 1e-10
                        and "4.08e-05 m" in text))
+
+    susp_evidence = (ROOT / "out" / "susp_gui_fem" / "evidence.txt")
+    if susp_evidence.exists():
+        se = susp_evidence.read_text(encoding="utf-8")
+        checks.append(("悬索边界证据三条", "证据 1：FEM 线性内核" in se
+                       and "证据 2：Midas 线性 TRUSS" in se
+                       and "证据 3：FEM 几何刚度 Kg" in se))
+        checks.append(("悬索证据不虚报", "全部 PASS" in se
+                       and "非 Midas" in se))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
