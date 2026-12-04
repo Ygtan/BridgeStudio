@@ -41,6 +41,7 @@ SCRIPTS = [
     ROOT / "settlement_combo.py",
     ROOT / "midas_compare_sdsp_combo.py",
     ROOT / "midas_compare_links_3d.py",
+    ROOT / "midas_compare_temp_3d.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -446,6 +447,31 @@ def main() -> int:
                        float(lk.get("worst_rel", 1.0)) <= 1e-6))
         checks.append(("§29 Midas 不虚报",
                        lk.get("midas", {}).get("verified") is False))
+
+    # §30 3D 温度内核入口（2026-12-04）
+    temp3d_live = ROOT / "midas_compare_temp_3d.py"
+    verify_temp3d = HERE / "verify_midas_temp_3d.py"
+    seg30 = text.split("## 30.", 1)[-1] if "## 30." in text else ""
+    checks.extend((
+        ("§30 3D 温度章节", "## 30. 3D 温度荷载内核入口" in text),
+        ("§30 8/8 全绿", "**8/8 PASS、0 失败" in seg30),
+        ("§30 脚本存在", temp3d_live.is_file() and verify_temp3d.is_file()),
+        ("§30 均匀温度公式", "EAαΔT" in seg30 and "αΔT·L" in seg30),
+        ("§30 梯度温度公式", "EIαΔT/h" in seg30 or "E·Iy·αΔT/h" in seg30),
+        ("§30 Midas 未验证边界", "不宣称 FEM≡Midas" in seg30),
+    ))
+    temp3d_result = ROOT / "out" / "midas_temp_3d_result.json"
+    if temp3d_result.exists():
+        tp = json.loads(temp3d_result.read_text(encoding="utf-8"))
+        checks.append(("§30 证据全绿",
+                       tp.get("case") == "TEMP_3D"
+                       and tp.get("checks") == 8 and tp.get("bad") == 0
+                       and bool(tp.get("ok"))
+                       and all(tp.get("detail", {}).values())))
+        checks.append(("§30 证据误差 ≤1e-6",
+                       float(tp.get("worst_rel", 1.0)) <= 1e-6))
+        checks.append(("§30 Midas 不虚报",
+                       tp.get("midas", {}).get("status") == "SKIP"))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

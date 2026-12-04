@@ -277,6 +277,10 @@ class RealConst3D(BaseModel):
     #: 控制板厚 mm（腹板/翼缘中较厚者）。查 JTG D64 表 3.2.1 的厚度档用。
     #: 0 = 未提供，按 0 处理（落在 ≤16mm 档，偏不保守，故建造器都应填）。
     T_PLATE: float = 0.0
+    #: 3D 温度 opt-in：ALPHA 线膨胀系数 1/℃、H 截面高度 m（梯度温度用）。
+    #: 默认 0：既有 .dat 逐字节不变；只有非零才写进 *R。
+    ALPHA: float = 0.0
+    H: float = 0.0
     #: 混凝土梁截面的配筋（承载力验算用）。None = 无配筋信息（钢截面/索/
     #: 桁架杆不填），承载力验算跳过并说明。不写进 .dat、不参与力学求解。
     rebar: "RebarSpec3D | None" = None
@@ -351,6 +355,20 @@ class Element3D(BaseModel):
     damp_c: float = 0.0             # DAMP 阻尼 N·s/m（转动 dof 为 N·m·s/rad）
     # S2 opt-in：INERTER 惯容 kg（F = b·(a1−a2)，只进一致质量矩阵）
     inerter_b: float = 0.0          # 转动 dof 为 kg·m²
+    # 3D 温度 opt-in：单元级覆盖 *R 的 ALPHA/H。默认 0 = 不参与，逐位不变。
+    alpha: float = 0.0              # 线膨胀系数 1/℃（随 *R ALPHA= 继承，可覆盖）
+    h: float = 0.0                  # 梁高 m（梯度用；随 *R H= 继承，可覆盖）
+
+
+class ElementTemp3D(BaseModel):
+    """三维 `*ELEMENT_TEMPERATURE`。温差 ℃，正值为升温。
+
+    与 2D `bridge_spec.ElementTempDef` 同字段语义；elements 用单元号/区间/
+    逗号列表（内核 `parseElemRange3` 展开）。kind 为 UNIFORM/GRADIENT。
+    """
+    elements: str
+    kind: str = "UNIFORM"
+    dT: float
 
 
 class Boundary3D(BaseModel):
@@ -674,6 +692,11 @@ class ModelSpec3D(BaseModel):
     elem_loads: list[ElemLoad3D] = Field(default_factory=list)
     self_weights: list[SelfWeight3D] = Field(default_factory=list)
     gravity: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    # 3D 温度荷载（opt-in，对标 2D + Midas ETMP/GTMP）。默认 None / 空表 →
+    # *TEMPERATURE / *ELEMENT_TEMPERATURE 段一个字节都不写，逐位不变。
+    # 均匀温度 ΔT 作用全场；单元温度按 UNIFORM/GRADIENT 逐单元展开。
+    uniform_temperature: float | None = None
+    element_temperatures: list[ElementTemp3D] = Field(default_factory=list)
     # B3 3D Timoshenko 总开关。默认 False → 不写 *SHEAR3D，旧 .dat 逐位不变。
     shear3d: bool = False
     # 约束方程（索鞍顶推等相对位移工况；opt-in，默认空 → 逐位不变）。
@@ -1049,7 +1072,7 @@ class ModelSpec3D(BaseModel):
             kv = [f"{r.id}", f"A={fmt(r.A)}"]
             for key in ("IY", "IZ", "J", "G", "WT", "WB", "WY", "WTORS",
                         "IW", "ADDMASS", "ISTRN", "W", "L0", "HTH",
-                        "ASY", "ASZ", "KY", "KZ", "K"):
+                        "ASY", "ASZ", "KY", "KZ", "K", "ALPHA", "H"):
                 v = getattr(r, key)
                 if v:
                     kv.append(f"{key}={fmt(v)}")
@@ -1077,6 +1100,11 @@ class ModelSpec3D(BaseModel):
                 extra += f" K0Z={e.k0z:.12g}"
             if e.k0_age != 0.0:
                 extra += f" K0T={e.k0_age:.12g}"
+            # 3D 温度 opt-in：单元级覆盖 *R 的 ALPHA/H（默认 0 不写，逐位不变）。
+            if e.alpha != 0.0:
+                extra += f" ALPHA={e.alpha:.12g}"
+            if e.h != 0.0:
+                extra += f" H={e.h:.12g}"
             # S1/S2 离散单元：用 SK/SM/SC/BI/SD，避免与 B3 剪切修正 K= 冲突。
             if t.kind == "SPRING":
                 extra += f" SK={e.spring_k:.12g}"
@@ -1283,6 +1311,23 @@ class ModelSpec3D(BaseModel):
                 for t in ce.terms:
                     body += f" {t.node} {t.dof} {fmt(t.coef)}"
                 L.append(body)
+
+        # 3D 温度荷载（opt-in）：默认 None / 空表时一个字节都不写，逐位不变。
+        if self.uniform_temperature is not None:
+            L.append("*TEMPERATURE")
+            L.append(f"{self.uniform_temperature:.6g}")
+        if self.element_temperatures:
+            L.append("*ELEMENT_TEMPERATURE")
+            for t in self.element_temperatures:
+                kind = str(t.kind).upper()
+                if kind not in ("UNIFORM", "GRADIENT"):
+                    raise ValueError(f"3D 单元温度 kind 只支持 UNIFORM/GRADIENT，收到 {t.kind}")
+                # 内核 parseElemRange3 支持 单号/区间/逗号列表，直接透传即可；
+                # 3D 不支持 ALL（与 2D 不同），显式拒绝避免静默漏载。
+                sel = str(t.elements).strip()
+                if sel.upper() == "ALL":
+                    raise ValueError("3D 单元温度不支持 ALL，请给出单元号/区间/逗号列表")
+                L.append(f"{sel} {kind} {t.dT:.6g}")
 
         L.append("*END")
         return "\n".join(L) + "\n"

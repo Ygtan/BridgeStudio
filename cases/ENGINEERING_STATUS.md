@@ -516,3 +516,14 @@
     Midas 本体真跑未取得（API `client does not exist`），不宣称
     FEM≡Midas；TENS/COMP、非零连接角、大转动刚臂与 2D 连接仍不支持。
     证据 `out/midas_links_3d_result.json`、`out/link_guard/*.dat`。
+20. **3D 温度荷载内核入口（2026-12-04，§30）**：FEM-Eigen 3D 新增 opt-in 温度通道：
+    `*R ALPHA=/H=` + `*EN ALPHA=/H=` + `*TEMPERATURE` / `*ELEMENT_TEMPERATURE`，
+    均匀 `N=EAαΔT`、梯度（竖向局部 z，绕局部 y）`My=E·Iy·αΔT/h`。
+    `alpha=0`/无温度段整段早退、逐字节零污染；BEAM7/非 BEAM 梯度/缺梁高/
+    非法 kind/阶段温度均显式拒绝。10 m 梁四场景：简支自由伸长 0.0024 m、
+    固结轴力 −480000 N、固结梯度端矩 −4800 N·m、单元 UNIFORM≡全局，
+    **8/8 PASS、worst_rel=4.3e-19**。内核 CTest `temperature_3d_kernel_validation`
+    7/7；BridgeStudio `cases/verify_midas_temp_3d.py` 19/19。Midas 本体
+    3D 温度真跑未取得（API `client does not exist`），不宣称 FEM≡Midas；
+    JTG 非线性温度曲线仍 N。不改既有能力；证据 `out/midas_temp_3d_result.json`、
+    `out/temp3d_guard/*.dat`。

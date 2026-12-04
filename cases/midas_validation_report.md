@@ -1256,3 +1256,38 @@ MASS 占位单元把节点升到 6 自由度；MASS 不进静力刚度矩阵，�
 + 解析/等效建模交叉验证，**不宣称 FEM≡Midas 连接结果逐值一致**；
 只受拉/受压连接、非零连接角、大转动随动刚臂、2D 侧连接仍不支持。
 证据：`out/midas_links_3d_result.json`、`out/link_guard/case_{a,b}_*.dat`。
+
+## 30. 3D 温度荷载内核入口（对标 Midas ETMP/GTMP）
+
+此前 2D 均匀/梯度温度已与 Midas `/db/ETMP` `/db/GTMP` 对拍（§3.4/§25），
+但 FEM-Eigen 3D 没有热膨胀系数 α 入口。本轮在内核新增 opt-in 温度通道，
+**默认逐字节零污染**：
+
+| 输入 | FEM-Eigen 3D 落点 | 公式 |
+| --- | --- | --- |
+| `*MP`/`*R ALPHA=`、单元 `*EN ALPHA=` | `Element3D.alpha` | 线膨胀系数 1/℃ |
+| `*R H=`、单元 `*EN H=` | `Element3D.h` | 梁高 m（梯度用） |
+| `*TEMPERATURE <dT>` | `Model3D.uniformTemp` | 全场均匀温升 |
+| `*ELEMENT_TEMPERATURE <es> <UNIFORM\|GRADIENT> <dT>` | `Model3D.elemTemps` | 逐单元温度 |
+
+均匀温度等效轴力 `N=EAαΔT`；梯度温度沿竖向（局部 z）绕局部 y 轴，等效
+固端弯矩 `My=E·Iy·αΔT/h`（与 κ0y 同式，3D 弯矩项与数学梁公式反号）。
+`alpha=0` 或无温度段时整段早退，既有算例逐位不变；BEAM7、非 BEAM 梯度、
+缺梁高、非法 kind 与阶段求解中的温度均显式拒绝，不静默漏载。
+
+10 m 梁（E=2e11、A=0.01、Iy=1e-4、h=1 m、α=1.2e-5/℃、ΔT=20℃）四个工程场景：
+
+| 场景 | 解析锚点 | FEM | 判定 |
+| --- | ---: | ---: | --- |
+| 简支均匀升温自由伸长 | αΔT·L=0.0024 m | +0.0024 m | PASS |
+| 两端固结均匀升温轴力 | −EAαΔT=−480000 N | −480000 N | PASS |
+| 两端固结梯度升温端矩 | −EIαΔT/h=−4800 N·m | −4800 N·m | PASS |
+| 单元 UNIFORM≡全局温度 | −480000 N | −480000 N | PASS |
+
+**8/8 PASS、0 失败、worst_rel=4.3e-19**（逐位一致）。内核侧另有 CTest
+`temperature_3d_kernel_validation` 7/7（自由/固支均匀+梯度、单元等价、
+零污染、2 项负例），BridgeStudio 侧 `cases/verify_midas_temp_3d.py` 19/19。
+
+边界：Midas 本体 3D `/db/ETMP` `/db/GTMP` 真跑**未取得**（本机 API
+`client does not exist`），本轮是内核入口补齐 + 闭式锚点验证，**不宣称 FEM≡Midas 3D 温度逐值一致**；JTG 非线性温度曲线、温度沿截面非线性分布
+仍 N。证据：`out/midas_temp_3d_result.json`、`out/temp3d_guard/*.dat`。

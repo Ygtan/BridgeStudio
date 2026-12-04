@@ -58,7 +58,7 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | 节点荷载、梁分布荷载、自重 | Y | 已对拍 | 保持 |
-| 温度荷载 / 非线性温度梯度 | 2D Y / 3D N | **P0-1 已完成**：2D 均匀温度经 `/db/ETMP` 对拍 5 项 0 失败；梯度温度经 `/db/GTMP` 对拍 11/11 0 失败、最差相对差 0（`M=EIαΔT/H`）；3D 无热膨胀系数 α，非线性温度曲线未覆盖 | 保持 2D 通道；剩余 3D 内核入口与 JTG 非线性梯度另立 |
+| 温度荷载 / 非线性温度梯度 | 2D Y / 3D Y（线性均匀+梯度） | **P0-1 + §30 已完成**：2D 均匀经 `/db/ETMP` 5 项 0 失败、梯度经 `/db/GTMP` 11/11 0 失败（`M=EIαΔT/H`）；3D 新增 opt-in `alpha/h` + `*TEMPERATURE`/`*ELEMENT_TEMPERATURE`，固结轴力 `−EAαΔT`、端矩 `−EIαΔT/h`，8/8 PASS 逐位一致，内核 CTest 7/7。Midas 3D 温度真跑未取得（API `client does not exist`），不宣称 FEM≡Midas | 保持线性均匀/梯度；JTG 非线性温度曲线仍 N |
 | 压力荷载、平面荷载、楼面荷载 | N | 主要服务板/实体模型 | 与板单元一起评估 |
 | 流体荷载、波浪荷载、疲劳荷载 | N | 无对应对象 | P2/场景驱动 |
 | 强制位移、支座沉降组 | 2D/3D Y（单工况）+ 组合链 Y（叠加层） | **单工况已完成**：`BoundaryDef.value` / `Boundary3D.value` → FEM `*BOUNDARY` 第三列 ↔ Midas `/db/SDSP` 真跑，两端固结梁单端沉降各 15/15 PASS、worst_rel=3e-9（§26/§27）。**组合链已补**：opt-in `settlement_combo.py` 按 `U_comb=Σc_i·U_i` 叠加多沉降工况，23/23 PASS、worst_rel=0（§28）；只在线弹性静力成立，Midas 组合真跑为可选证据未取得，施工阶段时变沉降仍 N | 保持直梁边界；Midas 组合真跑通道与时变沉降另立 |
@@ -176,7 +176,7 @@
 
 ### P0：低风险、高价值，应优先补
 
-1. **温度荷载接通（P0-1 已完成 2D）**：2D 均匀温度经 Midas `/db/ETMP` 对拍 5 项 0 失败；梯度温度经 `/db/GTMP` 对拍 11/11 0 失败、最差相对差 0。剩余 3D 内核入口与 JTG 非线性温度梯度不在本轮。
+1. **温度荷载接通（P0-1 已完成 2D，§30 补 3D 线性）**：2D 均匀经 Midas `/db/ETMP` 5 项 0 失败、梯度经 `/db/GTMP` 11/11 0 失败；3D 新增 opt-in 温度入口（alpha/h + 全局/单元温度段），闭式锚点 8/8 PASS、内核 CTest 7/7。Midas 3D 温度真跑未取得，不宣称 FEM≡Midas；JTG 非线性温度梯度仍 N。
 2. **梁端释放 / 刚域 / 弹性连接 / 刚性连接（P0-2 已完成 2D 释放 + 3D 求解对等）**：梁端释放已 FEM↔Midas 对拍；§29 新增 opt-in `midas_link_transfer.py`，ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE`、OFFS→刚体 `*CE`，32/32 PASS；Midas 本体真跑未取得，不宣称 FEM≡Midas。只受拉/受压、非零连接角、大转动刚臂仍 N。
 3. **七自由度梁结果闭环（P0-3 已完成）**：`beam7_results.py` 把 FEM-Eigen 已输出的 φ（第 7 DOF）与双力矩 B 接进统一结果表、CSV 与 Markdown；`midas_compare_beam7.py` 用纯弯曲悬臂梁完成 6DOF 共有子集 126 项 0 失败。翘曲正应力/剪应力、约束扭矩分解与 Midas A7 全量结果仍显式登记为边界。
 4. **结果文件一致性守卫**：已完成；后续所有新增对拍都应有“报告汇总 + 原始结果 + JSON 明细”一致性守卫。
