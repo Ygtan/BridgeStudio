@@ -51,6 +51,7 @@ SCRIPTS = [
     ROOT / "midas_compare_moving_load.py",
     ROOT / "plate_influence_surface.py",
     ROOT / "midas_compare_plate_surface.py",
+    ROOT / "midas_compare_plate_moment.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -592,6 +593,32 @@ def main() -> int:
                        float(s34.get("worst_rel", 1.0)) <= 5e-3))
         checks.append(("§34 板网格证据",
                        pl.get("fem", {}).get("mesh", {}).get("dofs") == 676))
+
+    # §35 板弯矩影响面 Mx/My（2026-12-04）
+    moment_live = ROOT / "midas_compare_plate_moment.py"
+    verify_moment = HERE / "verify_midas_plate_moment.py"
+    seg35 = text.split("## 35.", 1)[-1] if "## 35." in text else ""
+    checks.extend((
+        ("§35 板弯矩影响面章节", "## 35. 板弯矩影响面 Mx/My" in text),
+        ("§35 28/28 全绿", "**28/28 PASS、0 失败" in seg35),
+        ("§35 脚本存在", moment_live.is_file() and verify_moment.is_file()),
+        ("§35 Navier 均布弯矩锚点", "Navier `0.39722715`" in seg35
+         and "worst_rel=0.00334" in seg35),
+        ("§35 互等与口径边界", "Maxwell–Betti 互等" in seg35
+         and "远场对称误差随网格递减" in seg35),
+        ("§35 Midas 未验证边界", "不宣称 FEM≡Midas" in seg35),
+    ))
+    moment_result = ROOT / "out" / "midas_plate_moment_result.json"
+    if moment_result.exists():
+        pm = json.loads(moment_result.read_text(encoding="utf-8"))
+        s35 = pm.get("summary", {})
+        checks.append(("§35 证据全绿",
+                       s35.get("pass") == 28 and s35.get("total") == 28
+                       and not s35.get("failed")))
+        checks.append(("§35 证据误差 ≤0.5%",
+                       float(s35.get("worst_rel", 1.0)) <= 5e-3))
+        checks.append(("§35 弯矩网格证据",
+                       pm.get("fem", {}).get("mesh", {}).get("dofs") == 676))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

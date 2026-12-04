@@ -19,8 +19,10 @@ FEM-Eigen 内核只有梁/杆/索/弹簧/质量单元，**没有板壳单元，�
 1. 小挠度 Kirchhoff 薄板、均质各向同性、线弹性；不含剪切变形（Mindlin）、
    大挠度、板–梁耦合与车桥耦合。
 2. 协调板单元仍有离散误差：结果必须记录网格与收敛趋势。
-3. 影响面只针对**竖向挠度响应**，不是弯矩/应力影响面，也不是 Midas
-   `/db/SINF` 的真实板单元结果；Midas 本体影响面真跑仍未取得。
+3. 影响面支持**竖向挠度**与 **Mx/My 弯矩**（后两者按 Kirchhoff
+   板弯矩正号 `Mx=-D(w_xx+ν·w_yy)`、取响应节点所在单元的曲率值）；
+   不含弯矩组合/主弯矩/应力影响面，也不是 Midas `/db/SINF` 的真实
+   板单元结果；Midas 本体影响面真跑仍未取得。
 4. 默认 `.dat` 不写板单元段，不改内核，不进能力矩阵 Y/P/N。
 """
 
@@ -205,6 +207,68 @@ class PlateMesh:
             x=[float(t) for t in self.xs], y=[float(t) for t in self.ys],
             eta=self.w_field(u))
 
+    def moment_generalized_load(self, i: int, j: int,
+                                kind: str = "mx") -> np.ndarray:
+        """在响应节点 (i,j) 的 Mx/My 广义力偶向量 f，使 ``f·u = M``。
+
+        对单元角点的 Hermite 型函数 ``Ni``，与 ``_assemble`` 的 B 矩阵
+        同口径取 ``κx = ∂²Ni/∂x²``、``κy = ∂²Ni/∂y²``，则
+
+            Mx = -D(κx + ν·κy),   My = -D(κy + ν·κx)
+
+        ``f`` 只在响应节点所在单元（右/上优先，边界自动取侧单元）的
+        16 个自由度上非零。曲率是单元内插值，边界节点与相邻单元不
+        保证逐值相同——这是 C¹ 协调元的正常离散性质，需记录口径。
+        """
+        if kind not in ("mx", "my"):
+            raise ValueError("kind 必须是 'mx' 或 'my'")
+        if not (0 <= i < self.nx_node and 0 <= j < self.ny_node):
+            raise ValueError("响应节点索引越界")
+        ei = min(i, self.spec.nx - 1)
+        ej = min(j, self.spec.ny - 1)
+        a = self.xs[ei + 1] - self.xs[ei]
+        b = self.ys[ej + 1] - self.ys[ej]
+        sx, sy = float(i - ei), float(j - ej)
+        g = np.zeros(self.ndof)
+        for ci, cj in ((0, 0), (1, 0), (1, 1), (0, 1)):
+            vx, _vx1, vx2, dx, _dx1, dx2 = _hermite(ci, sx, a)
+            vy, _vy1, vy2, dy, _dy1, dy2 = _hermite(cj, sy, b)
+            x0 = (vx, dx, vx, dx)
+            x2 = (vx2 / (a * a), dx2 / (a * a),
+                  vx2 / (a * a), dx2 / (a * a))
+            y0 = (vy, vy, dy, dy)
+            y2 = (vy2 / (b * b), vy2 / (b * b),
+                  dy2 / (b * b), dy2 / (b * b))
+            base = self.idx(ei + ci, ej + cj)
+            for d in range(4):
+                kx, ky = x2[d] * y0[d], x0[d] * y2[d]
+                if kind == "mx":
+                    g[base + d] = -self.D * (kx + self.spec.nu * ky)
+                else:
+                    g[base + d] = -self.D * (ky + self.spec.nu * kx)
+        return g
+
+    def moment_influence_surface(
+        self, response_xy: tuple[float, float], kind: str = "mx",
+        label: str | None = None,
+    ) -> InfluenceSurface2D:
+        """响应点 Mx/My 弯矩的整张影响面（一次求解 + Maxwell–Betti）。
+
+        ``eta_M(x,y) = M(响应点 | 单位竖向荷载在 (x,y))
+                     = w((x,y) | 在响应点施加 M 的广义力偶)``
+
+            单位：弯矩影响面为 N·m/m（每单位力），乘车队轴力 N 得 N·m/m。
+        """
+        i, j = self.nearest_node(*response_xy)
+        g = self.moment_generalized_load(i, j, kind)
+        u = np.zeros(self.ndof)
+        u[self.free] = np.linalg.solve(
+            self.K[np.ix_(self.free, self.free)], g[self.free])
+        return InfluenceSurface2D(
+            label=label or f"PLATE_M{kind.upper()}_{self.spec.nx}x{self.spec.ny}",
+            x=[float(t) for t in self.xs], y=[float(t) for t in self.ys],
+            eta=self.w_field(u))
+
 
 def plate_influence_surface(spec: PlateSpec, response_xy: tuple[float, float],
                             label: str | None = None) -> InfluenceSurface2D:
@@ -236,6 +300,66 @@ def navier_point_deflection(a: float, b: float, D: float, nu: float,
             denom = ((m / a) ** 2 + (n / b) ** 2) ** 2
             out += sm * sn / denom
     return 4.0 * out / (a * b * D * math.pi ** 4)
+
+
+def navier_uniform_moment(a: float, b: float, D: float, nu: float,
+                          x: float, y: float, kind: str, *,
+                          q: float = 1.0, terms: int = 121) -> float:
+    """四边简支矩形板均布荷载弯矩 Navier 双重级数（独立解析锚点）。
+
+    返回 ``Mx=-D(w_xx+ν·w_yy)`` / ``My=-D(w_yy+ν·w_xx)``，与板单元
+    ``moment_generalized_load`` 的正号一致。``D`` 保留在签名里用于
+    显式声明口径（弯矩本身与 D 无关）。
+    """
+    if kind not in ("mx", "my"):
+        raise ValueError("kind 必须是 'mx' 或 'my'")
+    if terms < 1:
+        raise ValueError("terms 必须为正整数")
+    out = 0.0
+    for m in range(1, terms + 1, 2):
+        sm = math.sin(m * math.pi * x / a)
+        for n in range(1, terms + 1, 2):
+            sn = math.sin(n * math.pi * y / b)
+            den = m * n * ((m / a) ** 2 + (n / b) ** 2) ** 2
+            fac = ((m / a) ** 2 + nu * (n / b) ** 2) if kind == "mx" else \
+                  ((n / b) ** 2 + nu * (m / a) ** 2)
+            out += fac * sm * sn / den
+    return 16.0 * q * out / math.pi ** 4
+
+
+def plate_moment_influence_surface(
+    spec: PlateSpec, response_xy: tuple[float, float], kind: str = "mx",
+    label: str | None = None,
+) -> InfluenceSurface2D:
+    """便捷入口：建板网格并计算 Mx/My 弯矩影响面。"""
+    return PlateMesh(spec).moment_influence_surface(response_xy, kind, label)
+
+
+def uniform_load_vector(mesh: PlateMesh, q: float = 1.0) -> np.ndarray:
+    """均布横向荷载的一致节点荷载向量（Navier 锚点真跑用）。"""
+    f = np.zeros(mesh.ndof)
+    for j in range(mesh.spec.ny):
+        b = mesh.ys[j + 1] - mesh.ys[j]
+        for i in range(mesh.spec.nx):
+            a = mesh.xs[i + 1] - mesh.xs[i]
+            fe = np.zeros(16)
+            for gx in _GP:
+                sx = 0.5 * (1.0 + gx)
+                for gy in _GP:
+                    sy = 0.5 * (1.0 + gy)
+                    for k, (ci, cj) in enumerate(((0, 0), (1, 0),
+                                                  (1, 1), (0, 1))):
+                        vx, _vx1, _vx2, dx, _dx1, _dx2 = _hermite(ci, sx, a)
+                        vy, _vy1, _vy2, dy, _dy1, _dy2 = _hermite(cj, sy, b)
+                        for d, (sv, tv) in enumerate(((vx, vy), (dx, vy),
+                                                      (vx, dy), (dx, dy))):
+                            fe[4 * k + d] += 0.25 * a * b * sv * tv * q
+            dofs: list[int] = []
+            for ci, cj in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                base = mesh.idx(i + ci, j + cj)
+                dofs.extend((base, base + 1, base + 2, base + 3))
+            f[dofs] += fe
+    return f
 
 
 def mesh_summary(mesh: PlateMesh) -> dict[str, Any]:
