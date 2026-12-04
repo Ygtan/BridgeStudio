@@ -44,6 +44,8 @@ SCRIPTS = [
     ROOT / "midas_compare_temp_3d.py",
     ROOT / "midas_tenscomp.py",
     ROOT / "midas_compare_tenscomp.py",
+    ROOT / "midas_dynamic_transfer.py",
+    ROOT / "midas_compare_dynamic.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -154,7 +156,7 @@ def main() -> int:
          and "不属 Midas 对拍" in text),
         ("动力解析锚点", "`V=m·Sa`" in text and "`u=Sa/ω²`" in text
          and "1.2e-06" in text),
-        ("动力 Midas 边界", "Midas `/db/SPECTR`" in text
+        ("动力 Midas 边界", "谱函数 `/db/SPFC`" in text
          and "动力结果没有 Midas 对拍" in text),
         ("车辆列阵章节", "## 14. P1-2 车辆列阵与 Tracer" in text
          and "不属 Midas 对拍" in text),
@@ -500,6 +502,35 @@ def main() -> int:
                        float(tc.get("worst_rel", 1.0)) <= 1e-6))
         checks.append(("§31 Midas 不虚报",
                        tc.get("midas", {}).get("status") == "SKIP"))
+
+    # §32 Midas 动力数据口径层（2026-12-04）
+    dyn_live = ROOT / "midas_compare_dynamic.py"
+    verify_dyn = HERE / "verify_midas_dynamic_transfer.py"
+    seg32 = text.split("## 32.", 1)[-1] if "## 32." in text else ""
+    checks.extend((
+        ("§32 动力数据口径章节", "## 32. Midas 动力数据口径" in text),
+        ("§32 27/27 全绿", "**27/27 PASS、0 失败" in seg32),
+        ("§32 脚本存在", dyn_live.is_file() and verify_dyn.is_file()
+         and (ROOT / "midas_dynamic_transfer.py").is_file()),
+        ("§32 官方端点名", all(x in seg32 for x in
+                              ("/db/SPFC", "/db/SPLC", "/db/THIS", "/db/THFC"))),
+        ("§32 纠正旧端点", "/db/SPECTR" in seg32 and "并非官方端点" in seg32),
+        ("§32 单位显式声明", "sa_unit" in seg32 and "acc_unit" in seg32),
+        ("§32 解析锚点", "Sa/ω²" in seg32 and "m·Sa" in seg32),
+        ("§32 Midas 未验证边界", "不宣称 FEM≡Midas" in seg32),
+    ))
+    dyn_result = ROOT / "out" / "midas_dynamic_transfer_result.json"
+    if dyn_result.exists():
+        dy = json.loads(dyn_result.read_text(encoding="utf-8"))
+        checks.append(("§32 证据全绿",
+                       dy.get("case") == "MIDAS_DYNAMIC_TRANSFER"
+                       and dy.get("checks") == 27 and dy.get("bad") == 0
+                       and bool(dy.get("ok"))
+                       and all(dy.get("detail", {}).values())))
+        checks.append(("§32 证据误差 ≤1e-6",
+                       float(dy.get("worst_rel", 1.0)) <= 1e-6))
+        checks.append(("§32 Midas 不虚报",
+                       dy.get("midas", {}).get("status") == "SKIP"))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

@@ -545,3 +545,19 @@
     边界：小位移单自由度全局轴，非零连接角、多自由度耦合、大转动随动、
     间隙/钩单元与脱空动力仍 N。证据 `out/midas_tenscomp_result.json`、
     `out/tenscomp_guard/tenscomp_*.dat`。
+22. **Midas 动力数据口径层与端点名纠正（2026-12-04，§32）**：核对官方
+    API Manual 索引页，纠正长期登记错误——反应谱不是 `/db/SPECTR`，
+    而是谱函数 `/db/SPFC` + 谱荷载工况 `/db/SPLC`；时程是荷载工况
+    `/db/THIS` + 时程函数 `/db/THFC`。新增 opt-in
+    `midas_dynamic_transfer.py`：显式 `sa_unit` / `acc_unit` 换算
+    （m/s²、g、cm/s²、mm/s²），谱点周期正且唯一、谱加速度非负，
+    支持 Midas 谱表文本（注释/逗号/制表符/可选表头），`apply_transfer`
+    默认不覆盖已有工况。**27/27 PASS、worst_rel=3.5e-18**：单自由度
+    `Sa=9.80665 m/s²`、`Sd=Sa/ω²=0.248405 m`、`V=m·Sa=980665 N`、
+    两阶 SRSS `0.028320 m` 逐位命中；10 项负例 + 3 项默认零污染。
+    `cases/verify_midas_dynamic_transfer.py` 37/37，既有动力守卫
+    32/32，CI 加 8v/9。**不改内核、不改默认导出、不升能力矩阵 Y/P/N**；
+    真跑对象是 `dynamic_3d` 后处理函数（质量归一合成模态），
+    Midas 本体动力真跑未取得，不宣称 FEM≡Midas。边界：不查规范谱表、
+    不构造 Midas payload、不做动力结果表对拍。证据
+    `out/midas_dynamic_transfer_result.json`。

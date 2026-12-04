@@ -660,7 +660,9 @@ PASS 计数。
 边界（不得写成已实现或已对拍）：谱由用户给定，程序不查 JTG 设计谱；
 内核只给非负有效参与质量，Γ 取正幅值，CQC 交叉项不抵消负相关振型，
 结果偏保守；不含多点激励、行波、风振、逐自由度直接积分与非线性动力；
-Midas `/db/SPECTR` 等动力端点尚未验证，动力结果没有 Midas 对拍。
+Midas 动力端点（谱函数 `/db/SPFC`、谱工况 `/db/SPLC`，时程工况 `/db/THIS`、
+时程函数 `/db/THFC`；旧登记的 `/db/SPECTR` 并非官方端点）尚未取得本体真跑，
+动力结果没有 Midas 对拍。
 
 ---
 
@@ -1331,3 +1333,43 @@ GEN 定义仍走 §29 的 `elastic_link_to_fem`，本层显式拒绝；多自由
 随动与接触/脱空动力学；迭代是线性互补的活动集算法，不是几何非线性
 本构。不改内核、不改能力矩阵 Y/P/N。
 证据：`out/midas_tenscomp_result.json`、`out/tenscomp_guard/tenscomp_*.dat`。
+
+## 32. Midas 动力数据口径层（端点名纠正 + G04 扩展）
+
+核对 Midas Civil NX 官方 API Manual 索引页后，纠正一处长期登记错误：
+反应谱不是 `/db/SPECTR`（旧登记并非官方端点），而是**谱函数
+`/db/SPFC` + 谱荷载工况 `/db/SPLC`**；时程是**荷载工况 `/db/THIS`
++ 时程函数 `/db/THFC`**。本轮只登记端点名与做数据口径转换，不构造
+Midas payload、不调用 API。
+
+新增 opt-in `midas_dynamic_transfer.py`：
+
+| Midas 数据 | FEM 落点 | 口径 |
+| --- | --- | --- |
+| `/db/SPFC` 谱点 `(T, Sa)` | `SpectrumCase` / `SpectrumPoint` | `T` 正且唯一，`Sa` 非负；单位由 `sa_unit` 显式声明（m/s²、g、cm/s²、mm/s²） |
+| `/db/THFC` 时程加速度 | `TimeHistoryCase` | `dt>0`、加速度有限；单位由 `acc_unit` 显式声明 |
+| 谱表文本 / JSON 映射 | 原始 `(T, Sa)` 对 | 注释行、逗号/制表符、可选表头；换算仍需显式单位 |
+
+写入走 `apply_transfer(..., replace=True)` 显式覆盖；默认模型无动力工况，
+`.dat` 不写任何反应谱/时程段。未知单位、空谱点、重复周期、零/负周期、
+负谱加速度、非法方向/组合、非有限加速度均显式拒绝。
+
+**解析锚点（单自由度 T=1 s、m=1e5 kg，Midas 谱点以 g 给出）**：
+
+| 量 | 解析 | FEM 后处理 | 判定 |
+| --- | ---: | ---: | --- |
+| 换算谱加速度 `Sa` | `1 g = 9.80665 m/s²` | `9.80665 m/s²` | PASS |
+| 谱位移 `Sd=Sa/ω²` | `0.248405 m` | `0.248405 m` | PASS |
+| 基底剪力 `V=m·Sa` | `980665 N` | `980665 N` | PASS |
+| 两阶 SRSS 节点位移 | `0.028320 m` | `0.028320 m` | PASS |
+
+**27/27 PASS、0 失败、worst_rel=3.5e-18**（逐位一致）。另验证 Midas 谱表
+mm/s² → m/s² 线性插值、时程 g → m/s² 换算、10 项负例与 3 项默认零污染。
+`cases/verify_midas_dynamic_transfer.py` 37/37 守卫生效：端点登记、单位
+口径、数据自检、opt-in 写入与可选真跑证据锁定。
+
+边界：本轮真跑对象是 `dynamic_3d` 的真实后处理函数（质量归一合成模态，
+形状与内核解析结果一致），**不是 Midas 本体动力真跑**，不宣称 FEM≡Midas 动力结果一致；不查 JTG 规范谱表、不构造 `/db/SPFC` `/db/SPLC`
+payload、不做动力结果表对拍；参与质量不足、Γ 取正幅值、SRSS 丢符号等
+既有边界不变。不改内核、不改能力矩阵 Y/P/N。
+证据：`out/midas_dynamic_transfer_result.json`。
