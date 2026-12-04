@@ -40,7 +40,7 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | 空间梁、变截面梁、桁架、索 | Y/P | 梁/桁架已对拍；3D CABLE 在线性内核中按 TRUSS 处理，只受拉/垂度需专用链 | 保持现有边界，补 CABLE 只受拉与 Midas 可比子集 |
-| 只受压单元、间隙、只受拉/钩单元 | N | FEM 无对应单元类型 | 优先级中；支座脱空/拉压切换场景需要 |
+| 只受压单元、间隙、只受拉/钩单元 | P（单向连接 opt-in）/ N（间隙、钩） | **§31 已补 ELNK TENS/COMP 单向连接**：Python 活动集 + FEM SPRING，拉/压切换与解析锚点 23/23 PASS；Midas 本体真跑未取得，不宣称 FEM≡Midas。独立的只受压/间隙/钩**单元**仍 N | 保持 3D 单自由度小位移边界；间隙/钩单元与支座脱空动力另立 |
 | 板单元、平面应力/应变、轴对称、实体单元 | N | BridgeStudio 桥梁数据模型只暴露梁系单元；通用库虽有 CST/Tetra，但未进入桥梁主链 | 若做局部分析需大改，不宜与梁系对标混为一谈 |
 | 自动网格、三角/四边形板网格 | N | 无 Midas 式自动网格划分 | 与板/实体单元一起评估 |
 
@@ -49,7 +49,7 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | 一般支承、点弹簧、接地弹性支承 | Y | 已对拍 CB05 | 已满足主需求 |
-| 弹性连接、刚性连接、一般连接、非线性连接 | 3D Y（GEN 刚度 / rigid）/ 2D N | **P0-2 已补 Midas payload + §29 3D 求解对等**：`midas_link_transfer.py` 把 ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE` 主从约束，32/32 PASS、worst_rel=1.7e-9；Midas 本体真跑未取得，不宣称 FEM≡Midas。TENS/COMP 与一般/非线性连接仍 N | 保持 GEN/刚性 3D 边界；只受拉/受压与非线性连接需几何非线性内核项 |
+| 弹性连接、刚性连接、一般连接、非线性连接 | 3D Y（GEN 刚度 / rigid、TENS/COMP opt-in）/ 2D N | **P0-2 已补 Midas payload + §29 3D 求解对等**：`midas_link_transfer.py` 把 ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE` 主从约束，32/32 PASS；**§31 补 TENS/COMP**：`midas_tenscomp.py` 活动集迭代 + FEM SPRING，23/23 PASS。Midas 本体真跑未取得，不宣称 FEM≡Midas。一般/非线性连接仍 N | 保持 3D 单自由度小位移边界；一般/非线性连接与多自由度耦合另立 |
 | 梁端释放、梁端刚域、板端释放 | 2D Y / 3D 刚域 Y（不含大转动） | **已闭环 2D 释放与 3D 刚域**：FEM `*RELEASE` ↔ `/db/FRLS` 5 项 0 失败；`/db/OFFS` 刚域 → 含 `ω×r` 耦合的 6 条刚体 `*CE`，刚臂解=等效弯矩解=解析（§29）。板端释放仍 N | 刚域限小位移；板端释放与大转动随动刚臂另立 |
 | 土弹簧、阻尼器、隔震支座、滞回系统 | P/N | 离散阻尼/质量已 opt-in；无 Midas seismic device 库 | P2，除非做桥梁抗震专项 |
 
@@ -177,7 +177,7 @@
 ### P0：低风险、高价值，应优先补
 
 1. **温度荷载接通（P0-1 已完成 2D，§30 补 3D 线性）**：2D 均匀经 Midas `/db/ETMP` 5 项 0 失败、梯度经 `/db/GTMP` 11/11 0 失败；3D 新增 opt-in 温度入口（alpha/h + 全局/单元温度段），闭式锚点 8/8 PASS、内核 CTest 7/7。Midas 3D 温度真跑未取得，不宣称 FEM≡Midas；JTG 非线性温度梯度仍 N。
-2. **梁端释放 / 刚域 / 弹性连接 / 刚性连接（P0-2 已完成 2D 释放 + 3D 求解对等）**：梁端释放已 FEM↔Midas 对拍；§29 新增 opt-in `midas_link_transfer.py`，ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE`、OFFS→刚体 `*CE`，32/32 PASS；Midas 本体真跑未取得，不宣称 FEM≡Midas。只受拉/受压、非零连接角、大转动刚臂仍 N。
+2. **梁端释放 / 刚域 / 弹性连接 / 刚性连接（P0-2 已完成 2D 释放 + 3D 求解对等）**：梁端释放已 FEM↔Midas 对拍；§29 新增 opt-in `midas_link_transfer.py`，ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE`、OFFS→刚体 `*CE`，32/32 PASS；**§31 补 TENS/COMP 单向连接**（活动集 + FEM SPRING，23/23 PASS）。Midas 本体真跑未取得，不宣称 FEM≡Midas。非零连接角、多自由度耦合、大转动刚臂仍 N。
 3. **七自由度梁结果闭环（P0-3 已完成）**：`beam7_results.py` 把 FEM-Eigen 已输出的 φ（第 7 DOF）与双力矩 B 接进统一结果表、CSV 与 Markdown；`midas_compare_beam7.py` 用纯弯曲悬臂梁完成 6DOF 共有子集 126 项 0 失败。翘曲正应力/剪应力、约束扭矩分解与 Midas A7 全量结果仍显式登记为边界。
 4. **结果文件一致性守卫**：已完成；后续所有新增对拍都应有“报告汇总 + 原始结果 + JSON 明细”一致性守卫。
 

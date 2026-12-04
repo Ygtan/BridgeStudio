@@ -42,6 +42,8 @@ SCRIPTS = [
     ROOT / "midas_compare_sdsp_combo.py",
     ROOT / "midas_compare_links_3d.py",
     ROOT / "midas_compare_temp_3d.py",
+    ROOT / "midas_tenscomp.py",
+    ROOT / "midas_compare_tenscomp.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -472,6 +474,32 @@ def main() -> int:
                        float(tp.get("worst_rel", 1.0)) <= 1e-6))
         checks.append(("§30 Midas 不虚报",
                        tp.get("midas", {}).get("status") == "SKIP"))
+
+    # §31 TENS/COMP 单向连接（2026-12-04）
+    tc_live = ROOT / "midas_compare_tenscomp.py"
+    verify_tc = HERE / "verify_midas_tenscomp.py"
+    seg31 = text.split("## 31.", 1)[-1] if "## 31." in text else ""
+    checks.extend((
+        ("§31 TENS/COMP 章节", "## 31. TENS/COMP 只受拉/只受压连接" in text),
+        ("§31 23/23 全绿", "**23/23 PASS、0 失败" in seg31),
+        ("§31 脚本存在", tc_live.is_file() and verify_tc.is_file()
+         and (ROOT / "midas_tenscomp.py").is_file()),
+        ("§31 active-set 口径", "活动集" in seg31 and "g > tol" in seg31),
+        ("§31 拉压解析锚点", "P/(k0+k1)" in seg31 and "P/k0" in seg31),
+        ("§31 Midas 未验证边界", "不宣称 FEM≡Midas" in seg31),
+    ))
+    tc_result = ROOT / "out" / "midas_tenscomp_result.json"
+    if tc_result.exists():
+        tc = json.loads(tc_result.read_text(encoding="utf-8"))
+        checks.append(("§31 证据全绿",
+                       tc.get("case") == "MIDAS_TENSCOMP_TO_FEM3D"
+                       and tc.get("checks") == 23 and tc.get("bad") == 0
+                       and bool(tc.get("ok"))
+                       and all(tc.get("detail", {}).values())))
+        checks.append(("§31 证据误差 ≤1e-6",
+                       float(tc.get("worst_rel", 1.0)) <= 1e-6))
+        checks.append(("§31 Midas 不虚报",
+                       tc.get("midas", {}).get("status") == "SKIP"))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

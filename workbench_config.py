@@ -390,7 +390,10 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
     t = cfg["temperature"]
     if t.get("enabled") and (float(t.get("uniform_dT") or 0.0) != 0.0
                              or t["elements"]):
-        if hasattr(model, "uniform_temperature"):
+        # 3D ModelSpec3D 已有 uniform_temperature 字段（内核 opt-in 温度入口），
+        # 但工作台的温度配置是 2D 口径（无 α / 梁高 H），不为 3D 伪造字段。
+        is_3d = "etypes" in getattr(model, "model_fields", {})
+        if hasattr(model, "uniform_temperature") and not is_3d:
             if "stages" in getattr(model, "model_fields", {}):
                 from bridge_spec import ElementTempDef as _ElemT
             else:

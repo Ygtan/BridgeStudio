@@ -527,3 +527,21 @@
     3D 温度真跑未取得（API `client does not exist`），不宣称 FEM≡Midas；
     JTG 非线性温度曲线仍 N。不改既有能力；证据 `out/midas_temp_3d_result.json`、
     `out/temp3d_guard/*.dat`。
+21. **TENS/COMP 只受拉/受压连接（2026-12-04，§31）**：补 §29 明确拒绝的
+    `/db/ELNK` `link=TENS/COMP`。FEM-Eigen 的 `SPRING` 是线性双向单元，
+    新增 opt-in `midas_tenscomp.py` 用 **Python 活动集迭代**在单自由度
+    全局轴上复现开/关：按节点坐标（转动/重合按节点号）定正方向，
+    `g>tol` 拉激活、`g<-tol` 压激活，集合稳定即收敛、重复即振荡拒绝。
+    GEN 仍走 §29 通道；多自由度、非零连接角、刚性与刚度同开、零/负刚度
+    显式拒绝。三算例（TENS 拉/压、COMP 压/拉、两支反向 TENS 两轮迭代）
+    **23/23 PASS、worst_rel=2.7e-10**，解析锚点 `P/(k0+k1)` 与 `P/k0`
+    逐值命中；7 项负例 + 3 项默认零污染（裸 `.dat` 无 `SK=`/`*CE`）。
+    `cases/verify_midas_tenscomp.py` 33/33、报告守卫扩到 227/227，
+    CI 加 8u/9。顺带修复 §30 引入的既存回归：`workbench_config.apply_config()`
+    曾把 3D `ModelSpec3D` 误判为 2D 温度模型（两者都有 `uniform_temperature`），
+    现按 `etypes` 字段识别 3D 并只记 note、不建假字段，`verify_workbench_ui`
+    恢复 50/50。**不改内核、不改默认导出、不升能力矩阵 Y/P/N**；
+    Midas 本体 TENS/COMP 真跑未取得（API 通道不可用），不宣称 FEM≡Midas。
+    边界：小位移单自由度全局轴，非零连接角、多自由度耦合、大转动随动、
+    间隙/钩单元与脱空动力仍 N。证据 `out/midas_tenscomp_result.json`、
+    `out/tenscomp_guard/tenscomp_*.dat`。
