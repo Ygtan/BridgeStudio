@@ -365,6 +365,26 @@ def build_surface_case(vehicle: MidasVehicle, lane: MidasSurfaceLane,
         scan_y=split_wheels, speed_mps=speed_mps, direction=chosen)
 
 
+def plate_surface_from_sinf(sinf: MidasInfluenceSurface, plate_spec: Any,
+                            response_xy: tuple[float, float],
+                            *, label: str | None = None) -> Any:
+    """把 ``/db/SINF`` 单元号登记与板单元影响面求解关联起来。
+
+    **只做数量一致性校验**：Midas 单元号到本模块规则网格节点没有几何映射，
+    调用方须自行保证 ``plate_spec`` 与这些单元对应。返回的 ``InfluenceSurface2D``
+    由 `plate_influence_surface` 真算得到，不是 Midas 影响面结果。
+    """
+    from plate_influence_surface import plate_influence_surface
+
+    expect = int(plate_spec.nx) * int(plate_spec.ny)
+    if len(sinf.elem_ids) != expect:
+        raise ValueError(f"SINF 单元数 {len(sinf.elem_ids)} 与板网格 {expect} 不一致；"
+                         "本层不做 Midas 单元号→规则网格的几何映射")
+    surf = plate_influence_surface(plate_spec, response_xy, label=label)
+    surf.label = label or f"SINF_{len(sinf.elem_ids)}_{surf.label}"
+    return surf
+
+
 def endpoint_names() -> tuple[str, ...]:
     """官方端点白名单（只读登记，不调用）。"""
     return tuple(sorted(MOVING_LOAD_ENDPOINTS))

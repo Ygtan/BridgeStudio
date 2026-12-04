@@ -577,3 +577,22 @@
     不升能力矩阵 Y/P/N**；Midas 本体影响面真跑未取得，不宣称
     FEM≡Midas 移动荷载一致；网格由调用方提供，不含车桥耦合/冲击与
     图形 Tracer 对拍。证据 `out/midas_moving_load_result.json`。
+24. **板单元真算二维影响面（2026-12-04，§34，G05 扩展）**：FEM-Eigen
+    无板壳单元与影响面内核入口，本轮不改内核，在 BridgeStudio opt-in
+    新增 `plate_influence_surface.py`：规则矩形 Kirchhoff 薄板，
+    **16 自由度 Hermite 张量积协调单元**（每节点 w/w_x/w_y/w_xy），
+    2×2 Gauss 组装，四边 S/C/F 与刚体模态拒绝；用 Maxwell–Betti
+    互等定理一次求解得到整张竖向挠度影响面。
+    `plate_surface_from_sinf()` 只做 `/db/SINF` 单元号与网格的**数量
+    一致性校验**，不做 Midas 单元号→几何映射。12×12 板（169 节点、
+    676 DOF）对 Navier 独立级数：中心挠度 6.25210583e-09 vs
+    6.25965767e-09 m（差 0.12%），偏心点 1.35713908e-09 vs
+    1.35713724e-09 m，互等定理逐值一致；双轴车队控制位置手算与扫描
+    同为 6.25210583e-04 N。**20/20 PASS、worst_rel=0.00121**；
+    常曲率补片、边界零位移、对称性、SINF 数量不符、非节点响应点、
+    单边支承刚体模态负例与 `.dat` 零污染全绿。
+    `cases/verify_midas_plate_surface.py` 31/31，CI 加 8x/9。
+    **不改内核、不改默认导出、不升能力矩阵 Y/P/N**；不是 Midas 本体
+    影响面真跑，不宣称 FEM≡Midas；仅竖向挠度，无弯矩/应力影响面、
+    Mindlin 剪切、大挠度、板梁耦合、车桥耦合与冲击。证据
+    `out/midas_plate_surface_result.json`。

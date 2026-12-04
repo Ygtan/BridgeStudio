@@ -81,7 +81,7 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | JTG D60 影响线包络、车道荷载组合 | Y/P | FEM 已实现并锁定 50/50 + 3366 真跑值 | 已有等价能力，但口径是本程序后处理 |
-| 车辆列阵、移动荷载工况、影响面、移动荷载 Tracer | Y（1D 后处理）/ P（2D opt-in） | **P1-2 MVP**：`vehicle_load_2d.py` 读内核影响线扫描包络与 Tracer；**§33 新增 opt-in `influence_surface_2d.py`**：`(x,y,eta)` 网格双线性插值 + 纵横向扫描，`midas_moving_load_transfer.py` 解析官方 `/db/MVHL` 轴列、`/db/SLANch` 车面、`/db/MVLDtr` 车道系数并显式单位/间距口径；43/43 PASS、worst_rel=0，网格仍由调用方提供 | Midas 本体影响面真跑与 API payload 仍 N；不宣称 FEM≡Midas；横向优化/斜交/标准车列仍拒绝 |
+| 车辆列阵、移动荷载工况、影响面、移动荷载 Tracer | Y（1D 后处理）/ P（2D opt-in） | **P1-2 MVP**：`vehicle_load_2d.py` 读内核影响线扫描包络与 Tracer；**§33** opt-in `influence_surface_2d.py` 网格扫描 + `midas_moving_load_transfer.py` 解析官方 `/db/MVHL` 轴列、`/db/SLANch` 车面、`/db/MVLDtr` 车道系数（43/43 PASS）；**§34** `plate_influence_surface.py` 用 16 DOF 协调板单元真算挠度影响面，Maxwell–Betti 一次求解，Navier 锚点 20/20 PASS、worst_rel=0.00121 | Midas 本体影响面真跑与 API payload 仍 N；不宣称 FEM≡Midas；仅竖向挠度影响面，无弯矩/应力面、Mindlin、板梁耦合；横向优化/斜交/标准车列仍拒绝 |
 | 横向车辆布置优化、冲击系数、铁路动力系数 | N/P | 冲击系数已在 JTG 后处理中有；横向优化和列车动力系数缺 | P1/P2 |
 | 移动荷载转静力荷载批处理 | P | FEM 可把车道荷载前处理成等效节点荷载，但不具备 Midas 式批量转换 | P1 |
 
@@ -184,7 +184,7 @@
 ### P1：桥梁常用工程链
 
 1. 反应谱与线性时程（**P1-1 已完成**：opt-in 模态后处理闭环；Midas 动力对拍、规范谱表、直接积分仍为边界）；
-2. 完整移动荷载车辆列阵 / 影响面 / Tracer（**P1-2 已完成 MVP + §33 opt-in**：1D 影响线 + 车队扫描 + Tracer；二维影响面网格扫描与 Midas 数据口径层 43/43 PASS；Midas 本体影响面真跑、API payload 与图形 Tracer 仍为边界）；
+2. 完整移动荷载车辆列阵 / 影响面 / Tracer（**P1-2 已完成 MVP + §33/§34 opt-in**：1D 影响线 + 车队扫描 + Tracer；二维影响面网格扫描 43/43 PASS；§34 板单元真算影响面 20/20 PASS；Midas 本体影响面真跑、API payload 与图形 Tracer 仍为边界）；
 3. 施工阶段工法向导与组合截面阶段激活（**P1-4 MVP 已完成**：既有阶段序列已参数化出表；组合截面 MAT/SECT 阶段切换无 FEM 同构输入，显式拒绝）；
 4. 钢束几何对象、批量生成、PSC 信息性辅助表（**P1-5 MVP 已完成**：3D `TendonDef` 与 `generate_tendons` 已出清单/采样/等效荷载候选/PSC 信息表；Midas PSC 向导、Tendon Profile Converter 与规范验算仍为边界）；
 5. SFD/BMD、动画、动态计算书重生成（**P1-3 MVP 已完成**：统一 SFD/BMD 明细表 + 带指纹守卫的四出口重生成；动画导出与 Midas M3 全动态仍为边界）；

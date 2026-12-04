@@ -49,6 +49,8 @@ SCRIPTS = [
     ROOT / "midas_moving_load_transfer.py",
     ROOT / "influence_surface_2d.py",
     ROOT / "midas_compare_moving_load.py",
+    ROOT / "plate_influence_surface.py",
+    ROOT / "midas_compare_plate_surface.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -563,6 +565,33 @@ def main() -> int:
         checks.append(("§33 内核真跑证据",
                        ml.get("fem", {}).get("kernel_1d_evidence", {})
                        .get("status") == "ok"))
+
+    # §34 板单元真算二维影响面（2026-12-04）
+    plate_live = ROOT / "midas_compare_plate_surface.py"
+    verify_plate = HERE / "verify_midas_plate_surface.py"
+    seg34 = text.split("## 34.", 1)[-1] if "## 34." in text else ""
+    checks.extend((
+        ("§34 板单元影响面章节", "## 34. 板单元真算二维影响面" in text),
+        ("§34 20/20 全绿", "**20/20 PASS、0 失败" in seg34),
+        ("§34 脚本存在", plate_live.is_file() and verify_plate.is_file()
+         and (ROOT / "plate_influence_surface.py").is_file()),
+        ("§34 16 自由度协调单元", "16 DOF/节点" in seg34
+         and "Maxwell–Betti" in seg34),
+        ("§34 Navier 锚点", "Navier 独立级数" in seg34
+         and "worst_rel=0.00121" in seg34),
+        ("§34 Midas 未验证边界", "不宣称 FEM≡Midas" in seg34),
+    ))
+    plate_result = ROOT / "out" / "midas_plate_surface_result.json"
+    if plate_result.exists():
+        pl = json.loads(plate_result.read_text(encoding="utf-8"))
+        s34 = pl.get("summary", {})
+        checks.append(("§34 证据全绿",
+                       s34.get("pass") == 20 and s34.get("total") == 20
+                       and not s34.get("failed")))
+        checks.append(("§34 证据误差 ≤0.5%",
+                       float(s34.get("worst_rel", 1.0)) <= 5e-3))
+        checks.append(("§34 板网格证据",
+                       pl.get("fem", {}).get("mesh", {}).get("dofs") == 676))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
