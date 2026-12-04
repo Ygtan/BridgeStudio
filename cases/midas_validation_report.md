@@ -1373,3 +1373,48 @@ mm/s² → m/s² 线性插值、时程 g → m/s² 换算、10 项负例与 3 �
 payload、不做动力结果表对拍；参与质量不足、Γ 取正幅值、SRSS 丢符号等
 既有边界不变。不改内核、不改能力矩阵 Y/P/N。
 证据：`out/midas_dynamic_transfer_result.json`。
+
+## 33. Midas 移动荷载数据口径层与二维影响面（G05，2026-12-04）
+
+§14 的 1D 车队扫描登记了边界：不是二维影响面，Midas 移动荷载端点未验证。
+按 Midas Civil NX 官方 API Manual 索引页登记端点：车辆 `/db/MVHL`（中国规范
+对象 `VEH_CN`）、线车道 `/db/LLAN`、车面 `/db/SLAN` / `/db/SLANch`、移动荷载
+工况 `/db/MVLD` / `/db/MVLDtr`、影响面单元 `/db/SINF`、分析控制 `/db/MVCT`、
+冲击系数 `/db/DYLA` / `/db/IMPF`。本轮**只登记与解析数据口径，不调用 API、
+不构造 Midas payload**。
+
+新增 opt-in 层：
+
+| 层 | 职责 | 明确口径 |
+| --- | --- | --- |
+| `midas_moving_load_transfer.py` | 解析 `LOAD_ITEMS` 轴列（`POINT_LOAD`/`POINT_DIST`）、车面 `WIDTH`/`WHEEL_SPACE`/`LANE_ITEMS`/`MV_DIR`、工况 `ITEMS` 车道系数与 `SINF` 单元号 | 荷载单位 N/kN、长度 m/cm/mm 由调用方显式给出；`POINT_DIST` 的 next/previous/cumulative 口径也必须显式给出 |
+| `influence_surface_2d.py` | 接收 `(x,y,eta)` 网格，双线性插值、网格外取零，按纵/横向偏移逐位置扫描出包络与 Tracer | 网格由调用方提供，本层不计算影响面；峰值依赖 `step_x` / `step_y` |
+
+标准车辆、均布车道/履带/列车荷载、斜交车道、横向优化、变偏移车道、轮距与
+车道系数不自洽、`MV_DIR=BOTH` 未指定行驶方向，一律显式拒绝，不替用户猜
+规范。轮距非零时每根轴等分左右轮；单列网格按横向不变的一维影响线处理，
+与 `vehicle_load_2d.moving_load_response` 逐值退化一致。
+
+**解析锚点（可分离影响面 eta_x=[0,1,2,1,0]、eta_y=[0.5,1,0.5]）**：
+
+| 场景 | 解析 | FEM 后处理 | 判定 |
+| --- | ---: | ---: | --- |
+| 单轴峰值 `P·ηmax` | 200 N | 200 N | PASS |
+| 双轴纵向叠加（轴距 1 m） | 300 N | 300 N | PASS |
+| 双轴横向偏距 1 m | 275 N | 275 N | PASS |
+| Midas 车辆轴距 2 m | 200 N | 200 N | PASS |
+| `ITEMS[1]=0.9` 车道折减 | 180 N | 180 N | PASS |
+| 轮距 1.8 m 拆左右轮 | 155 N | 155 N | PASS |
+
+**43/43 PASS、0 失败、worst_rel=0**（全部逐位命中）。另有 14 项负例与
+2 项默认零污染：解析、映射与扫描前后 `.dat` 逐字相同，默认不含 `MVLD` /
+`INFLUENCE` 段。`cases/verify_midas_moving_load.py` 49/49 守卫生效。
+
+**真跑证据的诚实边界**：真跑对象是 FEM-Eigen 内核已写出的单位荷载影响线基线
+`verify_influence_influence_lane1.txt`（5 点、max_eta=1.1161411874e-07），
+经单列抬升后由二维层按双轴 100 kN、步长 1 m 扫描，峰值
+`0.01953247077948 N` 与 1D 同链逐值一致。横向形状不是内核结果，
+**不是 Midas 二维影响面真跑**；不宣称 FEM≡Midas 移动荷载结果一致，
+不查 JTG 规范车列、不做横向车道优化与移动荷载 Tracer 图形对拍。
+不改内核、不改默认导出、不升能力矩阵 Y/P/N。证据：
+`out/midas_moving_load_result.json`。

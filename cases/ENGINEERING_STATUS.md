@@ -561,3 +561,19 @@
     Midas 本体动力真跑未取得，不宣称 FEM≡Midas。边界：不查规范谱表、
     不构造 Midas payload、不做动力结果表对拍。证据
     `out/midas_dynamic_transfer_result.json`。
+23. **Midas 移动荷载数据口径层与二维影响面（2026-12-04，§33，G05）**：按
+    官方 API Manual 登记 `/db/MVHL`、`/db/SLAN` / `/db/SLANch`、`/db/MVLDtr`、
+    `/db/SINF`、`/db/MVCT`、`/db/DYLA` / `/db/IMPF`。新增 opt-in
+    `midas_moving_load_transfer.py`（显式荷载/长度单位与 `POINT_DIST`
+    next/previous/cumulative 口径，解析中国规范用户自定义车辆轴列、车面、
+    车道系数与 SINF 单元号；标准车列/斜交/横向优化/BOTH 未定方向拒绝）
+    与 `influence_surface_2d.py`（双线性插值、网格外取零、纵横向逐位置
+    包络与 Tracer，单列网格与 1D 车队同链逐值退化）。
+    **43/43 PASS、0 失败、worst_rel=0**：单轴/双轴/横向偏距/车道折减/
+    左右轮解析锚点逐位命中；14 项负例 + 2 项零污染；内核影响线基线
+    （5 点、max_eta=1.1161411874e-07）经单列抬升真跑，峰值
+    0.01953247077948 N 与 1D 同链一致。`cases/verify_midas_moving_load.py`
+    49/49、既有车辆守卫 26/26，CI 加 8w/9。**不改内核、不改默认导出、
+    不升能力矩阵 Y/P/N**；Midas 本体影响面真跑未取得，不宣称
+    FEM≡Midas 移动荷载一致；网格由调用方提供，不含车桥耦合/冲击与
+    图形 Tracer 对拍。证据 `out/midas_moving_load_result.json`。

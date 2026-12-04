@@ -52,6 +52,8 @@ jobs:
             midas_compare_temp_3d.py \
             midas_tenscomp.py midas_compare_tenscomp.py \
             midas_dynamic_transfer.py midas_compare_dynamic.py \
+            midas_moving_load_transfer.py influence_surface_2d.py \
+            midas_compare_moving_load.py \
             dynamic_3d.py vehicle_load_2d.py \
             diagram_tables.py calcbook_regen.py \
             construction_wizard.py \
@@ -222,6 +224,9 @@ jobs:
 
       - name: 8v/9 Midas 动力数据口径守卫（端点名 + 单位 + 解析锚点）
         run: python cases/verify_midas_dynamic_transfer.py
+
+      - name: 8w/9 Midas 移动荷载与二维影响面守卫（端点 + 单位 + 退化一致性）
+        run: python cases/verify_midas_moving_load.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

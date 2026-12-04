@@ -46,6 +46,9 @@ SCRIPTS = [
     ROOT / "midas_compare_tenscomp.py",
     ROOT / "midas_dynamic_transfer.py",
     ROOT / "midas_compare_dynamic.py",
+    ROOT / "midas_moving_load_transfer.py",
+    ROOT / "influence_surface_2d.py",
+    ROOT / "midas_compare_moving_load.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -531,6 +534,35 @@ def main() -> int:
                        float(dy.get("worst_rel", 1.0)) <= 1e-6))
         checks.append(("§32 Midas 不虚报",
                        dy.get("midas", {}).get("status") == "SKIP"))
+
+    # §33 Midas 移动荷载数据口径层与二维影响面（2026-12-04）
+    ml_live = ROOT / "midas_compare_moving_load.py"
+    verify_ml = HERE / "verify_midas_moving_load.py"
+    seg33 = text.split("## 33.", 1)[-1] if "## 33." in text else ""
+    checks.extend((
+        ("§33 移动荷载章节", "## 33. Midas 移动荷载数据口径层与二维影响面" in text),
+        ("§33 43/43 全绿", "**43/43 PASS、0 失败" in seg33),
+        ("§33 脚本存在", ml_live.is_file() and verify_ml.is_file()
+         and (ROOT / "midas_moving_load_transfer.py").is_file()
+         and (ROOT / "influence_surface_2d.py").is_file()),
+        ("§33 官方端点", all(x in seg33 for x in
+                            ("/db/MVHL", "/db/SLANch", "/db/MVLDtr", "/db/SINF"))),
+        ("§33 显式口径", "POINT_DIST" in seg33 and "显式" in seg33),
+        ("§33 解析锚点", "P·ηmax" in seg33 and "worst_rel=0" in seg33),
+        ("§33 Midas 未验证边界", "不宣称 FEM≡Midas" in seg33),
+    ))
+    ml_result = ROOT / "out" / "midas_moving_load_result.json"
+    if ml_result.exists():
+        ml = json.loads(ml_result.read_text(encoding="utf-8"))
+        s33 = ml.get("summary", {})
+        checks.append(("§33 证据全绿",
+                       s33.get("pass") == 43 and s33.get("total") == 43
+                       and not s33.get("failed")))
+        checks.append(("§33 证据误差 ≤1e-9",
+                       float(s33.get("worst_rel", 1.0)) <= 1e-9))
+        checks.append(("§33 内核真跑证据",
+                       ml.get("fem", {}).get("kernel_1d_evidence", {})
+                       .get("status") == "ok"))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
