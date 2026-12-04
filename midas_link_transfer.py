@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Midas ELNK/RIGD/OFFS → FEM-Eigen 3D 的连接转换层（opt-in）。
+
+Midas 的弹性连接 / 刚性连接 / 梁端刚域在 FEM-Eigen 2D 没有对等输入，
+但 3D 内核已有两种现成能力：
+
+* ``SPRING`` 离散单元（``*EN,id,n1,n2 SK=<k> SD=<dof>``）；
+* 约束方程（``*CE``，罚函数实现 ``Σ coef·u = constant``）。
+
+本模块只做**字段与口径转换**，不宣称 FEM 与 Midas 的解逐值相同；
+是否一致由专项对拍脚本用解析锚点 / 等效建模交叉验证。
+
+铁律
+----
+1. **opt-in**：默认不 import、不改 ``ModelSpec3D.to_dat()`` 任何默认输出；
+   只有显式调用 :func:`apply_transfer` 才把转换结果写进模型副本。
+2. **单位以 FEM 为权威**：平动 N/m、转动 N·m/rad。Midas 常用 tonf/m，
+   调用方必须显式传 ``unit_scale``，不做隐式猜测。
+3. **不静默兜底**：只受拉/受压连接、非零连接角、刚度与刚性同开、
+   非法自由度编码一律显式拒绝；自由度既无刚度又不刚性时记录到
+   ``skipped``，由调用方决定是否接受。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import isfinite
+from typing import Iterable, Sequence
+
+DOF_NAMES = ("DX", "DY", "DZ", "RX", "RY", "RZ")
+"""FEM 3D 自由度序（与 Midas RIGD 六位编码位序一致）。"""
+
+_NDOF = 6
+
+
+@dataclass(frozen=True)
+class FEMSpring:
+    """一个 FEM 3D 弹簧单元（单自由度，两端节点）。"""
+
+    id: int
+    n1: int
+    n2: int
+    edof: int                       # 1..6
+    k: float                        # N/m 或 N·m/rad
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.edof <= _NDOF:
+            raise ValueError(f"弹簧自由度 {self.edof} 越界，应为 1..6")
+        if not isfinite(self.k) or self.k <= 0.0:
+            raise ValueError(f"弹簧刚度 {self.k} 必须是正的有限数")
+        if self.n1 == self.n2:
+            raise ValueError("弹簧两端节点不能相同")
+
+
+@dataclass(frozen=True)
+class FEMConstraint:
+    """一条 FEM 3D 约束方程。"""
+
+    id: int
+    constant: float
+    terms: tuple[tuple[int, int, float], ...]   # (node, dof1..6, coef)
+
+    def __post_init__(self) -> None:
+        if not self.terms:
+            raise ValueError("约束方程至少需要一个自由度项")
+        for node, dof, coef in self.terms:
+            if not 1 <= dof <= _NDOF:
+                raise ValueError(f"约束方程自由度 {dof} 越界，应为 1..6")
+            if not isfinite(coef):
+                raise ValueError("约束方程系数必须是有限数")
+
+
+@dataclass(frozen=True)
+class LinkTransfer:
+    """转换结果。``springs`` / ``constraints`` 可直接映射到 FEM 模型。"""
+
+    springs: tuple[FEMSpring, ...] = ()
+    constraints: tuple[FEMConstraint, ...] = ()
+    skipped: tuple[str, ...] = ()
+
+    def apply(self, model, *, spring_etype: int = 91):
+        """把转换结果写入 ``model`` 的**副本**，返回新模型。
+
+        ``spring_etype`` 必须是一个 ``kind == "SPRING"`` 的单元类型；
+        缺省 91 只是常用编号，调用方需在模型里显式定义它。
+        """
+        from model_spec_3d import (ConstraintEquation3D,
+                                   ConstraintEquationTerm3D, Element3D,
+                                   ElemTypeDef3D)
+
+        if self.springs:
+            etypes = {t.id: t for t in model.etypes}
+            if spring_etype not in etypes:
+                raise ValueError(f"模型未定义弹簧单元类型 {spring_etype}")
+            if str(etypes[spring_etype].kind).upper() != "SPRING":
+                raise ValueError(f"单元类型 {spring_etype} 不是 SPRING")
+
+        elements = list(model.elements)
+        used = {e.id for e in elements}
+        for sp in self.springs:
+            if sp.id in used:
+                raise ValueError(f"弹簧单元号 {sp.id} 与既有单元冲突")
+        used_ce = {c.id for c in model.ces}
+        for ce in self.constraints:
+            if ce.id in used_ce:
+                raise ValueError(f"约束方程号 {ce.id} 与既有 CE 冲突")
+
+        elements.extend(
+            Element3D(id=sp.id, etype=spring_etype, n1=sp.n1, n2=sp.n2,
+                      edof=sp.edof, spring_k=sp.k)
+            for sp in self.springs
+        )
+        # 内核 buildDofMap3D 只给「梁单元端点」或「edof>3 的离散单元端点」
+        # 分配转动自由度。刚臂节点只有 CE 引用，必须补一个 MASS 占位单元
+        # 才能承载转动自由度；MASS 不进静力 K，不改变静力解。
+        need6 = {n for ce in self.constraints
+                 for n, d, _ in ce.terms if d > 3}
+        covered: set[int] = set()
+        etype_map = {t.id: t for t in model.etypes}
+        for e in elements:
+            t = etype_map.get(e.etype)
+            kind = str(t.kind).upper() if t is not None else ""
+            if kind in ("BEAM", "BEAM7") or (e.edof > 3):
+                covered.add(e.n1)
+                covered.add(e.n2)
+        missing = sorted(need6 - covered)
+        etypes = list(model.etypes)
+        if missing:
+            mass_id = next((t.id for t in etypes
+                            if str(t.kind).upper() == "MASS"), None)
+            if mass_id is None:
+                mass_id = max((t.id for t in etypes), default=0) + 1
+                etypes.append(ElemTypeDef3D(id=mass_id, kind="MASS",
+                                            mat=1, real=1))
+            next_eid = max(used, default=0) + 1
+            for node in missing:
+                if node not in {n.id for n in model.nodes}:
+                    raise ValueError(f"CE 引用的节点 {node} 不在模型中")
+                elements.append(Element3D(id=next_eid, etype=mass_id,
+                                          n1=node, n2=node, edof=4,
+                                          point_mass=1.0))
+                next_eid += 1
+
+        ces = list(model.ces)
+        ces.extend(
+            ConstraintEquation3D(
+                id=ce.id,
+                constant=ce.constant,
+                terms=[ConstraintEquationTerm3D(node=n, dof=d, coef=c)
+                       for n, d, c in ce.terms],
+            )
+            for ce in self.constraints
+        )
+        return model.model_copy(update={"elements": elements, "ces": ces,
+                                        "etypes": etypes})
+
+
+def combine(*parts: LinkTransfer) -> LinkTransfer:
+    """合并多个转换结果，并校验单元号 / 方程号唯一。"""
+    return _merge(*parts)
+
+
+def _merge(*parts: LinkTransfer) -> LinkTransfer:
+    springs: list[FEMSpring] = []
+    constraints: list[FEMConstraint] = []
+    skipped: list[str] = []
+    ids: set[int] = set()
+    ce_ids: set[int] = set()
+    for part in parts:
+        for sp in part.springs:
+            if sp.id in ids:
+                raise ValueError(f"转换结果中弹簧单元号 {sp.id} 重复")
+            ids.add(sp.id)
+            springs.append(sp)
+        for ce in part.constraints:
+            if ce.id in ce_ids:
+                raise ValueError(f"转换结果中约束方程号 {ce.id} 重复")
+            ce_ids.add(ce.id)
+            constraints.append(ce)
+        skipped.extend(part.skipped)
+    return LinkTransfer(tuple(springs), tuple(constraints), tuple(skipped))
+
+
+def _check_lengths(values: Sequence, name: str, count: int = _NDOF) -> None:
+    if len(values) != count:
+        raise ValueError(f"{name} 必须恰好 {count} 个值，实际 {len(values)}")
+
+
+def rigid_dof_flags(code: int | str) -> tuple[bool, ...]:
+    """解析 Midas RIGD 的六位自由度编码（位序 DX DY DZ RX RY RZ）。
+
+    支持 ``111111`` / ``"100001"`` 这类写法；每一位只能是 0 或 1。
+    """
+    text = str(int(code)).zfill(6)
+    if len(text) != 6:
+        raise ValueError(f"RIGD 自由度编码 {code!r} 不能写成 6 位")
+    if any(ch not in "01" for ch in text):
+        raise ValueError(f"RIGD 自由度编码 {code!r} 只能包含 0/1")
+    return tuple(ch == "1" for ch in text)
+
+
+def elastic_link_to_fem(links: Iterable, *, next_elem_id: int = 1,
+                        next_ce_id: int = 1, unit_scale: float = 1.0) -> LinkTransfer:
+    """把 Midas ``/db/ELNK`` 定义转成 3D SPRING + 主从 CE。
+
+    ``stiffness`` 按 [SDx,SDy,SDz,SRx,SRy,SRz] 顺序；``unit_scale``
+    把 Midas 数值乘以该系数换算成 FEM 单位（N/m、N·m/rad）。
+
+    * ``kind="GEN"``：刚度>0 的自由度生成 SPRING，``rigid=True`` 的自由度
+      生成 ``u_i − u_j = 0`` 的 CE；
+    * ``kind="TENS"/"COMP"``：只受拉/只受压是几何非线性，线性 SPRING
+      无法等价表达 → 显式拒绝，不静默按 GEN 处理；
+    * ``angle != 0``：FEM SPRING 只作用于全局自由度，非零连接角需坐标
+      转换 → 显式拒绝，不静默忽略。
+    """
+    if not isfinite(unit_scale) or unit_scale <= 0.0:
+        raise ValueError("unit_scale 必须是正的有限数")
+    springs: list[FEMSpring] = []
+    ces: list[FEMConstraint] = []
+    skipped: list[str] = []
+    eid, cid = int(next_elem_id), int(next_ce_id)
+    for idx, ln in enumerate(links, start=1):
+        kind = str(getattr(ln, "link", "GEN")).upper()
+        if kind != "GEN":
+            raise ValueError(
+                f"ELNK #{idx} 的 link={kind} 是只受拉/受压非线性连接，"
+                "线性 SPRING 不能等价表达，拒绝静默转换")
+        angle = float(getattr(ln, "angle", 0.0))
+        if abs(angle) > 1e-12:
+            raise ValueError(
+                f"ELNK #{idx} 的 angle={angle} 非零，FEM SPRING 只支持全局自由度")
+        stiffness = list(getattr(ln, "stiffness", []))
+        rigid = list(getattr(ln, "rigid", []))
+        _check_lengths(stiffness, "ELNK stiffness")
+        _check_lengths(rigid, "ELNK rigid")
+        ni, nj = int(ln.node_i), int(ln.node_j)
+        if ni == nj:
+            raise ValueError(f"ELNK #{idx} 两端节点不能相同")
+        for dof0 in range(_NDOF):
+            k = float(stiffness[dof0]) * unit_scale
+            is_rigid = bool(rigid[dof0])
+            if not isfinite(k) or k < 0.0:
+                raise ValueError(
+                    f"ELNK #{idx} {DOF_NAMES[dof0]} 刚度 {k} 非法")
+            if is_rigid and abs(k) > 1e-12:
+                raise ValueError(
+                    f"ELNK #{idx} {DOF_NAMES[dof0]} 同时设了刚性与非零刚度")
+            if k > 0.0:
+                springs.append(FEMSpring(id=eid, n1=ni, n2=nj,
+                                         edof=dof0 + 1, k=k))
+                eid += 1
+            elif is_rigid:
+                ces.append(FEMConstraint(id=cid, constant=0.0,
+                                         terms=((ni, dof0 + 1, 1.0),
+                                                (nj, dof0 + 1, -1.0))))
+                cid += 1
+            else:
+                skipped.append(f"ELNK #{idx} {DOF_NAMES[dof0]}: 自由")
+    return LinkTransfer(tuple(springs), tuple(ces), tuple(skipped))
+
+
+def rigid_link_to_fem(links: Iterable, *, next_ce_id: int = 1) -> LinkTransfer:
+    """把 Midas ``/db/RIGD`` 主从约束转成 ``u_s − u_m = 0`` 的 CE。"""
+    ces: list[FEMConstraint] = []
+    cid = int(next_ce_id)
+    for idx, ln in enumerate(links, start=1):
+        flags = rigid_dof_flags(ln.dof)
+        master = int(ln.master)
+        slaves = [int(n) for n in ln.slaves]
+        if not slaves:
+            raise ValueError(f"RIGD #{idx} 没有从节点")
+        for slave in slaves:
+            if slave == master:
+                raise ValueError(f"RIGD #{idx} 主从节点相同 ({slave})")
+            for dof0, flag in enumerate(flags):
+                if flag:
+                    ces.append(FEMConstraint(
+                        id=cid, constant=0.0,
+                        terms=((slave, dof0 + 1, 1.0),
+                               (master, dof0 + 1, -1.0))))
+                    cid += 1
+    return LinkTransfer((), tuple(ces), ())
+
+
+def beam_offset_to_fem(offsets: Iterable, *,
+                       node_map: dict[int, tuple[tuple[int, int], tuple[int, int]]],
+                       next_ce_id: int = 1) -> LinkTransfer:
+    """把 Midas ``/db/OFFS`` 梁端刚域转成刚体 CE（6 条/端）。
+
+    ``node_map`` 必须给出 ``{单元号: ((i 端主节点, i 端刚臂节点),
+    (j 端主节点, j 端刚臂节点))}``；刚臂节点由调用方在模型中显式建立，
+    其坐标应与 ``i`` / ``j`` 偏移向量一致。
+    转换采用小位移刚体关系（对平移含转动耦合项）::
+
+        u_sx − u_mx − ( θy·rz − θz·ry ) = 0
+        u_sy − u_my − ( θz·rx − θx·rz ) = 0
+        u_sz − u_mz − ( θx·ry − θy·rx ) = 0
+        θ_s  − θ_m = 0
+
+    这是 Midas 刚域的几何效果表达，不是 payload 逐字段对应；大转动、
+    随动刚臂不在本层范围。
+    """
+    ces: list[FEMConstraint] = []
+    skipped: list[str] = []
+    cid = int(next_ce_id)
+    for idx, off in enumerate(offsets, start=1):
+        eid = int(off.elem)
+        if eid not in node_map:
+            raise ValueError(f"OFFS #{idx} 单元 {eid} 缺少 node_map 映射")
+        pair = node_map[eid]
+        if len(pair) != 2:
+            raise ValueError(f"OFFS #{idx} 的 node_map 必须给出 i/j 两端主从节点")
+        ends = (("i", list(off.i), pair[0]), ("j", list(off.j), pair[1]))
+        for end_name, offset, pair in ends:
+            _check_lengths(offset, f"OFFS #{idx} {end_name} 偏移", 3)
+            rx, ry, rz = (float(v) for v in offset)
+            if not all(isfinite(v) for v in (rx, ry, rz)):
+                raise ValueError(f"OFFS #{idx} {end_name} 偏移必须是有限数")
+            if abs(rx) + abs(ry) + abs(rz) <= 1e-12:
+                skipped.append(f"OFFS #{idx} {end_name}: 零偏移，无需刚臂")
+                continue
+            master, slave = pair
+            if slave is None:
+                raise ValueError(
+                    f"OFFS #{idx} {end_name} 偏移非零，必须给出刚臂节点号")
+            if master == slave:
+                raise ValueError(f"OFFS #{idx} {end_name} 主从节点不能相同")
+            rows = (
+                ((slave, 1, 1.0), (master, 1, -1.0),
+                 (master, 5, -rz), (master, 6, ry)),
+                ((slave, 2, 1.0), (master, 2, -1.0),
+                 (master, 6, -rx), (master, 4, rz)),
+                ((slave, 3, 1.0), (master, 3, -1.0),
+                 (master, 4, -ry), (master, 5, rx)),
+                ((slave, 4, 1.0), (master, 4, -1.0)),
+                ((slave, 5, 1.0), (master, 5, -1.0)),
+                ((slave, 6, 1.0), (master, 6, -1.0)),
+            )
+            for terms in rows:
+                ces.append(FEMConstraint(id=cid, constant=0.0,
+                                         terms=tuple(terms)))
+                cid += 1
+    return LinkTransfer((), tuple(ces), tuple(skipped))
+
+
+def apply_transfer(model, transfer: LinkTransfer, *, spring_etype: int = 91):
+    """:func:`LinkTransfer.apply` 的模块级别名。"""
+    return transfer.apply(model, spring_etype=spring_etype)

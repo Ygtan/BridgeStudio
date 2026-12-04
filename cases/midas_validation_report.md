@@ -1212,3 +1212,47 @@ FEM 与解析逐位一致）。实测坐标映射沿用 §25 并在本工况补�
 沉降仍是 §26/§27 的 Midas 真跑对拍，本轮组合链是 FEM 侧叠加能力补齐，
 不与 Midas 逐值对比即不宣称 FEM≡Midas 组合结果。施工阶段时变沉降仍 N。
 证据：`out/midas_sdsp_combo_result.json`、`out/sdsp_combo/sdsp_{A,B,C}.dat`。
+
+## 29. Midas 连接 → FEM 3D 对标（ELNK / RIGD / OFFS）
+
+Midas 独有的连接边界在 FEM-Eigen 2D 无同构输入（§P0-2 原登记为
+Midas-only），但 3D 内核已有 `SPRING` 离散单元与 `*CE` 罚函数约束方程。
+本轮新增 opt-in 转换层 `midas_link_transfer.py`，**不改内核、不改默认导出**：
+
+| Midas | FEM 3D 落点 | 口径 |
+| --- | --- | --- |
+| `/db/ELNK` 刚度 | `*EN … SK=<k> SD=<dof>` | 6 自由度逐一展开，平动 N/m、转动 N·m/rad |
+| `/db/ELNK` rigid / `/db/RIGD` | `*CE` → `u_i−u_j=0` | RIGD 六位编码按 DX DY DZ RX RY RZ 解析 |
+| `/db/OFFS` 刚域 | 6 条刚体 `*CE` | 含 `ω×r` 平动耦合；零偏移端跳过 |
+
+单位以 FEM 为权威，调用方须显式传 `unit_scale`；TENS/COMP 只受拉/受压、
+非零连接角、刚性与刚度同开、非 0/1 的 RIGD 编码一律显式拒绝。
+
+**算例 A（两接地弹簧 + RIGD 强制同位移）**：k1=1e5、k2=2e5 N/m，
+P=3000 N。解析 `δ=P/(k1+k2)=0.01000 m`；FEM 耦合解 u2≈+0.010000001、
+u3≈+0.009999999。去掉 CE 后退化为 u2=P/k1=0.03000、u3=0；给节点 3
+单独加载得 u3=P/k2=0.01500，证明两条弹簧与 CE 各自生效。
+
+**算例 B（OFFS 刚臂偏心 H=0.5 m）**：悬臂梁 L=10 m、EI=2e7 N·m²，
+刚臂端受 P=−1000 N，等效梁端弯矩 `M=−H·P=+500 N·m`。按 FEM 3D
+符号约定（弯矩项与数学梁公式反号）：
+
+- `u_z = P·L³/(3EI) − M·L²/(2EI) = −0.017916667 m`
+- `θ_y = −P·L²/(2EI) + M·L/(EI) = +0.002750000 rad`
+
+刚臂 CE 解、梁端等效弯矩解与解析值三方逐值一致，刚体关系
+`u3 = u2 − H·θ2` 亦成立。刚臂节点原本只有平动自由度，转换层自动补一个
+MASS 占位单元把节点升到 6 自由度；MASS 不进静力刚度矩阵，不扰动结果。
+
+**32/32 PASS、0 失败、worst_rel=1.7e-9**（残差来自 CE 罚函数，绝对量级
+1e-9）。另验证 12 项负例与 4 项默认零污染：默认 `.dat` 不含 `SK=`、
+`*CE`、`*CE_PARAMETER`。
+
+`cases/verify_midas_links_3d.py` 35/35 守卫生效：转换层纯函数性质、
+单位换算、负例拒绝、零污染与有证据时锁定真跑值。
+
+边界：Midas 本体 `/db/ELNK` `/db/RIGD` `/db/OFFS` 真跑**未取得**
+（本机 API 通道返回 `client does not exist`），本轮是 FEM 侧对标能力补齐
++ 解析/等效建模交叉验证，**不宣称 FEM≡Midas 连接结果逐值一致**；
+只受拉/受压连接、非零连接角、大转动随动刚臂、2D 侧连接仍不支持。
+证据：`out/midas_links_3d_result.json`、`out/link_guard/case_{a,b}_*.dat`。

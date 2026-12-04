@@ -40,6 +40,7 @@ SCRIPTS = [
     ROOT / "midas_compare_sdsp_3d.py",
     ROOT / "settlement_combo.py",
     ROOT / "midas_compare_sdsp_combo.py",
+    ROOT / "midas_compare_links_3d.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -419,6 +420,32 @@ def main() -> int:
                        and all(cb.get("detail", {}).values())))
         checks.append(("§28 证据误差 ≤1e-6",
                        float(cb.get("worst_rel", 1.0)) <= 1e-6))
+
+    # §29 Midas 连接 → FEM 3D 专项（2026-12-04）
+    links_live = ROOT / "midas_compare_links_3d.py"
+    transfer_live = ROOT / "midas_link_transfer.py"
+    verify_links = HERE / "verify_midas_links_3d.py"
+    seg29 = text.split("## 29.", 1)[-1] if "## 29." in text else ""
+    checks.extend((
+        ("§29 连接对标章节", "## 29. Midas 连接 → FEM 3D" in text),
+        ("§29 32/32 全绿", "**32/32 PASS、0 失败" in seg29),
+        ("§29 脚本存在", links_live.is_file() and transfer_live.is_file()
+         and verify_links.is_file()),
+        ("§29 单位口径", "unit_scale" in seg29 and "N·m/rad" in seg29),
+        ("§29 Midas 未验证边界", "不宣称 FEM≡Midas" in seg29),
+    ))
+    links_result = ROOT / "out" / "midas_links_3d_result.json"
+    if links_result.exists():
+        lk = json.loads(links_result.read_text(encoding="utf-8"))
+        checks.append(("§29 证据全绿",
+                       lk.get("case") == "MIDAS_LINKS_TO_FEM3D"
+                       and lk.get("checks") == 32 and lk.get("bad") == 0
+                       and bool(lk.get("ok"))
+                       and all(lk.get("detail", {}).values())))
+        checks.append(("§29 证据误差 ≤1e-6",
+                       float(lk.get("worst_rel", 1.0)) <= 1e-6))
+        checks.append(("§29 Midas 不虚报",
+                       lk.get("midas", {}).get("verified") is False))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

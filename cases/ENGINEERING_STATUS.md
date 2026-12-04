@@ -502,3 +502,17 @@
     非线性/脱空/接触拒绝；Midas 组合真跑为可选证据，本轮 API 通道
     不可用未取得，不虚报对拍；施工阶段时变沉降仍 N。
     证据 `out/midas_sdsp_combo_result.json`、`out/sdsp_combo/*.dat`。
+19. **Midas 连接 → FEM 3D 对标（2026-12-04，§29）**：新增 opt-in
+    `midas_link_transfer.py`，ELNK 刚度 → 3D `SPRING`（`SK=`/`SD=`）、
+    ELNK rigid / RIGD → `*CE` 主从约束、OFFS 刚域 → 含 `ω×r` 耦合的
+    6 条刚体 `*CE`；单位以 FEM 为权威，显式 `unit_scale`。
+    算例 A 双接地弹簧+RIGD：`δ=P/(k1+k2)=0.01 m`，去 CE 退化为
+    `P/k1=0.03`；算例 B 悬臂刚臂偏心 0.5 m：`u2=−0.017916667 m`、
+    `θ2y=+0.00275 rad`，刚臂解=等效弯矩解=解析（FEM 弯矩项反号口径），
+    **32/32 PASS、worst_rel=1.7e-9**（CE 罚函数残差）。
+    `cases/verify_midas_links_3d.py` 35/35；12 项负例 + 4 项零污染
+    （默认 `.dat` 无 `SK=`/`*CE`）。**不改任何源码/内核**；
+    刚臂节点自动补 MASS 占位升 6 自由度，不进静力 K。边界：
+    Midas 本体真跑未取得（API `client does not exist`），不宣称
+    FEM≡Midas；TENS/COMP、非零连接角、大转动刚臂与 2D 连接仍不支持。
+    证据 `out/midas_links_3d_result.json`、`out/link_guard/*.dat`。
