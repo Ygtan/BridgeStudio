@@ -53,6 +53,8 @@ SCRIPTS = [
     ROOT / "midas_compare_plate_surface.py",
     ROOT / "midas_compare_plate_moment.py",
     ROOT / "midas_compare_plate_principal.py",
+    ROOT / "moment_combo.py",
+    ROOT / "midas_compare_moment_combo.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -653,6 +655,43 @@ def main() -> int:
                              float(fem36.get("control_off_My", 0.0)))))
         checks.append(("§36 主弯矩三态证据",
                        th36.get("principal_pure_twist") == [2.0, -2.0]))
+
+    # §37 板弯矩组合设计值（2026-12-05）
+    combo_live = ROOT / "midas_compare_moment_combo.py"
+    verify_combo = HERE / "verify_midas_moment_combo.py"
+    seg37 = text.split("## 37.", 1)[-1] if "## 37." in text else ""
+    checks.extend((
+        ("§37 弯矩组合设计值章节", "## 37. 板弯矩组合设计值" in text),
+        ("§37 39/39 全绿", "**39/39 PASS、0 失败" in seg37),
+        ("§37 脚本存在",
+         combo_live.is_file() and verify_combo.is_file()
+         and (ROOT / "moment_combo.py").is_file()),
+        ("§37 非线性不可交换口径", "非线性不可交换" in seg37
+         and "M1(γ_G·G + γ_Q·Q)" in seg37 and "上界" in seg37),
+        ("§37 JTG 系数复用", "combination.ALL" in seg37
+         and "1.2/1.4" in seg37),
+        ("§37 严格不可交换证据", "10.69%" in seg37),
+        ("§37 Midas 未验证边界", "不宣称 FEM≡Midas" in seg37),
+    ))
+    combo_result = ROOT / "out" / "midas_moment_combo_result.json"
+    if combo_result.exists():
+        mmc = json.loads(combo_result.read_text(encoding="utf-8"))
+        s37 = mmc.get("summary", {})
+        checks.append(("§37 证据全绿",
+                       s37.get("pass") == 39 and s37.get("total") == 39
+                       and not s37.get("failed")))
+        checks.append(("§37 证据误差 ≤0.1%",
+                       float(s37.get("worst_rel", 1.0)) <= 1e-3))
+        th37, fem37 = mmc.get("theory", {}), mmc.get("fem", {})
+        checks.append(("§37 控制 M1 证据逐值",
+                       abs(float(fem37.get("control", {}).get("m1", 0.0))
+                           - float(th37.get("control", {}).get("m1", 1.0)))
+                       <= 1e-8 * abs(float(th37.get("control", {}).get("m1", 1.0)))))
+        checks.append(("§37 次可加性上界证据",
+                       float(th37.get("naive_upper", 0.0))
+                       >= float(fem37.get("correct_m1", 0.0)) - 1e-9))
+        checks.append(("§37 严格不可交换证据",
+                       float(th37.get("dom_rel_diff", 0.0)) > 0.05))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

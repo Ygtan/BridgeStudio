@@ -57,6 +57,7 @@ jobs:
             plate_influence_surface.py midas_compare_plate_surface.py \
             midas_compare_plate_moment.py \
             midas_compare_plate_principal.py \
+            moment_combo.py midas_compare_moment_combo.py \
             dynamic_3d.py vehicle_load_2d.py \
             diagram_tables.py calcbook_regen.py \
             construction_wizard.py \
@@ -239,6 +240,9 @@ jobs:
 
       - name: 8z/9 Mxy/主弯矩/应力影响面守卫（三面联合扫描 + 闭式锚点）
         run: python cases/verify_midas_plate_principal.py
+
+      - name: 8aa/9 板弯矩组合设计值守卫（JTG 组合 + 主弯矩非线性不可交换 + 零污染）
+        run: python cases/verify_midas_moment_combo.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
