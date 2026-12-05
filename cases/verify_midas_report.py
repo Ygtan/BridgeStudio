@@ -58,6 +58,7 @@ SCRIPTS = [
     ROOT / "midas_compare_g08_nonlinear.py",
     ROOT / "principal_stress_envelope.py",
     ROOT / "midas_compare_principal_stress.py",
+    ROOT / "midas_compare_principal_stress_native.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -760,6 +761,33 @@ def main() -> int:
         checks.append(("§39 朴素 180° 证据",
                        abs(float(cb39.get("naive_span_deg", 0.0)) - 180.0)
                        < 1e-9))
+
+    # §40 Midas 本体主应力公式对拍（2026-12-05，LIVE）
+    seg40 = text.split("## 40.", 1)[-1] if "## 40." in text else ""
+    checks.extend((
+        ("§40 本体对拍章节", "## 40. Midas 本体板结果表" in text),
+        ("§40 20/20 LIVE", "**20/20 PASS、status=LIVE**" in seg40),
+        ("§40 脚本与守卫存在",
+         (ROOT / "midas_compare_principal_stress_native.py").is_file()
+         and (HERE / "verify_midas_principal_stress_native.py").is_file()),
+        ("§40 结果表口径", "PLATEFORCEUL" in seg40
+         and "PLATESTRESSG" in seg40 and "6/h²" in seg40),
+        ("§40 误差证据", "3.68e-12" in seg40 and "5.31e-12" in seg40),
+        ("§40 公式口径边界", "后处理公式" in seg40
+         and "不是" in seg40 and "不升" in seg40),
+    ))
+    native_result = ROOT / "out" / "midas_principal_stress_native_result.json"
+    if native_result.exists():
+        mn = json.loads(native_result.read_text(encoding="utf-8"))
+        s40 = mn.get("summary", {})
+        checks.append(("§40 证据 LIVE", mn.get("status") == "LIVE"))
+        checks.append(("§40 证据 20/20",
+                       s40.get("pass") == 20 and s40.get("total") == 20
+                       and not s40.get("failed")))
+        th40 = mn.get("theoretic", {})
+        checks.append(("§40 误差 <1e-9",
+                       float(th40.get("max_rel_moment", 1.0)) < 1e-9
+                       and float(th40.get("max_rel_stress", 1.0)) < 1e-9))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

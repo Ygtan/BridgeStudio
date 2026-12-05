@@ -679,3 +679,16 @@
     σ1 单点方向 ≠ 方向包络端点（合成反例差 45°）；恒载须线弹性；
     Midas 本体主应力真跑不可用，不宣称 FEM≡Midas；不升 Y/P/N。
     证据 `out/midas_principal_stress_result.json`。
+30. **Midas 本体板结果表 × FEM 主应力公式对拍（2026-12-05，§40，LIVE）**：
+    本机 Midas GUI 启动恢复云端 API 通道，真实建 2×2 薄板（4×3 m、
+    t=0.2、E=3e10、ν=0.2、四边简支、中心力 −1000 N）→ `/doc/anal`
+    → `/post/table` 读 `PLATEFORCEUL`（Mxx/Myy/Mxy/Mmax/Mmin/弯矩角）
+    与 `PLATESTRESSG`（Top/Bot Sig-XX/YY/XY/Sig-Max/Min/ANG）。
+    **FEM 公式逐值复现 Midas 本体**：M1/M2 3.68e-12、主应力 5.31e-12、
+    弯矩角 1.42e-13°、应力角 4.69e-13°、Top/Bot 反对称 4/4。
+    **20/20 PASS、status=LIVE**；守卫 20/20（证据缺失 SKIP 不虚报）。
+    **边界**：这是主应力**后处理公式**口径对拍，不是 FEM 板单元
+    绝对弯矩 == Midas 板单元（16 DOF Kirchhoff vs Midas 薄板）；
+    σ1/σ2 直接取应力张量主值不再乘 6/h²；轴角按 180° 周期比较；
+    不改内核、不写默认 `.dat`、不升 Y/P/N。
+    证据 `out/midas_principal_stress_native_result.json`。

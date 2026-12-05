@@ -1697,5 +1697,52 @@ opt-in 口径层：不进默认 `.dat`、不调用内核求解器、不升能力
 **口径边界（必须登记）**：σ1≥σ2 是代数值，σ1 max 对应下表面最大拉、
 σ2 min 对应上表面最大压，不是 von Mises 或主应力差设计值；恒载须来自
 线弹性静力工况；方向覆盖弧 ≥π/2 时方向分散，不得当作单一主方向；
-影响面仍是 §34~§36 的 Kirchhoff 协调板 opt-in 结果，Midas 本体主应力
-真跑不可用，**不宣称 FEM≡Midas**。证据 `out/midas_principal_stress_result.json`。
+影响面仍是 §34~§36 的 Kirchhoff 协调板 opt-in 结果；§39 当时 Midas 本体
+通道不可用，**不宣称 FEM≡Midas 影响面**；该边界已由 §40 用 Midas 本体
+真跑补齐「主应力公式口径」对拍（非影响面整体）。证据
+`out/midas_principal_stress_result.json`。
+
+## 40. Midas 本体板结果表 × FEM 主应力公式对拍（2026-12-05，LIVE）
+
+§39 明确登记「未与 Midas 本体对拍」。本节补上真正的 Midas 本体真跑：
+本机 Midas GUI（`D:/Program Files/CVLw.exe`）启动后恢复云端 API 通道，
+真实建板模型 → `/doc/anal` 求解 → `/post/table` 读回板结果表，把 Midas
+自己算出的弯矩/应力三分量代入 FEM 的主应力公式，逐值复现 Midas 的
+主弯矩/主应力/主轴角。
+
+**模型**：4×3 m 矩形板、t=0.2 m、E=3e10 Pa、ν=0.2，2×2 薄板单元
+（Midas `PLATE` `STYPE=2`），四边简支，中心节点竖向集中力 −1000 N。
+本机 `.mcb` 与结果 JSON 归档于 `out/midas_principal_stress_native*`。
+
+**结果表口径（Midas 官方 JSON Manual 实测钉死）**：
+- `PLATEFORCEUL` 单位长度板力：Mxx/Myy/Mxy/Mmax/Mmin 与两个 Angle
+  列（第 10 列是轴向力角，第 16 列才是弯矩主轴角）；每单元 5 行，
+  只取 `Node=Cent`；
+- `PLATESTRESSG` 板应力：每单元 5 行 × Top/Bot 两组同名列，按列位置
+  区分；Sig-XX/YY/XY 是厚度方向的面内应力，主值直接取应力张量特征值，
+  **不再乘 6/h²**（6/h² 只用于从单位宽度弯矩换算表面应力）。
+
+| 对拍量 | Midas 本体 | FEM 公式复现 | 相对差 |
+| --- | ---: | ---: | ---: |
+| M1 = Mmax（4 单元） | 逐值 | `principal_moments(Mxx,Myy,Mxy)` | 3.68e-12 |
+| M2 = Mmin | 逐值 | 同上 | 3.68e-12 |
+| 弯矩主轴 Angle | 逐值 | `principal_angle` | 1.42e-13° |
+| σ1 = Sig-Max（Top/Bot） | 逐值 | 应力张量主值 | 5.31e-12 |
+| σ2 = Sig-Min | 逐值 | 同上 | 5.31e-12 |
+| 应力主轴 ANG | 逐值 | `atan2(2Sxy,Sxx−Syy)/2` | 4.69e-13° |
+| Top/Bot 反对称 | 等值反号 | 主值互换 | 4/4 |
+
+**20/20 PASS、status=LIVE**；守卫 `cases/verify_midas_principal_stress_native.py`
+20/20（证据缺失时 SKIP，不虚报本体对拍）。联合包络证据：Midas 本体
+Mmax 包络 104.8762 = FEM 主弯矩包络，且 > max(Mx=42.4336, My=61.8913)，
+再次证明主弯矩联合扫描不可由单分量包络替代。
+
+**口径边界（必须登记）**：这是对**主应力后处理公式**的本体对拍——
+用 Midas 真实板单元结果验证 FEM σ1/σ2/θp 公式与 Midas 本体一致；
+**不是**「FEM 板单元位移/弯矩 == Midas 板单元」（16 DOF Kirchhoff vs
+Midas 薄板，绝对弯矩值不作逐值宣称）。轴角按周期 180° 比较；Midas
+弯矩角/应力角分属不同表，不混用。不改内核、不写默认 `.dat`、不升
+Y/P/N。证据 `out/midas_principal_stress_native_result.json`（`out/` 被
+gitignore，不随仓库分发；换机器后须在有 Midas GUI+API 的环境重跑
+`midas_compare_principal_stress_native.py` 取新证据，守卫无证据时 SKIP
+不虚报）。
