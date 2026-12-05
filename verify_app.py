@@ -369,8 +369,20 @@ def main() -> int:
                 _fu = at.get("file_uploader")
             except Exception:                       # noqa: BLE001
                 _fu = []
-            check("互导块出现 .mct + APDL 两个上传口", len(_fu) == 2,
-                  f"{len(_fu)} 个")
+            # P1 工作台上线后，同页还有 4 个导入口（T–Sa / 时程 / 轴列 /
+            # 完整配置）。旧判据 len(_fu)==2 只数总数，会把新增能力误判为
+            # 回归；改为按 label 断言"互导两口仍在"，工作台 4 口单独守卫，
+            # 语义只增不减。
+            _fulabels = [str(getattr(x, "label", "")) for x in _fu]
+            check("互导块 .mct + APDL 两个上传口均在",
+                  any("MIDAS .mct" in s for s in _fulabels)
+                  and any("ANSYS APDL" in s for s in _fulabels),
+                  f"{len(_fu)} 个：" + "、".join(_fulabels[:2]))
+            _wb_csv = sum("CSV" in s for s in _fulabels)
+            _wb_cfg = sum("完整高级配置" in s for s in _fulabels)
+            check("P1 工作台 4 个导入口均在",
+                  _wb_csv == 3 and _wb_cfg == 1,
+                  f"CSV={_wb_csv}，配置={_wb_cfg}")
             _u3src = (Path(__file__).resolve().parent / "ui_3d.py").read_text(
                 encoding="utf-8")
             check("ui_3d 含 APDL 只读导入面板（不覆盖 doc）",
