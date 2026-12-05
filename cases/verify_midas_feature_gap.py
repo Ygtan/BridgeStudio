@@ -66,6 +66,11 @@ def main() -> int:
         ("G08 GUI 复核边界", "当前 Midas API / GUI 对拍不可用" in text
          and "CB3D14 `.mcb`" in text and "20 步/50 迭代" in text
          and "cases/midas_validation_report.md` §10.3" in text),
+        ("G08 §38 口径层已补", "§38 已补（2026-12-05" in text
+         and "g08_nonlinear.py" in text and "amp=3(tan a−a)/a³" in text
+         and "20.33138507 vs 内核 20.33138614" in text
+         and "不升 Y/P/N" in text and "不宣称 FEM≡Midas" in text
+         and "回退荷载控制" in text),
         ("P1-6 已完成", "P1-6 已完成" in text
          and "performance_benchmark.py" in text and "scale_scan" in text
          and "不与 Midas 比性能" in text and "exe SHA256" in text),

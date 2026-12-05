@@ -55,6 +55,7 @@ SCRIPTS = [
     ROOT / "midas_compare_plate_principal.py",
     ROOT / "moment_combo.py",
     ROOT / "midas_compare_moment_combo.py",
+    ROOT / "midas_compare_g08_nonlinear.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -692,6 +693,35 @@ def main() -> int:
                        >= float(fem37.get("correct_m1", 0.0)) - 1e-9))
         checks.append(("§37 严格不可交换证据",
                        float(th37.get("dom_rel_diff", 0.0)) > 0.05))
+
+    # §38 G08 非线性分析产品化口径层（2026-12-05）
+    seg38 = text.split("## 38.", 1)[-1] if "## 38." in text else ""
+    checks.extend((
+        ("§38 G08 章节", "## 38. G08 非线性分析产品化" in text),
+        ("§38 41/41 全绿", "**41/41 PASS" in seg38),
+        ("§38 脚本与模块存在",
+         (ROOT / "g08_nonlinear.py").is_file()
+         and (ROOT / "midas_compare_g08_nonlinear.py").is_file()
+         and (HERE / "verify_g08_nonlinear.py").is_file()),
+        ("§38 P-Delta 闭式口径", "3(tan a − a)/a³" in seg38
+         and "π/2)√(P/Pcr)" in seg38 and "1.328877796" in seg38),
+        ("§38 λ₁ 联动与 Euler 锚点", "P/Pcr = (P/P_ref)/λ₁" in seg38
+         and "20.33138507" in seg38 and "20.33138614" in seg38),
+        ("§38 阶段顺序对照", "0.003666667" in seg38
+         and "0.004000000" in seg38 and "回退" in seg38),
+        ("§38 Midas 边界", "不宣称 FEM≡Midas" in seg38
+         and "不升能力矩阵 Y/P/N" in seg38),
+    ))
+    g08_result = ROOT / "out" / "midas_g08_nonlinear_result.json"
+    if g08_result.exists():
+        g08 = json.loads(g08_result.read_text(encoding="utf-8"))
+        s38 = g08.get("summary", {})
+        checks.append(("§38 证据 41/41",
+                       s38.get("pass") == 41 and s38.get("total") == 41))
+        checks.append(("§38 证据误差 ≤0.1%",
+                       float(s38.get("worst_rel_vs_ansys_csv", 1.0)) <= 1e-3))
+        checks.append(("§38 Midas 本体标为不可用",
+                       "unavailable" in str(s38.get("midas_native", ""))))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))
