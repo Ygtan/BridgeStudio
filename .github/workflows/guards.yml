@@ -244,6 +244,9 @@ jobs:
       - name: 8aa/9 板弯矩组合设计值守卫（JTG 组合 + 主弯矩非线性不可交换 + 零污染）
         run: python cases/verify_midas_moment_combo.py
 
+      - name: 8ab/9 独立包同步脚本守卫（临时目录备份/同步/校验闭环）
+        run: python cases/verify_independent_pkg_sync.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all
