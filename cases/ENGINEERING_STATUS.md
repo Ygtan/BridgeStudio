@@ -692,3 +692,29 @@
     σ1/σ2 直接取应力张量主值不再乘 6/h²；轴角按 180° 周期比较；
     不改内核、不写默认 `.dat`、不升 Y/P/N。
     证据 `out/midas_principal_stress_native_result.json`。
+31. **3D 温度 ETMP/GTMP FEM↔Midas 本体对拍（2026-12-05，§41，LIVE）**：
+    真实建 3D 梁并经 Midas `/db/ETMP` `/db/GTMP` → `/doc/anal` →
+    `/post/table`：均匀升温固端轴力 480000 N×2、简支自由伸长 0.0024 m；
+    梯度升温固端弯矩 4800 N·m×2、简支跨中 DZ=0.003 m。FEM 同模型
+    `N=-480000 N`、`My=-4800 N·m`、跨中 UZ=0.003 m；3D 弯矩符号反号
+    按绝对值对拍。**13/13 PASS、LIVE、worst_rel=4.34e-19**；守卫
+    `cases/verify_midas_temp_3d_live.py` 23/23（证据缺失 SKIP）。
+    边界：只覆盖线弹性均匀温度与 TZ/HZ 线性梯度，不含 JTG 非线性
+    温度梯度；不改内核、不写默认 `.dat`、不升 Y/P/N。
+    证据 `out/midas_temp_3d_live_result.json`。
+32. **3D NSPR+RIGD FEM↔Midas 本体对拍（2026-12-05，§42，LIVE）**：
+    ELNK `/db/ELNK` 写入成功但 DZ 刚度未进入分析，位移等同无弹簧梁，
+    **不宣称 ELNK 已对拍**。改走 `/db/NSPR` + `/db/RIGD`：Midas u2/u3
+    `1.24843945e-05 m`，FEM 同构 BEAM+SPRING+`*CE` `1.24843950e-05 /
+    1.24843920e-05 m`，RIGD/CE 均强制 u2=u3。**7/7 PASS、LIVE、
+    worst_rel=2.51e-12**；守卫 `cases/verify_midas_nspr_3d_live.py`
+    15/15。边界：只声明 NSPR/RIGD，小位移 3D；ELNK GEN、TENS/COMP、
+    OFFS 本体真跑仍未取得，保持 P 不升格。
+    证据 `out/midas_nspr_3d_live_result.json`。
+33. **Midas 官方可下载算例来源核验（2026-12-05，§43）**：从 Midas
+    技术支持页下载 `10_Cable_Stayed_Forward.mcb` 与 PDF 到
+    `out/midas_official_examples/`，`.mcb` SHA256
+    `ffca8044d28c2b5ab3ff41003cb77dcc6282f7889980bd5516cb966105a7da86`
+    与 §19 已用官方模型逐位一致；§19 的 FEM 反建 PASS 不重跑。同页
+    索力调优、倒拆/正装、Unknown 索力模型与 AASHTO 拱桥教程只登记
+    来源与功能边界，不虚报 FEM 复现 PASS。

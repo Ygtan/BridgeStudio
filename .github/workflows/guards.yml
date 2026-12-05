@@ -259,6 +259,12 @@ jobs:
       - name: 8ae/9 Midas 本体主应力公式对拍守卫（LIVE 证据锁定，缺失 SKIP）
         run: python cases/verify_midas_principal_stress_native.py
 
+      - name: 8af/9 Midas 3D 温度本体对拍守卫（ETMP/GTMP，缺失 SKIP）
+        run: python cases/verify_midas_temp_3d_live.py
+
+      - name: 8ag/9 Midas 3D NSPR+RIGD 本体对拍守卫（缺失 SKIP）
+        run: python cases/verify_midas_nspr_3d_live.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all

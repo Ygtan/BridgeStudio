@@ -48,8 +48,8 @@
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 一般支承、点弹簧、接地弹性支承 | Y | 已对拍 CB05 | 已满足主需求 |
-| 弹性连接、刚性连接、一般连接、非线性连接 | 3D Y（GEN 刚度 / rigid、TENS/COMP opt-in）/ 2D N | **P0-2 已补 Midas payload + §29 3D 求解对等**：`midas_link_transfer.py` 把 ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE` 主从约束，32/32 PASS；**§31 补 TENS/COMP**：`midas_tenscomp.py` 活动集迭代 + FEM SPRING，23/23 PASS。Midas 本体真跑未取得，不宣称 FEM≡Midas。一般/非线性连接仍 N | 保持 3D 单自由度小位移边界；一般/非线性连接与多自由度耦合另立 |
+| 一般支承、点弹簧、接地弹性支承 | Y | 2D CB05 已对拍；**§42 新增 3D NSPR+RIGD 本体真跑 7/7 PASS、worst_rel=2.51e-12**，Midas 接地弹簧 ↔ FEM SPRING/`*CE` | 已满足主需求；ELNK 本体真跑另立 |
+| 弹性连接、刚性连接、一般连接、非线性连接 | 3D Y（GEN 刚度 / rigid、TENS/COMP opt-in）/ 2D N | **P0-2 已补 Midas payload + §29 3D 求解对等**：`midas_link_transfer.py` 把 ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE` 主从约束，32/32 PASS；**§31 补 TENS/COMP**：`midas_tenscomp.py` 活动集迭代 + FEM SPRING，23/23 PASS。Midas 本体 ELNK/GEN、TENS/COMP、OFFS 真跑未取得；**§42 只把 NSPR+RIGD 3D 小位移通道升为 LIVE 对拍**（7/7 PASS）。一般/非线性连接仍 N | 保持 3D 单自由度小位移边界；ELNK 刚度未进 Midas 分析的通道问题、多自由度耦合与大转动刚臂另立 |
 | 梁端释放、梁端刚域、板端释放 | 2D Y / 3D 刚域 Y（不含大转动） | **已闭环 2D 释放与 3D 刚域**：FEM `*RELEASE` ↔ `/db/FRLS` 5 项 0 失败；`/db/OFFS` 刚域 → 含 `ω×r` 耦合的 6 条刚体 `*CE`，刚臂解=等效弯矩解=解析（§29）。板端释放仍 N | 刚域限小位移；板端释放与大转动随动刚臂另立 |
 | 土弹簧、阻尼器、隔震支座、滞回系统 | P/N | 离散阻尼/质量已 opt-in；无 Midas seismic device 库 | P2，除非做桥梁抗震专项 |
 
@@ -58,7 +58,7 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | 节点荷载、梁分布荷载、自重 | Y | 已对拍 | 保持 |
-| 温度荷载 / 非线性温度梯度 | 2D Y / 3D Y（线性均匀+梯度） | **P0-1 + §30 已完成**：2D 均匀经 `/db/ETMP` 5 项 0 失败、梯度经 `/db/GTMP` 11/11 0 失败（`M=EIαΔT/H`）；3D 新增 opt-in `alpha/h` + `*TEMPERATURE`/`*ELEMENT_TEMPERATURE`，固结轴力 `−EAαΔT`、端矩 `−EIαΔT/h`，8/8 PASS 逐位一致，内核 CTest 7/7。Midas 3D 温度真跑未取得（API `client does not exist`），不宣称 FEM≡Midas | 保持线性均匀/梯度；JTG 非线性温度曲线仍 N |
+| 温度荷载 / 非线性温度梯度 | 2D Y / 3D Y（线性均匀+梯度） | **P0-1 + §30 已完成**：2D 均匀经 `/db/ETMP` 5 项 0 失败、梯度经 `/db/GTMP` 11/11 0 失败（`M=EIαΔT/H`）；3D 新增 opt-in `alpha/h` + `*TEMPERATURE`/`*ELEMENT_TEMPERATURE`，固结轴力 `−EAαΔT`、端矩 `−EIαΔT/h`，8/8 PASS 逐位一致，内核 CTest 7/7。**§41 已补 3D 本体真跑**：`/db/ETMP` 固端轴力 480000 N×2、简支自由伸长 0.0024 m；`/db/GTMP` 固端弯矩 4800 N·m×2、简支跨中 0.003 m，FEM 同值，**13/13 PASS、LIVE、worst_rel=4.34e-19** | 保持线性均匀/梯度；JTG 非线性温度曲线仍 N |
 | 压力荷载、平面荷载、楼面荷载 | N | 主要服务板/实体模型 | 与板单元一起评估 |
 | 流体荷载、波浪荷载、疲劳荷载 | N | 无对应对象 | P2/场景驱动 |
 | 强制位移、支座沉降组 | 2D/3D Y（单工况）+ 组合链 Y（叠加层） | **单工况已完成**：`BoundaryDef.value` / `Boundary3D.value` → FEM `*BOUNDARY` 第三列 ↔ Midas `/db/SDSP` 真跑，两端固结梁单端沉降各 15/15 PASS、worst_rel=3e-9（§26/§27）。**组合链已补**：opt-in `settlement_combo.py` 按 `U_comb=Σc_i·U_i` 叠加多沉降工况，23/23 PASS、worst_rel=0（§28）；只在线弹性静力成立，Midas 组合真跑为可选证据未取得，施工阶段时变沉降仍 N | 保持直梁边界；Midas 组合真跑通道与时变沉降另立 |

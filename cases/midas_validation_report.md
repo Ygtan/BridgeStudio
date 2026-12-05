@@ -1746,3 +1746,61 @@ Y/P/N。证据 `out/midas_principal_stress_native_result.json`（`out/` 被
 gitignore，不随仓库分发；换机器后须在有 Midas GUI+API 的环境重跑
 `midas_compare_principal_stress_native.py` 取新证据，守卫无证据时 SKIP
 不虚报）。
+
+---
+
+## 41. 3D 温度 ETMP/GTMP FEM↔Midas 本体对拍（2026-12-05，LIVE）
+
+§30 此前只有 FEM 3D 温度入口 + 闭式锚点，Midas 本体 3D `/db/ETMP`
+`/db/GTMP` 真跑未取得。本轮本机 GUI/API 通道在线，补上真实建模 →
+`/doc/anal` → `/post/table` 的本体对拍：
+
+- 均匀升温两端固结：Midas 轴力 480000 N ×2；FEM `N=-480000 N`；解析
+  `EAαΔT=480000 N`。
+- 均匀升温简支：Midas 自由端 DX=0.0024 m；FEM 同值；解析 `αΔT L=0.0024 m`。
+- 梯度升温两端固结：Midas 端弯矩 4800 N·m ×2；FEM `My=-4800 N·m`；
+  解析 `EIαΔT/h=4800 N·m`（3D 弯矩符号反号，按绝对值对拍）。
+- 梯度升温简支：Midas 跨中 DZ=0.003 m；FEM 节点 2 UZ=0.003 m；
+  解析 `αΔT L²/(8h)=0.003 m`。
+- 两类温度均不产生轴力污染（简支均匀固端 FX=0，梯度固端 FX=0）。
+
+**13/13 PASS、status=LIVE、worst_rel=4.34e-19**。守卫
+`cases/verify_midas_temp_3d_live.py` 23/23（证据缺失时 SKIP）。边界：
+只覆盖 3D 梁线弹性均匀温度与 TZ/HZ 线性梯度，不含 JTG 非线性温度
+梯度与施工阶段温度；不改内核、不写默认 `.dat`、不升 Y/P/N。证据
+`out/midas_temp_3d_live_result.json`（`out/` gitignore，换机需重跑
+`midas_compare_temp_3d_live.py`）。
+
+## 42. 3D NSPR + RIGD FEM↔Midas 本体对拍（2026-12-05，LIVE）
+
+§29 的 ELNK/RIGD/OFFS 此前只有 FEM 侧转换 + 解析锚点。本轮尝试
+Midas 本体 `/db/ELNK` 真跑，API 能写入 `SDR`，但同一模型分析时 DZ
+刚度未进入结果，位移等同无弹簧梁；**不据此宣称 ELNK 已对拍**。
+改走已验证的 `/db/NSPR` 接地弹簧 + `/db/RIGD` 主从：
+
+- Midas 3D 梁 + 节点 2/3 DZ 接地弹簧 + RIGD `DOF=1000`；
+- FEM 同构 BEAM + SPRING + `*CE` 真跑；
+- `u2_midas=1.24843945e-05 m` vs `u2_fem=1.24843950e-05 m`；
+  `u3_midas=1.24843945e-05 m` vs `u3_fem=1.24843920e-05 m`；
+  RIGD/CE 均强制 `u2=u3`。
+
+**7/7 PASS、status=LIVE、worst_rel=2.51e-12**。守卫
+`cases/verify_midas_nspr_3d_live.py` 15/15。边界：只声明 NSPR/RIGD
+小位移 3D 对拍；**ELNK GEN、TENS/COMP、OFFS 刚臂仍未取得本体真跑**，
+保持 P 而不升格。证据 `out/midas_nspr_3d_live_result.json`。
+
+## 43. 可下载 Midas 官方算例的来源核验（2026-12-05）
+
+按用户要求检索了 Midas 官方技术支持附件。下载
+`10_Cable_Stayed_Forward.mcb` 与 `10. Cable Stayed Forward.pdf`
+到 `out/midas_official_examples/`，`.mcb` 的 SHA256 为
+`ffca8044d28c2b5ab3ff41003cb77dcc6282f7889980bd5516cb966105a7da86`，
+与 §19 已用的 `out/midas_reference/official_cable_models/` 源文件逐位一致。
+因此 §19 的 FEM 反建与 7 工况 × 35 节点 × 6 分量位移 PASS 已有官方
+下载来源背书；本轮**不重跑**已完成对拍。
+
+同页还提供 `22 Cable Force Tuning`、`8 Cable Stayed Forward Unknown`、
+`2 Cable Stayed Backward` 等官方模型；另有 AASHTO 单跨拱桥教程压缩包。
+这些算例涉及索力调优未知荷载系数、倒拆/正装施工阶段、移动荷载 AASHTO
+HL93 或非线性时程，当前 FEM 主链无同口径完整映射，本轮只登记来源与
+功能边界，不虚报复现 PASS。
