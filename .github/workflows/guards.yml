@@ -56,6 +56,7 @@ jobs:
             midas_compare_moving_load.py \
             plate_influence_surface.py midas_compare_plate_surface.py \
             midas_compare_plate_moment.py \
+            midas_compare_plate_principal.py \
             dynamic_3d.py vehicle_load_2d.py \
             diagram_tables.py calcbook_regen.py \
             construction_wizard.py \
@@ -235,6 +236,9 @@ jobs:
 
       - name: 8y/9 板弯矩影响面守卫（广义力偶 + Navier 均布弯矩 + 互等）
         run: python cases/verify_midas_plate_moment.py
+
+      - name: 8z/9 Mxy/主弯矩/应力影响面守卫（三面联合扫描 + 闭式锚点）
+        run: python cases/verify_midas_plate_principal.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
