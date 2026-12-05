@@ -56,6 +56,8 @@ SCRIPTS = [
     ROOT / "moment_combo.py",
     ROOT / "midas_compare_moment_combo.py",
     ROOT / "midas_compare_g08_nonlinear.py",
+    ROOT / "principal_stress_envelope.py",
+    ROOT / "midas_compare_principal_stress.py",
 ]
 CASES = ["CB01", "CB02", "CB03", "CB04", "CB05", "NL01", "NL03",
          "NL04", "NL05", "NL06"]
@@ -722,6 +724,42 @@ def main() -> int:
                        float(s38.get("worst_rel_vs_ansys_csv", 1.0)) <= 1e-3))
         checks.append(("§38 Midas 本体标为不可用",
                        "unavailable" in str(s38.get("midas_native", ""))))
+
+    # §39 主应力 σ1/σ2 与 θp 方向包络（2026-12-05）
+    seg39 = text.split("## 39.", 1)[-1] if "## 39." in text else ""
+    checks.extend((
+        ("§39 主应力包络章节", "## 39. 板主应力" in text),
+        ("§39 79/79 全绿", "**79/79 PASS" in seg39),
+        ("§39 脚本与模块存在",
+         (ROOT / "principal_stress_envelope.py").is_file()
+         and (ROOT / "midas_compare_principal_stress.py").is_file()
+         and (HERE / "verify_principal_stress.py").is_file()),
+        ("§39 圆统计口径", "doubling angle" in seg39
+         and "最小覆盖弧" in seg39 and "180°" in seg39 and "2°" in seg39),
+        ("§39 不可交换证据", "45°" in seg39 and "σ1 控制方向" in seg39),
+        ("§39 显著性阈值边界", "min_sigma_fraction=0.05" in seg39
+         and "concentrated=False" in seg39),
+        ("§39 Midas 未验证边界", "不宣称 FEM≡Midas" in seg39
+         and "不升能力矩阵 Y/P/N" in seg39),
+    ))
+    stress_result = ROOT / "out" / "midas_principal_stress_result.json"
+    if stress_result.exists():
+        ps = json.loads(stress_result.read_text(encoding="utf-8"))
+        s39 = ps.get("summary", {})
+        checks.append(("§39 证据全绿",
+                       s39.get("pass") == 79 and s39.get("total") == 79
+                       and not s39.get("failed")))
+        checks.append(("§39 证据误差 ≤0.1%",
+                       float(s39.get("worst_rel", 1.0)) <= 1e-3))
+        checks.append(("§39 Midas 本体未伪装",
+                       "not claimed" in str(ps.get("midas_native", ""))))
+        cb39 = ps.get("theory", {}).get("circular_boundary", {})
+        checks.append(("§39 覆盖弧 2° 证据",
+                       abs(float(cb39.get("cover_span_deg", 0.0)) - 2.0)
+                       < 1e-9))
+        checks.append(("§39 朴素 180° 证据",
+                       abs(float(cb39.get("naive_span_deg", 0.0)) - 180.0)
+                       < 1e-9))
 
     gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
     checks.append(("密钥配置已忽略", "midas_api_config.json" in gitignore))

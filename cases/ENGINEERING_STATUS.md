@@ -665,3 +665,17 @@
     时成立，阶段顺序是解析示意非 FEM 真跑、不是 Midas 回退荷载控制；
     Midas 非线性 API/GUI 通道不可用，不宣称 FEM≡Midas；不升 Y/P/N。
     证据 `out/midas_g08_nonlinear_result.json`。
+29. **板主应力 σ1/σ2 与 θp 方向包络（2026-12-05，§39）**：
+    新增 opt-in `principal_stress_envelope.py`，补第 27 条边界的
+    「无主应力方向包络」。① σ1=6M1/h²、σ2=6M2/h² 逐位置重组后取
+    包络，σ1 max 与 σ2 min 控制位置可不同；② θp 是轴方向（周期 π），
+    用 doubling angle φ=2θ 求**最小覆盖弧**，跨 ±90° 边界锚点
+    89°/91°/−89° 的真值 2°（朴素 min/max 错报 180°），并给圆均值、
+    集中性判据与控制位置；③ `min_sigma_fraction=0.05` 排除近零应力
+    的 atan2 噪声，σ1/σ2 包络不受阈值影响。
+    **79/79 PASS、worst_rel=1.33e-15**；守卫 68/68。
+    **边界**：σ1/σ2 为代数值（下表面最大拉/上表面最大压），非 von
+    Mises 或主应力差设计值；覆盖弧 ≥π/2 时方向分散、不伪装单一方向；
+    σ1 单点方向 ≠ 方向包络端点（合成反例差 45°）；恒载须线弹性；
+    Midas 本体主应力真跑不可用，不宣称 FEM≡Midas；不升 Y/P/N。
+    证据 `out/midas_principal_stress_result.json`。
