@@ -265,6 +265,9 @@ jobs:
       - name: 8ag/9 Midas 3D NSPR+RIGD 本体对拍守卫（缺失 SKIP）
         run: python cases/verify_midas_nspr_3d_live.py
 
+      - name: 8ah/9 Midas 施工过程本体对拍守卫（STAG/STCT，缺失 SKIP）
+        run: python cases/verify_midas_stage_live.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all

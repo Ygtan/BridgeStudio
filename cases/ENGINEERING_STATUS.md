@@ -718,3 +718,14 @@
     与 §19 已用官方模型逐位一致；§19 的 FEM 反建 PASS 不重跑。同页
     索力调优、倒拆/正装、Unknown 索力模型与 AASHTO 拱桥教程只登记
     来源与功能边界，不虚报 FEM 复现 PASS。
+34. **施工过程计算 FEM↔Midas 本体对拍（2026-12-06，§44，LIVE）**：
+    打通 `/db/STAG`+`/db/STCT`+`/db/GRUP`/`/db/BNGR`/`/db/LDGR`
+    施工阶段链路，`/doc/anal` 真跑。线性施工阶段工况表为成桥态解，
+    Midas P1/P2 工况逐节点 DZ 与 FEM 同工况成桥态真跑逐值一致，
+    **16/16 PASS、LIVE、worst_rel=8.00e-07**；FEM 真两阶段链增量/
+    累计与闭式锚点同轮验证。守卫 `cases/verify_midas_stage_live.py`
+    21/21（证据缺失 SKIP）。边界：仅线弹性施工阶段，无时变/几何
+    非线性/索力调整/正装倒拆；Midas 阶段累计位移表未取得，不宣称
+    FEM≡Midas 累计位移逐值 PASS；CB3D13 与 D 类仍保持未对拍。不改
+    内核、不写默认 `.dat`、不升 Y/P/N。证据
+    `out/midas_stage_live_result.json`。

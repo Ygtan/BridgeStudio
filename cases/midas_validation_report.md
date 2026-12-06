@@ -1804,3 +1804,50 @@ Midas 本体 `/db/ELNK` 真跑，API 能写入 `SDR`，但同一模型分析时 
 这些算例涉及索力调优未知荷载系数、倒拆/正装施工阶段、移动荷载 AASHTO
 HL93 或非线性时程，当前 FEM 主链无同口径完整映射，本轮只登记来源与
 功能边界，不虚报复现 PASS。
+
+## 44. 施工过程计算 FEM↔Midas 本体对拍（2026-12-06，LIVE）
+
+按用户「验证施工过程计算」要求，首次打通 Midas 施工阶段在线通道并完成
+FEM↔Midas 本体真跑对拍。**这是 D 类施工阶段路径的第一条 Midas 证据**，
+此前 §11.4 把 CB3D13 等列为「未对拍（施工阶段路径）」，本节的仅有最小
+模型对拍不改变那一批算例的状态。
+
+### 44.1 Midas 施工阶段 API 链路（本地实测可用）
+
+- 端点：`/db/STAG`（阶段定义）、`/db/STCT`（分析控制）、`/db/GRUP`
+  （结构组）、`/db/BNGR`（边界组）、`/db/LDGR`（荷载组）。结构组用
+  `N_LIST`/`E_LIST` 挂节点单元；边界组须在 `/db/CONS` 的 ITEMS 里带
+  `GROUP_NAME` 关联，否则 `/doc/anal` 报「边界条件没有定义」；荷载组
+  须在 `/db/CNLD` 的 ITEMS 里带 `GROUP_NAME`，否则阶段激活不到荷载。
+- 分析控制：`iINC_NLA=0`（线性）、`iNLA_TYPE=1`（累积）、
+  `bINC_TDE=false`（关时变）、`bLAST_FINAL=true`。`/doc/anal` 真跑通过。
+- 结果：线性施工阶段下 `/post/table DISPLACEMENTG` 按荷载工况读到的
+  是该工况作用在**成桥态结构**上的解——P2 工况下 node2 有非零曲率
+  （RY=6.25e-3）可证不是「阶段2 瞬时构型」。`cs_stage` 累计表在本机
+  返回全零、`DISP_OPT` 三模式结果一致，故不宣称 Midas 阶段累计位移
+  逐值 PASS。
+
+### 44.2 模型与结果
+
+3 节点 2 单元悬臂梁（x=0/5/10 m），E=3e10、A=1、I=1e-3；CS1 激活
+单元1 并在 node2 施加 -5000 N，CS2 激活单元2 并在 node3 施加 -5000 N。
+
+- Midas 工况表：P1(ST) node2 DZ=-6.944444e-3、node3=-1.736111e-2；
+  P2(ST) node2=-1.736111e-2、node3=-5.555556e-2。
+- FEM 同工况成桥态（单阶段全激活 + 单荷载，`example_3d_grillage` 真跑）
+  逐节点逐值一致，**worst_rel=8.00e-07**（FEM 报告 7 位有效数字舍入）。
+- FEM 真正两阶段链：阶段包络 `disp`=各阶段增量（阶段1 未激活 N3=0，
+  阶段2 增量 N3=-5.555556e-2），成桥态 `final_disp`=累计（N2=-2.430556e-2、
+  N3=-5.555556e-2），闭式 `PL³/3EI`、`P·a²(3L−a)/6EI` 逐项命中。
+
+**16/16 PASS、worst_rel=8.00e-07**。守卫
+`cases/verify_midas_stage_live.py` 21/21（证据缺失 SKIP 不虚报）。
+证据 `out/midas_stage_live_result.json`、`out/midas_stage_live.mcb`。
+
+### 44.3 边界
+
+只覆盖**线弹性施工阶段**（无时变/徐变、无几何非线性、无索力调整、
+无正装倒拆）。Midas 阶段累计位移表未取得，累计值由 FEM 两阶段链 +
+Midas 分工况叠加互证，不宣称 FEM≡Midas 的施工阶段累计位移逐值一致；
+CB3D13、D 类 10 项、官方倒拆/正装算例仍保持未对拍。不改内核、不写
+默认 `.dat`、不升能力矩阵 Y/P/N。
