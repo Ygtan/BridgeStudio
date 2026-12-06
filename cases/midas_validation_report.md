@@ -701,7 +701,8 @@ Midas 动力端点（谱函数 `/db/SPFC`、谱工况 `/db/SPLC`，时程工况 
   显式拒绝，既有建造器默认不被改动，2D 逐跨真跑有内力。
 
 边界：这是既有阶段序列的参数化向导，**不是 Midas ILM/FCM/MSS/FSM 工法向导**；
-组合截面阶段切换 MAT/SECT 与一般顶推工法在 FEM-Eigen 无同构输入，显式拒绝。
+一般顶推工法在 FEM-Eigen 无同构输入，显式拒绝；组合截面阶段切换 MAT/SECT
+亦不由本向导自动推断，后续 §48 另给显式 CSCS → separate-element 转换器。
 本节不并入任何 Midas PASS 计数。
 
 ---
@@ -1954,3 +1955,50 @@ LIVE 证据检查。
 结论不变：动力与移动荷载保持数据口径层/离线守卫，**不宣称
 Midas 本体数值对拍**。证据 `out/midas_dyn_mv_result_recheck.json`
 （SKIP，非 LIVE）。
+
+## 48. 组合截面分阶段激活：Midas CSCS DB 本体回读 + FEM 等效（2026-12-06，DB LIVE / 结果表 SKIP）
+
+按推荐顺序处理 FEM 没有但 Midas 桥梁施工计算必需的下一项。Midas 官方
+端点 `/db/CSCS`（Composite Section for Construction Stage）可写入并回读
+组合截面部件、参与阶段与用户自定义刚度；FEM-Eigen `*STAGE` 不支持阶段
+直接切换 MAT/SECT，因此本轮新增 `midas_composite_stage.py`，把 CSCS
+显式转成 **separate-element 阶段切换模型**，不改内核、不发明 `.dat` 语法。
+
+### 48.1 转换口径
+
+- 只接受 `TYPE=USER` 且部件给出 `STIFF_USER` 的 CSCS；`GENERAL`
+  截面库自动计算刚度不读取，避免把不同刚度口径混为一谈。
+- `ASTAGE` 表示截面激活阶段；部件 `CSTAGE` 为空表示该阶段即参与，
+  非空则按该施工阶段参与。阶段顺序取 `/db/STAG` 的 `NO` / 键序。
+- `MTYPE=ELEM` 用调用方显式给的 `element_E`；`MTYPE=MATL` 用显式
+  `material_E[材料号]`；缺 E 即拒绝，不猜值。
+- `CYP/CYM/CZP/CZM` 按 Midas 截面特性口径解释为中和轴到部件 ±y/±z
+  边缘纤维距离，部件形心取 `(p-m)/2`；按 `E_i/E_ref` 做 EA、EI 平行轴
+  换算。扭转 G 由显式 `poisson` 参数换算，只用于三维梁自由度检查。
+- 输出模型去掉原梁单元，改为每阶段一套同节点、互斥激活的重复梁单元；
+  原模型不被修改，`loads_by_stage` 显式传入阶段荷载。
+
+### 48.2 本体证据与 FEM 真跑
+
+Midas 本体建立 2 单元 10 m 悬臂 + 组合截面 + CS1/CS2 两阶段；
+`TYPE=USER` 部件刚度：钢梁 `A=0.02, Iyy=0.001, z=(0.7-0)/2=0.35`，
+混凝土板 `A=0.33, Iyy=0.002, z=(-0.1-0)/2=-0.05`，`E_s=2e11`，
+`E_c=3e10`。POST 后 GET 回读，`SEC/ASTAGE/TYPE`、两个部件的
+`PART/MTYPE/MAT/CSTAGE/AGE` 与全部 `STIFF_USER` 数值逐项一致。
+
+转换后：CS1 只激活钢梁，`A=0.02, Iy=0.001`；CS2 钢梁+板均激活，
+`A*=0.0695`、`Iy*=0.00357913669`、`z*=0.0651079137`。FEM 两阶段
+separate-element 模型真跑，最终 DZ `-0.000465662 m`，与换算截面悬臂
+解析 `-0.000465661642 m` 一致。**15/15 PASS，DB LIVE + FEM 真跑**。
+证据 `out/midas_composite_stage_result.json`；离线守卫
+`cases/verify_midas_composite_stage.py` **34/34 PASS**。
+
+### 48.3 边界
+
+Midas 本机 `DISPLACEMENTG` / `COMPSECTBEAMFORCE` /
+`COMPSECTBEAMSTRESS` 在该组合截面施工阶段工况下仍返回空表，
+**结果表 SKIP**：本节不宣称 FEM≡Midas 组合截面数值结果，只证明
+CSCS 本体数据回读、阶段语义转换和 FEM 换算截面模型可运行。
+不含时变、徐变、收缩、温度、剪力滞后、板梁耦合、大挠度与材料
+非线性；`GENERAL` 自动截面库、tapered 组合截面、未知材料 E 显式拒绝。
+不改 FEM-Eigen 内核、不写默认 `.dat`、不升能力矩阵 Y/P/N。

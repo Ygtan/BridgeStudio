@@ -27,14 +27,17 @@ SCOPE_NOTE = (
     "本向导只把既有建造器已经写出的 `*STAGE` 序列参数化并出阶段计划表；"
     "不新增 FEM-Eigen 内核能力，不等于 Midas ILM/FCM/MSS/FSM 工法向导。"
     "组合截面分阶段激活（阶段切换 MAT/SECT）与一般顶推工法在 FEM-Eigen 2D/3D "
-    "没有同构输入，本向导显式拒绝，不生成假阶段属性。"
+    "没有同构输入，本向导不自动推断、不生成假阶段属性；Midas CSCS 需走 "
+    "midas_composite_stage.py 的显式 separate-element 转换（§48）。"
 )
 
 
 UNSUPPORTED: dict[str, str] = {
     "组合截面阶段激活": (
-        "FEM-Eigen `*STAGE` 只支持单元激活/钝化与阶段荷载，不支持阶段切换 "
-        "MAT/SECT；请用 separate-element 替代建模并显式登记边界，不能写成本程序已实现。"),
+        "通用向导不自动推断 Midas 组合截面；FEM-Eigen `*STAGE` 只支持单元激活/"
+        "钝化与阶段荷载，不支持直接切换 MAT/SECT。请显式调用 "
+        "`midas_composite_stage.build_composite_stage_model()` 生成 "
+        "separate-element 阶段模型，并登记结果表 SKIP 边界。"),
     "顶推施工": (
         "一般顶推工法无既有阶段建造器；仅支持悬索桥索鞍顶推的 "
         "`jack_stages` 专项口径，不能把索鞍顶推冒充全桥顶推施工。"),

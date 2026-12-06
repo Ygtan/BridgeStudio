@@ -90,8 +90,8 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | 施工阶段激活/钝化、阶段荷载组 | Y | FEM `*STAGE` 已接通；**§44 补最小模型 Midas 本体 LIVE 对拍**：`/db/STAG`+`/db/STCT`+`/db/GRUP`/`/db/BNGR`/`/db/LDGR` 真跑，线性施工阶段工况表 FEM≡Midas 16/16 PASS、worst_rel=8e-7；仅线弹性，Midas 阶段累计位移表与正装倒拆未取得，不宣称累计逐值 PASS | 保持线性边界；时变/几何非线性/索力调整施工阶段另立 |
-| 斜拉/悬索/悬臂浇筑等施工工法向导 | Y（既有阶段序列 opt-in）/ Y | **P1-4 已完成**：`construction_wizard.py` 把 2D 逐跨、2D/3D 斜拉悬臂、3D 拱肋吊装、3D 梁格逐跨的既有建造器参数化成阶段计划表；不等于 Midas ILM/FCM/MSS/FSM | 保持边界；组合截面阶段激活仍不支持 |
-| 组合截面分阶段激活、钢管混凝土阶段 | P | FEM 有组合体系与时变阶段，但不是 Midas 式组合截面阶段属性 | P1 |
+| 斜拉/悬索/悬臂浇筑等施工工法向导 | Y（既有阶段序列 opt-in）/ Y | **P1-4 已完成**：`construction_wizard.py` 把 2D 逐跨、2D/3D 斜拉悬臂、3D 拱肋吊装、3D 梁格逐跨的既有建造器参数化成阶段计划表；不等于 Midas ILM/FCM/MSS/FSM，也不自动推断组合截面 | 保持边界；显式 CSCS 转换见 §48 |
+| 组合截面分阶段激活、钢管混凝土阶段 | P（opt-in CSCS 转换） | **§48**：新增 `midas_composite_stage.py`，把 Midas `/db/CSCS`+`/db/STAG` 的 TYPE=USER 部件刚度/参与阶段转成 FEM separate-element 阶段切换；DB 本体回读 15/15 PASS、FEM 换算截面真跑；Midas 组合截面结果表为空，结果表 SKIP，不宣称 FEM≡Midas | 保持 P；GENERAL 自动截面库、tapered、时变/徐变/收缩与板梁耦合仍边界 |
 | 预拱度/施工线形控制、阶段安全验算 | P/N | 有 κ0 与制造线形辅助，但不是 Midas A4 全线形控制闭环 | P2 |
 | 施工阶段结果图、阶段历史、重启动分析 | P/N | FEM 有阶段报告，缺 Midas 式交互结果表/重启动 | P2 |
 
@@ -192,7 +192,7 @@ Midas 非线性 API/GUI 通道仍不可用，不宣称 FEM≡Midas；回退荷�
 
 1. 反应谱与线性时程（**P1-1 已完成**：opt-in 模态后处理闭环；Midas 动力对拍、规范谱表、直接积分仍为边界）；
 2. 完整移动荷载车辆列阵 / 影响面 / Tracer（**P1-2 已完成 MVP + §33/§34 opt-in**：1D 影响线 + 车队扫描 + Tracer；二维影响面网格扫描 43/43 PASS；§34 板单元真算挠度影响面 20/20 PASS；§35 板弯矩 Mx/My 影响面 28/28 PASS；§36 Mxy/主弯矩/应力影响面 29/29 PASS；§37 弯矩组合设计值 39/39 PASS；§39 σ1/σ2 与 θp 轴方向包络 79/79 PASS；§40 Midas 本体板结果表主应力公式对拍 20/20 PASS（LIVE）；Midas 本体影响面真跑、API payload 与图形 Tracer 仍为边界）；
-3. 施工阶段工法向导与组合截面阶段激活（**P1-4 MVP 已完成**：既有阶段序列已参数化出表；组合截面 MAT/SECT 阶段切换无 FEM 同构输入，显式拒绝）；
+3. 施工阶段工法向导与组合截面阶段激活（**P1-4 MVP 已完成**：既有阶段序列已参数化出表；**§48 已补 Midas CSCS → separate-element 显式转换，DB 本体回读 15/15 + FEM 真跑，结果表 SKIP**；通用向导仍不自动推断，GENERAL/tapered/时变仍为边界）；
 4. 钢束几何对象、批量生成、PSC 信息性辅助表（**P1-5 MVP 已完成**：3D `TendonDef` 与 `generate_tendons` 已出清单/采样/等效荷载候选/PSC 信息表；**§46 已补 Midas TDNA/TDNT Profile Converter 数据口径本体回读 12/12 LIVE**；Midas PSC 向导与规范应力/伸长量验算仍为边界）；
 5. SFD/BMD、动画、动态计算书重生成（**P1-3 MVP 已完成**：统一 SFD/BMD 明细表 + 带指纹守卫的四出口重生成；动画导出与 Midas M3 全动态仍为边界）；
 6. 大规模求解性能基准（**P1-6 已完成**：FEM 内部小/中/大三档绝对基准；不比 Midas 性能）。

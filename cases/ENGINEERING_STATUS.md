@@ -761,3 +761,17 @@
     与 `MV1(MV:max)` / `MV1(MV:min)` 的 `DISPLACEMENTG` 仍为空。
     动力/移动荷载保持数据口径层与受阻边界，不宣称 Midas 本体数值
     对拍。证据 `out/midas_dyn_mv_result_recheck.json`（SKIP）。
+38. **组合截面分阶段激活 CSCS 本体回读 + FEM 等效（2026-12-06，§48，DB LIVE / 结果表 SKIP）**：
+    新增 `midas_composite_stage.py`，把 Midas `/db/CSCS` +
+    `/db/STAG` 转成 FEM separate-element 阶段切换模型。真实写入并 GET
+    回读 `TYPE=USER` 两部件组合截面：钢梁 `A=0.02/Iyy=0.001`、
+    混凝土板 `A=0.33/Iyy=0.002`，`PART/MTYPE/MAT/CSTAGE/AGE` 与
+    `STIFF_USER` 逐项一致。CS1 只激活钢梁；CS2 换算 `A*=0.0695`、
+    `Iy*=0.00357913669`。FEM 两阶段真跑末位移 `-0.000465662 m`，
+    与换算截面悬臂解析 `-0.000465661642 m` 一致。**15/15 PASS、
+    DB LIVE + FEM 真跑**；离线守卫 `cases/verify_midas_composite_stage.py`
+    34/34。边界：Midas 组合截面结果表为空，结果表 SKIP，不宣称
+    FEM≡Midas 数值结果；只接受 TYPE=USER + STIFF_USER，拒绝 tapered、
+    GENERAL、缺 E、未定义阶段；不含时变/徐变/收缩/剪力滞后/板梁耦合；
+    不改内核、不写默认 `.dat`、不升 Y/P/N。证据
+    `out/midas_composite_stage_result.json`（`out/` gitignore，换机重跑）。
