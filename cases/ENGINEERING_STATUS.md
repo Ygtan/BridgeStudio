@@ -787,3 +787,15 @@
     荷载系数、目标函数/加权/符号、迭代调索、时变/徐变与施工阶段索力迭代；
     不改内核、不写默认 `.dat`、不升 Y/P/N。证据
     `out/midas_cable_tuning_result.json`（`out/` gitignore，换机重跑）。
+40. **非线性施工阶段 STCT → FEM `stage_nl` 口径（2026-12-06，§50，DB SKIP / FEM 真跑）**：
+    新增 `midas_nonlinear_stage.py`，把 Midas `/db/STCT` 的 `iINC_NLA /
+    iNLA_TYPE / bINC_PDL` 显式映射成 `stage_nl` 或 `grillage3d`；
+    几何非线性累积阶段走 `stage_nl` 全量平衡解，线性 P-Delta 只作候选，
+    材料非线性/独立阶段/时变/收敛参数显式拒绝或只登记。Midas 最小 payload
+    因缺 `iLSTEP` 被官方拒绝；本次写入完整 payload 后本机 API 通道持续超时，
+    DB 回读与结果表未取得，记 SKIP 不虚报。FEM `stage_nl` 真跑两阶段收敛、
+    端挠度 `-0.0555544 m` 对欧拉解 `-0.0555556 m`。对拍脚本 4/4、
+    离线守卫 `cases/verify_midas_nonlinear_stage.py` 29/29。边界：不宣称
+    FEM≡Midas 非线性施工逐值一致；不含材料非线性、独立阶段、时变/徐变、
+    正装倒拆、阶段累计位移表与回退荷载控制；不改内核、不写新 `.dat`、
+    不升 Y/P/N。证据 `out/midas_nonlinear_stage_result.json`（`out/` gitignore）。

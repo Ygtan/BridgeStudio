@@ -93,6 +93,7 @@
 | 斜拉/悬索/悬臂浇筑等施工工法向导 | Y（既有阶段序列 opt-in）/ Y | **P1-4 已完成**：`construction_wizard.py` 把 2D 逐跨、2D/3D 斜拉悬臂、3D 拱肋吊装、3D 梁格逐跨的既有建造器参数化成阶段计划表；不等于 Midas ILM/FCM/MSS/FSM，也不自动推断组合截面 | 保持边界；显式 CSCS 转换见 §48 |
 | 组合截面分阶段激活、钢管混凝土阶段 | P（opt-in CSCS 转换） | **§48**：新增 `midas_composite_stage.py`，把 Midas `/db/CSCS`+`/db/STAG` 的 TYPE=USER 部件刚度/参与阶段转成 FEM separate-element 阶段切换；DB 本体回读 15/15 PASS、FEM 换算截面真跑；Midas 组合截面结果表为空，结果表 SKIP，不宣称 FEM≡Midas | 保持 P；GENERAL 自动截面库、tapered、时变/徐变/收缩与板梁耦合仍边界 |
 | 索力调整 / 未知荷载系数约束 | P（opt-in PTNS+ULFC 目标传递） | **§49**：新增 `midas_cable_tuning.py`，Midas `/db/PTNS` 基线 + `/db/ULFC` 的 TRUSS 等式力约束转 FEM `Stage3D.tensions`，DB 本体回读 14/14 PASS、FEM 真跑精确命中；Midas 优化结果表为空、未知荷载系数组无 API 回读，不反算因子 | 保持 P；BEAM/DISP/REAC、不等式、目标函数/加权/符号与迭代调索仍边界 |
+| 几何非线性施工阶段控制 | P（opt-in STCT → stage_nl） | **§50**：新增 `midas_nonlinear_stage.py`，`/db/STCT` 的 `iINC_NLA=1+iNLA_TYPE=1` 转 FEM `stage_nl` 全量平衡累计解；线性 P-Delta 只作候选，材料/独立/时变显式拒绝；Midas 通道超时 SKIP，FEM 真跑 4/4 + 守卫 29/29 | 保持 P；不宣称 FEM≡Midas 逐值一致；材料非线性、独立阶段、时变、正装倒拆与阶段累计表仍边界 |
 | 预拱度/施工线形控制、阶段安全验算 | P/N | 有 κ0 与制造线形辅助，但不是 Midas A4 全线形控制闭环 | P2 |
 | 施工阶段结果图、阶段历史、重启动分析 | P/N | FEM 有阶段报告，缺 Midas 式交互结果表/重启动 | P2 |
 
@@ -116,7 +117,7 @@ Midas 非线性 API/GUI 通道仍不可用，不宣称 FEM≡Midas；回退荷�
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 大位移/大变形、正装倒拆几何非线性 | P/Y | FEM 有共转、弧长、成桥态、稳定性全过程，多为 opt-in 且有 FEM/ANSYS 证据；当前 Midas 云端 API 非线性通道不可用 | 不把“Midas 未对拍”写成“功能没有”；若需 Midas 对拍，先解决许可/API 通道 |
+| 大位移/大变形、正装倒拆几何非线性 | P/Y | FEM 有共转、弧长、成桥态、稳定性全过程，多为 opt-in 且有 FEM/ANSYS 证据；**§50 已补 `/db/STCT` → `stage_nl` 控制口径转换 + FEM 真跑**，但 Midas 本体通道超时、结果表 SKIP，不宣称逐值等价 | 不把“Midas 未对拍”写成“功能没有”；若需 Midas 对拍，先恢复 API 通道 |
 | 荷载顺序、非线性施工阶段回退荷载 | P | **§38 已补 Python 侧阶段增量/累计表与换顺序解析对照**（线性可交换、割线刚度退化下不可交换，`*STAGE_LOAD` 导出顺序已验证）；负荷载是普通反向荷载，**仍无 Midas 式回退/卸载控制**，换顺序非线性对照是解析示意非 FEM 真跑 | 保持边界；回退控制需新内核语义，不升格 |
 | 屈曲分析控制、P-Delta 控制、屈曲模态结果表 | P | **§38 已补 P-Delta 闭式放大**（只依赖 P/Pcr，CB3D16 ANSYS 归档 41/41）与 **λ₁→P/Pcr 联动控制**（20 段悬臂柱 Euler vs 内核 <1e-4）；内核已有 λ/Pcr 表与稳定性路径，仍缺 φ 屈曲模态向量、模态图与规范判定 | 保持边界，不升格 |
 | 当前 Midas API / GUI 对拍不可用 | 边界 | 最小 2 节点梁 `/doc/anal` 弹「遇到不适当的参数。」；CB3D14 `.mcb` 经 GUI「分析 → 运行分析」同样弹窗，降至 20 步/50 迭代后仍失败 | 保持边界，不伪装为通过；详见 `cases/midas_validation_report.md` §10.3 |
@@ -199,6 +200,7 @@ Midas 非线性 API/GUI 通道仍不可用，不宣称 FEM≡Midas；回退荷�
 6. 大规模求解性能基准（**P1-6 已完成**：FEM 内部小/中/大三档绝对基准；不比 Midas 性能）。
 7. Streamlit 工作台高级输入与专业结果视图（**P1-UI 已完成**：结构化输入 + JSON/CSV 归档 + 分组结果表；不是 Midas GUI 等价交互）。
 8. 索力调整 / 未知荷载系数目标传递（**§49 已完成**：Midas PTNS+ULFC 的 TRUSS 等式力约束转 FEM `Stage3D.tensions`，DB 本体 14/14 LIVE + FEM 真跑 33/33 守卫；不反算 Midas 优化因子，迭代调索/时变仍边界）。
+9. 非线性施工阶段控制口径（**§50 已完成**：Midas `/db/STCT` 的非线性/累积/时变字段转 FEM `stage_nl` 或 `grillage3d`，FEM 真跑 4/4 + 守卫 29/29；Midas 通道超时 SKIP，不宣称逐值等价，材料非线性/独立阶段/时变仍边界）。
 
 **P1-5 已完成（2026-12-03，信息性辅助层）**：`tendon_geometry.py` 新增 3D
 `TendonDef` / `TendonPoint3D`，支持抛物线与折线中心线采样、束长积分、按跨和

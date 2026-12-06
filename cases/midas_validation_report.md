@@ -2050,3 +2050,51 @@ FEM≡Midas 优化结果，只证明 DB 本体数据回读、TRUSS 等式目标�
 阶段索力真跑精确命中。不解 Midas 目标函数、符号、加权与迭代调索；
 不含时变、徐变、施工阶段索力迭代、板梁耦合与材料非线性。不改内核、
 不写默认 `.dat`、不升能力矩阵 Y/P/N。
+
+## 50. 非线性施工阶段：Midas STCT 控制口径 → FEM `stage_nl`（2026-12-06，DB 探测 SKIP / FEM 真跑）
+
+按“桥梁计算必需、尽量 Midas 本体对拍”的顺序补施工阶段非线性控制口径。
+Midas 官方 `/db/STCT`（Construction Stage Analysis Control Data）已确认：
+`iINC_NLA=0/1/2` 分别是线性、几何非线性、材料非线性；
+`iNLA_TYPE=0/1` 分别是独立阶段、累积阶段；线性累积阶段另有
+`bINC_PDL` 与 `bINC_TDE`。本机最小 payload 因缺 `iLSTEP`（荷载步数）被
+Midas 明确拒绝，官方完整 payload（`iINC_NLA=1, iNLA_TYPE=1,
+iLSTEP=1, iMAXITER=30`）才被接受。
+
+### 50.1 转换口径
+
+新增 `midas_nonlinear_stage.py`，把 `/db/STCT` 显式映射为
+`solver_3d.solve(kind=...)`：
+
+- `iINC_NLA=1 + iNLA_TYPE=1` → `stage_nl`，即
+  `example_3d_stage_nl.exe` 的全量平衡累计解；
+- `iINC_NLA=0 + bINC_PDL=true + iNLA_TYPE=1` → `stage_nl` **候选**，
+  明确警告不是 Midas 增量 P-Delta；
+- `iINC_NLA=0 + iNLA_TYPE=1` → 既有 `grillage3d` 线性阶段；
+- `iINC_NLA=2`（材料非线性）、`iNLA_TYPE=0`（独立阶段）、
+  `bINC_TDE=true`（时变）显式拒绝，不把 FEM `creep_dphi` /
+  `Stage3D.time` 伪装成 Midas TDE；
+- `iLSTEP/iMAXITER/DV/bDISP/bFORC/bCNS` 等收敛与高级字段只登记到
+  `controls` / `unsupported`，不作为 FEM 输入，也不参与内核选择；
+- 缺字段、非法值、多控制未指定 `control_id` 一律拒绝，不猜默认值。
+
+### 50.2 FEM 真跑与本体边界
+
+FEM 侧用已注册 `stage_nl` 内核真跑两阶段悬臂索：两阶段收敛、Newton
+trace 2 条、阶段 1 端挠度 `-0.0555544 m` 对欧拉解 `-0.0555556 m`
+（相对差约 2e-5），`.dat` 不含材料非线性语义。**4/4 PASS**。
+
+Midas 侧本次通道在写入非线性 STCT 后持续超时，`GET /db/NODE` 也无法
+恢复，未能取得回读与分析结果表。因此本节记为 **SKIP**，不宣称
+FEM≡Midas 非线性施工数值结果；证据 `out/midas_nonlinear_stage_result.json`
+明确写入通道超时与“不逐值等价”边界。离线守卫
+`cases/verify_midas_nonlinear_stage.py` **29/29 PASS**，覆盖官方取值、
+正例、P-Delta 候选、材料/独立/时变负例、非法字段、高级字段只登记、
+表同源、零污染、`stage_nl` 真跑与 SKIP 证据检查。
+
+### 50.3 边界
+
+只证明 FEM 目标内核可用、STCT 字段语义被严格拒绝/登记；不证明
+Midas 非线性施工阶段逐值等价。不含材料非线性、独立阶段、时变/徐变、
+收缩、正装倒拆、Midas 阶段累计位移表与回退荷载控制。不改 FEM-Eigen
+内核、不写新 `.dat` 语法、默认不改既有模型、不升能力矩阵 Y/P/N。
