@@ -69,6 +69,7 @@ jobs:
             tendon_geometry.py midas_tendon_profile.py \
             midas_compare_tendon_profile.py \
             midas_composite_stage.py midas_compare_composite_stage.py \
+            midas_cable_tuning.py midas_compare_cable_tuning.py \
             performance_benchmark.py \
             workbench_config.py ui_workbench.py \
             app.py ui_discrete.py \
@@ -280,6 +281,9 @@ jobs:
 
       - name: 8ak/9 Midas CSCS 组合截面分阶段激活守卫（§48 DB LIVE + 结果表 SKIP）
         run: python cases/verify_midas_composite_stage.py
+
+      - name: 8al/9 Midas PTNS+ULFC 索力调整守卫（§49 DB LIVE + FEM 真跑 + 结果表 SKIP）
+        run: python cases/verify_midas_cable_tuning.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

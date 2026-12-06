@@ -92,6 +92,7 @@
 | 施工阶段激活/钝化、阶段荷载组 | Y | FEM `*STAGE` 已接通；**§44 补最小模型 Midas 本体 LIVE 对拍**：`/db/STAG`+`/db/STCT`+`/db/GRUP`/`/db/BNGR`/`/db/LDGR` 真跑，线性施工阶段工况表 FEM≡Midas 16/16 PASS、worst_rel=8e-7；仅线弹性，Midas 阶段累计位移表与正装倒拆未取得，不宣称累计逐值 PASS | 保持线性边界；时变/几何非线性/索力调整施工阶段另立 |
 | 斜拉/悬索/悬臂浇筑等施工工法向导 | Y（既有阶段序列 opt-in）/ Y | **P1-4 已完成**：`construction_wizard.py` 把 2D 逐跨、2D/3D 斜拉悬臂、3D 拱肋吊装、3D 梁格逐跨的既有建造器参数化成阶段计划表；不等于 Midas ILM/FCM/MSS/FSM，也不自动推断组合截面 | 保持边界；显式 CSCS 转换见 §48 |
 | 组合截面分阶段激活、钢管混凝土阶段 | P（opt-in CSCS 转换） | **§48**：新增 `midas_composite_stage.py`，把 Midas `/db/CSCS`+`/db/STAG` 的 TYPE=USER 部件刚度/参与阶段转成 FEM separate-element 阶段切换；DB 本体回读 15/15 PASS、FEM 换算截面真跑；Midas 组合截面结果表为空，结果表 SKIP，不宣称 FEM≡Midas | 保持 P；GENERAL 自动截面库、tapered、时变/徐变/收缩与板梁耦合仍边界 |
+| 索力调整 / 未知荷载系数约束 | P（opt-in PTNS+ULFC 目标传递） | **§49**：新增 `midas_cable_tuning.py`，Midas `/db/PTNS` 基线 + `/db/ULFC` 的 TRUSS 等式力约束转 FEM `Stage3D.tensions`，DB 本体回读 14/14 PASS、FEM 真跑精确命中；Midas 优化结果表为空、未知荷载系数组无 API 回读，不反算因子 | 保持 P；BEAM/DISP/REAC、不等式、目标函数/加权/符号与迭代调索仍边界 |
 | 预拱度/施工线形控制、阶段安全验算 | P/N | 有 κ0 与制造线形辅助，但不是 Midas A4 全线形控制闭环 | P2 |
 | 施工阶段结果图、阶段历史、重启动分析 | P/N | FEM 有阶段报告，缺 Midas 式交互结果表/重启动 | P2 |
 
@@ -166,7 +167,7 @@ Midas 非线性 API/GUI 通道仍不可用，不宣称 FEM≡Midas；回退荷�
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | A4 施工线形控制、预拱度真实变形 | P | FEM 有 κ0/制造线形辅助，非完整闭环 | P2 |
-| A5 调索、未知荷载系数优化 | P/Y | FEM 有目标索力优化与迭代，但 Midas 调索尚未对拍 | P1 |
+| A5 调索、未知荷载系数优化 | P/Y（opt-in 目标传递） | FEM 有目标索力优化与迭代；**§49** 已把 Midas PTNS+ULFC 的 TRUSS 等式目标转成 FEM 阶段目标索力，DB 本体 14/14 LIVE + FEM 真跑命中。Midas 优化因子/调谐结果表不可读，不宣称 FEM≡Midas 优化结果 | 保持 P；目标函数/加权/符号、不等式约束、迭代调索仍边界 |
 | A6 高级梁格法（Hambly/折面/空间网格） | P/N | FEM 有梁格/箱梁截面能力，缺 Midas 全套自动梁格建模助手 | P1/P2 |
 | A8 轨道-结构相互作用 | N | 无轨道分析模块 | 场景驱动 |
 | M5 钢束快速生成器 | P/N | 同 G07：P1-5 已有按跨/横向偏移批量生成几何；§46 只补 Midas TDNA/TDNT → `TendonDef` 数据口径 Converter（12/12 LIVE），仍无 Midas 钢束库与 PSC 向导 | 保持边界 |
@@ -197,6 +198,7 @@ Midas 非线性 API/GUI 通道仍不可用，不宣称 FEM≡Midas；回退荷�
 5. SFD/BMD、动画、动态计算书重生成（**P1-3 MVP 已完成**：统一 SFD/BMD 明细表 + 带指纹守卫的四出口重生成；动画导出与 Midas M3 全动态仍为边界）；
 6. 大规模求解性能基准（**P1-6 已完成**：FEM 内部小/中/大三档绝对基准；不比 Midas 性能）。
 7. Streamlit 工作台高级输入与专业结果视图（**P1-UI 已完成**：结构化输入 + JSON/CSV 归档 + 分组结果表；不是 Midas GUI 等价交互）。
+8. 索力调整 / 未知荷载系数目标传递（**§49 已完成**：Midas PTNS+ULFC 的 TRUSS 等式力约束转 FEM `Stage3D.tensions`，DB 本体 14/14 LIVE + FEM 真跑 33/33 守卫；不反算 Midas 优化因子，迭代调索/时变仍边界）。
 
 **P1-5 已完成（2026-12-03，信息性辅助层）**：`tendon_geometry.py` 新增 3D
 `TendonDef` / `TendonPoint3D`，支持抛物线与折线中心线采样、束长积分、按跨和

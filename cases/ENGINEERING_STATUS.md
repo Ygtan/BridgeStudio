@@ -775,3 +775,15 @@
     GENERAL、缺 E、未定义阶段；不含时变/徐变/收缩/剪力滞后/板梁耦合；
     不改内核、不写默认 `.dat`、不升 Y/P/N。证据
     `out/midas_composite_stage_result.json`（`out/` gitignore，换机重跑）。
+39. **索力调整 / 未知荷载系数 PTNS+ULFC 本体回读 + FEM 目标索力真跑（2026-12-06，§49，DB LIVE / 优化结果表 SKIP）**：
+    新增 `midas_cable_tuning.py`，把 Midas `/db/PTNS` 张拉基线与 `/db/ULFC`
+    的 `TRUSS` 等式力约束转成 FEM `Stage3D.tensions`，力单位显式换算，
+    只接受 `EQ=true + bVALUE=true`，其他约束只登记不求解。真实写入并 GET
+    回读单 TRUSS：`TONF` 单位下基线 `120`、ULFC 目标 `100`；换算后目标
+    `980665 N`。FEM 最小阶段调索真跑索力 `T=980665 N`、`dev=0`，
+    **14/14 PASS、DB LIVE + FEM 真跑**；离线守卫
+    `cases/verify_midas_cable_tuning.py` 33/33。边界：Midas 优化结果表与
+    索力调谐图不可读，结果表 SKIP，不宣称 FEM≡Midas 优化结果；不解未知
+    荷载系数、目标函数/加权/符号、迭代调索、时变/徐变与施工阶段索力迭代；
+    不改内核、不写默认 `.dat`、不升 Y/P/N。证据
+    `out/midas_cable_tuning_result.json`（`out/` gitignore，换机重跑）。

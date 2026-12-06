@@ -2002,3 +2002,51 @@ CSCS 本体数据回读、阶段语义转换和 FEM 换算截面模型可运行�
 不含时变、徐变、收缩、温度、剪力滞后、板梁耦合、大挠度与材料
 非线性；`GENERAL` 自动截面库、tapered 组合截面、未知材料 E 显式拒绝。
 不改 FEM-Eigen 内核、不写默认 `.dat`、不升能力矩阵 Y/P/N。
+
+## 49. 索力调整 / 未知荷载系数：Midas PTNS+ULFC DB 本体回读 + FEM 目标索力真跑（2026-12-06，DB LIVE / 优化结果表 SKIP）
+
+继续按“FEM 已有能力先对拍、再补桥梁必需缺口”的顺序，本节补索力调整
+数据链。Midas 官方端点 `/db/PTNS`（Pretension Loads）和 `/db/ULFC`
+（Unknown Load Factor Constraints）可写入并 GET 回读真实 payload；
+本机没有可回读的未知荷载系数组（目标函数/符号/加权）端点，结果表也读不到
+优化因子。因此新增 `midas_cable_tuning.py`，只做“基线 + 已写明的目标”
+到 FEM 目标索力的显式转换，不反算 Midas 优化因子。
+
+### 49.1 转换口径
+
+- `/db/PTNS` 给每条索/桁架的张拉基线（荷载工况、荷载组、TENSION）。
+  `/db/ULFC` 给未知荷载系数约束；只接受 `TYPE=TRUSS` + `EQ=true` +
+  `bVALUE=true` + `VALUE` 的桁架力等式值约束，`COMP=0/1` 为 I/J 端。
+- 力单位由调用方读 `/db/UNIT` 后显式给出 `force_scale_to_N`；
+  `N / KN / TONF` 有明确换算表，未知单位拒绝，不按默认猜。
+- `element_map` 显式给出 `{Midas 单元号: FEM 单元号}`；不给时按恒等映射
+  并在结果里写明。多个 PTNS 工况或多个 ULFC 目标指向同一单元时拒绝，
+  不隐式选一条。
+- 目标通过 `apply_to_stage()` 写进调用方给定的 `Stage3D.tensions`；
+  同单元若已有不同目标则报错。转换本身不写 `.dat`、不改内核、不改默认模型。
+- `BEAM/DISP/REAC` 约束、不等式上下界、以另一构件为目标的约束只登记到
+  `unsupported`；不把未经求解的 Midas 约束伪装成 FEM 索力目标。
+
+### 49.2 本体证据与 FEM 真跑
+
+Midas 本体建立 2 节点单 TRUSS + `PS` 荷载工况 `PRET` + PTNS 基线
+`TENSION=120`（当前单位 `TONF`） + ULFC 约束 `C1-TARGET`
+（`TYPE=TRUSS, COMP=0, EQ=true, bVALUE=true, VALUE=100`）。
+GET 回读逐项一致。换算后基线 `1176798 N`、目标 `980665 N`，目标/基线
+`0.833333`，显式证明目标不是拿张拉基线冒充。
+
+FEM 最小阶段调索模型（单根 CABLE，一端全固结、另一端仅轴向自由）真跑：
+`.dat` 写出 `TENSION=1:980665`，内核阶段成桥索力 `T=980665 N`、
+`dev=0`，精确命中 ULFC 目标。**14/14 PASS、DB LIVE + FEM 真跑**。
+证据 `out/midas_cable_tuning_result.json`；离线守卫
+`cases/verify_midas_cable_tuning.py` **33/33 PASS**，覆盖端点、单位换算、
+映射、正例、负例、零污染、阶段冲突、FEM 真跑与 LIVE 证据。
+
+### 49.3 边界
+
+Midas 本体分析可完成，但 `TRUSSFORCE` 结果表仍返回空消息；未知荷载系数
+结果/索力调谐图也无 API 结果表，因此**优化结果表 SKIP**。本节不宣称
+FEM≡Midas 优化结果，只证明 DB 本体数据回读、TRUSS 等式目标传递和 FEM
+阶段索力真跑精确命中。不解 Midas 目标函数、符号、加权与迭代调索；
+不含时变、徐变、施工阶段索力迭代、板梁耦合与材料非线性。不改内核、
+不写默认 `.dat`、不升能力矩阵 Y/P/N。
