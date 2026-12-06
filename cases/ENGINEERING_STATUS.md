@@ -742,3 +742,22 @@
     板-梁耦合、大挠度、材料非线性、自动网格与实体单元；一期只支持单块
     规则矩形板。不改内核、不写默认 `.dat`、不升 Y/P/N。证据
     `out/midas_plate_absolute_result.json`（`out/` gitignore，换机重跑）。
+36. **PSC 钢束 Profile Converter Midas 本体回读（2026-12-06，§46，LIVE）**：
+    新增 `midas_tendon_profile.py`，把 Midas 官方 `/db/TDNA`（钢束线形）
+    + `/db/TDNT`（钢束属性）转成 FEM `TendonDef`。真实写入并 GET 回读
+    2D Spline 钢束：三点 `(0,-0.2)/(5,-0.5)/(10,-0.2)` 识别为
+    PARABOLIC，`sag=-0.3`、`elems=[1,2]`、`Ap=0.00504`、`fpk=1.86e6`，
+    等效荷载候选 `e=-0.2`、`s=-0.3` 可表达。**12/12 PASS、LIVE**；
+    离线守卫 `cases/verify_midas_tendon_profile.py` 18/18（端点、正例、
+    mm→m、负例、POLYLINE 伪等价拒绝、`.dat` 零污染、LIVE 证据）。
+    边界：仅 STRAIGHT 参考轴；CURVE/ELEMENT/NODE 显式拒绝；P 必须由
+    调用方给，不猜值；不是 Midas PSC 应力/伸长量/摩擦/规范验算对拍；
+    不写 .dat、不改内核、不升 Y/P/N。证据
+    `out/midas_tendon_profile_live.json`（`out/` gitignore，换机重跑）。
+37. **动力与移动荷载结果表最小复核（2026-12-06，§47，SKIP）**：
+    不重跑已完成口径守卫，只复核 Midas API 通道与结果表：API 正常
+    （`GET /db/NODE` 200），但 `EIGENVALUEMODE` /
+    `PARTICIPATIONVECTORMODE` 仍无分析结果，`RS1(RS)` / `RS1(RS:max)`
+    与 `MV1(MV:max)` / `MV1(MV:min)` 的 `DISPLACEMENTG` 仍为空。
+    动力/移动荷载保持数据口径层与受阻边界，不宣称 Midas 本体数值
+    对拍。证据 `out/midas_dyn_mv_result_recheck.json`（SKIP）。

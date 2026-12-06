@@ -1897,3 +1897,60 @@ Kirchhoff 薄板静力；**不含 Mindlin 剪切、板-梁耦合、大挠度、�
 非线性、自动网格与实体单元**。多块板显式拒绝，一期只支持单块规则
 矩形板局部分析。不改 FEM-Eigen 内核、不写默认 `.dat`、不升能力矩阵
 Y/P/N。
+
+## 46. PSC 钢束 Profile Converter：Midas TDNA/TDNT 本体回读（2026-12-06，LIVE）
+
+按用户同意的推荐顺序，处理 FEM 没有但 Midas 桥梁计算必需的钢束
+Profile 转换能力。Midas 官方 API 端点：`/db/TDNA`（Tendon Profile）
+与 `/db/TDNT`（Tendon Property）。本轮真实建最小梁 + 钢束属性 +
+2D Spline 钢束，`/db/TDNA` / `/db/TDNT` POST 后 GET 回读成功。
+
+### 46.1 转换口径
+
+- `PROFY` / `PROFZ` 按同一站位 s 合并；`PT` 是参考轴局部坐标，
+  单位为 Midas 当前模型单位，调用方必须显式传 `length_scale_to_m`。
+- `SHAPE=STRAIGHT` 支持 `AXIS=X/Y/VECTOR` 与 `XAR_ANGLE`；
+  `CURVE/ELEMENT/NODE` 参考轴显式拒绝，不把曲面参考轴钢束拍平。
+- 三点或拟合残差在容差内的二次线形输出 `PARABOLIC`，可进一步走
+  `TendonDef.prestress_kwargs()` 生成 FEM 等效荷载候选；非抛物线
+  只输出 `POLYLINE` 几何，显式拒绝伪等效荷载。
+- 张拉力 P 不在 TDNA/TDNT 中，必须由调用方给 `P_N` 映射或
+  `default_P_N`；缺失即拒绝，不猜值。
+- 束面积 `AREA`、强度 `FPK`/`US` 来自 `/db/TDNT`；本 Converter
+  不做 Midas PSC 设计验算、摩擦/伸长量或锚具计算。
+
+### 46.2 本体证据与守卫
+
+Midas 回读模型：2 单元 10 m 梁，TDNA 2D Spline 三点
+`(s,z)=(0,-0.2),(5,-0.5),(10,-0.2)`。转换得到 FEM
+`TendonDef`：`x0=0`、`x1=10`、`z0=z1=-0.2`、`sag=-0.3`、
+`elems=[1,2]`，`Ap=0.00504`、`fpk=1.86e6`；跨中线 `-0.5`
+与 Midas 回读逐点一致。等效荷载候选 `e=-0.2`、`s=-0.3` 可表达。
+
+**12/12 PASS、LIVE**。证据 `out/midas_tendon_profile_live.json`；
+`out/` 为 gitignore 证据目录，换机需重跑
+`midas_compare_tendon_profile.py`。离线守卫
+`cases/verify_midas_tendon_profile.py` **18/18 PASS**，覆盖端点、
+正例、mm→m 换算、负例、POLYLINE 拒绝伪等价、`.dat` 零污染与
+LIVE 证据检查。
+
+### 46.3 边界
+
+这是**数据口径本体对拍**：Midas 钢束几何/属性 → FEM 钢束对象，
+不是 Midas PSC 应力、伸长量、摩擦损失、锚具或规范验算对拍。
+不写 `.dat`、不改内核；只有调用方显式把转换结果挂到
+`ModelSpec3D.tendons` 并构造 `Prestress3D` 才进入既有求解链。
+不升能力矩阵 Y/P/N。
+
+## 47. 动力与移动荷载 Midas 结果表最小复核（2026-12-06，SKIP）
+
+为避免把历史受阻项当成永久结论，本轮只做最小复核，不重跑已完成
+的动力/移动荷载口径守卫：Midas API 通道正常（`GET /db/NODE` 200），
+但既有探测工程的特征值表 `EIGENVALUEMODE` /
+`PARTICIPATIONVECTORMODE` 仍报「无分析结果」；反应谱工况
+`RS1(RS)` / `RS1(RS:max)` 与移动荷载包络 `MV1(MV:max)` /
+`MV1(MV:min)` 的 `DISPLACEMENTG` 均返回空消息。
+
+结论不变：动力与移动荷载保持数据口径层/离线守卫，**不宣称
+Midas 本体数值对拍**。证据 `out/midas_dyn_mv_result_recheck.json`
+（SKIP，非 LIVE）。
