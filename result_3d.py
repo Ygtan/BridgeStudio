@@ -370,6 +370,13 @@ class SolveResult:
     # 这里只存后处理结果，不改 modal / dat_text，也不反向影响静力结果。
     dynamic: dict[str, Any] = field(default_factory=dict)
 
+    # ---- opt-in 板壳静力（§45；不改内核、不写 .dat）----------------------
+    # 空 dict = 模型没有板壳工况；非空时形状见 plate_shell_3d.solve_plate_shell：
+    #   {"kind":"plate_shell", "name", "grid", "w_field_m", "moments", ...}。
+    # 只存 BridgeStudio 侧 16 DOF Kirchhoff 薄板静力结果，不改梁系静力/模态；
+    # 与 Midas 本体按 §45 网格收敛对拍，不作粗网格逐值相等宣称。
+    plate: dict[str, Any] = field(default_factory=dict)
+
     # ---- SFD/BMD 统一明细表（opt-in 后处理）------------------------------
     # 只整理 `beam` 中已有纵梁包络，与 report_3d 弯矩/剪力图同口径；
     # 不写 .dat、不重算力学量，默认 not_requested 时所有出口不出现。
@@ -2573,6 +2580,11 @@ class SolveResult:
             # beam7_results.tables() 这一份，不在表现层另算一遍。
             from beam7_results import tables as beam7_tables
             out.update(beam7_tables(self.beam7))
+
+        if self.plate:
+            # §45 opt-in 板壳静力：与 plate_shell_3d 同源，不在表现层重算。
+            from plate_shell_3d import plate_shell_tables
+            out.update(plate_shell_tables(self.plate))
 
         # ---- 悬索桥四张专项表 --------------------------------------------
         if self.main_cable:

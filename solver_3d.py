@@ -533,6 +533,10 @@ def solve(
     # opt-in 动力后处理：只在模型声明了反应谱/时程工况时动，既不改 .dat
     # 也不改静力/模态/屈曲结果。无工况时这一句直接返回，既有算例逐位不变。
     apply_dynamic_cases(model, res)
+    # §45 opt-in 板壳静力后处理：只在模型声明 plate_cases 时求解，
+    # 不改 .dat、不改梁系/模态/动力结果。无工况时直接返回，逐位不变。
+    from plate_shell_3d import apply_plate_cases
+    apply_plate_cases(model, res)
     if diagram_tables:
         res.diagram = {"status": "ok", "source": dg_tables.SOURCE}
     if not res.stats.get("nodes"):

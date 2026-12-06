@@ -54,9 +54,11 @@ jobs:
             midas_dynamic_transfer.py midas_compare_dynamic.py \
             midas_moving_load_transfer.py influence_surface_2d.py \
             midas_compare_moving_load.py \
-            plate_influence_surface.py midas_compare_plate_surface.py \
+            plate_influence_surface.py plate_shell_3d.py \
+            midas_compare_plate_absolute.py midas_compare_plate_surface.py \
             midas_compare_plate_moment.py \
             midas_compare_plate_principal.py \
+            model_spec_3d.py result_3d.py report_3d.py solver_3d.py \
             moment_combo.py midas_compare_moment_combo.py \
             g08_nonlinear.py midas_compare_g08_nonlinear.py \
             principal_stress_envelope.py midas_compare_principal_stress.py \
@@ -267,6 +269,9 @@ jobs:
 
       - name: 8ah/9 Midas 施工过程本体对拍守卫（STAG/STCT，缺失 SKIP）
         run: python cases/verify_midas_stage_live.py
+
+      - name: 8ai/9 板壳单元进桥梁主链守卫（opt-in 零污染 + 主链真跑 + §45 LIVE 证据）
+        run: python cases/verify_plate_shell.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

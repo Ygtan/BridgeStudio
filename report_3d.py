@@ -2077,6 +2077,22 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         blocks.append({"type": "note",
                        "text": tabs["stage_prestress_table"]["note"]})
 
+    # §45：板壳静力章只在 SolveResult.plate 非空（模型显式给板工况）时出现。
+    # 结果与 plate_shell_3d 同源；与 Midas 本体按网格收敛对拍，不作粗网格
+    # 逐值相等宣称；不改内核、不写 .dat，既有报告逐位不变。
+    if "plate_summary_table" in tabs:
+        from plate_shell_3d import SCOPE_NOTE as _PLATE_SCOPE
+        blocks.append({"type": "h1", "text": "板壳静力（Kirchhoff 薄板，设计辅助）"})
+        blocks.append({"type": "p", "text": (
+            "本章按 BridgeStudio 侧 16 自由度矩形 Kirchhoff 协调薄板单元"
+            "给出挠度场、Mx/My/Mxy、主弯矩与表面应力。用于桥面板、横隔梁"
+            "等局部静力分析；不含 Mindlin 剪切、板-梁耦合与大挠度。")})
+        blocks.append({"type": "table", "key": "plate_summary_table"})
+        for _key in ("plate_moment_table",):
+            if _key in tabs:
+                blocks.append({"type": "table", "key": _key})
+        blocks.append({"type": "note", "text": _PLATE_SCOPE})
+
     # P1-5：钢束几何与 PSC 辅助表只在模型显式给 tendons 时出现。
     # 这是设计辅助/信息性整理，不与上面的等效荷载张拉记录混为一谈。
     if "tendon_schedule_table" in tabs:

@@ -729,3 +729,16 @@
     FEM≡Midas 累计位移逐值 PASS；CB3D13 与 D 类仍保持未对拍。不改
     内核、不写默认 `.dat`、不升 Y/P/N。证据
     `out/midas_stage_live_result.json`。
+35. **板壳单元进桥梁主链与 Midas 收敛对拍（2026-12-06，§45，LIVE）**：
+    把 §34~§40 的 16 DOF Kirchhoff 协调薄板接入 `ModelSpec3D.plate_cases`
+    → `SolveResult.plate` → 统一结果表 / 3D 报告板壳章，默认空配置不写
+    `.dat`、不改梁系静力/模态/动力。Midas 本体 4 m×3 m 四边简支薄板
+    2/4/8/12 网格中心点载挠度与 FEM 共同收敛到 Navier 解析
+    （`-6.259985e-06 m`）：FEM `5.134%→0.126%`、Midas `28.468%→1.466%`，
+    细网格两者相差 `1.592%`，**7/7 PASS、LIVE**。守卫
+    `cases/verify_plate_shell.py` **28/28 PASS**（Navier 锚点、平衡、
+    主弯矩/应力、负例、`.dat` 零污染、主链真跑、报告同源、§45 证据）。
+    边界：证明共同网格收敛，不证明粗网格 FEM≡Midas；无 Mindlin 剪切、
+    板-梁耦合、大挠度、材料非线性、自动网格与实体单元；一期只支持单块
+    规则矩形板。不改内核、不写默认 `.dat`、不升 Y/P/N。证据
+    `out/midas_plate_absolute_result.json`（`out/` gitignore，换机重跑）。

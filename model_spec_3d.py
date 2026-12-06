@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import math
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -711,6 +711,10 @@ class ModelSpec3D(BaseModel):
     # **不写进 .dat、不参与求解**。默认空时全部导出与结果表逐位不变。
     # 只有显式用 tendon_geometry 生成的 Prestress3D 才进入阶段预应力。
     tendons: list[TendonDef] = Field(default_factory=list)
+    # §45 opt-in：板壳静力工况（plate_shell_3d.PlateShellCase），只作 Python
+    # 侧 16 DOF Kirchhoff 薄板求解真源，**不写进 .dat、不进内核求解**。
+    # 默认空时 .dat、梁系结果与既有算例逐位不变。用 Any 避免模块循环依赖。
+    plate_cases: list[Any] = Field(default_factory=list)
     influences: list[Influence3D] = Field(default_factory=list)
     lanes: list[Lane3D] = Field(default_factory=list)
     cable_bridge: "CableBridge3D | None" = None

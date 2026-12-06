@@ -1851,3 +1851,49 @@ FEM↔Midas 本体真跑对拍。**这是 D 类施工阶段路径的第一条 Mi
 Midas 分工况叠加互证，不宣称 FEM≡Midas 的施工阶段累计位移逐值一致；
 CB3D13、D 类 10 项、官方倒拆/正装算例仍保持未对拍。不改内核、不写
 默认 `.dat`、不升能力矩阵 Y/P/N。
+
+## 45. 板壳单元进桥梁主链：FEM↔Midas 绝对结果收敛对拍（2026-12-06，LIVE）
+
+按用户「板壳单元进桥梁主链」要求，把 §34~§40 已有的 16 自由度
+Kirchhoff 薄板能力从影响面专项接入桥梁主链：`ModelSpec3D.plate_cases`
+显式给工况 → `SolveResult.plate` → 统一结果表 / 3D 报告板壳章。
+默认空配置不进 `.dat`、不改梁系静力/模态/动力结果。
+
+### 45.1 对拍口径
+
+粗网格下 FEM 的 16 DOF Hermite 协调板与 Midas 薄板单元公式不同，
+**绝对弯矩不逐值相等**。本节改用共同基准：同一块 4 m × 3 m、厚 0.2 m
+四边简支板，`E=3e10 N/m²`、`ν=0.2`，中心竖向点载 `-1000 N`，
+在 2×2 / 4×4 / 8×8 / 12×12 四个网格上分别求解中心挠度，看两者是否
+共同收敛到 Navier 双重级数解析解。
+
+- Navier 中心挠度：`-6.259985e-06 m`。
+- FEM 相对误差：`5.134% → 0.516% → 0.271% → 0.126%`。
+- Midas 相对误差：`28.468% → 9.283% → 2.932% → 1.466%`。
+- 最细 12×12 网格 FEM↔Midas 相差 `1.592%`（以 Navier 为分母）。
+
+**7/7 PASS、LIVE**。证据 `out/midas_plate_absolute_result.json`；
+`out/` 为 gitignore 证据目录，换机需重跑
+`midas_compare_plate_absolute.py`。
+
+### 45.2 主链接入与零污染
+
+- 新模块 `plate_shell_3d.py`：点荷载 / 均布荷载 → 挠度场、
+  Mx/My/Mxy、主弯矩、表面应力、支反力与平衡残差。
+- opt-in 数据位：`ModelSpec3D.plate_cases`、`SolveResult.plate`；
+  `solver_3d.solve()` 仅在有板工况时调用后处理。
+- 统一出口：`result_3d.tables()` 出 `plate_summary_table` /
+  `plate_moment_table`，`report_3d.build_document()` 出
+  「板壳静力（Kirchhoff 薄板，设计辅助）」章，表与结果同源。
+- 守卫 `cases/verify_plate_shell.py` **28/28 PASS**：Navier 挠度/弯矩
+  锚点、平衡、主弯矩/应力公式、负例、`.dat` 逐字节零污染、无工况不出
+  板表、报告同源、3D 主链真跑，以及 §45 LIVE 证据检查。
+
+### 45.3 边界
+
+本节证明的是**同一解析基准下的网格收敛一致性**，不证明粗网格 FEM
+板单元与 Midas 板单元逐值相等。只覆盖小挠度、均质各向同性、线弹性
+Kirchhoff 薄板静力；**不含 Mindlin 剪切、板-梁耦合、大挠度、材料
+非线性、自动网格与实体单元**。多块板显式拒绝，一期只支持单块规则
+矩形板局部分析。不改 FEM-Eigen 内核、不写默认 `.dat`、不升能力矩阵
+Y/P/N。
