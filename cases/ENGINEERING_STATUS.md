@@ -799,3 +799,15 @@
     FEM≡Midas 非线性施工逐值一致；不含材料非线性、独立阶段、时变/徐变、
     正装倒拆、阶段累计位移表与回退荷载控制；不改内核、不写新 `.dat`、
     不升 Y/P/N。证据 `out/midas_nonlinear_stage_result.json`（`out/` gitignore）。
+41. **调索二期：多目标 ULFC → FEM 一次调索闭环（2026-12-06，§51，DB LIVE + FEM 真跑）**：
+    新增 `midas_cable_tuning_closure.py`，把 §49 转出的多条目标索力一次写入
+    FEM 阶段，真跑并逐索核对残差，出 `cable_closure_table`。Midas 本体写入
+    3 根 TRUSS + 3 条 PTNS 基线（120/130/140 TONF）+ 3 条 ULFC 目标
+    （100/110/90 TONF）并 GET 回读；换算 980665/1078731.5/882598.5 N。
+    FEM 三索一次闭环实测残差 `0 / 1.39e-06 / 5.67e-07`，默认阈值 1e-5
+    全部命中。**8/8 PASS、DB LIVE + FEM 真跑**；离线守卫
+    `cases/verify_midas_cable_closure.py` 24/24。边界：只证明 FEM 目标命中，
+    不是 Midas 未知荷载系数求解（`/db/ULF`/`ULFG`/`ULC` 无端点，目标函数
+    不可回读），不反算优化因子、不宣称 FEM≡Midas 优化结果；不含时变索力、
+    BEAM/DISP/REAC 与不等式约束；不改内核、不写新 `.dat`、不升 Y/P/N。
+    证据 `out/midas_cable_closure_result.json`（`out/` gitignore）。

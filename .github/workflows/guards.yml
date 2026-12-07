@@ -71,6 +71,7 @@ jobs:
             midas_composite_stage.py midas_compare_composite_stage.py \
             midas_cable_tuning.py midas_compare_cable_tuning.py \
             midas_nonlinear_stage.py midas_compare_nonlinear_stage.py \
+            midas_cable_tuning_closure.py midas_compare_cable_closure.py \
             performance_benchmark.py \
             workbench_config.py ui_workbench.py \
             app.py ui_discrete.py \
@@ -288,6 +289,9 @@ jobs:
 
       - name: 8am/9 Midas STCT 非线性施工阶段守卫（§50 口径转换 + FEM 真跑 + 通道 SKIP）
         run: python cases/verify_midas_nonlinear_stage.py
+
+      - name: 8an/9 Midas 多目标调索闭环守卫（§51 DB LIVE + FEM 逐索残差）
+        run: python cases/verify_midas_cable_closure.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

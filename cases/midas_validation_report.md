@@ -2098,3 +2098,49 @@ FEM≡Midas 非线性施工数值结果；证据 `out/midas_nonlinear_stage_resu
 Midas 非线性施工阶段逐值等价。不含材料非线性、独立阶段、时变/徐变、
 收缩、正装倒拆、Midas 阶段累计位移表与回退荷载控制。不改 FEM-Eigen
 内核、不写新 `.dat` 语法、默认不改既有模型、不升能力矩阵 Y/P/N。
+
+## 51. 调索二期：Midas 多目标 ULFC → FEM 一次调索闭环（2026-12-06，DB LIVE + FEM 真跑）
+
+§49 只做单目标的 PTNS→ULFC 目标传递。本节补**多目标闭环**：三条索的
+张拉基线与 ULFC 目标一次写入 Midas 并 GET 回读，经 §49 转换器转出三条
+FEM 目标，再用新增 `midas_cable_tuning_closure.py` 一次写入同一阶段、
+真跑内核、逐索核对残差。Midas API 通道在非线性施工阶段探测中卡死后已
+重启并在 GUI 里重新注册客户端，本节为恢复后的首个 LIVE 对拍。
+
+### 51.1 闭环口径
+
+- `apply_targets_to_stage()` 把 `target_tensions_N` 一次写入显式给定的
+  `Stage3D.tensions`；目标必须有限正，同单元已有不同目标时报错，同值幂等。
+- `build_multi_cable_stage_model()` 为每条目标建一对独立节点 + 一根
+  CABLE 的最小模型，单元号沿用目标键，横向自由度显式约束。
+- `run_cable_tuning_closure()` 真跑 `grillage3d` 阶段调索，逐索读回
+  `stage_cables[(阶段, 单元)].T`，与目标比较相对残差，生成
+  `cable_closure_table`（目标/实测/残差/无应力索长/判定）；默认阈值
+  1e-5，只区分"命中"与"超差"，不是工程合格判定。
+- 残差超限时登记 issue、`all_converged=False`，不静默吞掉。
+
+### 51.2 本体证据与 FEM 真跑
+
+Midas 本体建立 3 根 TRUSS + 3 个 `PS` 张拉工况 + 3 条 PTNS 基线
+（120/130/140 TONF）+ 3 条 ULFC 等式目标（100/110/90 TONF）。GET 回读
+三条基线与三条目标均一致。当前单位 TONF 显式换算 `1 TONF = 9806.65 N`，
+转出 FEM 目标：`980665 / 1078731.5 / 882598.5 N`。
+
+FEM 三索一次调索真跑，逐索实测：
+
+- 单元 1：目标 `980665 N`，实测 `980665 N`，残差 `0`，L0 `9.96079 m`；
+- 单元 2：目标 `1078731.5 N`，实测 `1078730 N`，残差 `1.39e-06`，L0 `9.95687 m`；
+- 单元 3：目标 `882598.5 N`，实测 `882598 N`，残差 `5.67e-07`，L0 `9.96471 m`。
+
+**8/8 PASS、DB LIVE + FEM 真跑**。证据 `out/midas_cable_closure_result.json`；
+离线守卫 `cases/verify_midas_cable_closure.py` **24/24 PASS**，覆盖目标写入、
+冲突/非正/非有限负例、多索模型、FEM 闭环、残差表同源、阶段越界、
+零污染与 LIVE 证据。
+
+### 51.3 边界
+
+本节是 **FEM 目标索力命中闭环**，不是 Midas 未知荷载系数求解。
+`/db/ULF`、`/db/ULFG`、`/db/ULC` 本机无端点，目标函数/符号/加权不可
+回读，优化因子不可反算；不宣称 FEM≡Midas 优化结果。不含迭代调索的
+Midas 结果表对照、时变/徐变索力、BEAM/DISP/REAC 约束、不等式上下界。
+不改 FEM-Eigen 内核、不写新 `.dat` 语法、默认不改既有模型、不升 Y/P/N。
