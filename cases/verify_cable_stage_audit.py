@@ -23,7 +23,10 @@ import cable_stage_audit as audit  # noqa: E402
 import cable_l0_anchor as anchor  # noqa: E402
 import cable_self_weight as csw  # noqa: E402
 import midas_cable_tuning_closure as cc  # noqa: E402
-from model_spec_3d import Stage3D  # noqa: E402
+from model_spec_3d import (  # noqa: E402
+    Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
+    Node3D, RealConst3D, Stage3D,
+)
 from solver_3d import solve as solve_registered  # noqa: E402
 from solver_3d import solvers  # noqa: E402
 
@@ -84,12 +87,67 @@ def main() -> int:
           a2.rows[0].equiv_load_N > a.rows[0].equiv_load_N,
           f"horizontal={a.rows[0].equiv_load_N:.0f}, chord={a2.rows[0].equiv_load_N:.0f}")
 
+    # ---- 边界三态（§59）：竖向自由端不得误判为两端固定 ----
+    def mk_boundary_probe(bs: list[Boundary3D]) -> ModelSpec3D:
+        return ModelSpec3D(
+            title="boundary state probe",
+            nodes=[Node3D(id=1, x=0, y=0, z=0), Node3D(id=2, x=10, y=0, z=0)],
+            materials=[Material3D(id=1, E=2.0e11)],
+            reals=[RealConst3D(id=1, A=0.01, IY=1e-6, IZ=1e-6, J=1e-6, W=7700.0)],
+            etypes=[ElemTypeDef3D(id=1, kind="CABLE", mat=1, real=1)],
+            elements=[Element3D(id=1, etype=1, n1=1, n2=2)],
+            boundaries=bs,
+        )
+
+    hard_probe = mk_boundary_probe(
+        [Boundary3D(node=1, dofs=(1, 3)), Boundary3D(node=2, dofs=(1, 3))])
+    split_probe = mk_boundary_probe(
+        [Boundary3D(node=1, dofs=(1, 3)),
+         Boundary3D(node=2, dofs=(2, 2)), Boundary3D(node=2, dofs=(3, 3))])
+    spring_probe = mk_boundary_probe(
+        [Boundary3D(node=1, dofs=(1, 3)),
+         Boundary3D(node=2, dofs=(2, 3), k=1.0e7)])
+    free_z_probe = mk_boundary_probe(
+        [Boundary3D(node=1, dofs=(1, 3)), Boundary3D(node=2, dofs=(1, 1))])
+    no_bc_probe = mk_boundary_probe([Boundary3D(node=1, dofs=(1, 3))])
+    state_cases = [
+        ("hard", hard_probe, "两端固定"),
+        ("split_yz", split_probe, "两端固定"),
+        ("spring", spring_probe, "活动/弹簧端"),
+        ("free_z", free_z_probe, "竖向自由端"),
+        ("no_bc", no_bc_probe, "竖向自由端"),
+    ]
+    for label, probe, expect in state_cases:
+        got, is_fixed = audit._boundary_state(probe, 1)
+        check(f"边界三态 {label}", got == expect and is_fixed == (expect == "两端固定"),
+              f"got={got}, is_fixed={is_fixed}, expect={expect}")
+    check("单节点竖向状态 free", audit._vertical_support(free_z_probe, 2) == "free")
+    check("单节点竖向状态 spring",
+          audit._vertical_support(spring_probe, 2) == "spring")
+    check("单节点竖向状态 fixed",
+          audit._vertical_support(hard_probe, 2) == "fixed")
+
+    # 自由端模型端到端：解析 L0 偏差不可当内核误差，须登记 issue；不改模型
+    free_probe = mk_boundary_probe(
+        [Boundary3D(node=1, dofs=(1, 3)), Boundary3D(node=2, dofs=(1, 1))])
+    free_probe.stages = [Stage3D(id=1, activate=[1], tensions={1: 200000.0})]
+    free_dat_before = free_probe.to_dat()
+
+    class FreeResult:
+        kind = "stage_nl"
+        stage_cables = {(1, 1): {"T": 200000.0, "L0": 11.2226}}
+
+    a_free = audit.build_stage_audit(free_probe, FreeResult())
+    check("自由端标签登记", a_free.rows[0].boundary == "竖向自由端",
+          a_free.rows[0].boundary)
+    check("自由端登记 issue 非内核误差",
+          any("自由端" in s and "不适用" in s and "内核误差" in s
+              for s in a_free.issues),
+          str(a_free.issues))
+    check("自由端审计不改模型 .dat", free_probe.to_dat() == free_dat_before)
+
     # ---- 真跑：内核回读 → 审计表 ----
     if has_nl:
-        from model_spec_3d import (
-            Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
-            Node3D, RealConst3D,
-        )
         # 两端一次性约束 1-3 自由度（build_multi 的拆条约束 dof1 自由，不收敛）
         m_real = ModelSpec3D(
             title="stage audit fixed probe",

@@ -314,6 +314,9 @@ jobs:
       - name: 8au/9 索链路边界守卫（§58 共享节点/3D 几何/极端参数）
         run: python cases/verify_cable_edge_cases.py
 
+      - name: 8av/9 审计表边界三态守卫（§59 竖向自由端不误判为固定）
+        run: python cases/verify_cable_stage_audit.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all

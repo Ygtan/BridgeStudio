@@ -25,7 +25,9 @@ SOURCE = "cable_stage_audit.py"
 SCOPE_NOTE = (
     "施工/调索统一审计表：逐索逐阶段汇总内核回读 T/L0、解析闭式 L0 与索"
     "自重等效荷载口径，让差异可定位到项。不宣称 FEM≡Midas；活动端/结构耦合"
-    "时解析与内核分离按工况分别登记。不改模型、不调内核、不写 .dat、不升 Y/P/N。"
+    "时解析与内核分离按工况分别登记。边界三态：两端竖向硬约束=两端固定；"
+    "含竖向弹簧=活动/弹簧端；竖向无约束=竖向自由端，解析 L0 闭式解不适用、"
+    "其偏差不可当内核误差。不改模型、不调内核、不写 .dat、不升 Y/P/N。"
 )
 
 
@@ -117,20 +119,52 @@ def _cable_geometry(model: Any, elem: int) -> tuple[float, float, float, float]:
     return 0.0, 0.0, 0.0, 0.0
 
 
-def _is_fixed_both_ends(model: Any, elem: int) -> bool:
-    """两端是否硬约束（决定解析 L0 是否与内核严格可比）。"""
-    nodes = {int(n.id): n for n in (getattr(model, "nodes", []) or [])}
-    for e in getattr(model, "elements", []) or []:
-        if int(getattr(e, "id", 0)) != int(elem):
+def _vertical_support(model: Any, node_id: int) -> str:
+    """单节点竖向 dof=3 的约束状态：``fixed`` / ``spring`` / ``free``。
+
+    ``dofs`` 是闭区间 [a, c]；竖向自由（没有任何覆盖 dof3 的边界）在早期
+    ``_is_fixed_both_ends`` 中被当成"没有弹簧=固定"，属于口径错误——解析
+    L0 闭式解只在两端节点位置固定时精确，竖向自由端根本不适用。
+    """
+    state: str | None = None
+    for b in getattr(model, "boundaries", []) or []:
+        if int(getattr(b, "node", 0)) != int(node_id):
             continue
-        ends = {int(getattr(e, "n1", 0)), int(getattr(e, "n2", 0))}
-        for b in getattr(model, "boundaries", []) or []:
-            if int(getattr(b, "node", 0)) in ends:
-                a, c = (int(x) for x in getattr(b, "dofs", (0, 0)))
-                if a <= 3 <= c and float(getattr(b, "k", 0.0) or 0.0) > 0.0:
-                    return False  # 竖向是弹簧，不是硬约束
-        return True
-    return True
+        a, c = (int(x) for x in getattr(b, "dofs", (0, 0)))
+        if not (a <= 3 <= c):
+            continue
+        k = float(getattr(b, "k", 0.0) or 0.0)
+        if k > 0.0:
+            return "spring"  # 有弹簧即按活动端（最弱约束覆盖）
+        state = "fixed"
+    return state or "free"
+
+
+def _boundary_state(model: Any, elem: int) -> tuple[str, bool]:
+    """索两端竖向约束组合 → (边界标签, 是否两端固定)。
+
+    三态：竖向任一端自由 → ``竖向自由端``（解析 L0 不适用）；否则任一端
+    弹簧 → ``活动/弹簧端``；两端均竖向硬约束 → ``两端固定``。找不到单元
+    时沿用旧的"两端固定"默认，不改变既有行为。
+    """
+    ends: tuple[int, int] | None = None
+    for e in getattr(model, "elements", []) or []:
+        if int(getattr(e, "id", 0)) == int(elem):
+            ends = (int(getattr(e, "n1", 0)), int(getattr(e, "n2", 0)))
+            break
+    if ends is None:
+        return "两端固定", True
+    states = [_vertical_support(model, n) for n in ends]
+    if "free" in states:
+        return "竖向自由端", False
+    if "spring" in states:
+        return "活动/弹簧端", False
+    return "两端固定", True
+
+
+def _is_fixed_both_ends(model: Any, elem: int) -> bool:
+    """两端是否均竖向硬约束（兼容入口，等同 ``_boundary_state`` 的布尔）。"""
+    return _boundary_state(model, elem)[1]
 
 
 def build_stage_audit(
@@ -180,7 +214,7 @@ def build_stage_audit(
                 target, Ln=Ln, Lh=Lh, w=w, EA=EA)
         l0_diff = (abs(kernel_L0 - analytic_L0) / analytic_L0
                    if analytic_L0 > 0.0 and kernel_L0 > 0.0 else 0.0)
-        fixed = _is_fixed_both_ends(model, elem)
+        boundary_label, fixed = _boundary_state(model, elem)
         audit.rows.append(StageAuditRow(
             stage_id=int(sid), elem=int(elem),
             target_T_N=target, achieved_T_N=achieved,
@@ -189,9 +223,13 @@ def build_stage_audit(
             w_N_per_m=w, chord_Ln_m=Ln, horizontal_Lh_m=Lh,
             equiv_load_N=equiv.get(int(elem), 0.0),
             weight_projection=weight_projection,
-            boundary="两端固定" if fixed else "活动/弹簧端",
+            boundary=boundary_label,
         ))
-        if not fixed and l0_diff > 1e-4:
+        if boundary_label == "竖向自由端":
+            audit.issues.append(
+                f"阶段 {sid} 索 {elem}：竖向存在自由端，解析 L0 闭式解"
+                "（两端节点固定假设）不适用，L0 偏差不可当内核误差解读")
+        elif not fixed and l0_diff > 1e-4:
             audit.issues.append(
                 f"阶段 {sid} 索 {elem}：解析 L0 与内核 L0 差 {l0_diff:.2e}，"
                 "活动/弹簧端节点位移所致，非内核错误")

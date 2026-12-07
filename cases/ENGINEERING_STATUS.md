@@ -889,3 +889,15 @@
     horiz() 同源；垂直索显式跳过登记。③ 极端参数：T=1e3~1e12、
     W=1e-9~1e6 解析反解自洽 2.6e-11~4.7e-8，垂度随 w² 单调有限。
     **边界**：FEM 自身口径守卫，非 Midas 对拍，不升 Y/P/N。CI 注册 8au。
+47. §59 审计表边界三态（2026-12-07，"继续完善"查出的口径缺陷）：
+    `cable_stage_audit._is_fixed_both_ends()` 旧版"非弹簧即固定"，把竖向
+    完全无约束的自由端（只约束水平 / 无边界记录）误判为两端固定，令解析
+    闭式 L0 被错误当可比真值、且不触发 issue。修复为三态：新增
+    `_vertical_support()` 判单节点竖向 dof3 的 fixed/spring/free，
+    `_boundary_state()` 给出"两端固定 / 活动/弹簧端 / 竖向自由端"；
+    自由端登记"解析 L0 不适用、偏差不可当内核误差"issue。
+    回归：hard 与 split_yz（build_multi 拆条 y/z 约束）仍两端固定、
+    spring 仍活动/弹簧端，零污染；`_is_fixed_both_ends()` 保留布尔兼容
+    入口并收紧语义。真跑固定探针解析/内核 L0 相对差 2.12e-06、目标命中
+    不变。守卫 `verify_cable_stage_audit.py` 14/14→25/25。
+    **边界**：FEM 自身口径纠错，非 Midas 对拍，不升 Y/P/N。CI 注册 8av。
