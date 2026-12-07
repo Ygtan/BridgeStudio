@@ -311,6 +311,9 @@ jobs:
       - name: 8at/9 L0 口径差正交归因守卫（§57 全因子 + 命中判定 + 零污染）
         run: python cases/verify_cable_l0_attribution.py
 
+      - name: 8au/9 索链路边界守卫（§58 共享节点/3D 几何/极端参数）
+        run: python cases/verify_cable_edge_cases.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all

@@ -37,7 +37,9 @@ SCOPE_NOTE = (
     "成两端等效竖向节点力，挂进已有 *STAGE_LOAD（阶段节点荷载）。只解决'线性阶段没有"
     "索自重荷载'这一缺口；等效集中荷载不产生垂度曲线，垂度仍须 stage_nl 的"
     "L0 迭代。与 Midas 分布自重、stage_nl 的 W·L0/2 端载是三种不同口径，"
-    "不得互相代替。不改内核、不写新 .dat 语法、默认不改既有模型、不升 Y/P/N。"
+    "不得互相代替。阶段荷载是本阶段增量、跨阶段累加：apply 默认只挂本阶段"
+    "activate 中的索（active_only=True），避免未激活阶段重复计入；旧全挂"
+    "行为需显式 active_only=False。不改内核、不写新 .dat、不升 Y/P/N。"
 )
 
 PROJECTIONS = ("horizontal", "chord")
@@ -171,12 +173,22 @@ def apply_cable_self_weight(
     stage_index: int = 0,
     projection: str = "horizontal",
     elems: list[int] | set[int] | None = None,
+    active_only: bool = True,
 ) -> CableWeightLoadResult:
     """把等效节点荷载幂等挂进指定阶段的 ``Stage3D.loads``。
 
     ``stage_index`` 是 ``model.stages`` 的 0 基下标。已经在阶段里存在的
     相同 (node, dof, value) 荷载会被跳过（幂等），因此重复调用不会把自重
-    叠加两次；若索单元不在该阶段的 ``activate`` 中会登记 warning。
+    叠加两次。
+
+    ``active_only``（默认 True）只把**本阶段 activate 中的索**折算进本阶段
+    荷载。原因：``Stage3D.loads`` 是**本阶段增量**，多阶段会累加；若每阶段
+    都挂全部索的自重，在索尚未激活的阶段就会加载，累积后重复计入。早期
+    版本只登记 "荷载可能悬空" warning 但仍挂上，属于静默错误。需要旧行为
+    时显式传 ``active_only=False``，此时只 warning 不跳过。
+
+    ``elems`` 与 ``active_only`` 同时给定时取交集：只有既被点名、又在本阶段
+    激活的索才挂荷载。
     """
     from model_spec_3d import NodalLoad3D
 
@@ -191,11 +203,20 @@ def apply_cable_self_weight(
         model, projection=projection, elems=elems)
 
     active = {int(x) for x in (getattr(stage, "activate", None) or [])}
-    for c in loads:
-        if active and c.elem not in active:
-            warnings.append(
-                f"索 {c.elem} 不在阶段 {getattr(stage, 'id', '?')} 的 activate 中，"
-                "荷载可能悬空")
+    if active_only and active:
+        kept = [c for c in loads if c.elem in active]
+        for c in loads:
+            if c.elem not in active:
+                warnings.append(
+                    f"索 {c.elem} 不在阶段 {getattr(stage, 'id', '?')} 的 activate 中，"
+                    "active_only=True 已跳过（阶段荷载为增量，跨阶段累加）")
+        loads = kept
+    else:
+        for c in loads:
+            if active and c.elem not in active:
+                warnings.append(
+                    f"索 {c.elem} 不在阶段 {getattr(stage, 'id', '?')} 的 activate 中，"
+                    "active_only=False 仍挂载，荷载可能悬空")
 
     # 用「重数」而非「集合」做幂等：两根索共享节点且荷载值相同时，本次调用
     # 必须各挂一次（该节点应承受两份半重）。早期实现用 set 去重，把同一次
