@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,10 @@ for p in (ROOT, HERE):
 
 import cable_self_weight as csw  # noqa: E402
 import midas_cable_tuning_closure as cc  # noqa: E402
+from model_spec_3d import (  # noqa: E402
+    Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
+    Node3D, RealConst3D, Stage3D,
+)
 from solver_3d import solve as solve_registered  # noqa: E402
 from solver_3d import solvers  # noqa: E402
 
@@ -105,6 +110,68 @@ def main() -> int:
         EVIDENCE["analytic"]["slope"] = {
             "horizontal_total_N": loads_s[0].total_weight_N,
             "chord_total_N": loads_c[0].total_weight_N,
+        }
+
+    # ---- 1b. 回归：两根索共享节点，等值荷载必须各挂一次（重数非集合）----
+    shared = ModelSpec3D(
+        title="shared node",
+        nodes=[Node3D(id=1, x=0, y=0, z=0), Node3D(id=2, x=10, y=0, z=0),
+               Node3D(id=3, x=20, y=0, z=0)],
+        materials=[Material3D(id=1, E=2e11)],
+        reals=[RealConst3D(id=1, A=0.01, IY=1e-6, IZ=1e-6, J=1e-6,
+                           G=2e11 / 2.6, W=7700.0)],
+        etypes=[ElemTypeDef3D(id=1, kind="CABLE", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                  Element3D(id=2, etype=1, n1=2, n2=3)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 3)),
+                    Boundary3D(node=2, dofs=(2, 2)),
+                    Boundary3D(node=3, dofs=(2, 2)),
+                    Boundary3D(node=3, dofs=(3, 3))],
+        stages=[Stage3D(id=1, activate=[1, 2])],
+    )
+    rs = csw.apply_cable_self_weight(shared)
+    by_node: dict[int, float] = {}
+    for ld in shared.stages[0].loads:
+        by_node[ld.node] = by_node.get(ld.node, 0.0) + ld.value
+    check("共享节点：等值荷载各挂一次",
+          rs.applied_count == 4 and rs.skipped_count == 0
+          and rel(by_node.get(2, 0.0), -77000.0) <= 1e-12
+          and rel(sum(by_node.values()), -154000.0) <= 1e-12,
+          f"node2={by_node.get(2):g}, sum={sum(by_node.values()):g}")
+    dat_shared = shared.to_dat()
+    rs2 = csw.apply_cable_self_weight(shared)
+    check("共享节点：重复调用仍幂等",
+          rs2.applied_count == 0 and rs2.skipped_count == 4
+          and shared.to_dat() == dat_shared,
+          f"applied={rs2.applied_count}, skipped={rs2.skipped_count}")
+    EVIDENCE["analytic"]["shared_node"] = {
+        "node_loads_N": by_node, "total_N": sum(by_node.values()),
+    }
+
+    # ---- 1c. 回归：3D 横向偏移斜索，水平投影必须含 y 分量 ----
+    lateral = ModelSpec3D(
+        title="lateral",
+        nodes=[Node3D(id=1, x=0, y=0, z=0),
+               Node3D(id=2, x=10, y=10, z=-5)],
+        materials=[Material3D(id=1, E=2e11)],
+        reals=[RealConst3D(id=1, A=0.01, IY=1e-6, IZ=1e-6, J=1e-6,
+                           G=2e11 / 2.6, W=7700.0)],
+        etypes=[ElemTypeDef3D(id=1, kind="CABLE", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2)],
+        stages=[Stage3D(id=1, activate=[1])],
+    )
+    lat_loads, _ = csw.cable_weight_nodal_loads(lateral)
+    if lat_loads:
+        expect_h = math.sqrt(10.0 ** 2 + 10.0 ** 2)
+        check("3D 横向斜索水平投影含 y 分量",
+              rel(lat_loads[0].reference_length_m, expect_h) <= 1e-12
+              and rel(lat_loads[0].total_weight_N,
+                      -7700.0 * expect_h) <= 1e-12,
+              f"ref={lat_loads[0].reference_length_m:.4f} m, "
+              f"total={lat_loads[0].total_weight_N:.2f} N")
+        EVIDENCE["analytic"]["lateral"] = {
+            "reference_length_m": lat_loads[0].reference_length_m,
+            "total_weight_N": lat_loads[0].total_weight_N,
         }
 
     # ---- 2. opt-in 零污染 + 幂等 ----

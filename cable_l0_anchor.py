@@ -142,6 +142,26 @@ def analytic_tension(
 
     lo, hi = float(T_lo), float(T_hi)
     flo, fhi = residual(lo), residual(hi)
+    # 自适应扩展：f(T) 随 T 严格单调递减，f(hi) > L0 说明真实根在 hi 右侧。
+    # 早期版本固定上界 1e9，对 T>1e9 的 L0 会误报「区间不同号」；桥梁索
+    # EA 大、L0 小时这一边界可达。仅当用户未显式缩窄区间时扩展，保留
+    # 显式给窄区间时的负例语义。
+    explicit_narrow = (float(T_lo) != 1.0 or float(T_hi) != 1.0e9)
+    if not explicit_narrow:
+        for _ in range(80):
+            if fhi <= 0.0:
+                break
+            hi *= 10.0
+            fhi = residual(hi)
+            if not math.isfinite(fhi):
+                break
+        for _ in range(80):
+            if flo >= 0.0:
+                break
+            lo *= 0.1
+            flo = residual(lo)
+            if not math.isfinite(flo):
+                break
     if flo * fhi > 0.0:
         raise ValueError(
             f"二分区间 [{lo:g}, {hi:g}] 不同号（f(lo)={flo:g}, f(hi)={fhi:g}），"

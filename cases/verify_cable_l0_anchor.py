@@ -98,6 +98,18 @@ def main() -> int:
     except ValueError:
         bad2 = True
     check("反解区间不同号拒绝", bad2)
+    # 回归：默认二分区间上界 1e9 不足以覆盖 T>1e9 的 L0，须自适应扩展。
+    # 显式给窄区间时仍拒绝（上面的 bad2），两种语义并存。
+    back_large = []
+    for t_big in (2.0e9, 5.0e9):
+        l0_big = anchor.analytic_unstrained_length(
+            t_big, Ln=Ln, Lh=Lh, w=0.0, EA=EA)
+        back_large.append(anchor.analytic_tension(
+            l0_big, Ln=Ln, Lh=Lh, w=0.0, EA=EA))
+    check("大索力反解自适应扩展区间",
+          all(rel(b, t) <= 1e-6
+              for b, t in zip(back_large, (2.0e9, 5.0e9))),
+          str([f"{b:.3g}" for b in back_large]))
     EVIDENCE["analytic"]["closed_form"] = {
         "sag_m": s, "L0_m": l0, "back_T_N": back,
     }

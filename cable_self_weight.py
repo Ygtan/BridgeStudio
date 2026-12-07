@@ -13,8 +13,8 @@
 
 口径（必须显式登记，不能静默互相代替）：
 
-* ``projection="horizontal"``（默认）：总重 ``W·|Δx|``，与 Midas 施工阶段
-  常见的"按水平投影均布"一致；
+* ``projection="horizontal"``（默认）：总重 ``W·√(Δx²+Δy²)``（真水平投影，
+  竖向 Δz 不计入），与 Midas 施工阶段常见的"按水平投影均布"一致；
 * ``projection="chord"``：总重 ``W·弦长``；
 * `stage_nl` 内核内部按 ``W·L0/2`` 施加端部自重（L0 为无应力索长），
   与以上两种口径都不同。三者不能混用，调用方必须自己选。
@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -32,8 +33,8 @@ from pydantic import BaseModel, Field
 SOURCE = "cable_self_weight.py"
 
 SCOPE_NOTE = (
-    "索自重等效节点荷载通道：把 CABLE 的 W 沿水平投影/弦长折算成两端等效"
-    "竖向节点力，挂进已有 *STAGE_LOAD（阶段节点荷载）。只解决'线性阶段没有"
+    "索自重等效节点荷载通道：把 CABLE 的 W 沿真水平投影 √(Δx²+Δy²)/弦长折算"
+    "成两端等效竖向节点力，挂进已有 *STAGE_LOAD（阶段节点荷载）。只解决'线性阶段没有"
     "索自重荷载'这一缺口；等效集中荷载不产生垂度曲线，垂度仍须 stage_nl 的"
     "L0 迭代。与 Midas 分布自重、stage_nl 的 W·L0/2 端载是三种不同口径，"
     "不得互相代替。不改内核、不写新 .dat 语法、默认不改既有模型、不升 Y/P/N。"
@@ -140,7 +141,10 @@ def cable_weight_nodal_loads(
         dy = float(getattr(nj, "y", 0.0)) - float(getattr(ni, "y", 0.0))
         dz = float(getattr(nj, "z", 0.0)) - float(getattr(ni, "z", 0.0))
         chord = math.sqrt(dx * dx + dy * dy + dz * dz)
-        ref = abs(dx) if projection == "horizontal" else chord
+        # 真水平投影必须含 y 分量：早期版本只用 |dx|，对横向偏移的 3D 斜索
+        # 会低估总重（如 dx=dy=10 时取 10 而非 14.142）。
+        horizontal = math.sqrt(dx * dx + dy * dy)
+        ref = horizontal if projection == "horizontal" else chord
         if not (math.isfinite(ref) and ref > 0.0):
             warnings.append(f"索 {eid}：参考长度 {ref:g} 非正/非有限，跳过")
             continue
@@ -193,21 +197,31 @@ def apply_cable_self_weight(
                 f"索 {c.elem} 不在阶段 {getattr(stage, 'id', '?')} 的 activate 中，"
                 "荷载可能悬空")
 
-    existing = {
-        (int(ld.node), int(ld.dof), round(float(ld.value), 12))
-        for ld in (getattr(stage, "loads", None) or [])
-    }
-    applied = 0
-    skipped = 0
+    # 用「重数」而非「集合」做幂等：两根索共享节点且荷载值相同时，本次调用
+    # 必须各挂一次（该节点应承受两份半重）。早期实现用 set 去重，把同一次
+    # 调用内的第二份等值荷载误判为重复，导致共享节点荷载少一半、总荷载不
+    # 守恒。重复调用仍靠重数比对实现幂等，不叠加。
+    demands: list[tuple[tuple[int, int, float], float]] = []
     for c in loads:
         for node, value in ((c.node_i, c.load_i_N), (c.node_j, c.load_j_N)):
-            key = (node, 3, round(value, 12))
-            if key in existing:
-                skipped += 1
-                continue
-            stage.loads.append(NodalLoad3D(node=node, dof=3, value=value))
-            existing.add(key)
+            demands.append(((int(node), 3, round(float(value), 12)),
+                            float(value)))
+    needed = Counter(k for k, _ in demands)
+    raw_value = {k: v for k, v in demands}
+    existing = Counter(
+        (int(ld.node), int(ld.dof), round(float(ld.value), 12))
+        for ld in (getattr(stage, "loads", None) or [])
+    )
+    applied = 0
+    skipped = 0
+    for key, count in needed.items():
+        missing = max(0, count - existing[key])
+        node, dof, _ = key
+        for _ in range(missing):
+            stage.loads.append(
+                NodalLoad3D(node=node, dof=dof, value=raw_value[key]))
             applied += 1
+        skipped += count - missing
 
     return CableWeightLoadResult(
         stage_id=int(getattr(stage, "id", 1)),
