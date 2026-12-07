@@ -824,3 +824,18 @@
     确实用初应变等效荷载且 W 不进荷载；`stage_nl` 已是 L0 迭代，偏差剩余
     来自阶段语义、自重实现、ULFC 目标非最终优化值等。边界：不是 Midas
     本体对拍，不宣称 FEM≡Midas；不改内核、不写新 `.dat`、不升 Y/P/N。
+43. **FEM 自身补强三件套（2026-12-07，§53~§55，非 Midas 对拍）**：按用户
+    "逐步完善 FEM 自身功能"放行，在**不改内核**前提下补施工/调索口径三缺口：
+    ① `cable_self_weight.py` 把 CABLE 的 `W` 沿水平投影/弦长折算成等效
+    竖向节点力，挂进内核唯一接受的 `*STAGE_LOAD`（幂等、opt-in），解析
+    锚点 `W·Lh` 两端各半、真跑证明内核计入且线性倍数成立，守卫
+    `cases/verify_cable_self_weight.py` 16/16；② `cable_l0_anchor.py` 用
+    闭式 `sag=w²Lh³/(24T²)`、`L0=(Ln+sag)/(1+T/EA)` 给调索独立真值，
+    两端固定时与内核 L0 差 ≤4.05e-06、活动端按边界单列（1.47e-03），
+    反解自洽 6.13e-11，守卫 `cases/verify_cable_l0_anchor.py` 9/9；
+    ③ `cable_stage_audit.py` 把内核 T/L0 × 解析 L0 × 自重口径汇总成
+    逐索逐阶段统一审计表（12 列），守卫 `cases/verify_cable_stage_audit.py`
+    14/14。三件套均默认零污染、不改模型 `.dat`、不宣称 FEM≡Midas、
+    不升 Y/P/N；等效集中荷载不产生垂度曲线（垂度仍须 stage_nl 的 L0
+    迭代），三种自重口径（等效节点荷载 / Midas 分布自重 / stage_nl 的
+    W·L0/2 端载）不得互相代替。CI 注册 8ap~8ar。

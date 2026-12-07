@@ -296,6 +296,15 @@ jobs:
       - name: 8ao/9 索自重/调索口径三级隔离守卫（§52 两内核 + 负例）
         run: python cases/verify_cable_weight_isolation.py
 
+      - name: 8ap/9 索自重等效节点荷载通道守卫（§53 解析锚点 + 零污染 + 真跑）
+        run: python cases/verify_cable_self_weight.py
+
+      - name: 8aq/9 L0 独立解析锚点守卫（§54 闭式解 + 内核对照 + 边界登记）
+        run: python cases/verify_cable_l0_anchor.py
+
+      - name: 8ar/9 施工/调索统一审计表守卫（§55 三源汇总 + 零污染）
+        run: python cases/verify_cable_stage_audit.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all

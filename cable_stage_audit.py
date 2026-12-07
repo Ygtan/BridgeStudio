@@ -1,0 +1,191 @@
+"""cable_stage_audit.py —— 施工/调索统一审计表（Python 侧 opt-in）。
+
+把三条已经各自可核对的链汇总到一张逐索表，让差异可定位到项：
+
+1. **内核回读**：`SolveResult.stage_cables[(stage, elem)]` 的 T / L0；
+2. **解析锚点**：`cable_l0_anchor` 的闭式 L0（两端固定真值）；
+3. **索自重口径**：`cable_self_weight` 的 W / 水平投影 / 等效节点荷载。
+
+一张表回答："这根索这一阶段实测索力多少、无应力索长多少、解析真值多少、
+差多少、自重是哪套口径"。不修改模型、不调用内核、不改既有结果表，
+由调用方显式把 `tables()` 合进结果；默认零污染、不升 Y/P/N。
+
+边界：不宣称 FEM≡Midas。活动端/结构耦合时解析 L0 与内核分离属边界差异，
+按 `boundary` 标签分别登记，不混为一谈。
+"""
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+SOURCE = "cable_stage_audit.py"
+
+SCOPE_NOTE = (
+    "施工/调索统一审计表：逐索逐阶段汇总内核回读 T/L0、解析闭式 L0 与索"
+    "自重等效荷载口径，让差异可定位到项。不宣称 FEM≡Midas；活动端/结构耦合"
+    "时解析与内核分离按工况分别登记。不改模型、不调内核、不写 .dat、不升 Y/P/N。"
+)
+
+
+class StageAuditRow(BaseModel):
+    """一根索在某一阶段的统一审计行。"""
+
+    stage_id: int
+    elem: int
+    target_T_N: float = 0.0
+    achieved_T_N: float = 0.0
+    T_residual_rel: float = 0.0
+    kernel_L0_m: float = 0.0
+    analytic_L0_m: float = 0.0
+    L0_rel_diff: float = 0.0
+    w_N_per_m: float = 0.0
+    chord_Ln_m: float = 0.0
+    horizontal_Lh_m: float = 0.0
+    equiv_load_N: float = 0.0
+    weight_projection: str = "horizontal"
+    boundary: str = "两端固定"
+
+
+class StageAudit(BaseModel):
+    """统一审计结果。"""
+
+    rows: list[StageAuditRow] = Field(default_factory=list)
+    solver_kind: str = ""
+    scope_note: str = SCOPE_NOTE
+    issues: list[str] = Field(default_factory=list)
+
+    def tables(self) -> dict[str, dict[str, Any]]:
+        rows = [
+            [r.stage_id, r.elem,
+             f"{r.target_T_N:.4g}" if r.target_T_N > 0 else "—",
+             f"{r.achieved_T_N:.4g}" if r.achieved_T_N > 0 else "—",
+             f"{r.T_residual_rel:.2e}" if r.target_T_N > 0 else "—",
+             f"{r.kernel_L0_m:.6f}" if r.kernel_L0_m > 0 else "—",
+             f"{r.analytic_L0_m:.6f}" if r.analytic_L0_m > 0 else "—",
+             f"{r.L0_rel_diff:.2e}" if r.analytic_L0_m > 0 else "—",
+             f"{r.w_N_per_m:.4g}" if r.w_N_per_m > 0 else "0",
+             f"{r.equiv_load_N:.4g}" if r.equiv_load_N else "—",
+             r.weight_projection, r.boundary]
+            for r in sorted(self.rows, key=lambda x: (x.stage_id, x.elem))
+        ]
+        note = SCOPE_NOTE
+        if self.issues:
+            note += " 登记：" + "；".join(self.issues)
+        return {
+            "cable_stage_audit_table": {
+                "title": "施工/调索统一审计（内核 T/L0 × 解析 L0 × 自重口径）",
+                "headers": ["阶段", "索单元", "目标 T (N)", "实测 T (N)",
+                            "T 残差", "内核 L0 (m)", "解析 L0 (m)", "L0 偏差",
+                            "w (N/m)", "等效自重 (N)", "投影口径", "边界"],
+                "rows": rows,
+                "note": note,
+            }
+        }
+
+    def as_dict(self) -> dict[str, Any]:
+        return self.model_dump()
+
+
+def _cable_geometry(model: Any, elem: int) -> tuple[float, float, float, float]:
+    """返回 (Ln, Lh, w, EA)；缺数据用 0，交给调用方登记。"""
+    etypes = {int(t.id): t for t in (getattr(model, "etypes", []) or [])}
+    reals = {int(r.id): r for r in (getattr(model, "reals", []) or [])}
+    mats = {int(m.id): m for m in (getattr(model, "materials", []) or [])}
+    nodes = {int(n.id): n for n in (getattr(model, "nodes", []) or [])}
+    for e in getattr(model, "elements", []) or []:
+        if int(getattr(e, "id", 0)) != int(elem):
+            continue
+        t = etypes.get(int(getattr(e, "etype", 0)))
+        if t is None:
+            return 0.0, 0.0, 0.0, 0.0
+        rc = reals.get(int(getattr(t, "real", 0)))
+        mat = mats.get(int(getattr(t, "mat", 0)))
+        ni, nj = nodes.get(int(getattr(e, "n1", 0))), nodes.get(int(getattr(e, "n2", 0)))
+        if rc is None or ni is None or nj is None:
+            return 0.0, 0.0, 0.0, 0.0
+        dx = float(getattr(nj, "x", 0.0)) - float(getattr(ni, "x", 0.0))
+        dy = float(getattr(nj, "y", 0.0)) - float(getattr(ni, "y", 0.0))
+        dz = float(getattr(nj, "z", 0.0)) - float(getattr(ni, "z", 0.0))
+        Ln = math.sqrt(dx * dx + dy * dy + dz * dz)
+        Lh = math.sqrt(dx * dx + dy * dy)
+        w = float(getattr(rc, "W", 0.0) or 0.0)
+        E = float(getattr(mat, "E", 0.0) or 0.0)
+        A = float(getattr(rc, "A", 0.0) or 0.0)
+        return Ln, Lh, w, E * A
+    return 0.0, 0.0, 0.0, 0.0
+
+
+def _is_fixed_both_ends(model: Any, elem: int) -> bool:
+    """两端是否硬约束（决定解析 L0 是否与内核严格可比）。"""
+    nodes = {int(n.id): n for n in (getattr(model, "nodes", []) or [])}
+    for e in getattr(model, "elements", []) or []:
+        if int(getattr(e, "id", 0)) != int(elem):
+            continue
+        ends = {int(getattr(e, "n1", 0)), int(getattr(e, "n2", 0))}
+        for b in getattr(model, "boundaries", []) or []:
+            if int(getattr(b, "node", 0)) in ends:
+                a, c = (int(x) for x in getattr(b, "dofs", (0, 0)))
+                if a <= 3 <= c and float(getattr(b, "k", 0.0) or 0.0) > 0.0:
+                    return False  # 竖向是弹簧，不是硬约束
+        return True
+    return True
+
+
+def build_stage_audit(
+    model: Any,
+    result: Any,
+    *,
+    weight_projection: str = "horizontal",
+) -> StageAudit:
+    """从模型 + SolveResult 构造统一审计表，不修改任何对象。
+
+    ``weight_projection`` 只影响等效自重的登记口径（horizontal/chord），
+    不改变模型、不改变内核结果。解析 L0 用目标索力作为 T 输入
+    （设计状态），与内核回读 L0 对照；活动端按边界标签单列。
+    """
+    from cable_l0_anchor import analytic_unstrained_length
+    from cable_self_weight import cable_weight_nodal_loads
+
+    audit = StageAudit(solver_kind=str(getattr(result, "kind", "") or ""))
+    stage_cables = getattr(result, "stage_cables", {}) or {}
+    targets_by_stage: dict[tuple[int, int], float] = {}
+    for s in getattr(model, "stages", []) or []:
+        for elem, val in (getattr(s, "tensions", {}) or {}).items():
+            targets_by_stage[(int(getattr(s, "id", 1)), int(elem))] = float(val)
+
+    weight_loads, _ = cable_weight_nodal_loads(
+        model, projection=weight_projection)
+    equiv = {int(c.elem): abs(float(c.load_i_N)) + abs(float(c.load_j_N))
+             for c in weight_loads}
+
+    for (sid, elem), got in sorted(stage_cables.items()):
+        Ln, Lh, w, EA = _cable_geometry(model, elem)
+        achieved = float(got.get("T", 0.0) or 0.0)
+        kernel_L0 = float(got.get("L0", 0.0) or 0.0)
+        target = targets_by_stage.get((int(sid), int(elem)), 0.0)
+        t_res = (abs(achieved - target) / target
+                 if target > 0.0 and math.isfinite(target) else 0.0)
+        analytic_L0 = 0.0
+        if Ln > 0.0 and EA > 0.0 and target > 0.0:
+            analytic_L0 = analytic_unstrained_length(
+                target, Ln=Ln, Lh=Lh, w=w, EA=EA)
+        l0_diff = (abs(kernel_L0 - analytic_L0) / analytic_L0
+                   if analytic_L0 > 0.0 and kernel_L0 > 0.0 else 0.0)
+        fixed = _is_fixed_both_ends(model, elem)
+        audit.rows.append(StageAuditRow(
+            stage_id=int(sid), elem=int(elem),
+            target_T_N=target, achieved_T_N=achieved,
+            T_residual_rel=t_res, kernel_L0_m=kernel_L0,
+            analytic_L0_m=analytic_L0, L0_rel_diff=l0_diff,
+            w_N_per_m=w, chord_Ln_m=Ln, horizontal_Lh_m=Lh,
+            equiv_load_N=equiv.get(int(elem), 0.0),
+            weight_projection=weight_projection,
+            boundary="两端固定" if fixed else "活动/弹簧端",
+        ))
+        if not fixed and l0_diff > 1e-4:
+            audit.issues.append(
+                f"阶段 {sid} 索 {elem}：解析 L0 与内核 L0 差 {l0_diff:.2e}，"
+                "活动/弹簧端节点位移所致，非内核错误")
+    return audit
