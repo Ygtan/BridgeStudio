@@ -811,3 +811,16 @@
     不可回读），不反算优化因子、不宣称 FEM≡Midas 优化结果；不含时变索力、
     BEAM/DISP/REAC 与不等式约束；不改内核、不写新 `.dat`、不升 Y/P/N。
     证据 `out/midas_cable_closure_result.json`（`out/` gitignore）。
+42. **索自重/调索口径三级隔离（2026-12-07，§52，FEM 两内核自隔离）**：
+    给 `midas_cable_tuning_closure.run_cable_tuning_closure()` 增加显式
+    `solver_kind`（默认 `grillage3d` 保持零污染；Midas 非线性口径须显式
+    `stage_nl`），新增 `cable_weight_audit()` 登记 `W` / `DENS·A·g` /
+    阶段禁用荷载字段，并新增 `cable_weight_audit_table`。三级隔离真跑：
+    L1 无 W 单索两路都命中，L0 相对差 `1.226e-03`；L2 W=7700 N/m
+    两路 L0 相对差 `1.068e-03`，负例证明 3D 阶段求解器拒绝 `*GRAVITY`；
+    L3 双索两阶段 `stage_nl` 实测 `200008/300003 N`，前索 L0 跨阶段
+    `11.222600 m` 保持不变。守卫 `cases/verify_cable_weight_isolation.py`
+    22/22，证据 `out/cable_weight_isolation/isolation.json`。结论：线性阶段
+    确实用初应变等效荷载且 W 不进荷载；`stage_nl` 已是 L0 迭代，偏差剩余
+    来自阶段语义、自重实现、ULFC 目标非最终优化值等。边界：不是 Midas
+    本体对拍，不宣称 FEM≡Midas；不改内核、不写新 `.dat`、不升 Y/P/N。

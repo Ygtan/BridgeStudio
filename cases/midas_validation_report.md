@@ -2144,3 +2144,50 @@ FEM 三索一次调索真跑，逐索实测：
 回读，优化因子不可反算；不宣称 FEM≡Midas 优化结果。不含迭代调索的
 Midas 结果表对照、时变/徐变索力、BEAM/DISP/REAC 约束、不等式上下界。
 不改 FEM-Eigen 内核、不写新 `.dat` 语法、默认不改既有模型、不升 Y/P/N。
+
+## 52. 索自重/调索口径三级隔离（2026-12-07，FEM 两内核，非 Midas 对拍）
+
+§50/§51 的偏差排查把 FEM 自身两条索张拉路径拆开。结论不是简单的
+"Midas 无应力索长、FEM 初应变"：`stage_nl` 已经用无应力索长迭代，
+但 §51 闭环默认走的 `grillage3d` 用初应变等效荷载；同时 3D 阶段求解器
+在 `readModel3D` 就拒绝 `*GRAVITY` / `*SELF_WEIGHT` / `*ELEMENT_LOAD`，
+所以索自重不能靠这些字段混进阶段算例。
+
+### 52.1 代码口径
+
+- `run_cable_tuning_closure(..., solver_kind="grillage3d"|"stage_nl")`
+  显式选择内核；默认值保持 §51 既有口径，未登记内核键硬拒绝。
+- `cable_weight_audit(model)` 逐索登记 `W`、`DENS·A·g`、阶段禁用荷载字段，
+  在闭环结果里新增 `weight_audit` 与 `cable_weight_audit_table`；
+  只登记，不把 `W=` 偷换成"已算自重"。
+- `build_multi_cable_stage_model()` 新增 opt-in `drop_m / real_W /
+  density / gravity / spring_k / stages`；默认参数 `.dat` 逐字节不变。
+
+### 52.2 三级隔离真跑
+
+守卫 `cases/verify_cable_weight_isolation.py` **22/22 PASS**，证据
+`out/cable_weight_isolation/isolation.json`（`out/` gitignore）。
+
+1. **L1 单索无 W、单阶段**：斜索 + 活动端弹性支承，目标 `200000 N`。
+   `grillage3d` 实测 `200000 N`、L0 `11.17290 m`；`stage_nl` 实测
+   `200018 N`、L0 `11.15920 m`；两路 L0 相对差 `1.226e-03`。
+   两条路都命中，无应力索长参数化没有结构性冲突。
+2. **L2 单索 W=7700 N/m**：`grillage3d` L0 `11.23460 m`，
+   `stage_nl` L0 `11.22260 m`，相对差 `1.068e-03`；两路 L0 相对无 W
+   分别增加 `0.06170 m` / `0.06340 m`。线性阶段里 `W` 只进 L0/垂度/
+   Ernst，不产生荷载；`stage_nl` 才按 `W·L0/2` 施加两端竖向节点力。
+   负例确认带 `*GRAVITY` 的阶段模型被内核硬拒绝。
+3. **L3 双索两阶段、W=7700 N/m**：`stage_nl` 实测索力 `200008 /
+   300003 N`，前索阶段 1→2 的 L0 保持 `11.222600 m`，后激活索不污染
+   阶段 1；`grillage3d` 同阶段前索 L0 `11.23460 m`，与 `stage_nl`
+   相对差 `1.068e-03`。
+
+### 52.3 边界与结论
+
+- 这是 **FEM 两内核自隔离**，不是 Midas 本体对拍；不宣称 FEM≡Midas。
+- 不能把 §51 偏差全部归因于"初应变"：线性阶段路确实不同，但 `stage_nl`
+  的口径已是无应力索长；更大的剩余差异来自阶段全量/增量语义、W 自重
+  实现、ULFC 目标非最终优化值、单位/端点/激活时机。
+- 对 Midas 几何非线性施工/调索，必须用 `stage_nl` 路径并逐阶段核对
+  `T` 与 `L0`；保留 `grillage3d` 结果时须标明"初应变目标命中"。
+- 不改 FEM-Eigen 内核、不写新 `.dat` 语法、默认不改既有算例、不升 Y/P/N。
