@@ -847,7 +847,8 @@
     0.112/0.112/0.113 逐索登记。`cable_stage_audit.build_stage_audit()` 新增
     可选 `solver_kind`（默认取 result.kind 零污染），避免 stage_nl 内核复用
     grillage3d 标识误记。守卫 `cases/verify_midas_cable_closure_dual.py` 16/16、
-    离线脚本 8/8。**Midas 通道实测**：进程存活、`GET /db/NODE` 200；线性施工
+    离线脚本 8/8（均为本节提交时计数；§57 扩展后见第 45 条 22/22 与 10/10）。
+    **Midas 通道实测**：进程存活、`GET /db/NODE` 200；线性施工
     结果表 `PRET(ST)` 的 DISPLACEMENTG/TRUSSFORCE 可读，但 PTNS 须经 LDGR
     荷载组激活、两端固定索 PTNS 轴力被支座吸收为 0，不能当调索真值；非线性
     施工 `/doc/anal` 本机云端 read timeout（180 s），结果表仍不可读，边界在
@@ -857,10 +858,16 @@
     同因子水平上真跑两内核并按主效应分解。先做索力命中判定：`stage_nl` 需要
     活动端自由度，两端硬约束 4 组目标未命中（T=0 或迭代上限），按
     `target_hit=False` 剔除，不拿回读 L0 冒充命中值；仅弹簧端 4 组参与归因。
-    代表性 200 kN：几何 +1.18120 m（占总 gap 96.1%）、自重 +0.06240 m、
-    内核 −0.01363 m（约 −0.14%）、边界 +0.00133 m（仅 grillage3d 可测）；
+    代表性 200 kN：几何 +1.18120 m（归一化占比 94.0%、几何/总gap 96.1%）、
+    自重 +0.06240 m、内核 −0.01363 m（相对基线 −0.14%、相对几何 1.15%）、
+    边界 +0.00133 m（仅 grillage3d 可测）；分解残差 0.05%。两内核 L0 反算
+    用同一个内核函数 `cableUnstrainedLengthForTension()`，差异来自求解路径
+    的节点位移/弦长不同（弹簧端越软、索力越大越明显）。跨索力 100kN~1MN
+    复核：归一化几何占比 82.3%~94.2%，内核/几何 0.58%~5.86%，残差 <0.16%，
     同口径内核最大相对差 1.45e-03。**纠正 §56 解读**：0.112 的 L0 差是
-    几何/自重/边界混杂差，不是内核口径差。归因两表随 `--offline` 证据落盘。
-    守卫 `verify_cable_l0_attribution.py` 22/22、`verify_midas_cable_closure_dual.py`
-    21/21、离线脚本 10/10。**边界**：FEM 自身归因，不是 Midas 对拍，不宣称
-    FEM≡Midas，不升 Y/P/N。CI 注册 8at。
+    几何/自重/边界混杂差，不是内核口径差；内核差也不是固定比例，随索力变化。
+    `geometry_over_gap` 在高索力因内核负抵消可 >100%，不作占比用。归因两表
+    随 `--offline` 证据落盘。守卫 `verify_cable_l0_attribution.py` 29/29（含
+    跨索力稳健性与失败/未命中分类）、`verify_midas_cable_closure_dual.py` 22/22、
+    离线脚本 10/10。**边界**：FEM
+    自身归因，不是 Midas 对拍，不宣称 FEM≡Midas，不升 Y/P/N。CI 注册 8at。

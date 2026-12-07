@@ -40,7 +40,11 @@ SCOPE_NOTE = (
     "混杂对比的 0.11 量级差值主要来自几何。stage_nl 需要活动端自由度，"
     "两端硬约束时目标索力无法命中，按 target_hit=False 登记并剔除，"
     "边界效应只在 grillage3d 侧单列。这是 FEM 自身口径归因，不是 Midas "
-    "对拍；不宣称 FEM≡Midas。不改内核、不写新 .dat、不升 Y/P/N。"
+    "对拍；不宣称 FEM≡Midas。两内核 L0 反算用同一个内核函数，差异来自求解"
+    "路径的构型/位移不同（弹簧端越软、索力越大差越明显）。占比口径："
+    "geometry_share 是几何效应/各效应绝对值之和（恒<=1，跨索力稳健）；"
+    "geometry_over_gap 是几何效应/总 gap，内核项为负抵消时可 >100%，"
+    "不是占比。分解残差单列登记。不改内核、不写新 .dat、不升 Y/P/N。"
 )
 
 FACTORS = ("几何", "自重", "内核", "边界(仅grillage3d)")
@@ -90,7 +94,12 @@ class AttributionResult(BaseModel):
     baseline_L0_m: float = 0.0
     final_nl_L0_m: float = 0.0
     target_gap_m: float = 0.0
+    #: 几何主效应 / 总 gap。内核项为负抵消项时该值可 >100%，不是占比。
+    geometry_over_gap: float = 0.0
+    #: 几何主效应 / 各效应绝对值之和，恒 <=1，跨索力稳健。
     geometry_share: float = 0.0
+    decomposition_residual_m: float = 0.0
+    decomposition_residual_rel: float = 0.0
     issues: list[str] = Field(default_factory=list)
     scope_note: str = SCOPE_NOTE
 
@@ -112,6 +121,12 @@ class AttributionResult(BaseModel):
              e.pairs, e.note]
             for e in self.effects
         ]
+        e_rows.append([
+            "分解残差", f"{self.decomposition_residual_m:+.5f}",
+            f"{self.decomposition_residual_rel:.2%}", "—",
+            f"几何/总gap={self.geometry_over_gap:.1%}（负项抵消时可>100%）；"
+            f"归一化几何占比={self.geometry_share:.1%}",
+        ])
         note = SCOPE_NOTE
         if self.issues:
             note += " 登记：" + "；".join(self.issues)
@@ -300,10 +315,20 @@ def run_l0_attribution(
     effects = [effect(i) for i in range(4)]
     gap = final.stage_nl_L0_m - base.grillage_L0_m
     geom = effects[0].delta_L0_m
+    # 边界效应只在 grillage3d 侧测量，不参与 stage_nl 终态 vs grillage3d
+    # 基线的 gap 分解；分解残差要显式登记，不能藏在"占比"里。
+    explained = sum(e.delta_L0_m for e in effects[:3])
+    residual = gap - explained
+    denom = sum(abs(e.delta_L0_m) for e in effects[:3])
     return AttributionResult(
         rows=rows, effects=effects,
         baseline_L0_m=base.grillage_L0_m,
         final_nl_L0_m=final.stage_nl_L0_m,
-        target_gap_m=gap, geometry_share=(geom / gap if gap > 0.0 else 0.0),
+        target_gap_m=gap,
+        geometry_over_gap=(geom / gap if gap > 0.0 else 0.0),
+        geometry_share=(abs(geom) / denom if denom > 0.0 else 0.0),
+        decomposition_residual_m=residual,
+        decomposition_residual_rel=(abs(residual) / abs(gap)
+                                    if abs(gap) > 0.0 else 0.0),
         issues=issues,
     )

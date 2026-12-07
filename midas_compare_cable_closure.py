@@ -215,9 +215,12 @@ def fem_dual_kernel_probe(targets_N: dict[int, float]) -> dict[str, Any]:
         out["l0_attribution_tables"] = attribution.tables()
         check("§57 L0 差已归因到几何",
               attribution.geometry_share > 0.80
-              and attribution.baseline_L0_m > 0.0,
-              f"几何占比 {attribution.geometry_share:.1%}，"
-              f"内核效应 {attribution.effects[2].delta_L0_m:+.5f} m")
+              and attribution.baseline_L0_m > 0.0
+              and attribution.decomposition_residual_rel < 0.01,
+              f"归一化几何占比 {attribution.geometry_share:.1%}，"
+              f"几何/总gap {attribution.geometry_over_gap:.1%}，"
+              f"内核效应 {attribution.effects[2].delta_L0_m:+.5f} m，"
+              f"残差 {attribution.decomposition_residual_rel:.2%}")
         check("§57 stage_nl 固定端未命中被登记",
               any(not r.stage_nl_hit for r in attribution.rows)
               and any("未命中" in i for i in attribution.issues),

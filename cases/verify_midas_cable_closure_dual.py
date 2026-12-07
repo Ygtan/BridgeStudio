@@ -90,6 +90,11 @@ def main() -> int:
     check("§57 内核口径效应远小于几何",
           abs(float(effects.get("内核", {}).get("delta_L0_m", 0.0))) < 0.1,
           str(effects.get("内核", {}).get("delta_L0_m")))
+    check("§57 分解残差入证据",
+          float(attribution.get("decomposition_residual_rel", 1.0)) < 0.01
+          and 0.0 < float(attribution.get("geometry_share", 0.0)) <= 1.0,
+          f"残差={attribution.get('decomposition_residual_rel')}"
+          f" share={attribution.get('geometry_share')}")
     check("§57 固定端未命中入证据",
           any(not r.get("stage_nl_hit") for r in a_rows)
           and any(r.get("stage_nl_hit") for r in a_rows),

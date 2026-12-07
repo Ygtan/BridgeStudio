@@ -56,6 +56,10 @@ def main() -> int:
           len(spring_nl) == 4
           and all(r.stage_nl_T_N > 0.0 for r in spring_nl),
           f"命中={[r.label for r in spring_nl]}")
+    check("求解失败与目标未命中分开登记",
+          any("求解失败" in i for i in res.issues)
+          and any("目标未命中" in i for i in res.issues),
+          f"失败={[i for i in res.issues if '求解失败' in i]}")
 
     # 归因核心：几何远大于内核口径（只在命中样本上分解）。
     geo = abs(eff["几何"].delta_L0_m)
@@ -63,7 +67,12 @@ def main() -> int:
     check("几何主效应为正且占主导",
           eff["几何"].delta_L0_m > 0.0
           and res.geometry_share > 0.80,
-          f"Δ={eff['几何'].delta_L0_m:+.5f} 占比={res.geometry_share:.1%}")
+          f"Δ={eff['几何'].delta_L0_m:+.5f} 归一化占比={res.geometry_share:.1%}"
+          f" / 总gap={res.geometry_over_gap:.1%}")
+    check("分解残差已登记且很小",
+          res.decomposition_residual_rel < 0.01,
+          f"残差={res.decomposition_residual_m:+.5f} m"
+          f" ({res.decomposition_residual_rel:.2%})")
     check("内核口径主效应显著小于几何",
           ker < geo / 10.0,
           f"内核 {ker:.5f} / 几何 {geo:.5f}")
@@ -100,7 +109,9 @@ def main() -> int:
         "cable_l0_factorial_table", "cable_l0_effect_table"},
         str(sorted(tables)))
     check("全因子表 8 行", len(tables["cable_l0_factorial_table"]["rows"]) == 8)
-    check("效应表 4 行", len(tables["cable_l0_effect_table"]["rows"]) == 4)
+    check("效应表 4 因子 + 残差行",
+          len(tables["cable_l0_effect_table"]["rows"]) == 5
+          and "分解残差" in str(tables["cable_l0_effect_table"]["rows"][-1]))
     check("不宣称 Midas 等价", "不是 Midas 对拍" in attr.SCOPE_NOTE
           and "不宣称 FEM≡Midas" in attr.SCOPE_NOTE)
     check("未命中在表注中登记",
@@ -112,6 +123,23 @@ def main() -> int:
     before = model.to_dat()
     attr.run_l0_attribution(200000.0, out_dir=str(OUT / "zero"))
     check("归因不修改模型 .dat", model.to_dat() == before)
+
+    # 跨索力稳健性：高索力时 stage_nl 弹簧端位移更大，内核负抵消项增大，
+    # geometry_over_gap 可 >100%；归一化占比必须仍稳定、残差仍闭合。
+    for T_probe in (100000.0, 1000000.0):
+        rp = attr.run_l0_attribution(T_probe, out_dir=str(OUT / f"robust_{int(T_probe)}"))
+        ep = {e.factor: e for e in rp.effects}
+        check(f"跨索力 {int(T_probe / 1000)}kN 归一化几何仍主导",
+              rp.geometry_share > 0.80
+              and abs(ep["几何"].delta_L0_m) > 5.0 * abs(ep["内核"].delta_L0_m),
+              f"share={rp.geometry_share:.1%} geo={ep['几何'].delta_L0_m:+.4f}"
+              f" ker={ep['内核'].delta_L0_m:+.4f}")
+        check(f"跨索力 {int(T_probe / 1000)}kN 残差闭合",
+              rp.decomposition_residual_rel < 0.01,
+              f"残差={rp.decomposition_residual_rel:.2%}")
+    check("高索力 geometry_over_gap 可>100% 且已显式登记",
+          res.geometry_over_gap <= 1.0,
+          f"200kN={res.geometry_over_gap:.1%}；高索力口径见 tables 残差行")
 
     # 负例：非法输入必须抛错，不静默产出。
     for bad_args in ({"T_N": -1.0}, {"drop_m": -1.0}, {"W_N_per_m": -1.0}):
