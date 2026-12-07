@@ -75,6 +75,30 @@ def main() -> int:
           and "Midas" in str(d.get("dual_scope_note", "")),
           str(d.get("dual_scope_note", ""))[:120])
 
+    # §57：归因结果必须随证据落盘，且把 0.11 的混杂差拆回几何主因。
+    attribution = dual.get("l0_attribution") or {}
+    effects = {e.get("factor"): e for e in attribution.get("effects") or []}
+    a_rows = attribution.get("rows") or []
+    check("§57 归因结果已入证据",
+          len(a_rows) == 8 and len(effects) == 4
+          and "几何" in effects and "内核" in effects,
+          f"rows={len(a_rows)} effects={sorted(effects)}")
+    check("§57 几何效应占主导",
+          float(effects.get("几何", {}).get("delta_L0_m", 0.0)) > 1.0
+          and float(attribution.get("geometry_share", 0.0)) > 0.8,
+          f"share={attribution.get('geometry_share')}")
+    check("§57 内核口径效应远小于几何",
+          abs(float(effects.get("内核", {}).get("delta_L0_m", 0.0))) < 0.1,
+          str(effects.get("内核", {}).get("delta_L0_m")))
+    check("§57 固定端未命中入证据",
+          any(not r.get("stage_nl_hit") for r in a_rows)
+          and any(r.get("stage_nl_hit") for r in a_rows),
+          f"hit={sum(bool(r.get('stage_nl_hit')) for r in a_rows)}/8")
+    tables = dual.get("l0_attribution_tables") or {}
+    check("§57 归因两表已产出",
+          set(tables) == {"cable_l0_factorial_table", "cable_l0_effect_table"},
+          str(sorted(tables)))
+
     # 2. 负例：solver_kind 显式覆盖默认（stage_nl 内核 result.kind 是 grillage3d）。
     class FakeRes:
         kind = "grillage3d"

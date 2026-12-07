@@ -2281,7 +2281,40 @@ timeout（180 s），结果表仍不可读——边界在 Midas 云端算力，�
 `result.kind`（零污染），对拍脚本显式传路径名，避免 `stage_nl` 内核复用
 grillage3d 标识导致误记。
 
-- 守卫 `cases/verify_midas_cable_closure_dual.py` **16/16 PASS**；离线脚本
-  `midas_compare_cable_closure.py --offline` 自身 8/8。
-- **边界**：这是 FEM 自身口径可审计证据，**不是与 Midas 施工结果逐值对拍**；
-  Midas 优化因子仍不可回读，不反算、不宣称 FEM≡Midas 优化结果，不升 Y/P/N。
+- 守卫 `cases/verify_midas_cable_closure_dual.py` **21/21 PASS**；离线脚本
+  `midas_compare_cable_closure.py --offline` 自身 10/10。
+
+## §57 L0 口径差正交归因：0.112 到底差在哪
+
+§56 登记的 `0.112/0.112/0.113` 是**混杂差**：那条对比同时改了几何
+（水平 → 5 m 斜索）、自重（`W=0` → `7700 N/m`）和边界（固定 → 弹簧），
+不能整体解释成"内核口径差"。新增 `cable_l0_attribution.py`，用 2×2×2
+全因子（G 几何 / W 自重 / B 边界）在**同一组因子水平上**分别跑
+`grillage3d` 与 `stage_nl`，再按主效应分解。
+
+**先做命中判定，再做归因。** 实测发现 `stage_nl` 的无应力索长迭代需要
+活动端自由度：两端硬约束的 4 组（000/010/100/110）回读 `T=0` 或达到
+迭代上限，目标索力根本没建立。这些样本一律按 `target_hit=False` 登记
+并从配对中剔除，绝不用回读的 L0 冒充"命中目标"值。只有弹簧端 4 组
+（001/011/101/111）两路都命中，才用于归因。
+
+| 因子 | 平均边际 ΔL0 (m) | 占基线比例 | 有效配对 |
+|---|---:|---:|---:|
+| 几何（drop 0→5 m） | +1.18120 | +11.82% | 2/2 |
+| 自重（W 0→7700 N/m） | +0.06240 | +0.62% | 2/2 |
+| 内核（stage_nl − grillage3d） | −0.01363 | −0.14% | 4/4 |
+| 边界（仅 grillage3d 可测） | +0.00133 | +0.01% | 4/4 |
+
+代表性索力 200 kN；终态对基线的总 gap 为 `1.22939 m`，**几何贡献
+96.1%**。同口径（弹簧端）两内核 L0 相对差最大 `1.45e-03`，全部 <1%。
+结论：`0.112` 的绝大部分是**建模几何设定不同**，真正的内核口径差约
+`0.14%` 量级；把混杂差写成内核差异是错误的解读，现已纠正。
+
+归因结果随 `--offline` 证据落盘于 `out/midas_cable_closure_dual_result.json`
+的 `l0_attribution` / `l0_attribution_tables`，两张表（全因子命中表、
+主效应表）可直接审计。守卫 `cases/verify_cable_l0_attribution.py` **22/22
+PASS**，`cases/verify_midas_cable_closure_dual.py` **21/21 PASS**。
+
+- **边界**：这是 FEM 自身口径归因，**不是与 Midas 施工结果逐值对拍**；
+  Midas 优化因子仍不可回读，不反算、不宣称 FEM≡Midas 优化结果，不升
+  Y/P/N。不改内核、不写新 `.dat` 语法、默认不改既有模型。

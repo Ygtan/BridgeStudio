@@ -44,9 +44,12 @@ RESULT_DUAL = OUT / "midas_cable_closure_dual_result.json"
 DUAL_SCOPE_NOTE = (
     "§56 FEM 双内核口径刻画：grillage3d 走初应变等效荷载、stage_nl 走"
     "无应力索长 L0 迭代；同一组 Midas ULFC 目标索力构造斜索+自重+弹簧端"
-    "模型真跑，逐索记录 T/L0 与解析锚点。这是 FEM 自身口径的可审计证据，"
-    "不是与 Midas 施工结果的逐值对拍（本机非线性施工分析云端超时、结果表"
-    "不可读；线性施工两端固定索 PTNS 轴力被支座吸收为 0）。"
+    "模型真跑，逐索记录 T/L0 与解析锚点。§57 进一步用 2×2×2 全因子把"
+    "两内核 L0 差归因到几何/自重/内核口径：约 96% 来自几何设定不同，"
+    "同口径内核差约 0.14%；stage_nl 固定端无法命中目标索力，已登记剔除。"
+    "这是 FEM 自身口径的可审计证据，不是与 Midas 施工结果的逐值对拍"
+    "（本机非线性施工分析云端超时、结果表不可读；线性施工两端固定索 "
+    "PTNS 轴力被支座吸收为 0）。"
 )
 
 # 三条索：Midas 单元 1/2/3；基线 TENSION 与 ULFC 目标均为 TONF。
@@ -203,6 +206,22 @@ def fem_dual_kernel_probe(targets_N: dict[int, float]) -> dict[str, Any]:
         check("§56 两内核 L0 口径差被登记", bool(diffs)
               and all(v >= 0.0 for v in diffs.values()),
               str({k: f"{v:.2e}" for k, v in diffs.items()}))
+
+        # §57：把混杂差拆成因子主效应，不再把 0.11 直接写成内核差。
+        from cable_l0_attribution import run_l0_attribution
+        attribution = run_l0_attribution(
+            200000.0, out_dir=OUT / "cable_closure_attribution")
+        out["l0_attribution"] = attribution.as_dict()
+        out["l0_attribution_tables"] = attribution.tables()
+        check("§57 L0 差已归因到几何",
+              attribution.geometry_share > 0.80
+              and attribution.baseline_L0_m > 0.0,
+              f"几何占比 {attribution.geometry_share:.1%}，"
+              f"内核效应 {attribution.effects[2].delta_L0_m:+.5f} m")
+        check("§57 stage_nl 固定端未命中被登记",
+              any(not r.stage_nl_hit for r in attribution.rows)
+              and any("未命中" in i for i in attribution.issues),
+              f"issues={len(attribution.issues)}")
     return out
 
 
