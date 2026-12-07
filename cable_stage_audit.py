@@ -138,17 +138,24 @@ def build_stage_audit(
     result: Any,
     *,
     weight_projection: str = "horizontal",
+    solver_kind: str | None = None,
 ) -> StageAudit:
     """从模型 + SolveResult 构造统一审计表，不修改任何对象。
 
     ``weight_projection`` 只影响等效自重的登记口径（horizontal/chord），
     不改变模型、不改变内核结果。解析 L0 用目标索力作为 T 输入
     （设计状态），与内核回读 L0 对照；活动端按边界标签单列。
+
+    ``solver_kind`` 默认 ``None`` 时取 ``result.kind``（既有口径，零污染）。
+    但 ``stage_nl`` 内核内部复用 grillage3d 标识，单靠 ``result.kind`` 会把
+    无应力索长路误记为初应变路；对拍脚本须显式传实际求解路径名。
     """
     from cable_l0_anchor import analytic_unstrained_length
     from cable_self_weight import cable_weight_nodal_loads
 
-    audit = StageAudit(solver_kind=str(getattr(result, "kind", "") or ""))
+    kind = (str(solver_kind) if solver_kind is not None
+            else str(getattr(result, "kind", "") or ""))
+    audit = StageAudit(solver_kind=kind)
     stage_cables = getattr(result, "stage_cables", {}) or {}
     targets_by_stage: dict[tuple[int, int], float] = {}
     for s in getattr(model, "stages", []) or []:

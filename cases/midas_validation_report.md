@@ -2252,3 +2252,36 @@ Midas 结果表对照、时变/徐变索力、BEAM/DISP/REAC 约束、不等式�
 - 守卫 `cases/verify_cable_stage_audit.py` **14/14 PASS**。
 - **边界**：三张表分属不同口径，只做汇总展示，不把任一项写成
   "FEM≡Midas"；不宣称解析 L0 与活动端内核 L0 相等。不升 Y/P/N。
+
+## 56. Midas 调索对拍接双内核口径刻画（2026-12-07，FEM 自身链路 + 通道探测）
+
+§51 的调索对拍脚本 `midas_compare_cable_closure.py` 原本只跑 `grillage3d`
+初应变路。本节把它接上 `stage_nl` 无应力索长路 + §55 统一审计表，并新增
+`--offline` 模式：Midas 云端不可用时仍能产出 FEM 侧口径证据，不虚报。
+
+**Midas 通道实测（本机，2026-12-07）**：进程 `CVLw` 存活、`GET /db/NODE`
+返回 200；线性施工阶段模型可写入并 `/doc/anal`，结果表 `PRET(ST)` 工况下
+`DISPLACEMENTG` / `TRUSSFORCE` 均返回 `HEAD`+`DATA`（轴力列 `Force-I/J`）。
+但两点使线性表不能当调索真值：① PTNS 为 PS 荷载，须经 `LDGR` 荷载组激活
+（`ACT_LOAD` 直接用工况名会被 Midas 拒 `Unknown Error`）；② 两端全固定索
+的 PTNS 张拉力被支座反力完全吸收，`Force-I/J=0`，与 FEM 目标索力不同口径。
+非线性施工（§50 完整 `STCT`，`iINC_NLA=1`）`/doc/anal` 本机云端 read
+timeout（180 s），结果表仍不可读——边界在 Midas 云端算力，不在 FEM。
+
+**FEM 双内核刻画（离线真跑，同一组 3 条 ULFC 目标）**：
+
+| 内核路径 | 建模口径 | 三索残差 | 审计表 |
+|---|---|---|---|
+| `grillage3d` | 水平索、`W=0`、初应变等效荷载 | `0 / 1.39e-06 / 5.67e-07` | 3 行 12 列 |
+| `stage_nl` | 斜索 5 m、`W=7700 N/m`、弹簧端、L0 迭代 | `5.10e-06 / 7.88e-06 / 7.36e-06` | 3 行 12 列 |
+
+两路 L0 相对差 `0.112 / 0.112 / 0.113`，逐索登记于 `L0_rel_diff_by_kernel`；
+差来自建模口径（斜索+自重+活动端 vs 水平索+无自重），不是残差超限。
+`cable_stage_audit.build_stage_audit()` 新增可选 `solver_kind`：默认取
+`result.kind`（零污染），对拍脚本显式传路径名，避免 `stage_nl` 内核复用
+grillage3d 标识导致误记。
+
+- 守卫 `cases/verify_midas_cable_closure_dual.py` **16/16 PASS**；离线脚本
+  `midas_compare_cable_closure.py --offline` 自身 8/8。
+- **边界**：这是 FEM 自身口径可审计证据，**不是与 Midas 施工结果逐值对拍**；
+  Midas 优化因子仍不可回读，不反算、不宣称 FEM≡Midas 优化结果，不升 Y/P/N。

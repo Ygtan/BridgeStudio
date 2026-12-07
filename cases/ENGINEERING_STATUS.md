@@ -839,3 +839,17 @@
     不升 Y/P/N；等效集中荷载不产生垂度曲线（垂度仍须 stage_nl 的 L0
     迭代），三种自重口径（等效节点荷载 / Midas 分布自重 / stage_nl 的
     W·L0/2 端载）不得互相代替。CI 注册 8ap~8ar。
+44. **Midas 调索对拍接双内核口径刻画（2026-12-07，§56）**：`midas_compare_cable_closure.py`
+    新增 `--offline` 与 `fem_dual_kernel_probe()`，同一组 3 条 ULFC 目标分别走
+    `grillage3d`（水平索、初应变）与 `stage_nl`（斜索 5 m + W=7700 N/m + 弹簧端、
+    L0 迭代）真跑，接 §55 统一审计表；两路三索残差分别
+    0/1.39e-06/5.67e-07 与 5.10e-06/7.88e-06/7.36e-06，L0 口径差
+    0.112/0.112/0.113 逐索登记。`cable_stage_audit.build_stage_audit()` 新增
+    可选 `solver_kind`（默认取 result.kind 零污染），避免 stage_nl 内核复用
+    grillage3d 标识误记。守卫 `cases/verify_midas_cable_closure_dual.py` 16/16、
+    离线脚本 8/8。**Midas 通道实测**：进程存活、`GET /db/NODE` 200；线性施工
+    结果表 `PRET(ST)` 的 DISPLACEMENTG/TRUSSFORCE 可读，但 PTNS 须经 LDGR
+    荷载组激活、两端固定索 PTNS 轴力被支座吸收为 0，不能当调索真值；非线性
+    施工 `/doc/anal` 本机云端 read timeout（180 s），结果表仍不可读，边界在
+    Midas 云端算力。**边界**：本节是 FEM 自身口径可审计证据，不是与 Midas
+    施工结果逐值对拍，不反算优化因子、不宣称 FEM≡Midas，不升 Y/P/N。CI 注册 8as。

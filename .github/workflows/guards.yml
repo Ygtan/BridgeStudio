@@ -305,6 +305,9 @@ jobs:
       - name: 8ar/9 施工/调索统一审计表守卫（§55 三源汇总 + 零污染）
         run: python cases/verify_cable_stage_audit.py
 
+      - name: 8as/9 Midas 调索双内核口径对拍守卫（§56 离线 + 审计表 + 边界）
+        run: python cases/verify_midas_cable_closure_dual.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all
