@@ -257,20 +257,27 @@ def section_from_rings(rings: list[list[tuple[float, float]]], *,
     IXY = acc["IXY_O"] - A * cx * cy
     if IY <= 0 or IZ <= 0:
         raise ValueError("惯性矩非正，截面几何退化")
-    # 形心加回平移偏移（真实绝对坐标）；IY/IZ 为形心轴量，不受平移影响
-    cx += ox; cy += oy
+    # 形心加回平移偏移（真实绝对坐标）；IY/IZ 为形心轴量，不受平移影响。
+    # 注意 rs 已把坐标乘过 scale，ox/oy 还是图面单位——加回前必须同乘 scale。
+    # 早期版本直接 `cx += ox`，在 unit='mm'（scale=1e-3）时把米单位形心
+    # 加上图面单位偏移，CX/CY/GEO_CX/GEO_CY 被放大 1/scale 倍。
+    ox_m, oy_m = ox * scale, oy * scale
+    cx += ox_m; cy += oy_m
     outer = ordered[oi]
     xs = [p[0] for p in outer]; ys = [p[1] for p in outer]
     # 外轮廓 bbox 中心 = 参数化模型(P1/P2)默认的"几何中心"梁轴位置。
     # 形心相对它的偏移 ey 就是梁轴偏心——轴力/预应力相对梁轴产生附加弯矩 N·ey。
-    geo_cx = (min(xs) + max(xs)) / 2.0 + ox
-    geo_cy = (min(ys) + max(ys)) / 2.0 + oy
+    geo_cx = (min(xs) + max(xs)) / 2.0 + ox_m
+    geo_cy = (min(ys) + max(ys)) / 2.0 + oy_m
+    # areas[oi] 是从已缩放的 rs 算出的（m²），不能再乘 scale²。早期版本
+    # 多乘一次，在 scale=1e-3 时把 40 m² 的外轮廓报成 4e-5。
     return {
         "A": A, "IY": IY, "IZ": IZ, "IXY": IXY,
-        "CX": cx, "CY": cy, "AREA_OUTER": abs(areas[oi]) * scale * scale,
+        "CX": cx, "CY": cy, "AREA_OUTER": abs(areas[oi]),
         "GEO_CX": geo_cx, "GEO_CY": geo_cy,
         "EX": cx - geo_cx, "EY": cy - geo_cy,   # 形心相对几何中心（梁轴）偏移
-        "CY_FROM_BOTTOM": cy - (min(ys) + oy), "CY_FROM_TOP": (max(ys) + oy) - cy,
+        "CY_FROM_BOTTOM": cy - (min(ys) + oy_m),
+        "CY_FROM_TOP": (max(ys) + oy_m) - cy,
         "N_CELLS": len(rs) - 1,
         "G": E / (2.0 * (1.0 + nu)), "E": E, "nu": nu, "DENS": rho,
         "_outer": outer, "_holes": [r for i, r in enumerate(ordered) if i != oi],

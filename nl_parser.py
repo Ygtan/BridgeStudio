@@ -208,7 +208,12 @@ def extract_loads(text: str, length: float) -> list[Load]:
     # 都落到跨中、「10m处100kN 30m处200kN」两个力都丢位置。这里改为在每个
     # kN 匹配的前文 26 字符窗口内独立取最近标记；无标记的集中力 position=None
     # （由映射层显式登记，不再静默丢荷载）。
-    for m in re.finditer(r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN|千牛|kn|KN)(?!/m)", text, re.I):
+    # 负向断言必须同时挡住 `/m` 与中文 `/米`：re.I 只对字母生效，
+    # "20千牛/米" 若不被挡会同时被上面 UDL 正则与这里集中力正则各抓一次，
+    # 凭空多出一个 20 kN 集中力（荷载双计）。
+    for m in re.finditer(
+        r"([0-9]+(?:\.[0-9]+)?)\s*(?:kN|千牛|kn|KN)(?!/m|/米|/Ｍ)", text, re.I
+    ):
         val = float(m.group(1))
         pos = None
         window = text[max(0, m.start() - 26):m.start()]

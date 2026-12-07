@@ -317,6 +317,9 @@ jobs:
       - name: 8av/9 审计表边界三态守卫（§59 竖向自由端不误判为固定）
         run: python cases/verify_cable_stage_audit.py
 
+      - name: 8aw/9 FEM 自身全面检查守卫（§60 八处真实缺陷回归）
+        run: python cases/verify_fem_self_audit.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all

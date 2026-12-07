@@ -127,8 +127,10 @@ def mirror_to_dual_plane(
         raise ValueError("双索面镜像要求模型至少有一个编号为 1 的主梁实常数")
     cross_real = copy.deepcopy(base_real)
     cross_real.id = _max_id(out.reals) + 1
-    for f in _HALVE_FIELDS:
-        setattr(cross_real, f, float(getattr(cross_real, f, 0.0)) * 0.5)
+    # base_real 已在上面折半（=单条梁线的 1/2 原截面）。横梁按模块说明
+    # "横梁截面为主梁的一半"中的"主梁"=原完整箱梁，故应与单条梁线同为
+    # 1/2 原截面，不能再折一次。早期版本二次折半得到 1/4，横梁横向弯曲/
+    # 轴向刚度只有设计意图的 50%。
     out.reals.append(cross_real)
 
     base_etype = next((t for t in out.etypes

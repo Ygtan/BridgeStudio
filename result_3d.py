@@ -440,8 +440,22 @@ class SolveResult:
         return bool(self.beam)
 
     def max_vertical_deflection(self) -> tuple[int, float] | None:
-        """竖向（dof=3）挠度绝对值最大者 → (节点号, 值 m)。负号保留原向。"""
+        """竖向（dof=3）挠度绝对值最大者 → (节点号, 值 m)。负号保留原向。
+
+        优先取 **成桥态累加位移** ``final_disp``：``disp`` 是跨阶段增量包络，
+        混有"某跨未浇完"的临时构型，取单阶段增量会系统性低估成桥总挠度，
+        也可能被悬臂临时增量误导而高估；JTG 挠度限值针对总挠度。
+        ``final_disp`` 为空（老结果/未产出成桥态）时回退旧 ``disp`` 包络口径：
+        单阶段模型两者逐位一致，既有黄金结果不变。
+        """
         best: tuple[int, float] | None = None
+        if self.final_disp:
+            for (nid, dof), v in self.final_disp.items():
+                if dof != 3:
+                    continue
+                if best is None or abs(v) > abs(best[1]):
+                    best = (nid, v)
+            return best
         for (nid, dof), (lo, hi) in self.disp.items():
             if dof != 3:
                 continue

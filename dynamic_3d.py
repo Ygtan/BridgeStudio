@@ -301,9 +301,12 @@ def timehistory_response(modal: dict[str, Any],
         for n in nodes
     }
     peak_disp = {n: max(abs(x) for x in seq) for n, seq in disp_series.items()}
-    # 基底剪力 V(t)=Σ Γ_i·q̈_i(t)，Γ 正幅值口径见模块说明。
+    # 基底剪力 V(t)=Σ m_eff_i·q̈_i(t)（量纲 N）。_newmark_mode 解取 Γ=1，
+    # q̈ 是 m/s²；Γ 正幅值=√(m_eff·mnorm)，mnorm=1/M_n，故 Γ²/mnorm=m_eff，
+    # 与反应谱分支的 base_shear=m_eff·sa 同源。早期版本只用 Σ Γ_i·q̈_i，
+    # 少了有效质量因子，量纲是 m/s² 却命名为 N（可差 1e6 倍）。
     base_series = [
-        sum(ms["gamma"] * ms["a"][i] for ms in modal_series)
+        sum(ms["m_eff"] * ms["a"][i] for ms in modal_series)
         for i in range(len(ag))
     ]
     t_of_peak = [i * case.dt for i in range(len(ag))]

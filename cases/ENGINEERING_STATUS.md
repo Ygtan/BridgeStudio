@@ -901,3 +901,17 @@
     入口并收紧语义。真跑固定探针解析/内核 L0 相对差 2.12e-06、目标命中
     不变。守卫 `verify_cable_stage_audit.py` 14/14→25/25。
     **边界**：FEM 自身口径纠错，非 Midas 对拍，不升 Y/P/N。CI 注册 8av。
+48. §60 全面检查 FEM 自身错误（2026-12-07，"全面检查"放行）：五个只读
+    审查 agent 分模块覆盖 2D/3D 求解链、截面/荷载、专项单元、转换/映射层，
+    逐条最小复现甄别后确认并修复八处真实缺陷：① `nl_parser` 中文"千牛/米"
+    被 UDL+point 双正则双计；② `units_guard` 桁架 `udl` 未登记哨兵、
+    node_load 派生放大 1000 倍；③ `dynamic_3d` 时程基底剪力漏有效质量
+    （m/s² 冒充 N）；④ `result_3d` 最大挠度取阶段增量而非成桥态累加；
+    ⑤ `dxf_section` scale≠1 偏移/面积换算错乱；⑥ `box_section_skew` WT/WB
+    未按真实形心；⑦ `box_section_girder` AW 多乘 1/cosθ；⑧ `dual_plane_3d`
+    横梁截面二次折半。统一守卫 `verify_fem_self_audit.py` 16/16；截面修复
+    同步交互图内嵌 JS 与 App 副本（advanced 121/121、girder 68/68）。
+    **已识别未纳入**：`solver_3d`/`performance_benchmark` 的 `_dofs` 按元组
+    长度扣约束（仅统计展示，修复牵动性能基准缓存与 App 副本），本轮回退、
+    §60 登记，后续单独立项。**边界**：FEM 自身纠错，非 Midas 对拍，不改
+    内核、不写新 .dat，不升 Y/P/N。CI 注册 8aw。

@@ -60,6 +60,10 @@ _SCALARS: dict[str, dict[str, tuple[float, float, str, str, str]]] = {
     "truss": {
         "span": (BRIDGE_MAX_SPAN, 1000.0, "mm", "跨度", "m"),
         "depth": (BRIDGE_MAX_DEPTH, 1000.0, "mm", "桁高", "m"),
+        # 桁架常用 udl 先折算成 node_load=udl*span/n_panel（bridge_llm.fill_defaults）。
+        # 若这里不登记 udl，20000 N/m 会原样进入派生式，得到 150000 kN
+        # 的节点荷载（放大 1000 倍）。必须在哨兵阶段先换算。
+        "udl": (BEAM_MAX_UDL, 1000.0, "N/m", "均布荷载", "kN/m"),
         "node_load": (BRIDGE_MAX_NODE, 1000.0, "N", "节点荷载", "kN"),
     },
     "beam_bridge": {

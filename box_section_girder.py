@@ -265,7 +265,11 @@ def girder_box_section_properties(
         raise ValueError("扭转常数非正，截面几何不成立")
 
     G = E / (2.0 * (1.0 + nu))
-    aw = sum(t * hw for t in webs) * math.sqrt(1.0 + tan_skew * tan_skew)
+    # 腹板截面积 = 水平投影厚度 × 高度，与倾角无关（tw 定义见模块头：
+    # "水平投影厚度"）。1/cosθ 是沿腹板中线的弧长因子，只用于 Bredt 壁
+    # 积分（web_wall 已含），不能乘进截面积——旧版 30° 时 AW 放大 15.5%，
+    # τ=V/AW 被系统性低估。
+    aw = sum(t * hw for t in webs)
     wt_far = max(cy_bot, cy_top)               # 抗弯最远纤维（真实形心）
     wy_far = max(B_t / 2.0 + cx, B_t / 2.0 - cx)
     return {

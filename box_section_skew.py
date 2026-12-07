@@ -201,9 +201,14 @@ def trapezoid_box_section_properties(
     G = E / (2.0 * (1.0 + nu))
     # 腹板面积：沿腹板区积分 ∫ t_w·s(z) dz
     aw = sum(twj * _simpson(lambda z: scale(z), tf, h - tf) for twj in webs)
+    # 截面模量必须按真实形心取距：inset≠0 时上下不对称，形心不在 h/2。
+    # 早期版本沿用 h/2，inset>0（上宽下窄）时 cy>h/2，真实的 IY/cy
+    # 小于 IY/(h/2)，下缘应力被低估——偏不安全。与 box_section_girder
+    # 口径一致取远缘（max(cy, h-cy)）作保守值，inset=0 时退化回 h/2。
+    wt_far = max(cy, h - cy)
     return {
         "A": A, "IY": IY, "IZ": IZ, "J": It, "G": G, "E": E, "nu": nu,
-        "WT": IY / (h / 2.0), "WB": IY / (h / 2.0), "WY": IZ / (B / 2.0),
+        "WT": IY / wt_far, "WB": IY / wt_far, "WY": IZ / (B / 2.0),
         "WTORS": It / max(tw, tmid), "AW": aw,
         "T_PLATE": max(tw, tf, tmid) * 1000.0,
         "B": B, "B_BOT": B * s_bot, "H": h, "TF": tf, "TW": tw, "TW_MID": tmid,

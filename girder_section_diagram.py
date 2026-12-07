@@ -266,7 +266,7 @@ function girderSectionProperties(p) {
   var G = E / (2 * (1 + nu));
   var aw = 0;
   for (var i13 = 0; i13 < webs.length; i13++) aw += webs[i13] * clearH;
-  aw *= Math.sqrt(1 + tanSkew * tanSkew);
+  // tw 是水平投影厚度，AW=Σt·hw 与倾角无关；不再乘 1/cosθ（与 Python 同源）
   var wtFar = Math.max(cy, h - cy);
   var wyFar = Math.max(Btop / 2 + cx, Btop / 2 - cx);
   return {

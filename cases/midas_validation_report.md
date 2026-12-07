@@ -2405,3 +2405,38 @@ grillage3d 标识导致误记。
 
 **边界**：纯 FEM 自身口径纠错，不是 Midas 对拍；不改内核、不写新 `.dat`
 语法、默认不改既有模型，不升 Y/P/N。CI 注册 8av。
+
+## 60. 全面检查 FEM 自身错误：八处真实缺陷（2026-12-07）
+
+五个只读审查 agent 分模块覆盖 2D/3D 求解链、截面/荷载后处理、专项单元、
+转换/映射层，静态推断逐条最小复现甄别（排除误报），确认并修复八处真实
+缺陷。统一守卫 `cases/verify_fem_self_audit.py` **16/16 PASS**。
+
+| # | 模块 | 缺陷 | 复现（修复前 → 修复后） | 严重度 |
+|---|---|---|---|---|
+| 1 | `nl_parser.py` | 中文"千牛/米"被 UDL 与裸集中力正则各抓一次，荷载双计 | `20千牛/米` → `[udl,point]` → 仅 `[udl]` | 高 |
+| 2 | `units_guard.py`/`bridge_llm.py` | 桁架 `udl` 未登记单位哨兵，`fill_defaults` 派生的 `node_load` 在哨兵之后，放大 1000 倍 | `udl=20000` → `node_load=150000 kN` → `20 kN/m`、`150 kN` | 高 |
+| 3 | `dynamic_3d.py` | 时程基底剪力用 `ΣΓ·q̈`（量纲 m/s²），漏有效质量 | 单阶 `m_eff=1e6` → 约 990 → `9.879e5 N` | 高 |
+| 4 | `result_3d.py` | 最大竖向挠度取阶段增量包络 `disp` 而非成桥态累加 `final_disp` | 多阶段取临时构型 → 取成桥态；单阶段逐位不变 | 高 |
+| 5 | `dxf_section.py` | `scale≠1` 时偏移未乘 scale、面积重复乘 scale² | `CX=8000,CY=1250,AREA=4e-5` → `8,1.25,40` | 中 |
+| 6 | `box_section_skew.py` | 梯形箱梁 `WT/WB` 沿用 `h/2`，未按真实形心取距 | `inset=1` 下缘模量放大、应力低估 → 按远缘 `max(cy,h-cy)` | 中 |
+| 7 | `box_section_girder.py` | 斜腹板 `AW` 多乘 `1/cosθ`（tw 是水平投影厚度） | 30° 时 `AW` 放大 15.5%、`τ=V/AW` 低估 → 与倾角无关 | 中 |
+| 8 | `dual_plane_3d.py` | 双索面横梁截面基于已折半主梁再折半 → 1/4 | 横梁 `A=A0/4` → `A0/2`（与单梁线一致） | 中 |
+
+**口径要点**：
+- 第 3 项与反应谱分支 `base_shear=m_eff·sa` 统一：`Γ=√(m_eff·mnorm)`、
+  `mnorm=1/M_n`，故 `Γ²/mnorm=m_eff`；位移叠加仍用 Γ 正幅值。
+- 第 4 项采用"优先成桥态、回退包络"：`final_disp` 非空取成桥态真值，
+  为空（老结果/单阶段）回退旧 `disp`，既有黄金结果逐位不变。
+- 第 6/7 项须同步交互图内嵌 JS（`girder_section_diagram.py`）与 App 副本，
+  `verify_box_section_advanced` 121/121、`verify_box_section_girder` 68/68
+  的 JS↔Python 交叉一致与逐字节副本守卫均通过。
+- 本轮所有源文件改动已逐字节同步到 `BridgeStudio-App/app/` 副本。
+
+**已识别但未纳入本轮**：`solver_3d._dofs()` / `performance_benchmark._dofs()`
+按约束元组长度 `len(dofs)` 而非闭区间宽扣自由度（`dofs=(1,6)` 时统计偏大），
+仅影响报告展示与规模登记、不进刚度矩阵；修复会牵动本机性能基准缓存的
+规模字段与 App 副本，按最小变更原则本轮回退、如实登记，后续单独立项。
+
+**边界**：纯 FEM 自身纠错，不是 Midas 对拍；不改内核、不写新 `.dat`
+语法，除 opt-in 解析/截面口径外默认不改既有算例，不升 Y/P/N。CI 注册 8aw。
