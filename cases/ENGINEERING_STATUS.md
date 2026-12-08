@@ -931,3 +931,26 @@
     守卫 `verify_cable_tension_readback.py` 12/12；对拍表脚本
     `midas_compare_nl_cable_stage.py`（`--offline` 10/10，Midas payload 未验）。**边界**：不宣称 FEM≡Midas，
     内核缺陷登记不修复，不改内核/不写新 .dat，不升 Y/P/N。CI 注册 8ax。
+50. **Midas 本体真跑通：阶段 1 三方对拍成立，阶段 2 未闭环（2026-12-08，§62，
+    部分 PASS / 部分 SKIP）**：GUI 通道恢复后 Midas 首次给出可对拍数值。
+    **阶段 1（纯悬臂，`cases/midas_stage1_beam_only.py` 一键复现）**：
+    Midas `−7.936507835328e-03 m` vs 解析 `−7.936507937e-03`，相对偏差
+    **`−1.28e-08`**；反力 `9.99999987e+04 N`（施加 1e5）。同一格上 FEM
+    `grillage3d` 为 `+2.6e-07`、`stage_nl` 为 `−1.0e-06`，Midas 更贴近解析
+    （无离散/收敛容差）。产物 `out/midas_stage1_beam_only.json`。
+    **阶段 2 未闭环**（三条路均受阻，不宣称一致）：① `PTNS` 施工阶段路索力只
+    到 2.4356e5 N（目标 1.5e6），与 FEM 的目标索力迭代不同源；② 施工阶段快照
+    `CS1(CS)/CS2(CS)` 恒 0 行，`.CS` 结果文件不生成，`bSAVE_OCS=True` 无效；
+    ③ `TYPE=TENSTR` + `NON_LEN`（与 `stage_nl` 的 L0 同源）被 `/doc/anal`
+    拒绝，OUT 明确 `CABLE ELEMENT 2 HAVE NO WEIGHT DENSITY`，材料级
+    `DEN/MASS/bMASS_DENS` 全填仍报错，判定为**单元级字段、schema 待取**。
+    **新增 10 条 MAPI 静默陷阱**（详见 §62.3），关键三条：`UNIT=TONF` 时
+    `ELAST` 必须同步换算（只换力则刚度放大 9806.65 倍）；`CNLD`/`PTNS`/`CONS`
+    的 key 分别是节点号/单元号/节点号且 CONS 记录须连号（跳号组合无法表达，
+    只能重编号）；`ACT_BNGR` 的 `POS=ORIGINAL` 只作用于该阶段已存在的节点
+    （塔锚在 CS2 才激活 → 约束永不生效，表现为索把塔锚自由下拉 23.077 mm、
+    索力归零，结果自洽故极难察觉）。另：`/doc/saveas` 是绕开「另存为」模态
+    的唯一干净路径；`TRUSSFORCE` 列名是 `Force-I`；`TENSTR.NON_LEN` 是 Lu
+    绝对长度（传比值会被静默改回 1.0）；`MATL` 改已存在键须用 PUT。
+    **边界**：阶段 1 可直接引用；阶段 2 只登记未闭环与证据链，不宣称 FEM≡Midas，
+    不改内核/不写新 .dat/不改既有算例与冻结基线，不升 Y/P/N。
