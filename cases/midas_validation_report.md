@@ -2494,6 +2494,16 @@ SKIP）。该脚本的 Midas payload 未经理性通道验证，PTNS→`LDGR` �
 无目标时两内核一致、`stage_nl` 静力自洽、`grillage3d` 已知缺陷登记、阶段 1
 解析锚点、阶段 2 目标口径、求解不改模型，全部变成可回归契约。
 
+**通道恢复操作要点（2026-12-08 复现，供下次直接用）**
+- GUI 上压着 `另存为`（`#32770`）模态框时，API 的 `/db/*`、`/doc/new` 会挂起
+  或直接报 `client does not exist`；清掉模态框后 API **0.2~0.3 s 秒回**。
+- 清完模态框仍报 `client does not exist` 时，对应 §24.1 的「工具 → API 设置
+  已断开」，需在该对话框点「连接」恢复客户端会话。
+- 本机 `D:\Program Files\DgnPlugIn` 对当前用户**不可写**，Midas 写
+  `_restore.mcb` 报「拒绝访问」（`CIVILNX / 拒绝访问 ...\_restore.mcb`），
+  `Ctrl+S` 会弹出该错误框并再次打断 API。建议以管理员身份启动 CVLw（或授予
+  该目录写权限），否则每次保存都会复发。
+
 **边界**：不宣称 FEM≡Midas（Midas 侧为零数值 SKIP）；不改 FEM-Eigen 内核、
 不写新 `.dat` 语法、默认不改任何既有模型与算例，不升 Y/P/N。`grillage3d`
 的调索迭代缺陷在守卫里**登记不修复**（内核域），后续单独立项。CI 注册 8ax。
