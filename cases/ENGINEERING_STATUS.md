@@ -928,5 +928,6 @@
     `dev` 仍报 0）。纯索不可达目标试验（1 kN 荷载要 5 kN 索力）回读 5000 N，
     `stage_nl` 回读 1000 N，坐实线性路**目标回显**；机理为 `tensionRounds=6`
     固定点迭代（谱半径≈0.838，需约 50 轮）末轮代数补正 T 而 U 滞后。
-    守卫 `verify_cable_tension_readback.py` 12/12。**边界**：不宣称 FEM≡Midas，
+    守卫 `verify_cable_tension_readback.py` 12/12；对拍表脚本
+    `midas_compare_nl_cable_stage.py`（`--offline` 10/10，Midas payload 未验）。**边界**：不宣称 FEM≡Midas，
     内核缺陷登记不修复，不改内核/不写新 .dat，不升 Y/P/N。CI 注册 8ax。

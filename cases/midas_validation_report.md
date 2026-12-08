@@ -2473,6 +2473,11 @@ grillage3d 标识导致误记。
 
 梁端静力反算不依赖任何内核自报量：`T = −Vz(elem i 端) − F_ext`。
 
+完整对拍表由 `midas_compare_nl_cable_stage.py` 产出：`--offline` 秒级跑完
+FEM 双侧 + 解析锚点（10/10）；不带参数时同时尝试 Midas 本体（通道挂起则写
+SKIP）。该脚本的 Midas payload 未经理性通道验证，PTNS→`LDGR` 的 `LCNAME`
+关联已按 Midas 语义补上，恢复通道后须先验 payload 再读结果表。
+
 **关键发现：线性路的索力回读是代数补正，不是平衡力**
 - 纯索不可达目标试验（只挂 1 kN 却要 5 kN 索力）：`grillage3d` 回读
   **5000 N**、`stage_nl` 回读 **1000 N**（物理真值）。回显证据最干净。
