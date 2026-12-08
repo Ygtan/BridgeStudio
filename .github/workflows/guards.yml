@@ -320,6 +320,9 @@ jobs:
       - name: 8aw/9 FEM 自身全面检查守卫（§60 八处真实缺陷回归）
         run: python cases/verify_fem_self_audit.py
 
+      - name: 8ax/9 索力回读口径守卫（§61 目标回显 vs 平衡力）
+        run: python cases/verify_cable_tension_readback.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all
