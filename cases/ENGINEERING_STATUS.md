@@ -123,6 +123,41 @@
 > 不写 `.dat`、不改既有算例。守卫 `cases/verify_workbench_ui.py` 50/50。
 > 边界：无模型树、图上点选、钢束绘制、动画与快捷键，不等同 Midas GUI；
 > 不并入 Midas PASS 计数。
+>
+> **外部第三方 MCT 导入与逐值对拍（2026-12-09）**：从 GitHub 取了 9 个
+> 真实第三方 `.mct`（装配式 T 梁、CFST 两跨、组合 T 梁、平面刚架、33 节点梁格、
+> 悬索桥几何生成产物），旧版导入器 **0/9**（全部 0 个可用单元），修完后 **8/9**
+> 可导入并求解；唯一不行的 `suspension_demo.mct` 本身没有 `*MATERIAL` /
+> `*SECTION` 段（几何生成器产物），不是解析问题。
+> 五类真实写法差异全部补齐：规范库材料（`CONC/JTG04(RC)/C50` 不给 ELAST）、
+> 库截面 `DBUSER + SHAPE=SB`、`*SECT-PSCVALUE` 显式给 A/Iy/Iz、`*CONSTRAINT`
+> 首字段为多节点列表（旧版静默丢掉**全部**约束）、`*STRUCTYPE` 新旧两版字段
+> 位置（旧版把 `iSMAS=1` 当重力，密度放大 9.8 倍且不报错）。守卫
+> `verify_mct_io.py` **89/89**（新增 14 项）。
+>
+> 同时补了两件前处理能力：
+> 1. **分布荷载折算层** `mct_load_transfer.py`。内核两条路都堵死——非阶段静力
+>    路径装配 `*ELEMENT_LOAD`/`*GRAVITY` 但摘要只出「stage displacement envelope」，
+>    没有 `*STAGE` 就整段为 0 且不报错；阶段求解器又在 `readModel3D` 硬拒这三段。
+>    折算公式与内核 `distributedLoadEquivalent3D` 逐行同式、局部轴与
+>    `beam3DTransformation` 同源，守卫 `cases/verify_mct_load_transfer.py`
+>    **23/23**（局部轴三分支、合力/合力矩、四条闭式挠度、自重、合并语义）。
+> 2. **竖向构件轴系告警 + opt-in 对齐**。实测：沿全局 Z 的梁，本内核取
+>    「局部 y∥全局 X」，Midas 取「绕杆轴 −90°」，同一 `SB(H,B)` 下两者
+>    **IY/IZ 换了方向用**。0.8×0.3 竖柱实测 Midas 1.001603e-02 m / FEM
+>    7.122510e-02 m（比值 7.111），且两侧各自都与闭式解 `PL³/3EI` 对得上
+>    —— 是**约定差不是算错**。默认只报不改（`mct_io._axis_convention_warning`），
+>    `read_mct(..., align_vertical_axes=True)` 才复制实常数做互换。
+>
+> **逐值对拍结果**：`frame_a.mct` 修正约束串 + 轴系对齐后，与 Midas 位移
+> 逐节点吻合到 **≤4.2e-6 相对偏差**（残差全部落在 6~7 位有效数字的末位
+> 舍入里）。对拍脚本 `cases/midas_verify_external_mct.py`。
+> 边界：Midas 侧施加的是本程序折算出的等效节点力（`/db/CNLD`），**不是**
+> `/db/BMLD`（该端点的 JSON schema 各种组合都返 `Wrong Field`，无法确认），
+> 因此不主张「Midas 梁荷载 ≡ FEM 折算」；对齐模式下矩形截面的 H/B 在 FEM 里
+> 换了方向，**位移与杆端力可对拍、应力方向不可**；本节不升 Y/P/N，
+> 也不并入既有 Midas PASS 计数。详见 `cases/midas_validation_report.md` §66
+> 与 `cases/midas_feature_gap.md` §7。
 
 ## 1. 已实证打通的四个环节
 

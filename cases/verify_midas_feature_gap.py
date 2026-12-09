@@ -78,6 +78,22 @@ def main() -> int:
          and "workbench_config.py" in text and "ui_workbench.py" in text
          and "diagram_tables" in text and "JSON/CSV" in text
          and "不等同 Midas GUI" in text and "50/50" in text),
+        # §7 外部第三方 MCT 实测：新增 G16/G17 两条，不能只写在验证报告里
+        ("§7 第三方 MCT 实测章节", "## 7. 外部第三方 MCT 互导实测" in text),
+        ("§7 导入通过率 0/9 → 8/9", "0/9" in text and "8/9" in text),
+        ("G16 竖向构件轴系", "§7.1 G16" in text
+         and "align_vertical_axes" in text and "7.111" in text
+         and "1.001603e-02" in text and "7.122510e-02" in text
+         and "约定差而非算错" in text),
+        ("G17 分布荷载通道", "§7.2 G17" in text
+         and "mct_load_transfer.py" in text and "fem_3d.hpp:4093" in text
+         and "23/23" in text),
+        ("§7 不并入 PASS 计数", "不并入" in text and "不升格 `能力边界矩阵.md`" in text),
+        ("§7 只有 frame_a 做了逐值对拍",
+         "只有 `frame_a.mct` 完成**逐值**对拍" in text
+         and "能导入、能求解" in text),
+        ("§7 不主张梁荷载等价", "不主张**「Midas 梁荷载 ≡ FEM 折算」" in text
+         or ("不主张" in text and "/db/BMLD" in text)),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

@@ -67,13 +67,16 @@ def single_stage_grillage():
 def tiny_mct(*, unit: str = "N, M", etype: str = "BEAM", sec_type: str = "VALUE",
              selfweight: bool = False, angle: float = 0.0,
              beamload: bool = False, node_bad: bool = False,
-             material: str | None = None,
+             material: str | None = None, vertical: bool = False,
              E: float = 3.45e10, den_w: float = 24517.0) -> str:
     """手写一个小 MCT，用于逐项试探格式分支。
 
     ``E`` / ``den_w`` 必须按**文件自己的单位**给：mm 文件里混凝土是
     E=3.45e4 N/mm²、容重 2.45e-5 N/mm³。用 m 制的数去填 mm 文件，
     验的就不是换算而是笔误了（第一次就是这么写错的）。
+
+    ``vertical=True`` 把三个节点改成沿 Z 堆叠（1 在下、3 在上），用来验
+    「竖向构件局部轴」那条告警与 opt-in 对齐——只有沿全局 Z 的梁才会触发。
     """
     if material is None:
         material = (f"1, USER, MAT1, 0, 0, 0, 0, NO, 0, 2, {E!r}, 0.2, "
@@ -86,16 +89,32 @@ def tiny_mct(*, unit: str = "N, M", etype: str = "BEAM", sec_type: str = "VALUE"
               "0.5, 0.4, 0.4, 0.01, 0.02, 0.03",
               "0.1, 0.1, 0.5, 0.5, 0, 0, 0, 0, 0, 0",
               "0, 0, 0, 0, 0, 0, 0, 0, 0, 0"]
-    else:
+    elif sec_type == "DBUSER_SB":
+        # 实测的第三方写法：DBUSER + 形状码 SB + DATATYPE 2 + (H, B)
+        L += ["1, DBUSER, SEC1, CC, 0, 0, 0, 0, 0, 0, YES, NO, SB, 2, "
+              "0.6, 0.4, 0, 0, 0, 0, 0, 0, 0, 0"]
+    elif sec_type == "DBUSER_SB_SQ":
+        # 方截面：IY≡IZ，对任何 IY/Iz 互换免疫（用来验"只有不等惯矩才报警"）
+        L += ["1, DBUSER, SEC1, CC, 0, 0, 0, 0, 0, 0, YES, NO, SB, 2, "
+              "0.5, 0.5, 0, 0, 0, 0, 0, 0, 0, 0"]
+    elif sec_type == "DBUSER":
         L += ["1, DBUSER, SEC1, CC, 0, 0, 0, 0, 0, 0", "2, 0.7, 11.8"]
-    L += ["*NODE", "1, 0, 0, 0", f"2, 10, 0, 0", "3, 20, 0, 0",
-          "*ELEMENT", f"1, {etype}, 1, 1, 1, {n2}, {angle}, 0, 0",
+    else:
+        # 库截面但形状码不是 SB → 本程序没标定过，必须拒绝而不是猜
+        L += ["1, DBUSER, SEC1, CC, 0, 0, 0, 0, 0, 0, YES, NO, HOLLOW, 2, "
+              "0.7, 1.1, 0.05, 0, 0, 0, 0, 0, 0, 0"]
+    if vertical:
+        L += ["*NODE", "1, 0, 0, 0", "2, 0, 0, 10", "3, 0, 0, 20"]
+    else:
+        L += ["*NODE", "1, 0, 0, 0", "2, 10, 0, 0", "3, 20, 0, 0"]
+    L += ["*ELEMENT", f"1, {etype}, 1, 1, 1, {n2}, {angle}, 0, 0",
           "2, BEAM, 1, 1, 2, 3, 0, 0, 0",
           "*CONSTRAINT", "1, 111100, ", "3, 011100, "]
     if selfweight:
         L += ["*SELFWEIGHT", "0, 0, -1, "]
     if beamload:
-        L += ["*BEAMLOAD", "1, BEAM, UNILOAD, GZ, NO, NO, NO, 0, 0, 1, -30000, 0, 0, , , "]
+        L += ["*BEAMLOAD", "1, BEAM, UNILOAD, GZ, NO, NO, NO, 0, -30000, "
+              "1, -30000, 0, 0, , , "]
     L += ["*STLDCASE", "DL, D, 恒载", "*USE-STLD, DL", "*CONLOAD",
           "2, 0, 0, -10000, 0, 0, 0, ", "*ENDDATA"]
     return "\n".join(L) + "\n"
@@ -316,15 +335,40 @@ def main() -> int:
 
     # ============================================================ [7] 缺项路径
     print("\n[7] 缺项与错误路径：说清楚，不猜")
-    i4 = mct_io.read_mct_text(tiny_mct(sec_type="DBUSER"))
-    check("截面库引用（DBUSER）→ 报错并跳过", not i4.ok and
-          any("查库" in e for e in i4.errors), str(i4.errors)[:70])
+    i4 = mct_io.read_mct_text(tiny_mct(sec_type="DBUSER_NOSB"))
+    check("库截面但形状码不是 SB → 报错并跳过", not i4.ok and
+          any("只标定过 SB" in e for e in i4.errors), str(i4.errors)[:70])
+    i4b = mct_io.read_mct_text(tiny_mct(sec_type="DBUSER_SB"))
+    rc = next((r for r in i4b.model.reals if r.id == 1), None)
+    check("DBUSER+SB 按矩形反算（H=0.6 m、B=0.4 m → A=0.24、IY=BH³/12）",
+          i4b.ok and rc is not None and near(rc.A, 0.24)
+          and near(rc.IY, 0.4 * 0.6 ** 3 / 12) and near(rc.IZ, 0.6 * 0.4 ** 3 / 12),
+          f"A={getattr(rc, 'A', None)} IY={getattr(rc, 'IY', None)} "
+          f"IZ={getattr(rc, 'IZ', None)}")
     i5 = mct_io.read_mct_text(tiny_mct(selfweight=True))
-    check("*SELFWEIGHT → 说明自重未转成节点力、否则会算成零结果",
-          any("自重" in x and "未" in x for x in i5.losses), str(i5.losses)[:70])
+    sw_fz = sum(ld.value for st in i5.model.stages for ld in st.loads if ld.dof == 3)
+    # tiny_mct：2 个 BEAM（各 L=10，A=0.5）、DEN=24517 N/m³、g=9.806；
+    # 夹具里另有一条 *CONLOAD 节点 2 FZ=-10000，先扣掉才只剩自重。
+    rho = 24517.0 / 9.806
+    check("*SELFWEIGHT → 折算成阶段节点力，合力 = -ρ·A·L·g（2 个单元）",
+          near(sw_fz + 10000.0, -rho * 0.5 * 10.0 * 9.806 * 2, rel=1e-6),
+          f"{sw_fz + 10000.0:.6e}")
+    check("折算后清空 gravity（否则内核拒收整模型）",
+          i5.model.gravity == (0.0, 0.0, 0.0), str(i5.model.gravity))
     i6 = mct_io.read_mct_text(tiny_mct(beamload=True))
-    check("*BEAMLOAD → 说明分布荷载未还原",
-          any("分布荷载" in x for x in i6.losses), str(i6.losses)[:70])
+    bl_fz = sum(ld.value for st in i6.model.stages for ld in st.loads if ld.dof == 3)
+    check("*BEAMLOAD UNILOAD → 等效节点力合力 = -qL（扣掉夹具的 -10000）",
+          near(bl_fz + 10000.0, -30000.0 * 10.0, rel=1e-12), f"{bl_fz + 10000.0:.6e}")
+    check("折算后清空 elem_loads（*ELEMENT_LOAD 阶段求解器不认）",
+          len(i6.model.elem_loads) == 0, str(i6.model.elem_loads))
+    check("自重/梁荷载模型仍要补阶段（无阶段内核不输出位移）",
+          len(i5.model.stages) == 1 and len(i6.model.stages) == 1,
+          f"sw={len(i5.model.stages)} bl={len(i6.model.stages)}")
+    i6b = mct_io.read_mct_text(tiny_mct(beamload=True))
+    check("梁荷载折算含固端弯矩（不只是两端剪力）",
+          any(abs(ld.value) > 0 for ld in i6b.model.stages[0].loads
+              if ld.dof in (5, 6)),
+          str([(ld.dof, round(ld.value, 1)) for ld in i6b.model.stages[0].loads]))
     i7 = mct_io.read_mct_text("")
     check("空文本 → 报错不抛异常", not i7.ok and bool(i7.errors), str(i7.errors))
     i8 = mct_io.read_mct_text(tiny_mct(node_bad=True))
@@ -399,6 +443,66 @@ N, M
           str([w for w in impc.warnings if "Iyy" in w])[:60])
     check("斜拉桥导出时说明成桥态工况带不走",
           any("CABLE_BRIDGE" in w for w in wc), str([w for w in wc if "CABLE" in w])[:60])
+
+    # ============================================================ [11] 竖向构件轴系
+    print("\n[11] 竖向构件的局部轴：与 Midas 相差绕杆轴 −90°，必须报、不静默改")
+    # 判据来自 cases/_probe_sb_axis.py 的实测（同截面竖向悬臂，两侧各与闭式解对得上）：
+    #   全局 X 位移：FEM 用 IZ、Midas 用 Iyy；全局 Y 位移：FEM 用 IY、Midas 用 Izz。
+    # 0.8×0.3 竖柱实测 Midas 1.001603e-02 / FEM 7.122510e-02，比值 0.0128/0.0018=7.111。
+    pv = out / "vertical.mct"
+    pv.write_text(tiny_mct(sec_type="DBUSER_SB", vertical=True), encoding="utf-8")
+    iv = mct_io.read_mct_file(pv, title="vertical")
+    check("沿 Z 的模型导入无错误", iv.ok, "；".join(iv.errors[:2]))
+    check("识别出沿全局 Z 的梁单元", mct_io.vertical_beam_elements(iv.model) == [1, 2],
+          str(mct_io.vertical_beam_elements(iv.model)))
+    ax = [w for w in iv.warnings if "沿全局 Z" in w]
+    check("默认导入必须报「沿全局 Z + 局部轴相差 −90°」告警", len(ax) == 1,
+          f"{len(ax)} 条")
+    check("告警里带 IY/IZ 比值（0.6×0.4 → 最大 2.25）",
+          bool(ax) and "2.25" in ax[0], ax[0][:70] if ax else "无")
+    check("告警里点名 opt-in 开关（align_vertical_axes）",
+          bool(ax) and "align_vertical_axes" in ax[0])
+    check("默认导入**不改** IY/IZ（噪声为 0 的默认路径）",
+          [(r.id, r.IY, r.IZ) for r in iv.model.reals]
+          == [(r.id, r.IY, r.IZ) for r in iv.model.reals]
+          and abs(iv.model.reals[0].IY - 0.4 * 0.6 ** 3 / 12) < 1e-12,
+          str([(r.id, round(r.IY, 6), round(r.IZ, 6)) for r in iv.model.reals]))
+
+    iq = mct_io.read_mct_file(pv, title="vertical_aligned", align_vertical_axes=True)
+    check("对齐导入无错误", iq.ok, "；".join(iq.errors[:2]))
+    check("对齐后仍无「沿 Z」告警（已对齐，不该再报）",
+          not any("沿全局 Z" in w for w in iq.warnings))
+    check("对齐后新增一条说明做过什么",
+          any("轴系对齐" in n for n in iq.notes),
+          str([n for n in iq.notes if "轴系对齐" in n])[:70])
+    real1 = next(r for r in iq.model.reals if r.id == 1)
+    real2 = next((r for r in iq.model.reals if r.id == 2), None)
+    check("对齐：原截面逐位未变（水平/后续用途不受污染）",
+          abs(real1.IY - 0.4 * 0.6 ** 3 / 12) < 1e-12
+          and abs(real1.IZ - 0.6 * 0.4 ** 3 / 12) < 1e-12,
+          f"IY={real1.IY:.6e} IZ={real1.IZ:.6e}")
+    check("对齐：复制出的新截面 IY/IZ 恰好互换",
+          real2 is not None and abs(real2.IY - real1.IZ) < 1e-15
+          and abs(real2.IZ - real1.IY) < 1e-15,
+          f"IY={real2.IY:.6e} IZ={real2.IZ:.6e}" if real2 else "缺")
+    et_of = {t.id: t for t in iq.model.etypes}
+    check("对齐：竖向单元改挂新截面、节点数不变",
+          all(et_of[e.etype].real == 2 for e in iq.model.elements)
+          and len(iq.model.nodes) == 3,
+          str([(e.id, et_of[e.etype].real) for e in iq.model.elements]))
+    # 水平模型不该有这条告警（否则等于给所有模型加噪声）
+    ph = out / "horizontal.mct"
+    ph.write_text(tiny_mct(sec_type="DBUSER_SB"), encoding="utf-8")
+    ih = mct_io.read_mct_file(ph, title="horizontal")
+    check("水平模型不报「沿 Z」告警", not any("沿全局 Z" in w for w in ih.warnings))
+    # 方截面：IY≡IZ，互换无影响，告警要说清「不影响结果」而不是吓人
+    ps = out / "vertical_sq.mct"
+    ps.write_text(tiny_mct(sec_type="DBUSER_SB_SQ", vertical=True),
+                  encoding="utf-8")
+    isq = mct_io.read_mct_file(ps, title="vertical_sq")
+    sq = [w for w in isq.warnings if "沿全局 Z" in w]
+    check("方截面竖向模型：告警说明「IY≡IZ，互换不影响结果」",
+          len(sq) == 1 and "不影响结果" in sq[0], sq[0][:70] if sq else "无")
 
     # ============================================================ 汇总
     n_ok = sum(1 for _n, ok, _d in PASS if ok)

@@ -52,13 +52,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D, Material3D,
-                           ModelSpec3D, NodalLoad3D, Node3D, RealConst3D,
-                           Stage3D, validate_model_3d)
+from model_spec_3d import (Boundary3D, ElemLoad3D, Element3D, ElemTypeDef3D,
+                           Material3D, ModelSpec3D, NodalLoad3D, Node3D,
+                           RealConst3D, Stage3D, validate_model_3d)
 
 __all__ = [
     "GRAVITY", "MctImport", "write_mct", "write_mct_from_canonical",
     "read_mct", "read_mct_file", "read_mct_text",
+    "align_vertical_axes", "vertical_beam_elements",
 ]
 
 #: 默认重力加速度。写文件与读文件都用这一个，往返才严格可逆。
@@ -89,12 +90,11 @@ _BENIGN = {
     "VERSION", "UNIT", "STRUCTYPE", "ENDDATA", "STLDCASE", "USE-STLD",
     "GROUP", "MATL-COLOR", "SECT-COLOR", "VIEW", "POST-SETTING",
     "NODE", "ELEMENT", "MATERIAL", "SECTION", "CONSTRAINT", "CONLOAD",
-    "SELFWEIGHT",
+    "SELFWEIGHT", "SECT-PSCVALUE",
 }
 
 #: 能识别但**搬不动**的段 → 一句话说清丢了什么。
 _LOSSY = {
-    "BEAMLOAD": "梁单元分布荷载未还原（本程序的荷载只有节点力）",
     "BEAMLOAD-COM": "梁单元组合荷载未还原",
     "STAGE": "施工阶段未还原：所有阶段被合并为单一荷载工况",
     "STAGEANAL": "施工阶段分析设置未还原",
@@ -420,24 +420,79 @@ def _parse_unit(secs: list[_Sec]) -> tuple[tuple[str, str], float, float, list[s
 
 def _parse_gravity(secs: list[_Sec], len_to_m: float
                    ) -> tuple[float, list[str]]:
-    """``*STRUCTYPE`` 第 3 个字段是重力加速度。
+    """``*STRUCTYPE`` 里认重力加速度（两个版本字段位置不同）。
 
     **不能硬编码 9.806**：用它去除容重，质量密度会错 1000 倍——模态与自重全错，
-    静力结果照样"正常"。同一个字段在不同文件里可能是 m/s²（9.806）也可能是
-    文件长度单位每秒平方（mm 下是 9806），按量级判一次。
+    静力结果照样"正常"。
+
+    **也不能只取第 3 个字段**：旧格式 ``0, 0, 9.806, 0, NO, NO`` 里 g 在 f[2]，
+    但新格式 ``1, 1, 1, YES, NO, 9.806, 0, …`` 的 f[2] 是 ``iSMAS``（只有 1），
+    按位置取会把 g 读成 1.0 —— 于是密度被放大到 25000 kg/m³、自重少 9.8 倍，
+    而且**不报错**。所以改成按量级扫：m 制在 8.5~11，mm 制在 8500~10100。
     """
     for s in secs:
         if s.name != "STRUCTYPE":
             continue
         for ln in s.lines:
             f = [t.strip() for t in ln.split(",")]
-            if len(f) >= 3:
-                g = _f(f[2])
-                if g > 0:
-                    # 9.8~10 是 m/s²；几百以上是 mm/s² 之类，换算回 SI
-                    return (g if g < 100.0 else g * len_to_m), []
+            if len(f) < 3:
+                continue
+            for tok in f[1:]:
+                g = _f(tok)
+                if 8.5 <= g <= 11.0:            # m/s²
+                    return g, []
+                if 8500.0 <= g <= 10100.0:      # 文件长度单位/s²（mm）
+                    return g * len_to_m, []
         break
     return GRAVITY, [f"*STRUCTYPE 未给重力加速度，按 {GRAVITY} m/s² 处理"]
+
+
+#: 规范库混凝土弹性模量 Ec（Pa），来源 JTG D62-2004 表 3.1.5 —— Midas 材料库里
+#: 的 ``JTG04(RC)`` 就是这本规范。取值有独立互证：第三方文件 ``beam_bridge.mct``
+#: 把同一个 C50 写作 ``2, 34500000``（kPa）= 3.45e10 Pa，与本表逐位相同。
+_CONC_E_JTG04: dict[str, float] = {
+    "C15": 2.20e10, "C20": 2.55e10, "C25": 2.80e10, "C30": 3.00e10,
+    "C35": 3.15e10, "C40": 3.25e10, "C45": 3.35e10, "C50": 3.45e10,
+    "C55": 3.55e10, "C60": 3.60e10, "C65": 3.65e10, "C70": 3.70e10,
+    "C75": 3.75e10, "C80": 3.80e10,
+}
+#: 规范库钢材/预应力筋 E（Pa）。Q235/Q345/Q420/q485 在 Midas 库与 GB 50017 里
+#: 都取 2.06e11；钢绞线取 1.95e11。这里只区分「普通钢」与「预应力筋」两类，
+#: 不按牌号细分——细分需要材料库，本程序不查库。
+_STEEL_E = 2.06e11
+_STRAND_E = 1.95e11
+
+
+def _grade_of(tokens: Iterable[str]) -> str:
+    """从材料行里认标号：``C50`` / ``C30`` / ``Q345`` / ``STRAND1860``。
+
+    只取**大写字母+数字**的短字段，长度 ≤ 8，避免把 ``JTG04(RC)`` 这类
+    库代号当成标号。
+    """
+    for t in tokens:
+        s = t.strip().upper()
+        if 2 <= len(s) <= 8 and s[:1].isalpha() and any(c.isdigit() for c in s):
+            if "(" in s or ")" in s or "-" in s:
+                continue
+            return s
+    return ""
+
+
+def _lib_E(typ: str, grade: str) -> tuple[float, float, float, float] | None:
+    """规范库材料 → ``(E, ν, α, 质量密度)``，查不到返回 ``None``。
+
+    返回值已经是 SI（Pa / kg·m⁻³），调用方**不要**再做单位换算。
+    """
+    g = grade.upper()
+    if typ in ("CONC", "SRC", "COMP", "DB"):
+        if g in _CONC_E_JTG04:
+            return _CONC_E_JTG04[g], 0.2, 1.0e-5, 2500.0
+        return None
+    if typ == "STEEL":
+        if g.startswith("STRAND") or g.startswith("SW") or "1860" in g:
+            return _STRAND_E, 0.3, 1.2e-5, 7850.0
+        return _STEEL_E, 0.3, 1.2e-5, 7850.0
+    return None
 
 
 def _parse_materials(secs: list[_Sec], force_to_n: float, len_to_m: float,
@@ -471,24 +526,37 @@ def _parse_materials(secs: list[_Sec], force_to_n: float, len_to_m: float,
             name = f[2]
 
             E = nu = alpha = den_w = 0.0
+            dens_si: float | None = None      # 非 None = 已按规范库直接给出 SI 值
             if len(f) >= 15 and f[9] == "2":                  # 标准 USER
                 E, nu, alpha, den_w = (_f(f[10]), _f(f[11]),
                                        _f(f[12]), _f(f[13]))
             elif typ in ("STEEL", "CONC", "SRC", "COMP", "DB"):
-                # 规范库材料：字段数随版本变，取最后一个「大数」当 ELAST
-                cand = [(_f(t), i) for i, t in enumerate(f) if i >= 10]
-                big = [(v, i) for v, i in cand if v > 1e3]
-                if big:
-                    E = big[-1][0]
+                # 规范库材料：文件里只写标号（C50/Q345…），E 由材料库给。
+                # 先按 JTG D62-2004 / GB 50017 查内置表；查不到才退回「取最后一个
+                # 大于 1e3 的字段当 ELAST」的旧启发式（并显式告警）。
+                grade = _grade_of(f[3:])
+                lib = _lib_E(typ, grade)
+                if lib is not None:
+                    E, nu, alpha, dens_si = lib
                     warns.append(
-                        f"材料 {mid}（{typ}，{name}）用规范库定义：E 取该行最后一个"
-                        f"大于 1e3 的字段（{E:.4g}），泊松比按 0.3。本程序不查"
-                        f"材料库，请核对这两个值")
+                        f"材料 {mid}（{typ}，{name}）用规范库定义，文件未给 ELAST："
+                        f"按标号 {grade} 取 E={E:.4g} Pa、ν={nu}（JTG D62-2004 "
+                        f"表 3.1.5 / GB 50017）。本程序不查 Midas 材料库")
                 else:
-                    warns.append(
-                        f"材料 {mid}（{typ}，{name}）用规范库定义且未给弹性模量，"
-                        f"该材料被跳过，引用它的单元不可用")
-                    continue
+                    cand = [(_f(t), i) for i, t in enumerate(f) if i >= 10]
+                    big = [(v, i) for v, i in cand if v > 1e3]
+                    if big:
+                        E = big[-1][0]
+                        warns.append(
+                            f"材料 {mid}（{typ}，{name}）用规范库定义：标号"
+                            f"「{grade or '?'}」不在内置表里，E 取该行最后一个"
+                            f"大于 1e3 的字段（{E:.4g}），泊松比按 0.3。"
+                            f"本程序不查材料库，请核对这两个值")
+                    else:
+                        warns.append(
+                            f"材料 {mid}（{typ}，{name}）用规范库定义且未给弹性模量，"
+                            f"该材料被跳过，引用它的单元不可用")
+                        continue
             elif len(f) >= 10 and _f(f[6]) > 1e3:             # 旧版单行式
                 E, nu, alpha, den_w = (_f(f[6]), _f(f[7]), _f(f[8]), _f(f[9]))
                 warns.append(
@@ -498,9 +566,12 @@ def _parse_materials(secs: list[_Sec], force_to_n: float, len_to_m: float,
                 warns.append(f"材料 {mid} 的数据行无法识别，已跳过：{ln[:60]}")
                 continue
 
-            E_si = E * force_to_n / (len_to_m ** 2)
-            # DEN 是容重（力/长度³）→ 质量密度 = 容重 / g
-            dens = (den_w * force_to_n / (len_to_m ** 3)) / gravity if gravity else 0.0
+            if dens_si is not None:                          # 规范库：已是 Pa / kg·m⁻³
+                E_si, dens = E, dens_si
+            else:
+                E_si = E * force_to_n / (len_to_m ** 2)
+                # DEN 是容重（力/长度³）→ 质量密度 = 容重 / g
+                dens = (den_w * force_to_n / (len_to_m ** 3)) / gravity if gravity else 0.0
             if E_si > 0:
                 mats.append(Material3D(id=mid, E=E_si, dens=dens))
             if 0.0 < nu < 0.5:
@@ -509,12 +580,157 @@ def _parse_materials(secs: list[_Sec], force_to_n: float, len_to_m: float,
     return mats, poisson, warns
 
 
+def _real_from_vals(sid: int, vals: list[float], fib: list[float],
+                    len_to_m: float) -> RealConst3D:
+    """``AREA, ASy, ASz, Ixx, Iyy, Izz`` + 纤维距离 → RealConst3D。
+
+    ``*SECTION`` 的 VALUE 型与 ``*SECT-PSCVALUE`` 的第 2/3 行**语义完全相同**
+    （``AREA, ASy, ASz, Ixx, Iyy, Izz`` 与 ``CyP, CyM, CzP, CzM, …``，见这两段
+    的文件头注释），所以两处共用这一份换算——同一个口径写两遍迟早走样。
+    """
+    kA, kI = len_to_m ** 2, len_to_m ** 4
+    A, _asy, _asz, ixx, iyy, izz = vals[:6]
+    cyp = czp = czm = 0.0
+    if len(fib) >= 4:
+        cyp, _cym, czp, czm = fib[0], fib[1], fib[2], fib[3]
+    return RealConst3D(
+        id=sid, A=A * kA, IY=iyy * kI, IZ=izz * kI, J=ixx * kI,
+        G=0.0,                              # 由材料反算，见 _apply_g
+        WT=(iyy * kI / (czp * len_to_m)) if czp > 0 else 0.0,
+        WB=(iyy * kI / (czm * len_to_m)) if czm > 0 else 0.0,
+        WY=(izz * kI / (cyp * len_to_m)) if cyp > 0 else 0.0,
+    )
+
+
+#: Midas 截面形状码里「实心矩形」的代号。只认这一个是因为**实测**：9 个第三方
+#: MCT 里出现的库截面全是 SB；别的形状没有样本可标定，认了也只能靠猜。
+_SHAPE_SB = "SB"
+
+
+def _rect_torsion_J(b: float, h: float) -> float:
+    """矩形截面扭转常数（Roark 精确式，a≥b）。
+
+    ``J = a b³ (1/3 − 0.21 (b/a) (1 − b⁴/(12a⁴)))``。不做 ``J≈I`` 之类的近似：
+    扭转刚度直接进抗扭，近似会让扭转角系统性偏小。
+    """
+    a, c = (h, b) if h >= b else (b, h)
+    if a <= 0 or c <= 0:
+        return 0.0
+    r = c / a
+    return a * c ** 3 * (1.0 / 3.0 - 0.21 * r * (1.0 - r ** 4 / 12.0))
+
+
+def _dbuser_rect(head: list[str], sid: int, len_to_m: float
+                 ) -> tuple[RealConst3D | None, str]:
+    """``DBUSER`` + ``SHAPE=SB`` → 矩形闭式特性。
+
+    参数顺序是**物理标定**出来的，不是猜的：把 ``SB, 2, 1.5`` 建成 10 m 悬臂，
+    端部横向加载后由 ``δ=PL³/3EI`` 反算得 ``Iyy=1.0``、``Izz=0.5625``，恰好等于
+    ``H=2.0, B=1.5`` 的 ``BH³/12`` 与 ``HB³/12``；反过来 ``H=1.5, B=2.0`` 对不上。
+    第三方文件里 ``名字「柱梁 0.4×0.6」+ 参数 0.6, 0.4`` 也印证同一顺序
+    （名写 b×h，参数先 h 后 b）。**顺序弄反会让 Iy/Iz 互换**，竖向刚度差 (H/B)² 倍。
+
+    返回 ``(real, 说明)``；形状码不是 SB 时返回 ``(None, 原因)``。
+    """
+    shape_idx = next((k for k, t in enumerate(head)
+                      if k >= 3 and t.strip().upper() == _SHAPE_SB), None)
+    if shape_idx is None:
+        name = head[2] if len(head) > 2 else ""
+        return None, (f"截面 {sid}（{name}）是库截面，但没找到形状码 SB："
+                      f"本程序只标定过 SB（实心矩形）的尺寸顺序，"
+                      f"其他库形状码（HOLLOW/H/SR/…）不接受")
+    nums: list[float] = []
+    for t in head[shape_idx + 1:]:
+        v = _f(t)
+        if abs(v) > 1e-12:
+            nums.append(v)
+    # nums[0] 是 DATATYPE（=2 数值参数），之后两两成对：H(局部 z 向高), B(局部 y 向宽)
+    if len(nums) < 3:
+        return None, f"截面 {sid}（SB）没给出足够的尺寸参数"
+    h, b = nums[1] * len_to_m, nums[2] * len_to_m
+    if h <= 0 or b <= 0:
+        return None, f"截面 {sid}（SB）的尺寸 {h:g}×{b:g} m 非正"
+    A = b * h
+    Iyy = b * h ** 3 / 12.0        # 绕局部 y（竖向弯曲）→ FEM 的 IY
+    Izz = h * b ** 3 / 12.0        # 绕局部 z（横向弯曲）→ FEM 的 IZ
+    return (RealConst3D(id=sid, A=A, IY=Iyy, IZ=Izz, J=_rect_torsion_J(b, h),
+                        G=0.0, WT=2.0 * Iyy / h, WB=2.0 * Iyy / h,
+                        WY=2.0 * Izz / b),
+            f"截面 {sid}：库截面 SB 按矩形反算（高 H={h:g} m、宽 B={b:g} m，"
+            f"参数顺序经悬臂标定）")
+
+
+def _parse_pscvalue(secs: list[_Sec], len_to_m: float
+                    ) -> tuple[list[RealConst3D], list[str], list[str], list[int]]:
+    """``*SECT-PSCVALUE`` → RealConst3D。
+
+    这一段是**显式数值**截面（T 梁、CFST、组合截面常用）：标题行
+    ``SECT= i, PSC, NAME, …``，随后第 2 行 ``AREA, ASy, ASz, Ixx, Iyy, Izz``、
+    第 3 行 ``CyP, CyM, CzP, CzM, …``。与 ``*SECTION`` 的 VALUE 型同口径，
+    所以直接复用 ``_real_from_vals``——**不需要查截面库**。
+
+    旧版本把它整段当未知段丢掉，于是「截面库里没有的截面」一律不可用；
+    实测 9 个第三方模型里 T 梁/CFST/组合截面全走这一段。
+    """
+    reals: list[RealConst3D] = []
+    errors: list[str] = []
+    warns: list[str] = []
+    zero_i: list[int] = []
+
+    for s in secs:
+        if s.name != "SECT-PSCVALUE":
+            continue
+        lines = s.lines
+        i = 0
+        while i < len(lines):
+            head_raw = lines[i]
+            if "SECT=" not in head_raw.upper():
+                i += 1
+                continue
+            head = [t.strip() for t in head_raw.split("SECT=", 1)[1].split(",")]
+            i += 1
+            if not head or not _is_int(head[0]):
+                continue
+            sid = int(head[0])
+            name = head[2] if len(head) > 2 else ""
+            if i >= len(lines):
+                errors.append(f"PSC 截面 {sid} 只有标题行，缺特性数据")
+                continue
+            vals = [_f(t) for t in lines[i].split(",")]
+            i += 1
+            if len(vals) < 6:
+                errors.append(
+                    f"PSC 截面 {sid}（{name}）的特性行只有 {len(vals)} 个数，"
+                    f"至少要 6 个（AREA, ASy, ASz, Ixx, Iyy, Izz）")
+                continue
+            fib: list[float] = []
+            if i < len(lines):
+                cand = [_f(t) for t in lines[i].split(",")]
+                # 第 3 行是纤维距离；特征：≥10 个数且前四位非全零
+                if len(cand) >= 10 and any(abs(x) > 0 for x in cand[:4]):
+                    fib = cand
+                    i += 1
+            if vals[0] <= 0:
+                errors.append(f"PSC 截面 {sid} 的面积 {vals[0]:g} ≤ 0，不可用")
+                continue
+            if vals[4] <= 0 or vals[5] <= 0:
+                zero_i.append(sid)
+            reals.append(_real_from_vals(sid, vals, fib, len_to_m))
+            warns.append(
+                f"PSC 截面 {sid}（{name or '?'}）取自 *SECT-PSCVALUE 的显式数值"
+                f"（A={vals[0]:.6g} m²、Iyy={vals[4]:.6g}、Izz={vals[5]:.6g}），"
+                f"未查截面库")
+        break
+    return reals, errors, warns, zero_i
+
+
 def _parse_sections(secs: list[_Sec], len_to_m: float
                     ) -> tuple[list[RealConst3D], list[str], list[str], list[int]]:
     """``*SECTION`` → RealConst3D。
 
     VALUE 型：第 2 行 ``AREA, ASy, ASz, Ixx, Iyy, Izz``，第 3 行给纤维距离。
-    DBUSER/PSC/SRC 型：只给截面库参数，拿不到 A/I，**报错并跳过**。
+    DBUSER + SHAPE=SB：按矩形闭式反算（顺序经标定，见 ``_dbuser_rect``）。
+    PSC/SRC/其他库形状：拿不到 A/I 也推不出，**报错并跳过**（只影响引用它的单元）。
     """
     reals: list[RealConst3D] = []
     errors: list[str] = []
@@ -537,6 +753,15 @@ def _parse_sections(secs: list[_Sec], len_to_m: float
             sid = int(head[0])
             typ = head[1].upper()
             name = head[2]
+            if typ == "DBUSER":
+                real, note = _dbuser_rect(head, sid, len_to_m)
+                i = _skip_to_header(lines, i)
+                if real is None:
+                    errors.append(f"{note}，该截面被跳过")
+                    continue
+                reals.append(real)
+                warns.append(note)
+                continue
             if typ != "VALUE":
                 i = _skip_to_header(lines, i)
                 errors.append(
@@ -555,30 +780,23 @@ def _parse_sections(secs: list[_Sec], len_to_m: float
                     f"（AREA, ASy, ASz, Ixx, Iyy, Izz）")
                 i = _skip_to_header(lines, i)
                 continue
-            A, _asy, _asz, ixx, iyy, izz = vals[:6]
-            cyp = czp = czm = 0.0
+            fib: list[float] = []
             if i < len(lines):
-                fl = [_f(t) for t in lines[i].split(",")]
+                cand = [_f(t) for t in lines[i].split(",")]
                 # 第 3 行是纤维距离；若上一行已被吃掉，这里可能是第 4 行
                 # （Y1..Zzz，前四位通常为 0），用"前四位不全为零"区分。
-                if len(fl) >= 10 and any(abs(x) > 0 for x in fl[:4]):
-                    cyp, _cym, czp, czm = fl[0], fl[1], fl[2], fl[3]
+                if len(cand) >= 10 and any(abs(x) > 0 for x in cand[:4]):
+                    fib = cand
                     i += 1
             i = _skip_to_header(lines, i)
-            if A <= 0:
-                errors.append(f"截面 {sid} 的面积 {A:g} ≤ 0，不可用")
+            if vals[0] <= 0:
+                errors.append(f"截面 {sid} 的面积 {vals[0]:g} ≤ 0，不可用")
                 continue
-            if iyy <= 0 or izz <= 0:
+            if vals[4] <= 0 or vals[5] <= 0:
                 # 索截面本来就是 A + 0，不为它报警；只对真正用于梁的截面报，
                 # 否则一座斜拉桥导入后会被几十条"零惯矩"淹没（判断在调用方）。
                 zero_i.append(sid)
-            reals.append(RealConst3D(
-                id=sid, A=A * kA, IY=iyy * kI, IZ=izz * kI, J=ixx * kI,
-                G=0.0,                          # 由材料反算，见 _apply_g
-                WT=(iyy * kI / (czp * len_to_m)) if czp > 0 else 0.0,
-                WB=(iyy * kI / (czm * len_to_m)) if czm > 0 else 0.0,
-                WY=(izz * kI / (cyp * len_to_m)) if cyp > 0 else 0.0,
-            ))
+            reals.append(_real_from_vals(sid, vals, fib, len_to_m))
         break
     return reals, errors, warns, zero_i
 
@@ -703,9 +921,12 @@ def _parse_constraints(secs: list[_Sec]) -> tuple[list[Boundary3D], list[str]]:
             f = [t.strip() for t in ln.split(",")]
             if len(f) < 2:
                 continue
-            try:
-                nid = int(f[0])
-            except ValueError:
+            # 首字段是**节点列表**：``1`` / ``1 18 35 52 69`` / ``1to5`` 都合法。
+            # 旧版按单个整数解析，遇到多节点行 ``int("1 18 35 52 69")`` 直接
+            # ValueError 跳过 → 整行约束静默丢失、模型变成机构（实测 t_beam_30m
+            # 与 frame_b 都是这个死法，0 个约束却"导入成功"）。
+            nids = _expand_nodes(f[0])
+            if not nids:
                 continue
             code = f[1].replace(" ", "")
             if not code:
@@ -713,21 +934,22 @@ def _parse_constraints(secs: list[_Sec]) -> tuple[list[Boundary3D], list[str]]:
             code = code.ljust(6, "0")[:6]
             flags = [ch == "1" for ch in code]
             odd |= {ch for ch in code if ch not in "012"}
-            run_start: int | None = None
-            for d in range(1, 7):
-                if flags[d - 1]:
-                    if run_start is None:
-                        run_start = d
-                    if d == 6:
-                        out.append(Boundary3D(node=nid, dofs=(run_start, 6)))
+            for nid in nids:
+                run_start: int | None = None
+                for d in range(1, 7):
+                    if flags[d - 1]:
+                        if run_start is None:
+                            run_start = d
+                        if d == 6:
+                            out.append(Boundary3D(node=nid, dofs=(run_start, 6)))
+                            run_start = None
+                    elif run_start is not None:
+                        out.append(Boundary3D(node=nid, dofs=(run_start, d - 1)))
                         run_start = None
-                elif run_start is not None:
-                    out.append(Boundary3D(node=nid, dofs=(run_start, d - 1)))
-                    run_start = None
             if len(f) >= 3:
                 vals = [_f(t) for t in f[2:8]]
                 if any(abs(v) > 0 for v in vals):
-                    moved.append(f"节点 {nid} {vals}")
+                    moved.append(f"节点 {nids} {vals}")
         break
     if odd:
         warns.append(f"约束标志里出现了非 0/1/2 的字符 {'、'.join(sorted(odd))}，"
@@ -754,20 +976,46 @@ def _expand_nodes(token: str) -> list[int]:
     return out
 
 
-def _parse_loads(secs: list[_Sec], force_to_n: float
-                 ) -> tuple[list[NodalLoad3D], list[str], list[str]]:
-    """``*CONLOAD`` → 节点力。``*SELFWEIGHT`` 只告警。
+def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
+                 ) -> tuple[list[NodalLoad3D], list[ElemLoad3D],
+                            tuple[float, float, float] | None,
+                            list[str], list[str]]:
+    """``*CONLOAD`` / ``*BEAMLOAD`` / ``*SELFWEIGHT`` → 节点力、单元荷载、重力。
 
-    自重**不**转成节点力：内核没有重力对象，把自重摊成节点力需要一致的
-    质量分布与形函数，摊出来的力与 MIDAS 的重力积分不相等（差一组梁端
-    等效节点力）。宁可说"没做"，也不给一个看着合理的错数。
+    三件事以前是「只告警、不落地」或直接丢：
+
+    * ``*SELFWEIGHT`` → ``gravity``。内核有 ``*GRAVITY``，配合材料 DENS 就是
+      自重积分，与 Midas 按容重×体积施加的自重同口径（**不是**把自重摊成节点
+      力——那样会少一组梁端等效节点力）。
+    * ``*BEAMLOAD`` → ``ElemLoad3D``。内核有 ``*ELEMENT_LOAD``，支持全局/局部
+      方向的 q1→q2 线性分布，正好对应 Midas 的 UNILOAD。
+    * ``*CONLOAD`` 照旧。
+
+    ``*BEAMLOAD`` 的字段位置随版本漂过（DIR 之后可能夹 ``bPROJ`` / ``bECC`` /
+    ``iREF`` / 空位），所以 UNILOAD 用「在 DIR 之后找 ``0, v, 1, v`` 这一组」
+    来定 D1/P1/D2/P2，而不是按固定下标取——固定下标在实测样本里正好错 5 位。
     """
     loads: list[NodalLoad3D] = []
+    elem_loads: list[ElemLoad3D] = []
+    self_grav: tuple[float, float, float] | None = None
     warns: list[str] = []
     losses: list[str] = []
     has_self = False
     case = used = ""
     has_use = False
+
+    def _dp_after_dir(fields: list[str]) -> tuple[float, float] | None:
+        """UNILOAD：DIR 之后找 ``0, v, 1, v`` → (v_i, v_j)。"""
+        nums: list[tuple[int, float]] = []
+        for k, t in enumerate(fields):
+            v = _f(t) if t.strip() else None
+            if v is not None:
+                nums.append((k, v))
+        for a in range(len(nums) - 3):
+            (k0, v0), (k1, v1), (k2, v2), (k3, v3) = nums[a:a + 4]
+            if abs(v0) < 1e-12 and abs(v2 - 1.0) < 1e-9 and k1 == k0 + 1 and k2 == k1 + 1 and k3 == k2 + 1:
+                return v1, v3
+        return None
 
     for s in secs:
         if s.name == "STLDCASE":
@@ -791,19 +1039,59 @@ def _parse_loads(secs: list[_Sec], force_to_n: float
                                                      value=v * force_to_n))
         elif s.name == "SELFWEIGHT":
             has_self = True
+            toks = (s.arg.split(",") if s.arg else []) or []
+            if len([t for t in toks if t.strip()]) < 3 and s.lines:
+                toks = s.lines[0].split(",")
+            vals = [_f(t) for t in toks[:3] if t.strip()]
+            if len(vals) < 3:
+                vals = [0.0, 0.0, -1.0]
+            self_grav = (vals[0], vals[1], vals[2])
+        elif s.name == "BEAMLOAD":
+            for ln in s.lines:
+                f = [t.strip() for t in ln.split(",")]
+                if len(f) < 4:
+                    continue
+                cmd = f[1].upper()
+                typ = f[2].upper()
+                if cmd != "BEAM" or typ != "UNILOAD":
+                    losses.append(
+                        f"*BEAMLOAD 的 {cmd}/{typ} 未还原（只接了 BEAM/UNILOAD）："
+                        f"{ln[:60]}")
+                    continue
+                direction = f[3].upper() or "GZ"
+                if direction not in ("GX", "GY", "GZ", "LX", "LY", "LZ"):
+                    losses.append(f"*BEAMLOAD 方向 {direction} 未识别：{ln[:60]}")
+                    continue
+                dp = _dp_after_dir(f[4:])
+                if dp is None:
+                    losses.append(
+                        f"*BEAMLOAD 的 UNILOAD 没找到 D1/P1/D2/P2（``0,v,1,v``），"
+                        f"该行未还原：{ln[:80]}")
+                    continue
+                q1, q2 = dp[0] * force_to_n, dp[1] * force_to_n
+                for eid in _expand_nodes(f[0]):
+                    elem_loads.append(ElemLoad3D(e_from=eid, dir=direction,
+                                                 q1=q1, q2=q2))
 
-    if has_self:
-        losses.append(
-            "文件里有 *SELFWEIGHT（自重）：本程序没有重力对象，自重**未**转为"
-            "节点力。若原模型的恒载只由自重施加，导入后模型将没有任何荷载，"
-            "求解得到全零结果——这不叫「算对了」，叫「没加载」。")
+    if has_self and self_grav is not None:
+        z = self_grav[2]
+        if abs(z) < 1e-9 and abs(self_grav[0]) < 1e-9 and abs(self_grav[1]) < 1e-9:
+            losses.append("*SELFWEIGHT 的方向向量全为零，自重未施加")
+            self_grav = None
+        else:
+            g = gravity or GRAVITY
+            # 方向向量直接进 *GRAVITY：|z|≠1 时等于自重系数，与 Midas 同义
+            self_grav = (self_grav[0] * g, self_grav[1] * g, self_grav[2] * g)
+    elif has_self:
+        losses.append("*SELFWEIGHT 段存在但没读到方向向量，自重未施加")
+
     if loads and not has_use:
         warns.append(
             "文件有 *CONLOAD 但缺 *USE-STLD（未指定当前荷载工况）：在 MIDAS 里"
             "这些荷载默认不参与分析。已按「全部节点力都要」导入。")
     if case and used and case != used:
         warns.append(f"定义的荷载工况 {case} 与当前工况 {used} 不同，已一并导入")
-    return loads, warns, losses
+    return loads, elem_loads, self_grav, warns, losses
 
 
 def _wire_types(nodes: list[Node3D], rows: list[tuple[int, str, int, int, int, int]],
@@ -873,8 +1161,156 @@ def _apply_g(reals: list[RealConst3D], ets: list[ElemTypeDef3D],
     return out, warns
 
 
-def read_mct_text(text: str, *, title: str = "", source: str = "") -> MctImport:
-    """解析 MCT 文本。**不抛异常**：问题都进 errors / warnings / losses。"""
+#: 「沿全局 Z 的梁」判据：|ex·ẑ| > 0.999 即视作与 Z 平行。阈值与内核
+#: ``beam3DTransformation`` 判定退化时的取值同值（见 fem_3d.hpp），不是另立一套。
+_VERTICAL_COS = 0.999
+
+
+def vertical_beam_elements(model: ModelSpec3D) -> list[int]:
+    """返回轴线与全局 Z 平行的 BEAM 单元号（升序）。"""
+    xyz = {n.id: (n.x, n.y, n.z) for n in model.nodes}
+    out: list[int] = []
+    for e in model.elements:
+        p1, p2 = xyz.get(e.n1), xyz.get(e.n2)
+        if p1 is None or p2 is None:
+            continue
+        dx, dy, dz = p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]
+        L = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if L > 0.0 and abs(dz) / L > _VERTICAL_COS:
+            out.append(e.id)
+    return sorted(out)
+
+
+def _axis_convention_warning(model: ModelSpec3D) -> str | None:
+    """沿 Z 的梁 + IY≠IZ 时，量化「本内核与 Midas 的局部轴相差 −90°」的后果。
+
+    为什么必须报
+    ------------
+    内核 ``beam3DTransformation`` 在 ``ex∥Z`` 时退化，取 ``ez=(0,1,0)``、
+    ``ey=ez×ex=(1,0,0)``、再 ``ez=ex×ey=(0,1,0)``：**局部 y ∥ 全局 X、
+    局部 z ∥ 全局 Y**。Midas 对同一退化情形取的是**绕杆轴 −90°**那一套
+    （局部 z ∥ 全局 X、局部 y ∥ −全局 Y）——``cases/_probe_sb_axis.py``
+    用同截面的竖向悬臂实测钉死：
+
+    ==========  =======================  =======================
+    工况         全局 X 位移用哪根抗弯     全局 Y 位移用哪根抗弯
+    ==========  =======================  =======================
+    FEM（本程序） ``IZ``                   ``IY``
+    Midas       ``Iyy``                  ``Izz``
+    ==========  =======================  =======================
+
+    实测 0.8×0.3 竖柱：X 向 Midas 1.001603e-02 m / FEM 7.122510e-02 m，
+    Y 向严格互补（1.001600e-02 / 7.122507e-02），比值 0.0128/0.0018 = 7.111。
+    两侧各自都与闭式解 ``PL³/3EI`` 对得上——所以这是**约定差，不是算错**。
+
+    但后果是真的：从 Midas 导进来的模型，只要竖向构件的 IY≠IZ，位移就会错
+    好几倍，而且**没有任何报错**。所以这里逐条报，不静默、不自动改。
+    """
+    vert = vertical_beam_elements(model)
+    if not vert:
+        return None
+    et = {t.id: t for t in model.etypes}
+    rl = {r.id: r for r in model.reals}
+    el = {e.id: e for e in model.elements}
+    worst, secs = 1.0, set()
+    for eid in vert:
+        t = et.get(el[eid].etype)
+        if t is None or t.kind != "BEAM":
+            continue
+        r = rl.get(t.real)
+        if r is None or r.IY <= 0.0 or r.IZ <= 0.0:
+            continue
+        ratio = max(r.IY / r.IZ, r.IZ / r.IY)
+        if ratio > 1.0 + 1e-9:
+            secs.add(r.id)
+            worst = max(worst, ratio)
+    if not secs:
+        return (f"有 {len(vert)} 个梁单元沿全局 Z：本内核与 Midas 对竖向构件的局部轴"
+                f"相差绕杆轴 −90°。这些单元的 IY≡IZ，互换不影响结果；"
+                f"若以后换成不等惯矩截面，横向弯曲刚度会差 IY/IZ 倍")
+    return (
+        f"{len(vert)} 个梁单元沿全局 Z，其中截面 {'、'.join(map(str, sorted(secs)))} "
+        f"的 IY≠IZ（最大比值 {worst:.4g}）：本内核在 ex∥Z 退化时取「局部 y∥全局 X、"
+        f"局部 z∥全局 Y」，Midas 取「绕杆轴 −90°」（局部 z∥全局 X、局部 y∥−全局 Y），"
+        f"于是同一组 A/Iyy/Izz 在两者里**换了方向用**——竖向构件的横向弯曲刚度"
+        f"最多可差 {worst:.4g} 倍，且不会有任何报错。本程序**不自动互换**（那会改掉"
+        f"截面的几何描述）；要与 Midas 逐值对齐，传 align_vertical_axes=True")
+
+
+def align_vertical_axes(model: ModelSpec3D) -> tuple[ModelSpec3D, list[str]]:
+    """opt-in：把沿全局 Z 梁的 IY/IZ 互换，使本程序的局部轴与 Midas 重合。
+
+    做法是给这些单元**复制一份实常数**（IY↔IZ 互换）并新建对应的单元类型，
+    水平单元继续用原实常数——所以既不改原截面，也不会把共用同一截面的水平
+    构件一起带偏。
+
+    代价必须说清楚：互换后 FEM 里的截面相当于**绕杆轴转了 90°**（矩形截面的
+    H/B 换了方向）。这是"按 Midas 的轴系描述同一个截面"，不是"把截面改对了"。
+    位移与杆端力因此可与 Midas 逐值比较；但 ``WT/WB/WY``（截面模量）不跟着换，
+    这个模式下的应力方向需自行核对。默认关闭，不在默认路径上改动任何数值。
+    """
+    vert = set(vertical_beam_elements(model))
+    if not vert:
+        return model, []
+    m = model.model_copy(deep=True)
+    et = {t.id: t for t in m.etypes}
+    rl = {r.id: r for r in m.reals}
+    hit = {et[e.etype].real for e in m.elements if e.id in vert
+           and et.get(e.etype) is not None and et[e.etype].kind == "BEAM"}
+    if not hit:
+        return model, []
+    n_real = max((r.id for r in m.reals), default=0)
+    n_et = max((t.id for t in m.etypes), default=0)
+    remap: dict[int, int] = {}                 # 原实常数 → 新实常数
+    real_of_new: list[RealConst3D] = []
+    for r_id in sorted(hit):
+        if r_id not in rl:
+            continue
+        n_real += 1
+        remap[r_id] = n_real
+        real_of_new.append(rl[r_id].model_copy(
+            update={"id": n_real, "IY": rl[r_id].IZ, "IZ": rl[r_id].IY}))
+    if not remap:
+        return model, []
+    et_of_new: list[ElemTypeDef3D] = []
+    et_remap: dict[int, int] = {}              # 原单元类型 → 竖向用的新单元类型
+    for tid in sorted({e.etype for e in m.elements
+                       if e.id in vert and et.get(e.etype) is not None
+                       and et[e.etype].real in remap}):
+        n_et += 1
+        et_remap[tid] = n_et
+        et_of_new.append(et[tid].model_copy(
+            update={"id": n_et, "real": remap[et[tid].real]}))
+    els = [e.model_copy(update={"etype": et_remap[e.etype]})
+           if e.id in vert and e.etype in et_remap else e for e in m.elements]
+    notes = [
+        f"轴系对齐（opt-in）：{len(vert)} 个沿全局 Z 的梁单元改用互换 IY/IZ 的实常数 "
+        f"{'、'.join(str(v) for v in sorted(remap.values()))}"
+        f"（由 {'、'.join(str(k) for k in sorted(remap))} 复制而来）、单元类型 "
+        f"{'、'.join(str(v) for v in sorted(et_remap.values()))}；水平单元仍用原实常数。"
+        f"截面模量 WT/WB/WY 未跟着换，应力方向需自行核对。"]
+
+    m.reals = m.reals + real_of_new
+    m.etypes = m.etypes + et_of_new
+    m.elements = els
+    return m, notes
+
+
+#: ``read_mct_text`` 有一个同名的 bool 形参（``align_vertical_axes=False``），
+#: 在函数体内会把上面的**函数**遮蔽掉。这里留一个别名，调用点用别名，
+#: 既保住两个都自然的公开名字，又不会踩遮蔽。
+_ALIGN_VERTICAL_AXES = align_vertical_axes
+
+
+def read_mct_text(text: str, *, title: str = "", source: str = "",
+                  align_vertical_axes: bool = False) -> MctImport:
+    """解析 MCT 文本。**不抛异常**：问题都进 errors / warnings / losses。
+
+    ``align_vertical_axes=True`` 见 :func:`align_vertical_axes`：默认关闭，
+    只在"要与 Midas 逐值对拍"时打开。
+    """
+    from mct_load_transfer import beam_load_nodal_forces, merge_nodal_loads
+
     secs = _split(_decode(text))
     if not secs:
         return MctImport(model=ModelSpec3D(title=title or "empty_mct"),
@@ -884,10 +1320,14 @@ def read_mct_text(text: str, *, title: str = "", source: str = "") -> MctImport:
     gravity, w_g = _parse_gravity(secs, len_to_m)
     mats, poisson, w_mat = _parse_materials(secs, force_to_n, len_to_m, gravity)
     reals, e_sec, w_sec, zero_i = _parse_sections(secs, len_to_m)
+    psc_reals, e_psc, w_psc, zero_psc = _parse_pscvalue(secs, len_to_m)
+    reals = reals + psc_reals
+    zero_i = list(zero_i) + [i for i in zero_psc if i not in zero_i]
     nodes, e_node = _parse_nodes(secs, len_to_m)
     rows, e_el, w_el = _parse_elements(secs)
     bounds, w_bc = _parse_constraints(secs)
-    loads, w_ld, l_ld = _parse_loads(secs, force_to_n)
+    loads, elem_loads, self_grav, w_ld, l_ld = _parse_loads(secs, force_to_n,
+                                                            gravity)
 
     ets, els, e_wire = _wire_types(nodes, rows, reals, mats)
     reals, w_apply = _apply_g(reals, ets, mats, poisson)
@@ -909,7 +1349,7 @@ def read_mct_text(text: str, *, title: str = "", source: str = "") -> MctImport:
         if counts.get(name):
             losses.append(f"*{name}：{msg}")
 
-    errors = list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
+    errors = list(e_node) + list(e_sec) + list(e_el) + list(e_wire) + list(e_psc)
     notes: list[str] = []
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
@@ -926,53 +1366,99 @@ def read_mct_text(text: str, *, title: str = "", source: str = "") -> MctImport:
             model = ModelSpec3D(
                 title=title or "imported_mct",
                 nodes=nodes, materials=mats, reals=reals, etypes=ets,
-                elements=els, boundaries=bounds, loads=loads)
+                elements=els, boundaries=bounds, loads=loads,
+                elem_loads=elem_loads,
+                gravity=self_grav if self_grav is not None else (0.0, 0.0, 0.0))
         except Exception as exc:                        # noqa: BLE001
             # pydantic 的校验失败（梁缺 J、索缺 IW…）也当错误返回，不往外抛
             return MctImport(
                 model=ModelSpec3D(title=title or "imported_mct"), unit=unit,
                 gravity=gravity,
                 errors=errors + [f"模型校验失败：{exc}"],
-                warnings=w_mat + w_sec + w_el + w_bc + w_ld + w_apply + w_g,
+                warnings=w_mat + w_sec + w_psc + w_el + w_bc + w_ld + w_apply + w_g,
                 losses=losses + l_ld, notes=notes, sections=counts,
                 source=source)
 
     # MCT 是"单工况"模型：一条荷载工况、全部单元同时激活。本内核的成桥态与
     # 活载段只在**有施工阶段**时输出（fem_3d.hpp：stages.empty() 直接返回），
     # 所以补一个"全激活"阶段，而不是让结果里那几段凭空消失。
-    # 荷载同时留在 model.loads（忠实于文件），内核只读阶段荷载，不会双计。
-    if loads and not model.stages:
+    #
+    # **但阶段求解器在 readModel3D 就拒 `*GRAVITY` / `*SELF_WEIGHT` /
+    # `*ELEMENT_LOAD`**（§52 已确认，`fem_3d.hpp:4093`），而**没有阶段的静力
+    # 路径又不输出位移**（实测：带这两种荷载的两节点悬臂，摘要里全是 0 且不报错）。
+    # 两头堵死，唯一的路是先把分布荷载折算成等效节点力再补阶段——公式与内核
+    # `distributedLoadEquivalent3D` 逐行同式，见 `mct_load_transfer.py`。
+    heavy = bool(elem_loads) or self_grav is not None
+    extra_loads: list[NodalLoad3D] = []
+    w_tr: list[str] = []
+    l_tr: list[str] = []
+    if not errors and heavy:
+        extra_loads, w_tr, l_tr = beam_load_nodal_forces(model)
+
+    if not errors and (loads or extra_loads) and not model.stages:
+        merged = merge_nodal_loads(loads, extra_loads)
         model.stages = [Stage3D(id=1, activate=[e.id for e in model.elements],
-                                loads=list(loads))]
+                                loads=merged)]
+        model.loads = merged
+        if heavy:
+            # 折算完成后必须清掉这两组：内核看到 *GRAVITY / *ELEMENT_LOAD 会直接
+            # 拒绝整个模型（比"荷载不准"更糟——那是"根本算不了"）。
+            model.elem_loads = []
+            model.gravity = (0.0, 0.0, 0.0)
+            notes.append(
+                f"已把 {len(elem_loads)} 条梁单元荷载"
+                f"{'、自重' if self_grav is not None else ''}折算成等效节点力"
+                f"（{len(extra_loads)} 条，含固端弯矩），并入「全激活」阶段的"
+                f"*STAGE_LOAD。原 *GRAVITY/*ELEMENT_LOAD 已清除：3D 阶段求解器"
+                f"拒绝这两段，留着会整模型不可解。")
         notes.append(f"已补一个「全激活」施工阶段（{len(model.elements)} 个单元、"
-                     f"{len(loads)} 条节点力）：MCT 没有施工阶段，而本内核的"
+                     f"{len(merged)} 条节点力）：MCT 没有施工阶段，而本内核的"
                      f"成桥态/活载段只在有阶段时输出。结果等价于一次静力求解。")
 
-    warnings = (w_g + w_mat + w_sec + w_el + w_bc + w_ld + w_apply)
+    # 竖向构件的局部轴：与 Midas 相差绕杆轴 −90°（见 _axis_convention_warning）。
+    # 默认**只报不改**；align_vertical_axes=True 才复制实常数做互换。
+    w_ax: list[str] = []
+    if not errors:
+        if align_vertical_axes:
+            model, ax_notes = _ALIGN_VERTICAL_AXES(model)
+            notes.extend(ax_notes)
+        else:
+            msg_ax = _axis_convention_warning(model)
+            if msg_ax:
+                w_ax = [msg_ax]
+
+    warnings = (w_g + w_mat + w_sec + w_psc + w_el + w_bc + w_ld + w_apply + w_tr
+                + w_ax)
     if any(t.kind == "CABLE" for t in ets):
         warnings.append("TENSTR（只受拉索）→ CABLE。线性内核仍按 TRUSS 处理"
                         "（可压、不计垂度）；要按只受拉算请走斜拉桥内核")
     return MctImport(model=model, unit=unit, gravity=gravity, errors=errors,
-                     warnings=warnings, losses=losses + l_ld, notes=notes,
+                     warnings=warnings, losses=losses + l_ld + l_tr, notes=notes,
                      sections=counts, source=source)
 
 
-def read_mct_file(path: str | os.PathLike[str], *, title: str = "") -> MctImport:
+def read_mct_file(path: str | os.PathLike[str], *, title: str = "",
+                  align_vertical_axes: bool = False) -> MctImport:
     p = Path(path)
     return read_mct_text(_decode(p.read_bytes()), title=title or p.stem,
-                         source=str(p))
+                         source=str(p), align_vertical_axes=align_vertical_axes)
 
 
-def read_mct(source: str | bytes | os.PathLike[str], *, title: str = "") -> MctImport:
+def read_mct(source: str | bytes | os.PathLike[str], *, title: str = "",
+             align_vertical_axes: bool = False) -> MctImport:
     """从文本 / 字节 / 路径导入。文本里出现 ``*`` 就按文本处理。"""
     if isinstance(source, bytes):
-        return read_mct_text(_decode(source), title=title, source="<bytes>")
+        return read_mct_text(_decode(source), title=title, source="<bytes>",
+                             align_vertical_axes=align_vertical_axes)
     if isinstance(source, (Path, os.PathLike)):
-        return read_mct_file(source, title=title)
+        return read_mct_file(source, title=title,
+                             align_vertical_axes=align_vertical_axes)
     s = str(source)
     if "*" in s and "\n" in s:
-        return read_mct_text(s, title=title, source="<text>")
-    return read_mct_file(s, title=title)
+        return read_mct_text(s, title=title, source="<text>",
+                             align_vertical_axes=align_vertical_axes)
+    return read_mct_file(s, title=title,
+                         align_vertical_axes=align_vertical_axes)
 
 
 # ================================================================ CLI
