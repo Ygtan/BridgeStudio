@@ -107,6 +107,24 @@ def main() -> int:
         ("§7.5 API 写不进去的两条（CNLD 合并 / 数值截面）",
          "按节点合并成一条 ITEMS" in text and "全部不可写" in text
          and "失败 29/33" in text),
+        # §7.5 补充 + §7.6（G20/G21）+ §7.7（等价子集判定法）
+        ("§7.5 补充：PSC/COMPOSITE 类型名被接受、vSIZE 必须 8 位",
+         "类型名/形状码是被 schema 接受的" in text
+         and "正好 8 位" in text and "SECT_BEFORE" in text),
+        ("G20 刚性连接（RIGIDLINK）",
+         "#### G20 刚性连接" in text and "*RIGIDLINK" in text
+         and "唯一的结构性项" in text and "约束方程" in text),
+        ("G21 梁端释放（FRAME-RLS）",
+         "#### G21 梁端释放" in text and "*FRAME-RLS" in text
+         and "静力凝聚" in text),
+        ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
+         "等价子集" in text and "两侧都省略" in text
+         and "1 个模型（`frame_a`）扩到 3 个" in text),
+        ("§7.7 逐值对拍三个模型的实测偏差",
+         all(x in text for x in ("4.171e-06", "1.204e-06", "3.190e-06"))),
+        ("§7.7 仍不可对拍的 5 个模型及原因分类",
+         "不是能力差距" in text and "文件本身不完整" in text
+         and "本身是机构" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",
