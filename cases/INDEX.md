@@ -68,6 +68,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB05 | 两跨连续梁 + 中支座 COMBIN14 弹性支承 | run_cases.py | compare_report.txt | B |
 | RC01 | 三跨混凝土连续梁 3×30 m（C50 箱形 h=2.0/b=8.0/tw=0.30/tf=0.25）+ 每跨抛物束（Pe=3000 kN、F=1.2 m）+ JTG D60 车道包络；闭式(0.100/0.025/0.075 wL²) + ANSYS BEAM3 + 91 工况数值影响线 + 模态 f1 | verify_rc_prestress_lane.py | RC_prestress_lane_report.txt | A |
 | RC01-T | 同上截面的 **TENDON 方式**（内核自动建 CABLE 筋 + 销接刚臂）：Ap→0 退化极限、内力自洽、协同折减闭式 κ=1/(1+(Ap·Ep/E)(1/A+⟨e²⟩/(IL)))、三跨连续；**锚点是退化极限 + 跑前写死的解析式**，无商业软件对标 | verify_rc_tendon.py | RC_tendon_report.txt | **B\*** |
+| CONTRACT2D | 前处理契约缺口全量打通：内核 `readModel2D` 能解析的 15 类能力（NU/K 剪切、梯形荷载、`*SELF_WEIGHT`、`*TEMP_PROFILE`、`*CE`、阶段支座/卸荷/徐变/收缩/温度、`*ANALYSIS` 五参数、徐变收缩全参数与曲线、`*CAMBER`/`*FEEDBACK`/`*STAGE_TARGET`/`*STAGE_CONTROL`/`*STAGE_CONSTRAINT`、`IMPACT=`）全部可从 `BridgeSpec` 触达；H0 零污染字节哈希 + H0b 自由度静默 bug + H1~H13 逐项闭式锚点 + H14 反算/迭代三段（79/79）；**锚点是闭式解/退化极限，无商业软件对标** | verify_2d_contract_gaps.py | CONTRACT2D_report.txt | **B\*** |
 | CB3D01 | 三跨 3D 箱梁，BEAM4(EB) 严格一致 + BEAM188 差异量化 | run_cases_3d.py | compare_report.txt | B |
 | CB3D02 | 3D 空间效应，同上双基准 | run_cases_3d.py | compare_report.txt | B |
 | CB3D03 | 3D 斜拉桥，BEAM4 + LINK180 | run_cases_cable.py | compare_report.txt | B |

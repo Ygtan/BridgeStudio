@@ -1258,3 +1258,111 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     **边界**：线性分析下的 TENDON 是「带初应变的轴向杆 + 销接刚臂」的线性装配，不做
     索松弛判断、不含几何非线性、不含摩阻/锚固/松弛分项损失；3D 通道无对应契约；
     不宣称 FEM≡Midas、不宣称 TENDON 等于任何商业软件的钢束口径、不升 Y/P/N。
+
+57. **【前处理契约缺口全量打通：内核 `readModel2D` 能解析的 15 类能力全部可从 `BridgeSpec` 触达（79/79）】**
+    以 FEM-Eigen `fem_2d.cpp::readModel2D`（4613 行）为唯一基准，把每一个段/每一个键
+    与 `BridgeSpec.to_dat()` 实际发出的内容逐项对照，找出「内核认、前处理不给参数」的
+    全部缺口。**只补输入契约，不改内核力学、不新增 `.dat` 语法**。
+
+    **(a) 缺口清单与契约（15 类，全部 opt-in、非空才写）**
+
+    | # | 内核能力 | 原缺口 | 本轮契约 |
+    |---|---|---|---|
+    | 1 | `*MP … NU=` | 无泊松比 | `MaterialDef.nu`（默认 0，>0 才写） |
+    | 2 | `*R … K=` | 无剪切修正系数 | `ElemTypeDef.K`（默认 0，>0 才写） |
+    | 3 | `*ELEMENT_LOAD` 的 `q2` | 只有均布/单端 | `ElemLoadDef.q2`（梯形）+ `dir` 六向 |
+    | 4 | `*SELF_WEIGHT … RHO\|MASS` | 只有 `*GRAVITY` | `SelfWeightDef(rule, value)` 逐单元 |
+    | 5 | `*TEMP_PROFILE T1/T2/A/B/H` | 只有均匀/折线梯度 | `TempProfileDef`（任意梁高分段） |
+    | 6 | `*CE_PARAMETER PENALTY\|ALPHA` | 无 | `BridgeSpec.ce_penalty` |
+    | 7 | `*CE` 约束方程 | 无 | `ConstraintEquationDef`（dof 1..3、coef≠0 校验） |
+    | 8 | `*ANALYSIS TYPE=… TOL=` | 只有 `TYPE` | `nonlinear_tol/max_iter/load_steps/line_search/throw` |
+    | 9 | `*STAGE_BOUNDARY`/`*STAGE_UNBOUNDARY` | 无 | `Stage2D.added_boundaries/removed_boundaries` |
+    | 10 | `*STAGE_UNLOAD NODE\|ELEM` | 无 | `StageUnloadDef(node, dofs, elems)` 两种写法 |
+    | 11 | `*STAGE_CREEP`/`*STAGE_SHRINKAGE` | 只能顶层 | `StageCreepDef`/`StageShrinkageDef` |
+    | 12 | `*STAGE_TEMP_PROFILE` | 无 | `Stage2D.temp_profiles` |
+    | 13 | `*CREEP_MODEL` 全参数 + `*CREEP_CURVE` | 只 3 个 | `creep_phi0/beta_h/power` + `creep_curve` |
+    | 14 | `*SHRINKAGE_MODEL` 全参数 + `*SHRINKAGE_CURVE` | 只 `ECS_INF` | `shrinkage_alpha_ds/power` + `shrinkage_curve` |
+    | 15 | `*CAMBER`/`*FEEDBACK`/`*STAGE_TARGET`/`*STAGE_CONTROL`/`*STAGE_CONSTRAINT`/`*LANE_LOAD IMPACT=` | 全无 | 各自契约类 + `solve_2d` 三开关 |
+
+    **语义坑（都在内核源码核实过，不是猜的）**：`beamShearParameter` 有
+    `if (nu<=0 || K<=0 || A<=0) return 0.0` → **NU 与 K 必须成对**，只给一侧**静默**
+    退回 Euler-Bernoulli（H1 用「剪切分量占比」单独锚定这一条）；`distributedLoadEquivalent`
+    对 BEAM 用**精确梯形** `L/20(7q1+3q2)`、`L²/60(3q1+2q2)`，且 `*ELEMENT_LOAD`
+    是**逐单元一行**（不是区间共享两端值，H2/H12 都靠这点）；`tempProfileResultants`
+    400 段数值积分，`B<=0||B>H → B=H`、`B<A` 报错；施工阶段每阶段从 `m.constraints`
+    重建 → **`*STAGE_BOUNDARY` 是本阶段局部的**，临时支墩写基础 `*BOUNDARY`、落架用
+    `*STAGE_UNBOUNDARY`（H6 专门锚定这半条，先用错写法拿到「落架后位移仍为 0」才改对的）；
+    阶段里 `uniformTemp=0; elemTemps.clear()` → 顶层温度梯度**不进阶段**；`*STAGE_CREEP`
+    只在阶段**不写 TIME** 时生效（写了 TIME 走 `creepCoefficientAt` 龄期曲线，H13 拦）；
+    `laneImpactFactor` 的 `impact==1.0` 是「按竖弯基频自动取 1+μ」，其它值**直接用**（已是 1+μ）。
+
+    **(b) 顺带修掉的两个缺陷（都不是本轮功能，是排查时撞上的）**
+    1. **前处理侧真 bug（静默错结果）**：新契约用了 `dofs="1-2-3"` 表示三自由度全约束，
+       实测两端固结梁的端部转角竟然不是 0 —— 内核 `detail::parseRange("1-2-3")` 只取
+       **第一个** `-`，后半段交给 `std::stoi` → 解析成 `1..2`，**转角自由度静默丢失**。
+       而前处理的 `_dof_set("1-2-3")` 理解成 `{1,2,3}`，两边口径不一致。这是全库范围的
+       隐患：任何人写 `dofs="1-2-3"` 都以为固结、实际铰接。**实测旧写法（L=6 m、
+       P=10 kN 跨中、两端固结）**：端部转角 **-1.758e-4 rad**（应为 0）、跨中挠度
+       3.076e-4 m 而被正确固结应为 1.758e-4 m（**放大 1.75 倍**）、反力 **3125/6875**
+       不再均分（应为 5000/5000）、固端弯矩 11250 而非 7500（**1.5 倍**）—— 全程
+       **没有任何报错**。新增 `_dof_ranges()` 把自由度写法规范化成 `1-3`（排序 + 合并
+       连号，对既有 `"1-2"`/`"2"`/`"1-3"` 逐字节不变），应用于 `*BOUNDARY`/
+       `*STAGE_BOUNDARY`/`*STAGE_UNBOUNDARY`/`*STAGE_UNLOAD` 四处；修复后由 H0b 的
+       `PL³/192EI`、端部转角 0、`R=P/2`、`M=PL/8` 四条经典闭式锁定。
+    2. **内核侧可用性缺陷（不影响求解）**：`example_stage.exe` 的 `--feedback` /
+       `--camber-iterate` / `--iterate` 三个模式只有中文控制台输出，没有任何机读文件，
+       前处理拿不到迭代轨迹。新增三个 opt-in 机读文件（默认路径零变化）：
+       `<stem>_feedback.txt`（`NODE/DOF/MEASURED/CURRENT/DERIVATIVE/CORRECTION`）、
+       `<stem>_camber_iterated.txt`（`ITER` + `node dof camber final_displacement target`）、
+       `<stem>_iterate.txt`（`ITER` / `CONTROL k scale` / `TARGET j value`）。
+       `solve_2d()` 对应加 `camber_iterate`/`feedback`/`stage_iterate` 三参数（**三者互斥**，
+       内核是 if/else 链，同时给直接 `ValueError`），并加三个 `_parse_*_txt` 解析器；
+       `_stages.txt` 路径按模式切换，`Solve2DResult` 加三字段（未请求时为
+       `{"status": "not_requested"}`）。
+
+    **(c) 验证 79/79**（`cases/verify_2d_contract_gaps.py`，报告 `cases/CONTRACT2D_report.txt`）：
+
+    | 段 | 内容 | 判据 | 结果 |
+    |---|---|---|---|
+    | H0 | 零污染（三模型 × 字节哈希 + 行数 + 新键扫描） | 改动前实测值硬编码 | `plain_beam` e84977d6/97 行、`two_span_lane` cf065ac0/166 行、`three_span_full` 79755c91/244 行，新键命中 `[]` |
+    | H0b | 自由度写法（修静默丢转角） | `1-2-3` 必须等于 `1-3` + 四条经典闭式 | 展开表全对；`*BOUNDARY` 写 `1-3`；跨中挠度 **1.7578152e-4** vs `PL³/192EI`=1.7578125e-4；端部转角 **0**；`R=5000/5000`；`M=7500=PL/8` |
+    | H1 | NU + K（Timoshenko） | `δ=PL³/48EI+PL/(4κGA)` | 不给时 EB 闭式 rel **2.0e-6**；给时 **1.5e-6**；剪切分量占比吻合到 1e-3 |
+    | H2 | 梯形荷载 `q2` | `R_A=L(2q₁+q₂)/6`、`M中=L²(q₁+q₂)/16` | rel **5.5e-7** / **1.8e-7**；`q2=q` 与不写 q2 同解 **0** |
+    | H3 | `*LANE_LOAD IMPACT=` | 表头 `impact_factor=` + 包络比 | 自动 1.278383；写 1.25 则恰为 1.25；包络弯矩比 0.977798 = 1.25/1.278383（1e-9） |
+    | H4 | `*TEMP_PROFILE` 四工况 | 解析积分（不复用内核数值积分） | 固结 M **4.589961e4** vs 4.59e4（沿程极差 0）、N 310800=N；固结-铰 `1.5M_th` 且铰端 **1.5e-11**；简支 M=0（1.2e-9）且跨中 `κL²/8`（3.3e-3 / 3.3048e-3）；双端轴向约束 N=310800 |
+    | H5 | `*CE` + `*CE_PARAMETER` | 罚函数误差量级 | 等式残差 1.0e-10（自由位移 2.5e-5）；1 mm 工况误差 3.9e-4；罚系数 1e15 时误差 3.9e-7（**小 1000 倍**） |
+    | H6 | `*STAGE_UNBOUNDARY` 落架 | 落架后 = 悬臂 `wL⁴/8EI` | **0.2025005 vs 0.2025**（1e-5）；不解除时仍 0；并锚定 `*STAGE_BOUNDARY` 阶段局部性 |
+    | H7 | `*STAGE_UNLOAD`（节点 / 单元两种写法） | 卸荷后位移回零 | 阶段1 -3.333e-3 → 阶段2 **0**，两种写法都回零 |
+    | H8 | `*STAGE_CREEP`/`*STAGE_SHRINKAGE` | `1+χφ` 与 `εcs·L` | 位移比 **2.599999984** vs 2.6（1e-7）；收缩 8.0000e-4 = εcs·L（1e-9） |
+    | H9 | `*STAGE_TEMP_PROFILE` | 与顶层同梯度静态解一致 | -8.124912110e-4 vs -8.124912100e-4（1e-7）；阶段不给梯度则忽略（0） |
+    | H10 | `*ANALYSIS` 五个控制参数 | 不收敛时的行为分叉 | 带 TOL/MAXITER/STEPS 跑通；**THROW=ON → rc=1**；**THROW=OFF → rc=0 且写部分结果** |
+    | H11 | `*CREEP_CURVE` 插值 | φ(50)=1.0 → 比 1.8 | **1.799999989**（1e-7） |
+    | H12 | `*SELF_WEIGHT` 两种规则 | MASS 与 RHO 等价 + 单单元 `ρgA` | 两种写法挠度 **1.635004e-02 完全相同**（0）；RHO 规则 2.912351e-4 vs 闭式（1e-12） |
+    | H13 | `validate_model()` 中文拦截（抽查） | 必须报错而不是静默 | NU/K 只给一侧、阶段 id 跳号 `[1,3]`、TIME+STAGE_CREEP 同给、`*TEMP_PROFILE` B<A 全部拦下 |
+    | H14 | `*CAMBER` / `*STAGE_CONTROL`+`*STAGE_TARGET` / `*FEEDBACK` 三段端到端 | 解由迭代求得、无闭式解 → 三种替代锚点 | CAMBER 2 次迭代找到 **-0.022916 m**、成桥总位移 **4.6e-15**（命中 target=0）；STAGE_CONTROL 收敛到**先算的 x=1.2**（1.8e-6）、目标终值 rel 1.5e-6；FEEDBACK 修正量 **-1.111110937** = (实测−当前)/灵敏度（1e-9）、灵敏度 = d₁（1e-5）；三模式同请求被拦 |
+
+    **零污染证据（改动全部落地后复跑）**：`recompute --case 2d` → **12/12**（worst_rel=0）、
+    `verify_capability_matrix` → **362/362**、`verify_2d_export_import` → **268/268**、
+    `verify_validate_2d` → **83/83**、`verify_prestress_loss_2d` → **308/308**、
+    `verify_solve_2d` **20/20**、`verify_bridge` **6/6**、`verify_rc_tendon` **24/24**、
+    `verify_rc_prestress_lane` **31/31**。
+
+    **口径与边界（报告头 8 条 + 本条补充，如实登记）**：
+    1. 本脚本只验「前处理能把参数写出去、内核按该语义算」；每项都有闭式解、退化极限
+       或与另一条已锁定路径的等价关系作锚点，**不接受「跑通就算」**。
+    2. **H0 的三份哈希是改动前实测**。任何一行注释改动都会让它失败 —— 本轮就抓到过一次
+       （改了 `! 单元分布荷载…` 注释 → `two_span_lane` 变成 `d36050d0…`），已回退。
+       这条本身就是「默认逐字节不变」守卫在起作用的证据。
+    3. H1 的 Timoshenko 闭式成立条件是节点集中力、等宽截面、κ 与 G 沿程常数（κ=5/6 矩形）。
+    4. H4 的 N/M 由**解析积分**给出，不复用内核的 400 段数值积分，否则等于自己验自己。
+    5. H6 的「落架后 = 悬臂」成立是因为内核每阶段按当前约束集与累计荷载**整体重解**
+       （线性问题路径无关）；**非线性下不成立**。
+    6. H8/H11 的 `1+χφ` 只对**静定、轴力不重分配**的梁成立；连续梁里徐变会重分配内力，
+       比值不再恰为 `1+χφ`。
+    7. **本轮不改内核力学**：TENDON 之外的装配、求解、结果格式逐位未动；
+       `example_stage.exe` 只新增三个 opt-in 模式的机读文件。`.result` 只打印约 8 位
+       有效数字，故 H1/H2/H4 的判据放宽到 1e-5~1e-7 并在判据名里注明。
+    8. `*CE` 是**罚函数**实现，固有误差约 1e-4 相对量级，达不到 1e-9；H5 因此改成
+       「误差 < 1e-3·自由位移」+「罚系数 1e15 时误差至少小 50 倍」（后者才是
+       `*CE_PARAMETER` 真正生效的直接证据）。
+    9. 不宣称 FEM≡Midas、不宣称这些段与任何商业软件逐值等价、不升 Y/P/N。
