@@ -26,13 +26,19 @@
 
 | 档 | 含义 | 算例 |
 |---|---|---|
-| **A** | 有独立闭式解 + ANSYS 对标 | CB01 / CB02 / NL01 / NL03 / NL04 / NL05 / NL06 |
+| **A** | 有独立闭式解 + ANSYS 对标 | CB01 / CB02 / NL01 / NL03 / NL04 / NL05 / NL06 / RC01 |
 | **B** | ANSYS 商业软件对标（无闭式解，含 NLGEOM / ARCLEN） | CB03–CB05、CB3D01–04、06–14、16–19、21–23、25–27 |
 | **B\*** | 规范解析锚点 + 内核实证，**无 ANSYS 通道**（车道影响线） | NL02 |
 | **C** | 内核自洽，**不参与 FEM-vs-ANSYS 数值对比** | CB3D05 / CB3D15 |
 
 B\* 档必须显式标注：2D 车道影响线包络在 ANSYS 侧无对应通道，NL02 的 PASS 是
 「规范参数核对 + 内核影响线实证 + 组合消费活载」，**不是**商业软件对标。
+
+> 2026-12-10 补充：`RC01` 用 **91 个单工况的 ANSYS 数值影响线**（LSWRITE/LSSOLVE，不调内核影响线模块）按 JTG D60 组合式复现了位移与弯矩包络，逐值 rel ≤ 1e-8，冲击系数 1+μ 的 f1 也由 ANSYS 模态独立锚定（差 0.36%）。
+> 因此「车道影响线包络」在**算法层面**已有独立软件锚点（见 `RC_prestress_lane_report.txt`）。
+> 但 NL02/NL07 的归档、12 格冻结哈希与三组合表**不动**，其档位仍标 **B\***：
+> 那是既成算例的历史标记，不因新算例而改判；引用时请以 RC01 为算法锚点、
+> 以 NL02/NL07 为规范参数与组合消费的证据。
 
 C 档必须显式标注，不能把「PASS」读成「已通过商业软件校核」：
 - CB3D05：共转列式非线性成桥态 / 索长迭代，无线性 ANSYS 基准；ANSYS 对标在 CB3D10/11/12。
@@ -54,6 +60,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB03 | 两跨连续梁 + 自重（DENS + ACEL，自重由算例开关显式开启） | run_cases.py（自然语言→映射层） | compare_report.txt | B |
 | CB04 | 两跨连续梁 + 双 200 kN 集中力（按位置落节点6/16） | run_cases.py（自然语言→映射层） | compare_report.txt | B |
 | CB05 | 两跨连续梁 + 中支座 COMBIN14 弹性支承 | run_cases.py | compare_report.txt | B |
+| RC01 | 三跨混凝土连续梁 3×30 m（C50 箱形 h=2.0/b=8.0/tw=0.30/tf=0.25）+ 每跨抛物束（Pe=3000 kN、F=1.2 m）+ JTG D60 车道包络；闭式(0.100/0.025/0.075 wL²) + ANSYS BEAM3 + 91 工况数值影响线 + 模态 f1 | verify_rc_prestress_lane.py | RC_prestress_lane_report.txt | A |
 | CB3D01 | 三跨 3D 箱梁，BEAM4(EB) 严格一致 + BEAM188 差异量化 | run_cases_3d.py | compare_report.txt | B |
 | CB3D02 | 3D 空间效应，同上双基准 | run_cases_3d.py | compare_report.txt | B |
 | CB3D03 | 3D 斜拉桥，BEAM4 + LINK180 | run_cases_cable.py | compare_report.txt | B |
