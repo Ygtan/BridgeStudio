@@ -28,7 +28,7 @@
 |---|---|---|
 | **A** | 有独立闭式解 + ANSYS 对标 | CB01 / CB02 / NL01 / NL03 / NL04 / NL05 / NL06 / RC01 |
 | **B** | ANSYS 商业软件对标（无闭式解，含 NLGEOM / ARCLEN） | CB03–CB05、CB3D01–04、06–14、16–19、21–23、25–27 |
-| **B\*** | 规范解析锚点 + 内核实证，**无 ANSYS 通道**（车道影响线） | NL02 |
+| **B\*** | 规范/解析锚点 + 内核实证，**无商业软件对标**（车道影响线 / TENDON 协同） | NL02 / RC01-T |
 | **C** | 内核自洽，**不参与 FEM-vs-ANSYS 数值对比** | CB3D05 / CB3D15 |
 
 B\* 档必须显式标注：2D 车道影响线包络在 ANSYS 侧无对应通道，NL02 的 PASS 是
@@ -39,6 +39,12 @@ B\* 档必须显式标注：2D 车道影响线包络在 ANSYS 侧无对应通道
 > 但 NL02/NL07 的归档、12 格冻结哈希与三组合表**不动**，其档位仍标 **B\***：
 > 那是既成算例的历史标记，不因新算例而改判；引用时请以 RC01 为算法锚点、
 > 以 NL02/NL07 为规范参数与组合消费的证据。
+
+> 2026-12-10 再补：`RC01-T`（TENDON 方式）也标 **B\***，但理由不同 —— 它**有**
+> 解析锚点而不是商业软件对标：κ 闭式在跑之前写死，Ap→0 时逐值退回归档的 RC01 解
+> （rel 3.7e-6），且筋力/梁弯矩/自平衡三条内力通道互校。**它的 B\* 不是因为缺通道，
+> 而是因为"协同折减"这个量本身没有独立的第三方口径可对**（Midas 钢束单元会另带
+> 摩阻/锚固/滑移，不可比）。见 STATUS 第 56 条与 `RC_tendon_report.txt` 口径 1~9。
 
 C 档必须显式标注，不能把「PASS」读成「已通过商业软件校核」：
 - CB3D05：共转列式非线性成桥态 / 索长迭代，无线性 ANSYS 基准；ANSYS 对标在 CB3D10/11/12。
@@ -61,6 +67,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB04 | 两跨连续梁 + 双 200 kN 集中力（按位置落节点6/16） | run_cases.py（自然语言→映射层） | compare_report.txt | B |
 | CB05 | 两跨连续梁 + 中支座 COMBIN14 弹性支承 | run_cases.py | compare_report.txt | B |
 | RC01 | 三跨混凝土连续梁 3×30 m（C50 箱形 h=2.0/b=8.0/tw=0.30/tf=0.25）+ 每跨抛物束（Pe=3000 kN、F=1.2 m）+ JTG D60 车道包络；闭式(0.100/0.025/0.075 wL²) + ANSYS BEAM3 + 91 工况数值影响线 + 模态 f1 | verify_rc_prestress_lane.py | RC_prestress_lane_report.txt | A |
+| RC01-T | 同上截面的 **TENDON 方式**（内核自动建 CABLE 筋 + 销接刚臂）：Ap→0 退化极限、内力自洽、协同折减闭式 κ=1/(1+(Ap·Ep/E)(1/A+⟨e²⟩/(IL)))、三跨连续；**锚点是退化极限 + 跑前写死的解析式**，无商业软件对标 | verify_rc_tendon.py | RC_tendon_report.txt | **B\*** |
 | CB3D01 | 三跨 3D 箱梁，BEAM4(EB) 严格一致 + BEAM188 差异量化 | run_cases_3d.py | compare_report.txt | B |
 | CB3D02 | 3D 空间效应，同上双基准 | run_cases_3d.py | compare_report.txt | B |
 | CB3D03 | 3D 斜拉桥，BEAM4 + LINK180 | run_cases_cable.py | compare_report.txt | B |
