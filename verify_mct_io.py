@@ -369,6 +369,23 @@ def main() -> int:
           any(abs(ld.value) > 0 for ld in i6b.model.stages[0].loads
               if ld.dof in (5, 6)),
           str([(ld.dof, round(ld.value, 1)) for ld in i6b.model.stages[0].loads]))
+    # 回归：*BEAMLOAD 曾被从 _LOSSY 移出却忘了登记进 _BENIGN，于是 losses 里
+    # 出现「未识别的段 *BEAMLOAD 已跳过」——荷载其实已经折算进模型了，纯误报。
+    # 误报比漏报更容易骗人：看到"已跳过"会直接认为荷载丢了。
+    check("*BEAMLOAD 已由 _parse_loads 消费 → losses 不得报「未识别」误报",
+          not any("BEAMLOAD" in x and "未识别" in x for x in i6.losses),
+          str([x for x in i6.losses if "BEAMLOAD" in x]))
+    # 结构守卫：凡是 _parse_* 用 `s.name ==/!= "X"` 消费过的段名，都必须出现在
+    # _BENIGN 或 _LOSSY 里，否则会被 read_mct_text 的兜底循环报成"未识别"。
+    # 直接扫 mct_io.py 源码，将来新加解析分支时这条会自动兜住。
+    import re as _re
+    _src = (Path(__file__).parent / "mct_io.py").read_text(encoding="utf-8")
+    _consumed = set(_re.findall(r's\.name\s*[!=]=\s*"([A-Za-z0-9_-]+)"', _src))
+    _known = set(mct_io._BENIGN) | set(mct_io._LOSSY)       # noqa: SLF001
+    _missing = sorted(_consumed - _known)
+    check("所有被 parser 消费的段名都登记在 _BENIGN/_LOSSY（防「已解析却报未识别」）",
+          bool(_consumed) and not _missing,
+          f"消费 {len(_consumed)} 个、漏登记 {_missing}")
     i7 = mct_io.read_mct_text("")
     check("空文本 → 报错不抛异常", not i7.ok and bool(i7.errors), str(i7.errors))
     i8 = mct_io.read_mct_text(tiny_mct(node_bad=True))

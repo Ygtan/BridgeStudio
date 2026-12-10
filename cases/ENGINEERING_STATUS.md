@@ -158,6 +158,40 @@
 > 换了方向，**位移与杆端力可对拍、应力方向不可**；本节不升 Y/P/N，
 > 也不并入既有 Midas PASS 计数。详见 `cases/midas_validation_report.md` §66
 > 与 `cases/midas_feature_gap.md` §7。
+>
+> **立面约定差与 3D 内核 Z-up 硬编码（2026-12-10）**：本程序**并存两套立面**——
+> 2D 桥型族（`BridgeSpec` → APDL / FEM-Eigen 2D）在 **XY** 立面、重力 **−Y**
+> （`ansys_bridge.py`：`SFBEAM` 正 q 产生 −Y）；3D 通道（`ModelSpec3D` /
+> `mct_io`）与 Midas 同为 **XZ**、重力 −Z（`model_spec_3d.py:17`）。两者差一个
+> 绕全局 X 轴 −90° 的旋转 `(x,y,z)→(x,z,−y)`；直接互换而不变换得到的是
+> **躺倒的桥**（跨径仍在 X、桥面立到 Y），而位移云图看不出来。
+> 新增前处理 `plane_convention.py`：`detect_plane` / `rotate_to_plane(to='XY'|'XZ')`
+> / `warn_if_not_xz`，变换节点、荷载分量、约束自由度、全局向单元荷载、重力，
+> **截面实常数不动**（刚体旋转）；局部向单元荷载显式拒绝。守卫
+> `cases/verify_plane_convention.py` **35/35**，最强判据是「同一悬臂在两种立面上
+> 顶端位移分量满足 `u'=R u`」，用**矩形截面（IY≠IZ）**，一旦旋转后换用了另一根
+> 惯矩立刻挂。
+>
+> 该守卫第 [6] 组顺带钉死一条**内核边界**：`beam3DTransformation` 的参考向量
+> 硬编码 `ez=(0,0,1)`，"局部 z"永远贴全局 Z，所以 **Y-up 模型喂 3D 内核会把
+> 竖向弯曲落到 IZ 上**，矩形截面竖向挠度差 `IY/IZ` 倍（0.3×0.4 实测 **2.250000**，
+> 静默无报错）。结论：3D 内核只接受 XZ 立面，`to='XY'` 的产物只给 2D 通道用。
+> 边界：不改内核、不升 Y/P/N、不并入 Midas PASS 计数，详见
+> `cases/midas_validation_report.md` §67 与 `cases/midas_feature_gap.md` §7.5。
+>
+> 同期修了两处前处理正确性问题：① `_BENIGN` 漏登记 `*BEAMLOAD`，导致 losses
+> 里出现「未识别的段 `*BEAMLOAD` 已跳过」的**误报**（荷载其实已折算进模型）；
+> 加两条结构守卫（含**扫源码**比对"被 parser 消费的段名 vs `_BENIGN|_LOSSY`"），
+> `verify_mct_io.py` **91/91**。② `/db/CNLD` 旧写法"每自由度一条 ITEMS"在大模型
+> 上**逐条静默失败**（`g11zero` 失败 29/33 条 → 位移全 0、判据只报「相对偏差 1.0」），
+> 改为按节点合并成一条 ITEMS、6 分量齐全。
+>
+> **未完成**：`g11zero.mct` 因有 `*RIGIDLINK`（节点 6 主、其余 32 从属）本程序
+> 未支持，两侧不等价，**不进入对拍**；`t_composite` / `t_beam_30m` / `cfst_*`
+> 的截面是数值型（T/CFST/组合），而 `/db/SECT` 的数值截面**全部不可写**
+> （`VALUE`/`VAL`/`USER` 各组合均失败），只能验到"能导入、能求解"。
+> 本轮收尾时 Midas 通道再次断开（`client does not exist`），CNLD 修复
+> **未取得 LIVE 复核**。
 
 ## 1. 已实证打通的四个环节
 

@@ -91,6 +91,11 @@ _BENIGN = {
     "GROUP", "MATL-COLOR", "SECT-COLOR", "VIEW", "POST-SETTING",
     "NODE", "ELEMENT", "MATERIAL", "SECTION", "CONSTRAINT", "CONLOAD",
     "SELFWEIGHT", "SECT-PSCVALUE",
+    # BEAMLOAD 由 _parse_loads 消费（→ ElemLoad3D → 折算成等效节点力）。
+    # 之前从 _LOSSY 移出后忘了登记在这里，导致 losses 里出现
+    # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
+    # 但告警会让人以为整段丢了。凡是 _parse_* 消费掉的段都必须列入本集合。
+    "BEAMLOAD",
 }
 
 #: 能识别但**搬不动**的段 → 一句话说清丢了什么。

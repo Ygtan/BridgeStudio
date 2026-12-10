@@ -94,6 +94,19 @@ def main() -> int:
          and "能导入、能求解" in text),
         ("§7 不主张梁荷载等价", "不主张**「Midas 梁荷载 ≡ FEM 折算」" in text
          or ("不主张" in text and "/db/BMLD" in text)),
+        # §7.5 立面约定（G18）与内核 Z-up 硬编码（G19）
+        ("G18 立面约定差", "#### G18 立面约定" in text
+         and "XY" in text and "XZ" in text and "绕全局 X 轴 −90°" in text
+         and "plane_convention.rotate_to_plane" in text
+         and "35/35" in text and "截面实常数不动" in text),
+        ("G19 内核 Z 向上硬编码", "#### G19" in text
+         and "ez=(0,0,1)" in text and "2.250000" in text
+         and "warn_if_not_xz" in text),
+        ("§7.5 说明 G16/G19 同源但不互相替代",
+         "G16、G19 同源" in text and "解决一个不等于解决另一个" in text),
+        ("§7.5 API 写不进去的两条（CNLD 合并 / 数值截面）",
+         "按节点合并成一条 ITEMS" in text and "全部不可写" in text
+         and "失败 29/33" in text),
     ]
     for gid in GAP_IDS:
         checks.append((f"{gid} 差距条目",

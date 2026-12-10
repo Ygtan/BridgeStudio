@@ -165,20 +165,21 @@ def build_midas(api, model, mcb: Path) -> tuple[dict, list[str]]:
     for node, items in cons.items():
         post("/db/CONS", {"Assign": {node: {"ITEMS": items}}})
 
-    # 荷载：直接用 FEM 阶段里的全部节点力（含折算后的梁荷载/自重）
-    ld_items: dict[str, list[dict]] = {}
+    # 荷载：直接用 FEM 阶段里的全部节点力（含折算后的梁荷载/自重）。
+    # 必须**按节点合并成一条 ITEMS**：Midas 对"同一节点多条 ITEMS、每条只填
+    # 一个分量、其余填空零"返回「荷载值输入有错误」，且是逐条静默失败。
+    # frame_a（每节点 1~2 个分量）侥幸没踩到，g11zero（33 节点/99 个分量）
+    # 直接失败 29/33 条 → Midas 侧零荷载、位移全 0，判决却只报"相对偏差 1.0"。
+    _DOF_NAME = {1: "FX", 2: "FY", 3: "FZ", 4: "MX", 5: "MY", 6: "MZ"}
+    acc: dict[str, dict[str, float]] = {}
     for st in model.stages:
         for ld in st.loads:
-            ld_items.setdefault(str(ld.node), []).append(
-                {"ID": len(ld_items.get(str(ld.node), [])) + 1,
-                 "LCNAME": "P1", "GROUP_NAME": "LG1",
-                 "FX": 0.0, "FY": 0.0, "FZ": 0.0,
-                 "MX": 0.0, "MY": 0.0, "MZ": 0.0})
-            it = ld_items[str(ld.node)][-1]
-            it[{1: "FX", 2: "FY", 3: "FZ", 4: "MX", 5: "MY", 6: "MZ"}[ld.dof]] = \
-                round(ld.value / TONF, 6)
-    for node, items in ld_items.items():
-        post("/db/CNLD", {"Assign": {node: {"ITEMS": items}}})
+            d = acc.setdefault(str(ld.node), {k: 0.0 for k in _DOF_NAME.values()})
+            d[_DOF_NAME[ld.dof]] += ld.value / TONF
+    for node, comp in acc.items():
+        post("/db/CNLD", {"Assign": {node: {"ITEMS": [
+            {"ID": 1, "LCNAME": "P1", "GROUP_NAME": "LG1",
+             **{k: round(v, 6) for k, v in comp.items()}}]}}})
 
     post("/db/STAG", {"Assign": {"1": {"NAME": "CS1", "DURATION": 0.0,
                                        "bSV_RSLT": True,
