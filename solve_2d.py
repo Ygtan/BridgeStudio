@@ -264,6 +264,17 @@ class Solve2DResult:
     # `<stem>_influence_lane<id>.txt`，按车道分组。默认 "not_requested"。
     influence: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested"})
+    # 2D 预拱度一次解（**不是 opt-in**）：模型挂了 `*CAMBER` 时内核无条件写
+    # `<stem>_camber.txt`（逐节点 original / final_displacement / camber /
+    # installation）。与 camber（`_camber_iterated.txt`，迭代收敛量）不同文件、
+    # 不同格式、不同含义。默认 "no_camber"；只解析，不反算预拱度与安装标高。
+    camber_auto: dict[str, Any] = field(
+        default_factory=lambda: {"status": "no_camber"})
+    # 2D 倒拆法（opt-in）：`example_stage.exe --backward` 的
+    # `<stem>_stages_backward.txt`。默认 "not_requested"；
+    # 注意**成桥态取 stages[0]**（倒拆结果按阶段号递减写），正装才是 [-1]。
+    backward_stages: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
 
     def modal_tables(self) -> dict[str, dict[str, Any]]:
         """报告 / 界面同源的表；无可用结果时为空 dict。
@@ -424,6 +435,39 @@ def _parse_camber_txt(txt: str) -> dict[str, Any]:
                     "camber": float(parts[2]),
                     "final_displacement": float(parts[3]),
                     "target": float(parts[4])}
+            except ValueError:
+                continue
+    if not out["nodes"]:
+        out["status"] = "empty"
+    return out
+
+
+def _parse_plain_camber_txt(txt: str) -> dict[str, Any]:
+    """解析 `_camber.txt`（**不是** `_camber_iterated.txt`，两者格式不同）。
+
+    内核在 `*CAMBER` 存在时**无条件**写这个文件（不管开没开 `--camber-iterate`），
+    表头固定 ``node dof original final_displacement camber installation``。
+    它给的是「按给定目标反算出来的预拱度与安装标高」一次解，不是迭代收敛量。
+
+    本函数只搬数字：不重算预拱度、不由位移反推标高、缺列不补零。
+    """
+    out: dict[str, Any] = {"status": "ok", "nodes": {}, "source":
+                          "FEM-Eigen example_stage.exe → <stem>_camber.txt"}
+    for raw in txt.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if parts[0].lower() == "node":
+            continue
+        if len(parts) >= 6:
+            try:
+                out["nodes"][int(float(parts[0]))] = {
+                    "dof": int(float(parts[1])),
+                    "original": float(parts[2]),
+                    "final_displacement": float(parts[3]),
+                    "camber": float(parts[4]),
+                    "installation": float(parts[5])}
             except ValueError:
                 continue
     if not out["nodes"]:
@@ -625,6 +669,7 @@ def solve_2d(
     camber_iterate: bool = False,
     feedback: bool = False,
     stage_iterate: bool = False,
+    backward_stages: bool = False,
 ) -> Solve2DResult:
     """求解一个 BridgeSpec，返回 `Solve2DResult`。
 
@@ -730,6 +775,35 @@ def solve_2d(
     `res.fingerprint` 按紧凑版计算，并在 `diagnostics` 如实登记（四出口同源）。
     单梁 `fem_eigen_export.spec_to_dat` 不在本轮覆盖范围内。
 
+    `backward_stages=True`（第五十八次 **opt-in，默认 False**）时给
+    `example_stage.exe` 追加 `--backward`，走内核的**倒拆法**
+    （`solveModel2DStagesBackward`）：从成桥态按阶段号**递减**逐个「拆」回去，
+    只读它写出的 `<stem>_stages_backward.txt`（与正装 `_stages.txt` 不同文件）。
+
+    三条必读口径：
+
+    1. **成桥态取 `stages[0]`，不是 `stages[-1]`**。倒拆结果按阶段号递减写盘，
+       正装才是最后一行。这里用显式分支区分，不靠「取最后一行」蒙对。
+    2. **倒拆与正装不是同一个方程组**。倒拆把 `*STAGE` 的 `ACTIVATE`/`DEACT`
+       互换、荷载按阶段**倒序移除**，结果含义是「要拆成这个样子，成桥态该
+       保留多少内力」。它是预拱度/合龙分析的参考量，不是正装施工过程量，
+       两者**不许相加、不许互相冒充**。
+       更要紧的一条：内核倒拆分支在 `buildActiveModel` 里显式
+       `prestresses.clear()` / `creepSpecs.clear()` / `shrinkageSpecs.clear()` /
+       `tempProfiles.clear()` —— **倒拆完全不施加预应力、不计徐变收缩与温度**，
+       只看自重与显式节点/单元荷载。正装则逐阶段带 `st.prestresses`。
+       所以只有「无预应力、无时变、无温度」的纯恒载模型，倒拆成桥态才与正装
+       数值一致（`forwardBackwardStageResidual` 取的就是这个差）；带束的模型
+       两者必然不同，且差值是真实的力学差，不是 bug。
+    3. `--backward` 在内核是**最后一个 `else` 分支**，与 `--camber-iterate` /
+       `--feedback` / `--iterate` 互斥（同时给会被静默忽略）。这里提前拦截，
+       不静默丢参数。
+
+    默认 False 时命令行、输出文件、diagnostics 与计算书**逐位不变**；模型没有
+    `*STAGE` 时写中文「不做」，不调内核、不补零。`res.beam`（阶段包络）在两种
+    模式下都由全部阶段 min/max 得到，但 `res.final_beam` / `res.final_disp`
+    的取值位置不同（见口径 1），`res.backward_stages` 显式记录阶段顺序。
+
     用法::
 
         spec = build_beam_bridge(span=30, n_spans=3, staged=True, lane=True)
@@ -791,6 +865,14 @@ def solve_2d(
             raise ValueError(
                 "camber_iterate / feedback / stage_iterate 三者互斥"
                 f"（收到 {_modes}）；内核 example_stage 只在 if/else 里跑第一个。")
+        if backward_stages and (camber_iterate or stage_iterate):
+            # feedback 不在此列：它不共用主调用命令行，是求解后再单跑一次
+            # --feedback 的「查询」（见本函数下方），与 --backward 不抢分支。
+            raise ValueError(
+                "backward_stages 与 camber_iterate / stage_iterate 互斥："
+                "内核 --backward 挂在 if(feedback)/camber-iterate/iterate 之后的"
+                "最后一个 else 分支，同一命令行同时给会被静默忽略、"
+                "倒拆结果不会写出。请分开两次求解。")
         if camber_iterate and not getattr(spec, "cambers", None):
             raise ValueError(
                 "camber_iterate=True 但模型没有 *CAMBER：预拱度反算需要显式目标"
@@ -805,6 +887,8 @@ def solve_2d(
             _flags.append("--camber-iterate")
         if stage_iterate:
             _flags.append("--iterate")
+        if backward_stages:
+            _flags.append("--backward")
         _extra = (_flags or None)
         stdout = _run(exe, dat_name, out, timeout, extra_args=_extra)
         if stage_loss_detail:
@@ -836,6 +920,8 @@ def solve_2d(
             stages_path = out / (dat_path.stem + "_stages_camber_iterated.txt")
         elif stage_iterate:
             stages_path = out / (dat_path.stem + "_stages_iterated.txt")
+        elif backward_stages:
+            stages_path = out / (dat_path.stem + "_stages_backward.txt")
         else:
             stages_path = out / (dat_path.stem + "_stages.txt")
         if not stages_path.is_file():
@@ -845,7 +931,10 @@ def solve_2d(
         if not stages:
             raise SolverUnavailable2D("施工阶段结果为空，无法解析。")
         res.beam = _stage_envelope(stages)
-        last = stages[-1]
+        # 成桥态在两种模式下位置不同：正装按阶段号递增写、取最后一行；
+        # 倒拆（--backward）按阶段号递减写、成桥态是**第一行**。这不是
+        # 「取哪个都行」——取错就拿到拆到底的空结构，且内力接近 0 不会报错。
+        last = stages[0] if backward_stages else stages[-1]
         res.final_disp = {}
         for n, d in last["disp"].items():
             res.final_disp[(int(n), 1)] = float(d["u"])
@@ -860,11 +949,44 @@ def solve_2d(
             if float(getattr(spec, "creep_rh", 0.0) or 0.0) > 0.0
             else "这条二维正装不按龄期计算徐变和收缩。")
         res.diagnostics.append(
-            f"施工阶段正装（{len(stages)} 个阶段，增量法）：成桥态取最后一个阶段的"
-            "累计内力，与三维 final_beam 语义一致，可和活载包络配对组合。"
-            + creep_note)
+            (f"施工阶段倒拆（{len(stages)} 个阶段，--backward）：按阶段号递减"
+             f"逐个拆除，成桥态取**第一行**（STAGE {last['stage']}）的累计内力。"
+             "倒拆量是预拱度 / 合龙分析的参考量，不是正装施工过程量，"
+             "**不许与正装结果相加或互相冒充**。")
+            if backward_stages else
+            (f"施工阶段正装（{len(stages)} 个阶段，增量法）：成桥态取最后一个阶段的"
+             "累计内力，与三维 final_beam 语义一致，可和活载包络配对组合。"
+             + creep_note))
 
         # 三个 opt-in 模式的机读产物（内核已算完，这里只解析）。
+        if backward_stages:
+            # 倒拆的机读记录：阶段出现顺序（递减）与成桥态所在行。
+            # 只登记「内核写了什么顺序」，不把倒拆数值二次加工成设计值。
+            res.backward_stages = {
+                "status": "ok",
+                "source": "FEM-Eigen example_stage.exe --backward → "
+                          "<stem>_stages_backward.txt",
+                "order": [s["stage"] for s in stages],
+                "final_stage": last["stage"],
+                "final_index": 0,
+                "count": len(stages),
+            }
+        if not (camber_iterate or stage_iterate) and getattr(spec, "cambers", None):
+            # `*CAMBER` + 普通正装/倒拆：内核**无条件**写了 _camber.txt 一次解。
+            # 这条路径不需要任何开关，此前前处理直接把它丢在磁盘上没读。
+            p = out / (dat_path.stem + "_camber.txt")
+            if p.is_file():
+                res.camber_auto = _parse_plain_camber_txt(
+                    p.read_text(encoding="utf-8", errors="replace"))
+                res.diagnostics.append(
+                    f"预拱度一次解：{len(res.camber_auto.get('nodes') or {})} 个节点，"
+                    "由 *CAMBER 给定目标反算（含安装标高）。这是设计给定的目标"
+                    "反算值，不是实测制造参数，也未经迭代收敛判据。")
+            else:
+                res.camber_auto = {"status": "no_output",
+                                   "stdout": (stdout or "")[-500:]}
+                res.diagnostics.append(
+                    "模型有 *CAMBER 但内核未写出 _camber.txt，见内核 stdout。")
         if camber_iterate:
             p = out / (dat_path.stem + "_camber_iterated.txt")
             if p.is_file():
@@ -908,6 +1030,17 @@ def solve_2d(
                                 "stdout": (fb_stdout or "")[-500:]}
                 res.diagnostics.append("反馈修正未产出 _feedback.txt，见内核 stdout。")
     else:
+        if backward_stages:
+            # 没有 *STAGE 就没有「拆」的对象。如实写中文，不调内核、不补零，
+            # 也不把一次性静力结果冒充倒拆结果（内核会直接抛「没有定义施工阶段」）。
+            res.backward_stages = {
+                "status": "no_stages",
+                "source": "FEM-Eigen example_stage.exe --backward → "
+                          "<stem>_stages_backward.txt",
+            }
+            res.diagnostics.append(
+                "backward_stages=True 但模型没有 *STAGE：倒拆法没有可拆的施工阶段，"
+                "本次不做倒拆，成桥态按一次性静力给出。")
         exe = _find_exe("example_mixed.exe")
         if exe is None:
             raise SolverUnavailable2D(

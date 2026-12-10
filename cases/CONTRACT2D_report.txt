@@ -1,7 +1,7 @@
 2D 契约缺口验证报告（CONTRACT2D）
 ==============================================================================
 
-判据 87/87 通过
+判据 110/110 通过
 
 口径与边界
   1. 本脚本只验「前处理能把参数写出去、内核按该语义算」；每一项都有
@@ -32,6 +32,23 @@
      的业务约定，等价于**向上的单位荷载**：故反力影响线取负、位移影响线取正，
      两条符号都在断言里写死。另锁住两条内核语义：加载点被约束时 η=0
      （不经结构，不是 bug）；η 是相对基准态的增量。
+ 11. H17 的倒拆法没有闭式解，锚点取内核自己的定义式：
+     `forwardBackwardStageResidual` = forward.back()−backward.front()，
+     即**倒拆第一行就是成桥态**。对纯恒载、线性、无束无时变的模型，倒拆与
+     正装装配出同一串方程组（只是写盘顺序反过来），故按 stage 号对齐后逐阶段
+     内力应完全相同（实测 max rel=0.000e+00）。反过来，取 stages[-1] 拿到的是
+     全拆状态，后期激活单元在内力表里**缺键** —— 下游是 KeyError，不是静默 0。
+     另必记：内核倒拆分支 `buildActiveModel` 显式 clear 了 prestresses /
+     creepSpecs / shrinkageSpecs / tempProfiles，**倒拆不施加预应力、不计时变
+     与温度**；正装逐阶段带 st.prestresses。带束模型的两种结果必然不同，那是
+     真实力学差，不是 bug，也不许相加。
+ 12. H18 区分两个**不同文件、不同格式、不同含义**的预拱度产物：
+     `_camber.txt` 只要有 *CAMBER 就写（不看开关，倒拆也写），列
+     node/dof/original/final_displacement/camber/installation；
+     `_camber_iterated.txt` 只在 --camber-iterate 下写，列
+     node/dof/camber/final_displacement/target + ITER。锚点是表内恒等式
+     installation = original + camber 与 camber = −final_displacement（静定、
+     线性、目标为 0 时逐值成立），以及「两种模式只写自己那个文件」。
 
 判据明细
 ------------------------------------------------------------------------------
@@ -122,3 +139,26 @@ PASS  H15 右支座反力影响线 = -x/L（含符号，逐点 rel<1e-6）    [�
 PASS  H15 跨中位移影响线 = x(3L²-4x²)/48EI（对称，rel<1e-5）    [worst_rel=1.56e-06 η(L/2)=7.031261e-08（位移量级仅 1e-8 m，受线性求解器精度限制）]
 PASS  H15 截面 x0 弯矩影响线 = 三角形（峰值 x0(L-x0)/L，rel<1e-6）    [worst_rel=2.50e-12 峰=-1.333333 闭式峰=-1.333333]
 PASS  H15 加载点被约束时 η=0（s=0 与 s=L 两端，不是 bug）    [η(0)=0.0e+00 η(L)=0.0e+00]
+PASS  H16 默认不写 *CREEP / *SHRINKAGE 段
+PASS  H16 弹性参照端部挠度 = PL³/3EI（rel<1e-5）    [d0=1.125002e-02]
+PASS  H16 顶层徐变使位移放大恰为 1+χφ=1.8（rel<1e-7）    [比=1.799999964 闭式=1.800000000]
+PASS  H16 顶层收缩使自由端缩短 εcs·L（rel<1e-9）    [u=-1.200000000e-03 闭式=-1.200000000e-03]
+PASS  H16 显式单元列表与 ALL 逐值相同（rel<1e-12）    [-1.200000000e-03 / -1.200000000e-03]
+PASS  H16 负 PHI 被拦    [['顶层 *CREEP 的 PHI=-0.1 不能为负']]
+PASS  H16 CHI=0 被拦    [['顶层 *CREEP 的 CHI=0 必须大于 0']]
+PASS  H16 ECS 量级写错（2.0）被拦    [['顶层 *SHRINKAGE 的 ECS=2 不合理（应为应变量级，典型 2e-4）']]
+PASS  H16 引用不存在单元被拦    [['顶层 *CREEP 引用了不存在的单元 [99]']]
+PASS  H17 双跨逐跨施工造出 3 个阶段（前提取到）    [[(1, [1, 2, 3]), (2, [4, 5, 6]), (3, [])]]
+PASS  H17 默认不开倒拆：状态 not_requested、不写 _stages_backward.txt    [{'status': 'not_requested'}]
+PASS  H17 倒拆开：状态 ok、阶段顺序严格递减、final_stage=最大号    [order=[3, 2, 1] final=3]
+PASS  H17 两模式阶段号集合相同    [[1, 2, 3] / [1, 2, 3]]
+PASS  H17 纯恒载模型倒拆与正装逐阶段内力相同（不是「哪个都行」）    [max rel=0.000e+00 @ ]
+PASS  H17 反例：倒拆最后一行（全拆）缺后期激活单元的内力键    [缺 [(4, 'i'), (4, 'j'), (5, 'i'), (5, 'j'), (6, 'i'), (6, 'j')]]
+PASS  H17 backward+camber_iterate 被拦且说明会被静默忽略    [backward_stages 与 camber_iterate / stage_iterate 互斥：内核 --backward 挂在 if(feedback]
+PASS  H17 无 *STAGE：状态 no_stages + 中文「不做」，不冒充一次性静力    [{'status': 'no_stages', 'source': 'FEM-Eigen example_stage.e]
+PASS  H18 无 *CAMBER：状态 no_camber、不写 _camber.txt    [{'status': 'no_camber'}]
+PASS  H18 有 *CAMBER + 正装：读出 ok 且节点集 = {5}    [ok nodes=[5]]
+PASS  H18 表内恒等式 installation = original + camber（rel<1e-12）    [inst=9.9861957114e-05 orig=0.0 camber=9.9861957114e-05]
+PASS  H18 预拱度与成桥位移反向（nonzero 且异号）    [camber=9.986196e-05 final=-9.986196e-05]
+PASS  H18 倒拆模式照样读出 _camber.txt（不受 --backward 影响）    [ok]
+PASS  H18 camber_iterate 模式不写 _camber.txt（camber_auto 保持 no_camber） 且迭代结果走 res.camber    [auto=no_camber iter=ok]

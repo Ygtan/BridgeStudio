@@ -573,6 +573,44 @@ class Lane2D(BaseModel):
     impact: float = 1.0
 
 
+class TopCreepDef(BaseModel):
+    """顶层徐变系数（`*CREEP <who> PHI= CHI=`）：**不需要施工阶段**的徐变折减。
+
+    内核 `readModel2D` 读完后立刻调 `processTimeEffects(m, nullptr, 0)`，
+    `now=0` → `useAge=false` → 直接用 `phi`：单元按
+    `E ← E0/(1+χφ)` 一次性折减，再正常装配求解。语义是「这一步就折减到位」，
+    不是按龄期发展的 AEMM（要按龄期走 `*STAGE_CREEP` + `time`）。
+
+    `elems=None` 表示 `ALL`；否则写单元号列表（内核用 `parseIntList`）。
+    与 `*CREEP_MODEL`（龄期曲线）可以并存但互不影响：两者都在时内核
+    `useAge` 仍为 false，走的还是本段的 `phi`。
+    """
+
+    elems: list[int] | None = None       # None = ALL
+    phi: float = 0.0                     # 徐变系数 φ（≥0）
+    chi: float = 0.8                     # 老化系数 χ，缺省与内核一致
+
+    def to_dat(self) -> str:
+        who = "ALL" if self.elems is None else _int_ranges(self.elems)
+        return f"{who} PHI={self.phi:.6g} CHI={self.chi:.6g}"
+
+
+class TopShrinkageDef(BaseModel):
+    """顶层收缩应变（`*SHRINKAGE <who> ECS=`）：不需要施工阶段的收缩。
+
+    内核把收缩按**负温度应变**等效成节点荷载
+    （`uniformTempEquivalent(E, A, alpha=1, dT=-ecs)`），即正 `ecs` = 缩短。
+    与 `*SHRINKAGE_MODEL` 并存时本段优先走一次性的常量 εcs。
+    """
+
+    elems: list[int] | None = None       # None = ALL
+    ecs: float = 0.0                     # 收缩应变（正 = 缩短）
+
+    def to_dat(self) -> str:
+        who = "ALL" if self.elems is None else _int_ranges(self.elems)
+        return f"{who} ECS={self.ecs:.6g}"
+
+
 class InfluenceDef(BaseModel):
     """自定义影响线目标（`*INFLUENCE`）：内核按车道纵列逐位置加载单位力取响应。
 
@@ -964,6 +1002,10 @@ class BridgeSpec(BaseModel):
     # 自定义影响线目标（`*INFLUENCE`，example_influence.exe）：默认空表不写段。
     # 有它内核才写 `<stem>_influence_lane<id>.txt` 明细；没有则只写默认包络。
     influences: list[InfluenceDef] = Field(default_factory=list)
+    # 顶层徐变/收缩（`*CREEP` / `*SHRINKAGE`）：**不需要施工阶段**的一次性
+    # 折减/初应变。默认空表 → 一个字节不多写（与 *CREEP_MODEL/*STAGE_CREEP 互不替代）。
+    creep_specs: list[TopCreepDef] = Field(default_factory=list)
+    shrinkage_specs: list[TopShrinkageDef] = Field(default_factory=list)
 
     # ------------------------------------------------------------ 校验
 
@@ -1212,9 +1254,30 @@ class BridgeSpec(BaseModel):
                     f"车道荷载 IMPACT={lane.impact:g} 必须大于 0"
                     "（写的是 1+μ 本身，1.0 表示交给内核按基频自动取）")
 
+        # 顶层徐变/收缩（`*CREEP` / `*SHRINKAGE`）：内核在 readModel2D 末尾
+        # 一次性折减，不依赖施工阶段；这里只查引用与取值范围。
+        elem_ids_all = {e.id for e in self.elements}
+        for cs in self.creep_specs:
+            if cs.elems is not None:
+                miss = [e for e in cs.elems if e not in elem_ids_all]
+                if miss:
+                    errs.append(f"顶层 *CREEP 引用了不存在的单元 {miss}")
+            if cs.phi < 0.0:
+                errs.append(f"顶层 *CREEP 的 PHI={cs.phi:g} 不能为负")
+            if cs.chi <= 0.0:
+                errs.append(f"顶层 *CREEP 的 CHI={cs.chi:g} 必须大于 0")
+        for sh in self.shrinkage_specs:
+            if sh.elems is not None:
+                miss = [e for e in sh.elems if e not in elem_ids_all]
+                if miss:
+                    errs.append(f"顶层 *SHRINKAGE 引用了不存在的单元 {miss}")
+            if not (sh.ecs == sh.ecs) or abs(sh.ecs) > 1.0:
+                # 收缩应变量级在 1e-4；>1 几乎必然是单位写错（写成 mm/mm 的千倍）
+                errs.append(f"顶层 *SHRINKAGE 的 ECS={sh.ecs:g} 不合理"
+                            "（应为应变量级，典型 2e-4）")
+
         # 自定义影响线目标（`*INFLUENCE`）：字段按 kind 分别必填，
         # 且必须有车道（内核的 s 坐标与逐位置加载点都来自车道节点）。
-        elem_ids_all = {e.id for e in self.elements}
         if self.influences and not self.lanes:
             errs.append(
                 "*INFLUENCE 需要至少一个 *LANE_LOAD：内核沿车道节点逐位置施加"
@@ -1957,6 +2020,21 @@ class BridgeSpec(BaseModel):
             out.append("*INFLUENCE")
             for inf in self.influences:
                 out.append(inf.to_dat())
+            out.append("")
+
+        if self.creep_specs:
+            # 顶层徐变：readModel2D 末尾 processTimeEffects(now=0) 直接折减 E。
+            out.append("! 顶层徐变折减（无需施工阶段；E ← E0/(1+χφ)）")
+            out.append("*CREEP")
+            for cs in self.creep_specs:
+                out.append(cs.to_dat())
+            out.append("")
+
+        if self.shrinkage_specs:
+            out.append("! 顶层收缩（无需施工阶段；按负温度应变等效）")
+            out.append("*SHRINKAGE")
+            for sh in self.shrinkage_specs:
+                out.append(sh.to_dat())
             out.append("")
 
         out.append("*END")
