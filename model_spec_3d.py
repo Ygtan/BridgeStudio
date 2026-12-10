@@ -709,6 +709,79 @@ class CableBridge3D(BaseModel):
     erection_q2: float = 0.0        # 二期恒载 N/m（铺装+护栏，合拢后施加）
     erection_panels: int = 1        # 每次对称吊装的吊点对数（每次对称吊 2 段）
 
+    # ================= opt-in 键（默认一个都不写，既有 .dat 逐字节不变）=====
+    # 下面这批键是内核 `readCfg` 早已解析、但此前 BridgeStudio 侧**无任何
+    # 入口**的：只能靠算例脚本手拼文本行注入 .dat（`ansys_bridge_completion`
+    # / `ansys_stage_stability` 就是这么干的），主链 ModelSpec3D 表达不出来。
+    # 全部用"哨兵默认值 = 不写"的方式补齐，保证零污染。
+    #
+    # 迭代控制
+    max_len_iter: int = 0           # MAXLENITER：索长迭代上限，0 = 不写（内核默认 15）
+    #: MINABS：目标索力**绝对**下限 N。与 MINT（占恒载份额）是两条独立约束，
+    #: 0 = 不写。写 0 与不写语义不同（内核 minTension 默认就是 0），故用 0 表示不写。
+    min_tension_abs: float = 0.0
+    #: SENSITIVITY：索长灵敏度矩阵口径 LOWRANK | FULL | FIXEDPOINT。空 = 不写
+    #: （内核默认 LOWRANK）。写错内核直接抛「未知 SENSITIVITY」，故这里先拦。
+    sensitivity: str = ""
+
+    # 成桥目标索力优化（[OPT] 段；`cable_opt_3d` 已能解析产物，但输入端此前无门）
+    optimize: bool = False          # OPTIMIZE=1
+    #: OPTOBJ：MINMAXM | MINENERGY。空 = 不写（内核默认 MINMAXM）。
+    opt_objective: str = ""
+    #: OPTBALANCE：塔顶水平力软约束开关。None = 不写（内核默认 1）。
+    opt_balance: bool | None = None
+    #: TMAX：索力上界 N。0 = 不写（内核默认 1.5×RIGID 解）。
+    opt_t_max: float = 0.0
+
+    # 体系合理性守卫（三条判据；内核默认 sysGuard=true，SYSGUARD=0 仅供诊断）
+    #: None = 不写（= 开启）。False 写 SYSGUARD=0，报告会标成诊断态、
+    #: 不许拿它当设计合格判定。
+    sys_guard: bool | None = None
+    sys_deck_min: float | None = None   # SYSDECKMIN：索承担桥面恒载的最小份额
+    sys_deck_max: float | None = None   # SYSDECKMAX：同上，最大份额
+    sys_adj_max: float | None = None    # SYSADJMAX：同跨相邻索力比上限
+
+    # 协作体系内核级写回迭代（只对 SYSTEM=COOP 有意义）
+    coop_find: bool = False         # COOP_FIND=1
+    coop_find_max: int = 0          # COOP_FIND_MAX，0 = 不写（内核默认 16）
+
+    # 极值点稳定路径分析（球面弧长法；独立模式，不参与找形）
+    #: STABILITY=1 时内核按 `stab_basis` 分流：
+    #:   REFERENCE（默认）→ 独立 `<stem>_stability.txt`，参考构形上跟踪全过程；
+    #:   COMPLETION      → **不提前 return**，走完成桥态闭环后把 [STABILITY]
+    #:                     段挂在主结果文件 [END] 前；
+    #:   STAGE           → 指定施工阶段中间态，独立 `<stem>_stage_stability.txt`。
+    #: 三种 basis 的输出文件**不同、量也不同**，不许互相当成对方的 λ。
+    stability: bool = False
+    #: STABASIS：空 = 不写（内核默认 REFERENCE）。
+    stab_basis: str = ""
+    #: PATHMETHOD：空 = 不写（内核默认 SPHERE，目前唯一实现）。
+    path_method: str = ""
+    #: 控制点（位移-荷载曲线取哪个自由度）。STABILITY=1 时**必须给**：
+    #: ctrl_node=0 会被内核判 invalid_control_dof 直接报错，前处理先拦。
+    ctrl_node: int = 0
+    ctrl_dof: int = 0               # 0 = 不写（内核默认 2）
+    ctrl_target: float | None = None  # CTRLTARGET：控制位移目标（默认 1.0）
+    #: 弧长参数三件套。0 = 不写（内核默认 ds0=0.02、DSMIN=1e-7、DSMAX=0.2）。
+    ds0: float = 0.0
+    ds_min: float = 0.0
+    ds_max: float = 0.0
+    #: PSI：弧长法载荷因子缩放。0 = 不写（默认 1.0）。**注意本键与
+    #: `PrestressLoss3D.psi`（σl5 张拉系数）同名但分属不同段，不要混用。**
+    stab_psi: float = 0.0
+    max_path_step: int = 0          # MAXPATHSTEP，0 = 不写（默认 400）
+    stab_iter: int = 0              # STABITER，0 = 不写（默认 30）
+    stab_tol: float = 0.0           # STABTOL，0 = 不写（默认 1e-7）
+    #: STRAIN：0 工程应变 / 1 对数应变。-1 = 不写（内核默认 0）。
+    strain: int = -1
+    #: STAGEID：STABASIS=STAGE 时取第几个施工阶段。0 = 不写。
+    #: 内核 stageId<=0 会写 ERROR=stage_id_missing，不静默退化成成桥态。
+    stab_stage_id: int = 0
+    #: `*STABILITY_LOAD` 增量参考荷载（F_inc）。**不进 `model.loads`**——
+    #: 内核 readModel3D 静默忽略该段，成桥态恒载 F0 因此不被污染。
+    #: 与 `loads` 混写会让"增量参考荷载"和"恒载"分不开，是口径错误。
+    stab_loads: list[NodalLoad3D] = Field(default_factory=list)
+
 
 class ConstraintEquationTerm3D(BaseModel):
     """约束方程的一项：coef · u(node, dof) = ...。dof 为 1~6。"""
@@ -964,7 +1037,228 @@ class ModelSpec3D(BaseModel):
                 if c.anchor and c.anchor not in (e.n1, e.n2):
                     raise ValueError(
                         f"索 {c.elem} 的锚点 {c.anchor} 不是其端点（{e.n1}/{e.n2}）")
+            self._validate_cable_optin(cb, node_ids)
         return self
+
+    def _validate_cable_optin(self, cb: "CableBridge3D",
+                              node_ids: set[int]) -> None:
+        """opt-in 键的预检：把内核「会抛错」和「会静默降级」两类都提前拦。
+
+        分工原则与 2D 契约一致：**能静默改变结果的必须拦，只是不生效的要告警**。
+        内核 `readCfg` 对未知键只 fprintf 警告，对已知键的直接抛错才是最危险的
+        ——因为它说明"写进去了但内核不认"，用户看不到任何提示。
+        """
+        # ---- 索长迭代 / 灵敏度 ----
+        if cb.max_len_iter < 0:
+            raise ValueError("max_len_iter（MAXLENITER）不能为负；0 表示不写")
+        # MAXLENITER 只喂 MODE=TENSION 的 iterateCableUnstrainedLengths
+        # （co.maxIter = cfg.maxLenIter）；COMPLETION 用的是 MAXITER（cfg.maxIter），
+        # STATIC 不做索长迭代。写错模式不会报错，只会"参数像生效了但没生效"。
+        if cb.max_len_iter and cb.mode != "TENSION":
+            raise ValueError(
+                f"max_len_iter（MAXLENITER）只对 MODE=TENSION 生效（内核把它传给"
+                f"索长迭代的 maxIter）；当前 mode={cb.mode}，这个键会被忽略。"
+                "COMPLETION 请用 max_iter（MAXITER）。")
+        if cb.min_tension_abs < 0:
+            raise ValueError("min_tension_abs（MINABS）不能为负")
+        if cb.min_tension_abs and cb.mode == "STATIC" and not cb.optimize:
+            # MINABS 进 minEnergy.minTension（COMPLETION 最小能量）或优化 tMin。
+            # STATIC 既不求最小能量也不优化，索力由 *CABLE 的 L0 定。
+            raise ValueError(
+                "min_tension_abs（MINABS）在 MODE=STATIC 且未开 optimize 时不被"
+                "消费：STATIC 的索力由 *CABLE 给的 L0 决定，没有 tMin 约束。")
+        #: 内核 readCfg 对 SENSITIVITY 用 upper(val) 后精确匹配三个枚举，
+        #: 写别的值会在非线性求解**深处**抛异常，不是解析期能看出来的。
+        if cb.sensitivity and cb.sensitivity.upper() not in (
+                "LOWRANK", "FULL", "FIXEDPOINT"):
+            raise ValueError(
+                f"sensitivity 只能是 LOWRANK / FULL / FIXEDPOINT，"
+                f"收到「{cb.sensitivity}」；空串表示不写（内核默认 LOWRANK）")
+        if cb.sensitivity and cb.mode != "COMPLETION":
+            raise ValueError(
+                f"sensitivity（SENSITIVITY）只在 MODE=COMPLETION 的 "
+                f"CompletionStateOptions3D 上设置；当前 mode={cb.mode}，"
+                "该键会被忽略。")
+
+        # ---- 目标索力优化 [OPT] ----
+        if cb.opt_objective and cb.opt_objective.upper() not in (
+                "MINMAXM", "MINENERGY"):
+            raise ValueError(
+                f"opt_objective 只能是 MINMAXM / MINENERGY，"
+                f"收到「{cb.opt_objective}」")
+        if (cb.opt_objective or cb.opt_balance is not None or cb.opt_t_max > 0) \
+                and not cb.optimize:
+            # 静默失效：OPTIMIZE=0 时内核根本不进优化分支，这些键写了也白写。
+            raise ValueError(
+                "给了 opt_objective / opt_balance / opt_t_max 却没开 optimize"
+                "（OPTIMIZE=1）——内核只在 OPTIMIZE=1 时进 [OPT] 分支，"
+                "这些键会被静默忽略。请显式 optimize=True，或去掉这些键。")
+        if cb.optimize and cb.system:
+            # 内核 1547 行：optRequested = optimize && !susp；1551 行对悬索桥
+            # 只告警「悬索桥不做目标索力优化，已忽略 OPTIMIZE=1」。是静默降级。
+            raise ValueError(
+                "悬索桥（system 非空）不支持 OPTIMIZE=1：索力由找形确定，"
+                "内核会告警后忽略。请去掉 optimize，或改用斜拉桥工况。")
+        if cb.optimize and not cb.cables:
+            raise ValueError(
+                "optimize=True 需要给出索列表（cables），否则优化变量为空；"
+                "内核会拿到零维问题。")
+        if cb.optimize and cb.mode == "STATIC":
+            # 优化的产物是"目标索力 T*"：写回 cfg.cables 后由 TENSION /
+            # COMPLETION 的索长/几何闭合消费。STATIC 直接按 *CABLE 的 L0 求
+            # 非线性静力，根本不读目标索力 —— [OPT] 会写、结果不受影响。
+            raise ValueError(
+                "MODE=STATIC 下 OPTIMIZE=1 无效：优化产出目标索力 T*，"
+                "STATIC 按 *CABLE 的 L0 直接算、不消费 T*（[OPT] 段照写，"
+                "结果不变）。请改用 COMPLETION / TENSION。")
+        if cb.optimize and cb.opt_t_max > 0 and cb.min_tension_abs > cb.opt_t_max:
+            raise ValueError(
+                f"MINABS={cb.min_tension_abs:.6g} > TMAX={cb.opt_t_max:.6g}，"
+                "索力箱约束不可行；内核优化会无解。")
+
+        # ---- 体系守卫三条：单给一条没有意义（缺的用内核默认）----
+        _sys = [("sys_deck_min", cb.sys_deck_min), ("sys_deck_max", cb.sys_deck_max),
+                ("sys_adj_max", cb.sys_adj_max)]
+        given = [n for n, v in _sys if v is not None]
+        if given and len(given) < 3:
+            raise ValueError(
+                "体系守卫三条判据（sys_deck_min / sys_deck_max / sys_adj_max）"
+                f"必须同时给或全不给，当前只给了 {given}；"
+                "只给一两条时另外两条走内核默认，报告里的判定口径会说不清。")
+        if cb.sys_deck_min is not None and cb.sys_deck_max is not None \
+                and cb.sys_deck_min > cb.sys_deck_max:
+            raise ValueError(
+                f"sys_deck_min={cb.sys_deck_min:.6g} > sys_deck_max="
+                f"{cb.sys_deck_max:.6g}，区间为空，体系判据必然全部 REJECT。")
+
+        # ---- 协作找形 ----
+        if cb.coop_find and not cb.cooperative:
+            raise ValueError(
+                "coop_find=True 只在协作体系（cooperative=True，"
+                "*CABLE_BRIDGE SYSTEM=COOP）下生效；否则内核不进写回迭代。")
+        if cb.coop_find_max < 0:
+            raise ValueError("coop_find_max 不能为负；0 表示不写（内核默认 16）")
+
+        # ---- 极值点稳定路径 ----
+        if not cb.stability:
+            _stray = [n for n, v in (
+                ("stab_basis", cb.stab_basis), ("path_method", cb.path_method),
+                ("ctrl_node", cb.ctrl_node), ("ctrl_dof", cb.ctrl_dof),
+                ("ctrl_target", cb.ctrl_target), ("ds0", cb.ds0),
+                ("ds_min", cb.ds_min), ("ds_max", cb.ds_max),
+                ("stab_psi", cb.stab_psi), ("max_path_step", cb.max_path_step),
+                ("stab_iter", cb.stab_iter), ("stab_tol", cb.stab_tol),
+                ("stab_stage_id", cb.stab_stage_id), ("stab_loads", cb.stab_loads),
+            ) if v not in (None, "", 0, [], -1)]
+            if _stray:
+                raise ValueError(
+                    f"给了稳定路径参数 {_stray} 却没开 stability"
+                    "（STABILITY=1）——内核整段不执行，这些键会被静默忽略。")
+            return
+
+        # 以下 stability=True
+        basis = (cb.stab_basis or "REFERENCE").upper()
+        if basis not in ("REFERENCE", "COMPLETION", "STAGE"):
+            raise ValueError(
+                f"stab_basis 只能是 REFERENCE / COMPLETION / STAGE，"
+                f"收到「{cb.stab_basis}」；空串 = 不写（内核默认 REFERENCE）")
+        if cb.path_method and cb.path_method.upper() != "SPHERE":
+            # 内核目前只实现球面弧长法；写别的值不代表"有另一种算法可用"。
+            raise ValueError(
+                f"path_method 目前只支持 SPHERE，收到「{cb.path_method}」；"
+                "内核 runStabilityMode 没有第二种路径跟踪实现。")
+        # 控制点是硬要求：ctrlNode=0 时内核写 ERROR=invalid_control_dof，
+        # 文件照样生成、λ 列全空——属于"看着有产物、其实没算"。
+        if cb.ctrl_node <= 0:
+            raise ValueError(
+                "stability=True 必须指定 ctrl_node（控制点）：内核 ctrlNode=0 会"
+                "写 ERROR=invalid_control_dof，结果文件里 λ 全空。")
+        if cb.ctrl_node not in node_ids:
+            raise ValueError(f"稳定路径控制点 ctrl_node={cb.ctrl_node} 不存在")
+        if cb.ctrl_dof and not (1 <= cb.ctrl_dof <= 6):
+            raise ValueError(f"ctrl_dof 必须在 1~6，收到 {cb.ctrl_dof}")
+        # 弧长三件套的单调性：内核自己会 clamp，但 clamp 之后用户看到的
+        # 是"参数被悄悄改过"的结果，必须在这里说清楚。
+        _ds = [(n, v) for n, v in (("ds0", cb.ds0), ("ds_min", cb.ds_min),
+                                   ("ds_max", cb.ds_max)) if v > 0]
+        if len(_ds) == 3:
+            if not (cb.ds_min < cb.ds0 < cb.ds_max):
+                raise ValueError(
+                    f"弧长参数必须 ds_min < ds0 < ds_max，收到 "
+                    f"({cb.ds_min:.3g}, {cb.ds0:.3g}, {cb.ds_max:.3g})")
+        elif _ds and len(_ds) < 3:
+            # 只给部分时其余走内核默认（ds0=0.02、DSMIN=1e-7、DSMAX=0.2），
+            # 组合起来可能不单调，例如只给 DSMIN=0.5 > 默认 ds0=0.02。
+            _eff = {"ds0": 0.02, "ds_min": 1e-7, "ds_max": 0.2}
+            for _n, _v in _ds:
+                _eff[_n] = _v
+            if not (_eff["ds_min"] < _eff["ds0"] < _eff["ds_max"]):
+                raise ValueError(
+                    "弧长参数与内核默认值组合后不单调：有效值 "
+                    f"ds_min={_eff['ds_min']:.3g}、ds0={_eff['ds0']:.3g}、"
+                    f"ds_max={_eff['ds_max']:.3g}（未给的项取内核默认 "
+                    "ds0=0.02 / DSMIN=1e-7 / DSMAX=0.2）")
+        if cb.stab_psi < 0:
+            raise ValueError("stab_psi（PSI）不能为负")
+        if cb.stab_tol < 0:
+            raise ValueError("stab_tol（STABTOL）不能为负")
+        if cb.strain not in (-1, 0, 1):
+            raise ValueError(
+                f"strain 只能是 -1（不写，内核默认 0=工程应变）/ 0 / 1（对数应变），"
+                f"收到 {cb.strain}")
+        # STAGE 基底：必须真给阶段号，且该阶段存在。
+        # 内核 stageId<=0 写 ERROR=stage_id_missing，**不会**退化成成桥态；
+        # 但用户拿到一张全空的表比报错更难查，所以前处理先拦。
+        if basis == "STAGE":
+            if cb.stab_stage_id <= 0:
+                raise ValueError(
+                    "stab_basis=STAGE 时必须给 stab_stage_id（取第几个施工阶段）；"
+                    "内核会写 ERROR=stage_id_missing 且不做任何计算。")
+            if not self.stages:
+                raise ValueError(
+                    "stab_basis=STAGE 但模型没有任何施工阶段（stages 为空）")
+            if cb.stab_stage_id > len(self.stages):
+                raise ValueError(
+                    f"stab_stage_id={cb.stab_stage_id} 超出阶段数 "
+                    f"{len(self.stages)}")
+        else:
+            if cb.stab_stage_id:
+                raise ValueError(
+                    f"stab_stage_id={cb.stab_stage_id} 只在 stab_basis=STAGE 时"
+                    "生效；当前基底是 "
+                    f"{basis}，该键会被内核忽略。")
+        # 参考荷载的消费面（内核 cable_solver.cpp 实测，三种基底各不相同）：
+        #   REFERENCE  → runStabilityMode 调 solveArcLengthPath3D(m, opt)，
+        #                参考荷载 = **顶层 *CLOAD（model.loads）**；
+        #                `*STABILITY_LOAD` 在这条路径上**根本没被读**。
+        #   COMPLETION → formatCompletionStabilitySection 读 sc.incLoads
+        #   STAGE      → runStageStabilityMode 读 sc.incLoads
+        # 两种读法都会在缺荷载时写 ERROR（zero_reference_load /
+        # zero_incremental_load）并给一张 λ 全空的表 —— 都属于"有产物、没结果"。
+        if basis == "REFERENCE":
+            if cb.stab_loads:
+                raise ValueError(
+                    "stab_basis=REFERENCE 下 stab_loads（*STABILITY_LOAD）不被"
+                    "消费：该路径的参考荷载取自顶层 *CLOAD（model.loads），"
+                    "写了静默无效。请改用 loads，或换 COMPLETION/STAGE 基底。")
+            if not any(nl.value != 0.0 for nl in self.loads):
+                raise ValueError(
+                    "stab_basis=REFERENCE 需要顶层荷载（model.loads）作参考荷载："
+                    "内核 solveArcLengthPath3D 由 *CLOAD 构造 F_ref，全零时写 "
+                    "ERROR=zero_reference_load 且 λ 列全空。")
+        else:
+            if not cb.stab_loads:
+                raise ValueError(
+                    f"stab_basis={basis} 必须给 stab_loads（*STABILITY_LOAD 增量"
+                    "参考荷载）：该路径靠它构造 F_inc，缺了内核写 "
+                    "ERROR=zero_incremental_load 且 λ 列全空。")
+        for _nl in cb.stab_loads:
+            if _nl.node not in node_ids:
+                raise ValueError(
+                    f"*STABILITY_LOAD 引用了不存在的节点 {_nl.node}")
+            if not (1 <= _nl.dof <= 6):
+                raise ValueError(
+                    f"*STABILITY_LOAD 节点 {_nl.node} 的 dof={_nl.dof} 越界（1~6）")
 
     def _etype(self, etype_id: int) -> ElemTypeDef3D:
         for t in self.etypes:
@@ -1325,6 +1619,57 @@ class ModelSpec3D(BaseModel):
             if cb.deck_load > 0:
                 L.append(f"DECKLOAD={fmt(cb.deck_load)}")
             L.append(f"VERBOSE={1 if cb.verbose else 0}")
+            # ---- opt-in 键：全部"有值才写"，默认 .dat 逐字节不变 ----
+            if cb.max_len_iter > 0:
+                L.append(f"MAXLENITER={cb.max_len_iter}")
+            if cb.min_tension_abs > 0:
+                L.append(f"MINABS={fmt(cb.min_tension_abs)}")
+            if cb.sensitivity:
+                L.append(f"SENSITIVITY={cb.sensitivity}")
+            if cb.optimize:
+                L.append("OPTIMIZE=1")
+                if cb.opt_objective:
+                    L.append(f"OPTOBJ={cb.opt_objective}")
+                if cb.opt_balance is not None:
+                    L.append(f"OPTBALANCE={1 if cb.opt_balance else 0}")
+                if cb.opt_t_max > 0:
+                    L.append(f"TMAX={fmt(cb.opt_t_max)}")
+            if cb.sys_guard is not None:
+                # 只有在显式关闭时才需要写：内核默认就是开启。
+                L.append(f"SYSGUARD={1 if cb.sys_guard else 0}")
+            for _key, _v in (("SYSDECKMIN", cb.sys_deck_min),
+                             ("SYSDECKMAX", cb.sys_deck_max),
+                             ("SYSADJMAX", cb.sys_adj_max)):
+                if _v is not None:
+                    L.append(f"{_key}={fmt(_v)}")
+            if cb.coop_find:
+                L.append("COOP_FIND=1")
+                if cb.coop_find_max > 0:
+                    L.append(f"COOP_FIND_MAX={cb.coop_find_max}")
+            if cb.stability:
+                L.append("STABILITY=1")
+                if cb.stab_basis:
+                    L.append(f"STABASIS={cb.stab_basis}")
+                if cb.path_method:
+                    L.append(f"PATHMETHOD={cb.path_method}")
+                if cb.ctrl_node > 0:
+                    L.append(f"CTRLNODE={cb.ctrl_node}")
+                if cb.ctrl_dof > 0:
+                    L.append(f"CTRLDOF={cb.ctrl_dof}")
+                if cb.ctrl_target is not None:
+                    L.append(f"CTRLTARGET={fmt(cb.ctrl_target)}")
+                for _key, _v in (("DS0", cb.ds0), ("DSMIN", cb.ds_min),
+                                 ("DSMAX", cb.ds_max), ("PSI", cb.stab_psi),
+                                 ("STABTOL", cb.stab_tol)):
+                    if _v > 0:
+                        L.append(f"{_key}={fmt(_v)}")
+                for _key, _i in (("MAXPATHSTEP", cb.max_path_step),
+                                 ("STABITER", cb.stab_iter),
+                                 ("STAGEID", cb.stab_stage_id)):
+                    if _i > 0:
+                        L.append(f"{_key}={_i}")
+                if cb.strain >= 0:
+                    L.append(f"STRAIN={cb.strain}")
             if cb.system:
                 # 悬索桥：主缆线形由找形确定，必须告诉内核哪条链是主缆、
                 # 哪些是吊索、塔顶在哪里——它无法从几何自行分辨
@@ -1373,6 +1718,13 @@ class ModelSpec3D(BaseModel):
             L.append("*CABLE")
             for c in cb.cables:
                 L.append(f"{c.elem} {c.anchor} {fmt(c.tension)}")
+            # 稳定路径分析的增量参考荷载（opt-in）：独立段，**不进 model.loads**。
+            # readModel3D 静默忽略该段，成桥态恒载 F0 因此不被增量荷载污染。
+            if cb.stability and cb.stab_loads:
+                L.append("# 稳定路径增量参考荷载 F_inc：<node> <dof> <value>，不进恒载")
+                L.append("*STABILITY_LOAD")
+                for _nl in cb.stab_loads:
+                    L.append(f"{_nl.node} {_nl.dof} {fmt(_nl.value)}")
 
         # 约束方程（索鞍顶推等相对位移工况）。空列表时一段都不输出，
         # 既有 .dat 逐字节不变；非空时在 *END 前追加 *CE_PARAMETER + *CE。
@@ -1703,6 +2055,15 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
         for c in model.cable_bridge.cables:
             if c.elem not in cable_elems:
                 errors.append(f"成桥态工况引用的单元 {c.elem} 不是索（或不存在）")
+        # opt-in 键（优化 / 体系守卫 / 稳定路径 / 灵敏度…）的预检。
+        # 构造器里 `_check_refs` 会 raise，但**界面层是在已存在的对象上改字段**，
+        # 不会重建对象、也就不会重跑 validator —— 所以这里必须再走一遍，
+        # 把同一条判据转成 errors 条目，否则界面永远看不到这些错。
+        try:
+            model._validate_cable_optin(
+                model.cable_bridge, {n.id for n in model.nodes})
+        except ValueError as exc:
+            errors.append(str(exc))
 
     # ---------------------------------------------------------- 结构可解性
     # 完全没有约束 → 6 个刚体位移，K 奇异。这是最常见也最难看出的一类错。

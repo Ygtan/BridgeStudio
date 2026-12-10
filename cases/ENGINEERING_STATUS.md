@@ -1485,3 +1485,96 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     `discrete_solver`）的输入契约」「建模层能力矩阵」三面；`module` 状态的三项
     缺的是**接线点**（计算书章节 / 界面出口），不是解析能力，不因此升格为已打通。
     不宣称 FEM≡Midas。
+
+59. **【3D 段内键位级对账：补齐 `*CABLE_BRIDGE` 28 个键 + `*STABILITY_LOAD`，40/40】**
+    承接第 58 条末尾如实登记的三面之一「3D 段内键位级对账」。上一轮的 3D 契约
+    守卫只做到**段级**（`*LANE_SURFACE_3D` / 材料非线性 5 键），段内的其它键
+    是人工看的 —— 一看就露了：`*CABLE_BRIDGE` 的 39 个键里，前处理只写了 11 个。
+
+    **(a) 缺口是怎么暴露的**
+    不是靠读代码发现的，是靠读**算例脚本**发现的：`ansys_bridge_limit_point.py`
+    里有一段 `STAB_KEYS = "STABILITY=1 STABASIS=COMPLETION …"`，被
+    `lines.extend(STAB_KEYS.split("\n"))` 手拼进 `.dat`。需要手拼文本行才能表达
+    的键，就是契约缺的键。同一手法还有 `ansys_stage_stability.py`（STAGE 基底）
+    与 `verify_combo_kernel_find.py`（COOP_FIND）。
+
+    **(b) 补的键（28 个，全部"有值才写"，默认 `.dat` 逐字节不变）**
+
+    | 组 | 键 | 内核消费点 |
+    |---|---|---|
+    | 迭代 | `MAXLENITER` | **只** MODE=TENSION（`co.maxIter`） |
+    | 索力下界 | `MINABS` | 最小能量 `minTension` / 优化 `tMin` |
+    | 灵敏度 | `SENSITIVITY` | **只** MODE=COMPLETION |
+    | 优化 | `OPTIMIZE` `OPTOBJ` `OPTBALANCE` `TMAX` | 三种 MODE 之前先定 T\\*，再交 TENSION/COMPLETION |
+    | 体系守卫 | `SYSGUARD` `SYSDECKMIN` `SYSDECKMAX` `SYSADJMAX` | 三条判据 + 诊断开关 |
+    | 协作找形 | `COOP_FIND` `COOP_FIND_MAX` | 仅 `SYSTEM=COOP` |
+    | 稳定路径 | `STABILITY` `STABASIS` `PATHMETHOD` `CTRLNODE` `CTRLDOF` `CTRLTARGET` `DS0` `DSMIN` `DSMAX` `PSI` `MAXPATHSTEP` `STABITER` `STABTOL` `STRAIN` `STAGEID` | 三种基底各走不同入口 |
+
+    外加新段契约 `*STABILITY_LOAD`（增量参考荷载，**不进 `model.loads`**）。
+
+    **(c) 一条差点写反的口径：三种 `STABASIS` 的参考荷载来源不同**
+    我最初假定「`*STABILITY_LOAD` 是三条路径共用的增量荷载，REFERENCE 缺了就
+    报 `zero_incremental_load`」，实测是错的：
+
+    | 基底 | 入口 | 参考荷载来自 | 缺了报什么 | 产物 |
+    |---|---|---|---|---|
+    | `REFERENCE`（默认） | `runStabilityMode` | **顶层 `*CLOAD`**（`m.loads`） | `zero_reference_load` | `_stability.txt` |
+    | `COMPLETION` | 主链 + `formatCompletionStabilitySection` | `*STABILITY_LOAD` | `zero_incremental_load` | 主结果 `[END]` 前 |
+    | `STAGE` | `runStageStabilityMode` | `*STABILITY_LOAD` | `zero_incremental_load` | `_stage_stability.txt` |
+
+    结论：REFERENCE 下写 `*STABILITY_LOAD` 是**静默无效**（前处理已拦），
+    COMPLETION/STAGE 下不给则 λ 全空。三条都是"文件有产物、里面没数"。
+
+    **(d) 另外三条"只在某个 MODE 生效"的键（都做成预检拦截）**
+    - `MAXLENITER` 只对 `MODE=TENSION`；写进 COMPLETION 会被忽略（COMPLETION 用 `MAXITER`）。
+    - `SENSITIVITY` 只对 `MODE=COMPLETION`（`CompletionStateOptions3D`）。
+    - `OPTIMIZE=1` 在 `MODE=STATIC` 下无效：优化产出的是**目标索力 T\\***，
+      STATIC 按 `*CABLE` 的 L0 直接算，`[OPT]` 段照写、结果不变。
+
+    **(e) 守卫 `cases/verify_3d_key_parity.py`（40/40）**
+    补的是「段内键位」这一层，做法与 2D 契约守卫不同：**键清单从内核源码现扫**，
+    不维护静态表。扫描面 = `readModel3D`（fem_3d.hpp）+ `readCfg`（cable_solver.cpp），
+    共 21 段 / 约 200 个键位；映射表必须**恰好覆盖**，多一个少一个都 FAIL。
+    段归属用「先定位全部段头、再按位置切块」，不用"往前找最近段头"——后者在
+    `if/else if` 链里会被同一行的多个段头弄错（实测把 `*R` 的 27 键归到空段名）。
+
+    | 判据 | 内容 |
+    |---|---|
+    | C0 | 现扫出 18 段、`*CABLE_BRIDGE` 39 键、`*R` 27 键、`*PRESTRESS_LOSS` 33 键 |
+    | C1 | 内核每个键都在映射表里，且映射表没有内核不认的键（双向） |
+    | C2 | 声明可触达的键：字段真在类上 **且** `model_spec_3d.py` 源码里真有该字面量 |
+    | C3 | 裸 `CableBridge3D` 一个 opt-in 键都不写、不写 `*STABILITY_LOAD` |
+    | C4 | 14 条预检拦截，**每条都验两道**：构造器 raise + `validate_model_3d` 的 errors |
+    | C5 | REFERENCE 真跑：字段版 vs 手拼版 **逐字节相同**，49 点，λ=3.100847 |
+    | C6 | STAGE 真跑：同上，41 点，λ=2.301021，`[STAGES]` 证明取的是第 2 阶段 |
+    | C7 | COMPLETION：归档 `.dat` 的 3 行 14 键改写成「一键一行 + `fmt()`」，`[STABILITY]` 段 **246 点逐字节相同**，λ=4.553068 |
+    | C8 | 优化键真跑生效：`TMAXSRC=USER`、`TMIN=50000`（=MINABS）、`OBJECTIVE=MINENERGY`、`SYSCHECK_LIMITS` 出现 |
+
+    C4 为什么必须验两道：界面是在**已存在的对象上改字段**，不会重建对象、
+    也就不会重跑 pydantic validator。只挂 validator 的话，用户在界面上把
+    `SENSITIVITY` 写成错值，要等到内核深处才抛异常。所以
+    `validate_model_3d` 里也把 `_validate_cable_optin` 走一遍、转成 errors 条目。
+
+    **(g) 零污染**
+    默认 `.dat` 逐字节不变：用 HEAD 版与当前版 `model_spec_3d` 对同一模型
+    （梁格 + `*CABLE_BRIDGE`/`*CABLE`/`*SUSP_BRIDGE` 全段）各生成一次，
+    `to_dat()` 输出 **完全相同**。
+    回归：`verify_3d_contract_gaps` 50/50、`verify_validate_3d` 19/19、
+    `verify_solver_3d` 71/71、`verify_combo_system` 120/120、`verify_grillage_3d` 13/13、
+    `verify_arch_3d` 26/26、`verify_truss_3d` 24/24、`verify_report_3d` 149/149、
+    `verify_model_doc` 56/56、`verify_2d_export_import` 268/268。
+
+    **(h) 顺带发现一处既有归档漂移（不是本轮改动引起）**
+    `recompute --case CB3D05` 报 `MISMATCH`（`old=9001 new=111`）与
+    `smoke_report.txt LEN_DIFF 31→24`。**把 `model_spec_3d.py` 退回 HEAD 版重跑，
+    同样 FAIL** —— 与本轮键位契约无关。根因是提交 `2584445 全量切换紧凑分块编号`
+    之后，CB3D05 的归档 `.dat` / `_cable.txt` 没有跟着重刷：归档里索单元从 9001 起、
+    当前建造器从 111 起，节点编号整体平移。
+    处置：本轮**不动**归档（重刷要先确认新编号下的结果仍与报告口径一致，是独立一件事），
+    如实登记在此，避免下次把它误判成本轮回归。
+
+    **边界**：本轮补的是 `*CABLE_BRIDGE` 段与 `*STABILITY_LOAD` 段，**未**覆盖
+    「专用读入器（`cable_solver` / `discrete_solver`）的完整输入契约」与
+    「建模层能力矩阵」两面。`_stability.txt` / `_stage_stability.txt` /
+    `.curvature.txt` 三个 `module` 状态的**接线点**（计算书章节 / 界面出口）仍未做，
+    输入侧现在能触达了，但产物还没进报告主链。不宣称 FEM≡Midas。

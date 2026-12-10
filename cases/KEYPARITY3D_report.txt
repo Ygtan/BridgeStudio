@@ -1,0 +1,51 @@
+3D 段内键位级对账报告
+============================================================
+通过 40/40，SKIP 0，失败 0
+
+口径：内核键清单现扫 readModel3D / readCfg；可触达 = 字段存在 + 写出侧有字面量；真跑锚点覆盖 REFERENCE / STAGE / COMPLETION 三种基底与优化/体系守卫键。
+
+[失败] 无
+
+[SKIP] 无
+
+[通过]
+  - C0 扫到 3D 读入器 18 个段
+  - C0 *CABLE_BRIDGE 39 键
+  - C0 *R 27 键
+  - C0 *PRESTRESS_LOSS 33 键
+  - C1 内核每个键都在映射表里
+  - C1 映射表没有内核不认的键
+  - C2 字段都存在
+  - C2 写出侧都有字面量
+  - C2 可触达键计数
+  - C3 裸模型不写任何 opt-in 键
+  - C3 也不写 *STABILITY_LOAD
+  - C4a STABILITY=1 无控制点 -> 拦
+  - C4b SENSITIVITY=XXX -> 拦
+  - C4c SENSITIVITY 在 STATIC 下 -> 拦
+  - C4d MAXLENITER 在非 TENSION 下 -> 拦
+  - C4e OPTIMIZE=1 在悬索桥 -> 拦
+  - C4f OPTIMIZE=1 在 STATIC -> 拦
+  - C4g 给了 opt_objective 却没开 optimize -> 拦
+  - C4h 体系守卫只给一条 -> 拦
+  - C4i COOP_FIND 但非协作体系 -> 拦
+  - C4j STABASIS=STAGE 无 stage_id -> 拦
+  - C4k REFERENCE 却给 stab_loads -> 拦（该分支读顶层 *CLOAD）
+  - C4l COMPLETION 却不给 stab_loads -> 拦
+  - C4m 弧长参数不单调 -> 拦
+  - C4n PATHMETHOD 非 SPHERE -> 拦
+  - C5 两份报告逐字节相同
+  - C5 λ 点数 >= 20
+  - C5 λ 逐点一致
+  - C5 CONVERGED=1 且 BASIS=reference_configuration
+  - C6 两份报告逐字节相同
+  - C6 BASIS=stage_state 且 CONVERGED=1
+  - C6 [STAGES] 段证明取的是第 2 阶段中间态
+  - C7 归档里有稳定键行
+  - C7 [STABILITY] 段逐字节相同
+  - C7 BASIS=completion_state 且 LAMBDA_FINAL 写实
+  - C8 [OPT] 不再是 no_optimization_requested
+  - C8 TMAX 来自用户（TMAXSRC=USER）
+  - C8 TMIN = MINABS
+  - C8 OBJECTIVE=MINENERGY
+  - C8 SYSGUARD 三条限值出现
