@@ -709,11 +709,19 @@ def main() -> int:
         " 4. C2 对拍位移包络（两边都不计冲击）与弯矩包络（两边都在同一 1+μ 下）。",
         "    1+μ 的前置 f1 由 ANSYS 模态独立锚定（§F，FEM 5.282014 vs ANSYS 5.262899 Hz，",
         "    差 0.36%，来源是两侧质量矩阵口径而非影响线）；μ 本身按 JTG D60 公式手算复核。",
-        " 5. 本节不涉及 Midas：Midas 侧仍是环境级分析失效（报告 §69.3），",
-        "    不得据本节宣称 FEM≡Midas。",
+        " 5. Midas 侧本算例不可行，两条独立原因：",
+        "    (a) 箱形截面在 Midas API 不可重建——数值截面（VALUE/VAL/USER）全部不可写，",
+        "        DBUSER 只认 SHAPE=SB 矩形，SHAPE=PSC/T 报「截面尺寸输入有错误」；",
+        "        非矩形只能走 .mct 导入，而 /doc/import 被接受但不应用（节点恒为 0）。",
+        "    (b) Midas 实例仍是环境级分析失效（midas_validation_report.md §69.3，",
+        "        两次会话各八步判定一致）：/doc/anal 200 complete 但 FES.exe 不启动。",
+        "    强行用等效矩形（A/I 等效 -> h=2.823/b=1.736）会引入额外口径差，还会撞上",
+        "    沿全局 Z 构件的局部轴约定差，不具对拍价值。故不得据本节宣称 FEM≡Midas。",
         bar, "", "",
     ])
-    REPORT.write_text(head + buf.getvalue(), encoding="utf-8")
+    # 用二进制写并统一 LF：write_text 在 Windows 下会把全文写成 CRLF，
+    # 生成物进版本库就是整文件假 diff。
+    REPORT.write_bytes((head + buf.getvalue()).replace("\r\n", "\n").encode("utf-8"))
     print(f"\n报告已写入 {REPORT}")
     return 0 if ok == len(PASS) else 1
 
