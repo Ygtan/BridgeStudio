@@ -51,6 +51,10 @@ class MaterialDef(BaseModel):
     E: float = 2.06e11          # Pa
     alpx: float = 1.2e-5        # 1/℃
     dens: float = 7850.0        # kg/m³（给 DENS 就会自动算自重）
+    # 泊松比：只在 **与 ElemTypeDef.K 同时给出** 时才有力学含义 ——
+    # 内核 beamShearParameter() = 24(1+ν)I/(κGA L²)，即 Timoshenko 剪切变形。
+    # 默认 0 = 不写 NU，梁保持 Euler-Bernoulli，既有 .dat 逐字节不变。
+    nu: float = 0.0
     # 以下两个是 2D 截面应力验算的 **opt-in Python-only 契约**，不是 .dat 字段：
     # to_dat() 只写 E/ALPX/DENS，绝不把 grade/kind 写进 *MP。留空 = 未声明，
     # strength_2d.evaluate() 会整章显式拒绝，不从 name 这个自由文本里猜牌号。
@@ -119,6 +123,11 @@ class ElemTypeDef(BaseModel):
     istrn: float | None = None  # 初应变，正值预拉（索/杆用）
     mat: int = 1                # 材料 id（*MP 表里的编号）
     h_th_mm: float = 0.0        # 理论厚度 mm。0 表示没有。统一厚度优先。
+    # 剪切修正系数 κ（`*R` 的 K=）。只在与 MaterialDef.nu>0 **同时给出** 时
+    # 生效：内核用 κ 与 ν 组装 Timoshenko 剪切柔度 24(1+ν)I/(κGA L²)。
+    # 矩形截面 κ=5/6、工形 ≈(A_web/A)、圆 0.9。默认 0 = 不写 K，仍是
+    # Euler-Bernoulli 梁，既有 .dat 与 12 格黄金哈希逐字节不变。
+    K: float = 0.0
     # 以下两个是 2D 截面应力验算的 **opt-in Python-only 契约**，不是 .dat 字段：
     # to_dat() 的 *R 只写 A/I/WT/WB/H/ADDMASS/ISTRN/HTH，绝不写这两项，
     # 因此默认 .dat 逐位不变。0 = 未声明，strength_2d.evaluate() 显式拒绝：
@@ -219,14 +228,59 @@ class NodalLoadDef(BaseModel):
 
 
 class ElemLoadDef(BaseModel):
-    """`*ELEMENT_LOAD` 均布荷载。q 单位 N/m，向下为负。
+    """`*ELEMENT_LOAD` 分布荷载。q 单位 N/m，向下为负。
 
     单元编号区间 [e_from, e_to]（含端点）；e_to 为空表示单个单元。
+
+    **梯形荷载**：给 `q2` 时写 `q1 q2` 两端不同值（内核
+    `distributedLoadEquivalent` 对 BEAM 用精确梯形等效节点力
+    `L/20·(7q1+3q2)` 那套，不是取平均）；`q2=None` 时与历史一样两端同值，
+    默认 .dat 逐字节不变。
+
+    `dir` 默认 GY（重力方向）；内核 `resolveDir` 还认 GX 与 `L`（局部横向）。
+    只写非 GY 时多一个 token，默认不动。
     """
 
     e_from: int
     e_to: int | None = None
     q: float = 0.0
+    q2: float | None = None      # 右端（j 端）集度；None = 与 q 相同（均布）
+    dir: str = "GY"              # GX | GY | L（局部横向）
+
+
+class SelfWeightDef(BaseModel):
+    """`*SELF_WEIGHT` 显式自重/二期恒载规则（按 **重力方向** 施加）。
+
+    与 `*GRAVITY` + `*MP DENS` 的**自动**自重是相加关系：自动自重来自
+    `DENS×A + ADDMASS`，本段用于「密度里不含的二期恒载」。
+    `rule="MASS"` 时 value 是线质量 kg/m（w = value·g）；`rule="RHO"` 时
+    value 是体积密度 kg/m³（w = value·g·A）。`elem=None` 表示 ALL。
+    """
+
+    elem: int | None = None
+    rule: Literal["MASS", "RHO"] = "MASS"
+    value: float = 0.0
+
+
+class TempProfileDef(BaseModel):
+    """`*TEMP_PROFILE` 规范竖向温度梯度（JTG D60 §4.3.10 那类双折线）。
+
+    与 `ElementTempDef(kind="GRADIENT")` **不是一回事**：
+    GRADIENT 是「上下缘温差 dT 的线性梯度」，只用到 H；本段是「顶面 T1、
+    A 深度处 T2、再到 B 深度归零」的分段折线，内核
+    `tempProfileResultants` 积分出轴力 N=Eα∫T·b·dz 与弯矩
+    M=Eα∫T·b·y·dz，再按 BEAM 等效节点力施加。
+
+    单位：T1/T2 为 ℃，A/B/H 为 m。`B=0` 时内核取 B=H（全高线性收零），
+    `H=0` 时退回该单元类型的截面高度 H。段选择符支持 `ALL`/单元号/区间。
+    """
+
+    elements: str = "ALL"
+    T1: float = 0.0
+    T2: float = 0.0
+    A: float = Field(default=0.25, gt=0)
+    B: float = 0.0
+    H: float = 0.0
 
 
 class ElementTempDef(BaseModel):
@@ -252,6 +306,59 @@ class StageElemLoadDef(BaseModel):
     dir: str = "GY"
     q1: float = 0.0
     q2: float = 0.0
+
+
+class StageBoundaryDef(BaseModel):
+    """施工阶段内**增/删**约束（`*STAGE_BOUNDARY` / `*STAGE_UNBOUNDARY`）。
+
+    这是支架、临时支墩、合龙前后支座体系转换的唯一入口：
+    内核在每个阶段先移除 `removed_constraints` 再加 `added_constraints`，
+    然后才组装求解。`dofs` 走与 `*BOUNDARY` 同一个解析器（1=u,2=v,3=θ，
+    支持 "1-2" 区间）。`value` 只在 added 时有意义（支座沉降/预抬）。
+
+    默认空表时 `to_dat()` 一个字节不多写。
+    """
+
+    node: int
+    dofs: str = "2"
+    value: float = 0.0
+
+
+class StageUnloadDef(BaseModel):
+    """施工阶段内**卸除**已累计的荷载（`*STAGE_UNLOAD`）。
+
+    两种互斥写法，与内核一致：
+    * 按自由度卸：`node` + `dofs`（该节点该 dof 上累计的 *CLOAD 全部撤掉）；
+    * 按单元卸：`elems`（这些单元上累计的 `*ELEMENT_LOAD` 全部撤掉）。
+    典型用途：拆除施工临时堆载、卸除张拉设备反力。
+    """
+
+    node: int | None = None
+    dofs: str = ""
+    elems: list[int] = Field(default_factory=list)
+
+
+class StageCreepDef(BaseModel):
+    """施工阶段内直接给徐变折减（`*STAGE_CREEP PHI= CHI=`）。
+
+    **只在阶段不写 TIME 时生效**（写了 TIME 就按 `*CREEP_MODEL` 的龄期曲线
+    算 AEMM，内核走另一条路）。`chi` 是老化系数，默认 0.8。折减后
+    E = E0/(1+χ·φ)。`elems` 空表示 ALL。
+    """
+
+    elems: list[int] = Field(default_factory=list)
+    phi: float = 0.0
+    chi: float = 0.8
+
+
+class StageShrinkageDef(BaseModel):
+    """施工阶段内直接给收缩应变（`*STAGE_SHRINKAGE ECS=`）。正值为缩短。
+
+    同样只在阶段不写 TIME 时生效。`elems` 空表示 ALL。
+    """
+
+    elems: list[int] = Field(default_factory=list)
+    ecs: float = 0.0
 
 
 class StagePrestressDef(BaseModel):
@@ -415,6 +522,17 @@ class Stage2D(BaseModel):
     elem_loads: list[StageElemLoadDef] = Field(default_factory=list)
     prestresses: list[StagePrestressDef] = Field(default_factory=list)
     time: float = 0.0
+    # ---- 以下五项都是 opt-in：默认空表时 to_dat() 一个字节都不多写 ----
+    # 阶段内支座体系转换（支架/临时支墩的增与拆）
+    added_boundaries: list[StageBoundaryDef] = Field(default_factory=list)
+    removed_boundaries: list[StageBoundaryDef] = Field(default_factory=list)
+    # 阶段内卸除已累计荷载
+    unloads: list[StageUnloadDef] = Field(default_factory=list)
+    # 阶段内直接给徐变/收缩（与 TIME 互斥：写了 TIME 走 *CREEP_MODEL 曲线）
+    creep_specs: list[StageCreepDef] = Field(default_factory=list)
+    shrinkage_specs: list[StageShrinkageDef] = Field(default_factory=list)
+    # 阶段内竖向温度梯度（顶层 *TEMP_PROFILE 在阶段里会被清掉，只认这一段）
+    temp_profiles: list[TempProfileDef] = Field(default_factory=list)
 
 
 JTG_D60_QK_KN_M = 10.5
@@ -449,6 +567,28 @@ class Lane2D(BaseModel):
     dir: str = "GY"
     method: str = "LINEAR"
     code: str = "JTG_D60"        # "JTG_D60" = 内核自动车道荷载；"" = 用 q/p
+    # 冲击系数显式覆盖：内核 `laneImpactFactor()` 里 impact==1.0 表示
+    # 「按竖弯基频自动取 1+μ」，给别的值就直接用该值（已是 1+μ，不是 μ）。
+    # 默认 1.0 = 不写 IMPACT=，与历史一致。
+    impact: float = 1.0
+
+
+def _dof_ranges(dofs: str) -> str:
+    """把自由度写法规范成内核 `parseRange` 能正确解析的形式。
+
+    **这是修一个静默 bug**：内核 `parseRange("1-2-3")` 只取第一个 '-'，
+    把后半段交给 `std::stoi`，于是 "1-2-3" 被解析成 `1..2` —— 第 3 个
+    自由度（转角）被**静默丢掉**，用户以为固结、实际是铰接。
+
+    `_dof_set` 早就把 "1-2-3" 理解成 {1,2,3}（Python 侧校验也是这么判的），
+    两边口径不一致。这里统一按 `_dof_set` 的语义展开，再用 `_int_ranges`
+    压回 "1-3" / "2" / "1,3"：对内核可解析，对既有写法逐字节不变
+    （"1-2"→"1-2"、"2"→"2"、"1-3"→"1-3"）。
+    """
+    got = _dof_set(dofs)
+    if not got:
+        return dofs
+    return _int_ranges(sorted(got))
 
 
 def _int_ranges(vals: list[int]) -> str:
@@ -612,6 +752,102 @@ class OptSpec2D(BaseModel):
         return "\n".join(lines)
 
 
+class ConstraintEquationDef(BaseModel):
+    """多自由度约束方程（`*CE`，罚函数实现）。
+
+    方程形式：``Σ coef·u(node,dof) = constant``。内核
+    `constraintPenaltyResidualForce` 用 g = Σcoef·u − constant 的罚函数项
+    加进总势能，线性与非线性两条路都走同一份残差。
+
+    典型用法：
+    * 刚性连杆/刚臂：`u_x(B) − u_x(A) = 0`（coef 1 与 −1）；
+    * 指定相对位移：`u_y(B) − u_y(A) = Δ`（constant=Δ）；
+    * 从属节点的转角跟随：`θ(B) − θ(A) = 0`。
+
+    `dof` 取 1/2/3（u/v/θ）；`coef` 非零。默认空表时一个字节不多写。
+    """
+
+    id: int = 1
+    constant: float = 0.0
+    terms: list[tuple[int, int, float]] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_ce(self) -> "ConstraintEquationDef":
+        for node, dof, coef in self.terms:
+            if dof not in (1, 2, 3):
+                raise ValueError(
+                    f"*CE 方程 {self.id} 的自由度必须是 1/2/3，收到 dof={dof}")
+            if coef == 0.0:
+                raise ValueError(
+                    f"*CE 方程 {self.id} 在节点 {node} dof {dof} 的系数为 0")
+        return self
+
+
+class CamberDef(BaseModel):
+    """预拱度反算目标（`*CAMBER`）：让该节点该 dof 的**成桥后总位移**等于 target。
+
+    内核 `iterateCamber` 用中心差分 Jacobian + LM 阻尼最小二乘迭代节点坐标
+    （等价于施加反向预抛高），收敛后把 camber 写回模型再重算阶段。
+    只在 `example_stage.exe --camber-iterate` 下生效；`solve_2d(camber_iterate=True)`
+    才会追加该参数。默认空表不写段。
+    """
+
+    node: int
+    dof: int = 2              # 2 = 竖向
+    target: float = 0.0       # 目标总位移 m（0 = 成桥回到设计线形）
+
+
+class FeedbackDef(BaseModel):
+    """实测反馈修正（`*FEEDBACK`）：用实测位移反推预应力缩放系数。
+
+    内核 `computeFeedbackCorrection` 对 `*STAGE_CONTROL` 指定的那束预应力
+    做 ±1% 中心差分求灵敏度，再按 (实测 − 当前)/灵敏度 给修正量。
+    只在 `example_stage.exe --feedback` 下生效。
+    """
+
+    node: int
+    dof: int = 2
+    measured: float = 0.0
+
+
+class StageTargetDef(BaseModel):
+    """正装-倒拆迭代的目标响应（`*STAGE_TARGET`）。
+
+    `kind` 四类：DISP / REACTION（需 node+dof）、FORCE / STRESS
+    （需 elem+component[+end]）。`weight` 进加权最小二乘。
+    """
+
+    kind: Literal["DISP", "REACTION", "FORCE", "STRESS"] = "DISP"
+    value: float = 0.0
+    node: int | None = None
+    dof: int | None = None
+    elem: int | None = None
+    component: str = ""
+    end: int = 1
+    weight: float = 1.0
+
+
+class StageControlDef(BaseModel):
+    """正装-倒拆迭代的控制变量（`*STAGE_CONTROL`）：某个阶段的第几束预应力。
+
+    内核 `iterateStagePrestress` 把该束的 P 乘缩放系数 x，用最小二乘让
+    `*STAGE_TARGET` 的响应命中目标；`lower/upper` 可选给 x 的箱约束。
+    """
+
+    stage: int
+    prestress_index: int = 1
+    lower: float = 0.0
+    upper: float = 0.0
+
+
+class StageConstraintDef(BaseModel):
+    """带上下界的阶段目标（`*STAGE_CONSTRAINT`）：不等式/区间约束版本。"""
+
+    target: StageTargetDef = Field(default_factory=StageTargetDef)
+    lower: float = 0.0
+    upper: float = 0.0
+
+
 class BridgeSpec(BaseModel):
     title: str = "bridge"
     nodes: list[NodeDef] = Field(default_factory=list)
@@ -654,6 +890,43 @@ class BridgeSpec(BaseModel):
     elastic_links: list[ElasticLinkDef] = Field(default_factory=list)
     rigid_links: list[RigidLinkDef] = Field(default_factory=list)
     beam_offsets: list[BeamOffsetDef] = Field(default_factory=list)
+
+    # ---- 以下全部是「内核早已支持、前处理原先没给参数」的 opt-in 契约 ----
+    # 默认值一律「不写段」，因此默认 .dat 逐字节与历史一致（H0 守卫）。
+
+    # 显式自重/二期恒载（`*SELF_WEIGHT`），与自动自重相加
+    self_weights: list[SelfWeightDef] = Field(default_factory=list)
+    # 规范竖向温度梯度（`*TEMP_PROFILE`，双折线 T1/T2/A/B）
+    temp_profiles: list[TempProfileDef] = Field(default_factory=list)
+    # 多自由度约束方程（`*CE`）与罚系数（`*CE_PARAMETER`）
+    ces: list[ConstraintEquationDef] = Field(default_factory=list)
+    ce_penalty: float = 0.0
+    # 徐变模型完整参数：以上 creep_rh/fcm 走 JTG 规范曲线；下面这几个
+    # 走内核的解析式 φ(t)=φ0·(Δt/(βH+Δt))^power（MODEL 非 CURVE），
+    # 或直接给 *CREEP_CURVE 时间点（MODEL=CURVE 插值）。
+    creep_model: str = ""        # "" | "USER" | "CEB90"；非空且非 CURVE 才写
+    creep_phi0: float = 0.0
+    creep_beta_h: float = 0.0
+    creep_power: float = 0.0
+    creep_curve: list[tuple[float, float]] = Field(default_factory=list)
+    # 收缩模型完整参数（*SHRINKAGE_MODEL / *SHRINKAGE_CURVE）
+    shrinkage_model: str = ""    # "" | "USER" | "CEB90"
+    shrinkage_ecs_inf: float = 0.0
+    shrinkage_alpha_ds: float = 0.0
+    shrinkage_power: float = 0.0
+    shrinkage_curve: list[tuple[float, float]] = Field(default_factory=list)
+    # 非线性求解控制（`*ANALYSIS TOL=/MAXITER=/STEPS=/LINESEARCH=/THROW=`）
+    nonlinear_tol: float = 0.0
+    nonlinear_max_iter: int = 0
+    nonlinear_load_steps: int = 0
+    nonlinear_line_search: bool = True
+    nonlinear_throw: bool = True
+    # 预拱度反算 / 实测反馈 / 正装-倒拆迭代（example_stage.exe 的三个 opt-in 模式）
+    cambers: list[CamberDef] = Field(default_factory=list)
+    feedbacks: list[FeedbackDef] = Field(default_factory=list)
+    stage_targets: list[StageTargetDef] = Field(default_factory=list)
+    stage_controls: list[StageControlDef] = Field(default_factory=list)
+    stage_constraints: list[StageConstraintDef] = Field(default_factory=list)
 
     # ------------------------------------------------------------ 校验
 
@@ -849,11 +1122,58 @@ class BridgeSpec(BaseModel):
                     errs.append(
                         f"施工阶段 {st.id} 预应力束引用了不存在的 "
                         f"*PRESTRESS_LOSS 表 {ps.loss_ref}")
+            # 阶段内支座体系转换 / 卸荷 / 时变 / 温度梯度（本轮新增的 opt-in 契约）。
+            for b in st.added_boundaries + st.removed_boundaries:
+                if b.node not in node_ids:
+                    errs.append(
+                        f"施工阶段 {st.id} 的支座变换引用了不存在的节点 {b.node}")
+                ds = _dof_set(b.dofs)
+                if not ds or any(d not in (1, 2, 3) for d in ds):
+                    errs.append(
+                        f"施工阶段 {st.id} 的支座变换 dofs='{b.dofs}' 非法"
+                        "（2D 只允许 1~3）")
+            for u in st.unloads:
+                if u.elems:
+                    for eid in u.elems:
+                        if eid not in elem_ids:
+                            errs.append(
+                                f"施工阶段 {st.id} 卸荷引用了不存在的单元 {eid}")
+                else:
+                    if u.node is None or u.node not in node_ids:
+                        errs.append(
+                            f"施工阶段 {st.id} 卸荷引用了不存在的节点 {u.node}")
+                    if not _dof_set(u.dofs):
+                        errs.append(
+                            f"施工阶段 {st.id} 卸荷必须给 dofs（或改用 elems）")
+            for cs in st.creep_specs:
+                if cs.phi < 0.0 or cs.chi <= 0.0:
+                    errs.append(
+                        f"施工阶段 {st.id} 徐变 φ={cs.phi:g} χ={cs.chi:g} 非法"
+                        "（φ≥0、χ>0）")
+                if st.time > 0.0:
+                    errs.append(
+                        f"施工阶段 {st.id} 同时给了 TIME 和 *STAGE_CREEP —— "
+                        "写了 TIME 内核走龄期曲线，PHI 不会生效；二者只能取一")
+            for sh in st.shrinkage_specs:
+                if st.time > 0.0:
+                    errs.append(
+                        f"施工阶段 {st.id} 同时给了 TIME 和 *STAGE_SHRINKAGE —— "
+                        "写了 TIME 内核走龄期曲线，ECS 不会生效；二者只能取一")
+            for tp in st.temp_profiles:
+                if tp.A <= 0.0:
+                    errs.append(f"施工阶段 {st.id} 温度梯度 A 必须大于 0")
+                elif tp.B > 0.0 and tp.B < tp.A:
+                    errs.append(
+                        f"施工阶段 {st.id} 温度梯度 B={tp.B:g} 不能小于 A={tp.A:g}")
 
         for lane in self.lanes:
             for nid in lane.nodes:
                 if nid not in node_ids:
                     errs.append(f"车道荷载引用了不存在的节点 {nid}")
+            if lane.impact <= 0.0:
+                errs.append(
+                    f"车道荷载 IMPACT={lane.impact:g} 必须大于 0"
+                    "（写的是 1+μ 本身，1.0 表示交给内核按基频自动取）")
 
         for ld in self.nodal_loads:
             if ld.dof not in (1, 2, 3):
@@ -870,6 +1190,132 @@ class BridgeSpec(BaseModel):
             if (a is not None and b is not None
                     and abs(a.x - b.x) < 1e-12 and abs(a.y - b.y) < 1e-12):
                 errs.append(f"单元 {e.id} 两端节点坐标重合（零长度单元）")
+
+        # ------------------------------------------------------------
+        # 本轮新增 opt-in 契约的引用校验。全部只在用户显式给了参数时命中，
+        # 默认全空 → 零 error，既有 12 格模型完全不受影响。
+        # ------------------------------------------------------------
+        # 剪切变形：κ 与 ν 必须成对，否则内核 beamShearParameter 返回 0，
+        # 用户以为开了剪切、其实没开 —— 这类静默降级必须拦在 Python 侧。
+        _nu_any = any(m.nu > 0.0 for m in self.materials)
+        _k_any = any(t.K > 0.0 for t in self.elem_types)
+        if _nu_any != _k_any:
+            errs.append(
+                "剪切变形需要同时给 *MP 的 NU（泊松比）与 *R 的 K（剪切修正系数）："
+                f"当前 材料 NU {'有' if _nu_any else '无'} / 类型 K {'有' if _k_any else '无'}，"
+                "只给一侧时内核剪切柔度恒为 0（静默退回 Euler-Bernoulli）")
+        for m in self.materials:
+            if m.nu < 0.0 or m.nu >= 0.5:
+                errs.append(f"材料 {m.id} 的 NU={m.nu:g} 越界（0 ≤ ν < 0.5）")
+        for t in self.elem_types:
+            if t.K < 0.0 or t.K > 1.0:
+                errs.append(f"单元类型 {t.id} 的 K={t.K:g} 越界（0 < κ ≤ 1）")
+
+        for sw in self.self_weights:
+            if sw.elem is not None and sw.elem not in elem_ids:
+                errs.append(f"*SELF_WEIGHT 引用了不存在的单元 {sw.elem}")
+            if sw.rule not in ("RHO", "MASS"):
+                errs.append(f"*SELF_WEIGHT 规则 {sw.rule} 只能是 RHO 或 MASS")
+        for tp in self.temp_profiles:
+            if tp.B > 0.0 and tp.B < tp.A:
+                errs.append(f"*TEMP_PROFILE 的 B={tp.B:g} 不能小于 A={tp.A:g}")
+            if tp.H < 0.0:
+                errs.append("*TEMP_PROFILE 的 H 不能为负")
+
+        seen_ce: set[int] = set()
+        for ce in self.ces:
+            if ce.id in seen_ce:
+                errs.append(f"*CE 方程编号 {ce.id} 重复")
+            seen_ce.add(ce.id)
+            for node, dof, _c in ce.terms:
+                if node not in node_ids:
+                    errs.append(f"*CE 方程 {ce.id} 引用了不存在的节点 {node}")
+                if dof not in (1, 2, 3):
+                    errs.append(f"*CE 方程 {ce.id} 的 dof={dof} 越界")
+        if self.ce_penalty < 0.0:
+            errs.append("*CE_PARAMETER 的罚系数不能为负")
+
+        # 时变模型：规范曲线与解析式互斥；曲线模型与解析参数也互斥。
+        if jtg_hint := (self.creep_rh > 0.0 and self.creep_fcm > 0.0):
+            if self.creep_phi0 > 0.0 or self.creep_beta_h > 0.0 or self.creep_power > 0.0:
+                errs.append(
+                    "徐变参数冲突：给了 RH/FCM（JTG 规范曲线）又给 PHI0/BETA_H/POWER"
+                    "（解析式），内核只认 JTG 那条，解析参数会被忽略")
+        if self.creep_model.upper() == "CURVE" and (
+                self.creep_phi0 > 0.0 or self.creep_beta_h > 0.0):
+            errs.append("徐变 MODEL=CURVE 与 PHI0/BETA_H 互斥")
+        if self.creep_curve and self.creep_model.upper() not in ("", "CURVE"):
+            errs.append(
+                f"给了 *CREEP_CURVE 时间点却又把 MODEL 设成 {self.creep_model} —— "
+                "曲线只在 MODEL=CURVE 时被内核采用")
+        for t, phi in self.creep_curve:
+            if t < 0.0 or phi < 0.0:
+                errs.append(f"*CREEP_CURVE 点 ({t:g}, {phi:g}) 不能为负")
+        if self.shrinkage_model.upper() == "CURVE" and self.shrinkage_ecs_inf > 0.0:
+            errs.append("收缩 MODEL=CURVE 与 ECS_INF 互斥")
+        if self.shrinkage_curve and self.shrinkage_model.upper() not in ("", "CURVE"):
+            errs.append(
+                f"给了 *SHRINKAGE_CURVE 时间点却又把 MODEL 设成 {self.shrinkage_model}")
+
+        # 非线性控制参数：给了就必须合法，不合法内核会抛异常或静默不收敛。
+        if self.nonlinear_tol < 0.0:
+            errs.append("*ANALYSIS TOL 不能为负")
+        if self.nonlinear_max_iter < 0 or self.nonlinear_load_steps < 0:
+            errs.append("*ANALYSIS MAXITER / STEPS 必须为正整数")
+        if (self.nonlinear_tol > 0.0 or self.nonlinear_max_iter > 0
+                or self.nonlinear_load_steps > 0
+                or not self.nonlinear_line_search or not self.nonlinear_throw):
+            if str(self.analysis).upper() == "LINEAR":
+                errs.append(
+                    "非线性控制参数（TOL/MAXITER/STEPS/LINESEARCH/THROW）只在 "
+                    "analysis=NONLINEAR 时才写得进 .dat；当前是 LINEAR")
+
+        # 预拱度 / 反馈 / 正装-倒拆迭代
+        for c in self.cambers:
+            if c.node not in node_ids:
+                errs.append(f"*CAMBER 引用了不存在的节点 {c.node}")
+            if c.dof not in (1, 2):
+                errs.append(f"*CAMBER 的 dof={c.dof} 只支持 1/2（内核不支持转角）")
+        for fb in self.feedbacks:
+            if fb.node not in node_ids:
+                errs.append(f"*FEEDBACK 引用了不存在的节点 {fb.node}")
+            if fb.dof not in (1, 2):
+                errs.append(f"*FEEDBACK 的 dof={fb.dof} 只支持 1/2")
+        if self.feedbacks and not self.stage_controls:
+            errs.append("*FEEDBACK 需要配 *STAGE_CONTROL（内核要按控制变量求灵敏度）")
+        for tg in self.stage_targets:
+            if tg.kind in ("DISP", "REACTION"):
+                if tg.node is None or tg.node not in node_ids:
+                    errs.append(f"*STAGE_TARGET {tg.kind} 需要存在的 node")
+                elif tg.dof is None or tg.dof not in (1, 2, 3):
+                    errs.append(f"*STAGE_TARGET 的 dof={tg.dof} 越界")
+            else:
+                if tg.elem is None or tg.elem not in elem_ids:
+                    errs.append(f"*STAGE_TARGET {tg.kind} 需要存在的 elem")
+                if not tg.component:
+                    errs.append(f"*STAGE_TARGET {tg.kind} 需要 component")
+        stage_by_id = {st.id: st for st in self.stages}
+        for c in self.stage_controls:
+            st = stage_by_id.get(c.stage)
+            if st is None:
+                errs.append(f"*STAGE_CONTROL 引用了不存在的施工阶段 {c.stage}")
+            elif not (1 <= c.prestress_index <= len(st.prestresses)):
+                errs.append(
+                    f"*STAGE_CONTROL 的 PRESTRESS 序号 {c.prestress_index} 超出"
+                    f"阶段 {c.stage} 的束数 {len(st.prestresses)}")
+        for sc in self.stage_constraints:
+            if sc.upper > 0.0 and sc.lower > sc.upper:
+                errs.append("*STAGE_CONSTRAINT 的 LOWER 不能大于 UPPER")
+        if self.stage_targets and not self.stage_controls:
+            errs.append("*STAGE_TARGET 需要配 *STAGE_CONTROL（否则没有可调变量）")
+
+        # 内核按 m.stages[stageId-1] 定位阶段，所以 id 必须是 1..N 且与顺序一致。
+        # 有重复 id 时上面已经报过「重复」，这里不再叠一条，避免同一错误报两次。
+        if (stage_ids and len(set(stage_ids)) == len(stage_ids)
+                and stage_ids != list(range(1, len(stage_ids) + 1))):
+            errs.append(
+                f"施工阶段 id 必须按 1,2,…,N 顺序给出（当前 {stage_ids}）——"
+                "内核用 stageId-1 作为下标定位阶段块，跳号会写错阶段或越界")
 
         # 2D 平面索长闭合契约（第十三次 opt-in）：默认 None 时零校验成本。
         # 目标单元必须存在、是 CABLE、T*>0；做不到就显式中文报错，不静默
@@ -981,7 +1427,18 @@ class BridgeSpec(BaseModel):
 
         if self.analysis != "LINEAR":
             out.append("! 分析类型（NONLINEAR = 轴向单元几何非线性 + 索/杆开关）")
-            out.append(f"*ANALYSIS TYPE={self.analysis}")
+            bits = [f"TYPE={self.analysis}"]
+            if self.nonlinear_tol > 0.0:
+                bits.append(f"TOL={self.nonlinear_tol:.6g}")
+            if self.nonlinear_max_iter > 0:
+                bits.append(f"MAXITER={self.nonlinear_max_iter}")
+            if self.nonlinear_load_steps > 0:
+                bits.append(f"STEPS={self.nonlinear_load_steps}")
+            if not self.nonlinear_line_search:
+                bits.append("LINESEARCH=OFF")
+            if not self.nonlinear_throw:
+                bits.append("THROW=OFF")
+            out.append("*ANALYSIS " + " ".join(bits))
             out.append("")
 
         out.append("! 单元类型")
@@ -993,7 +1450,11 @@ class BridgeSpec(BaseModel):
         out.append("! 材料（E:Pa  DENS:kg/m3  给 DENS 即自动计自重）")
         out.append("*MP")
         for m in self.materials:
-            out.append(f"{m.id} E={m.E:.6g} ALPX={m.alpx:.6g} DENS={m.dens:.6g}")
+            line = f"{m.id} E={m.E:.6g} ALPX={m.alpx:.6g} DENS={m.dens:.6g}"
+            # NU 只在显式给定时追加：默认 0 的 .dat 与历史逐字节相同。
+            if m.nu > 0.0:
+                line += f" NU={m.nu:.6g}"
+            out.append(line)
         out.append("")
 
         out.append("! 实常数")
@@ -1014,6 +1475,9 @@ class BridgeSpec(BaseModel):
                 f.append(f"ISTRN={t.istrn:.6g}")
             if t.h_th_mm > 0.0:
                 f.append(f"HTH={t.h_th_mm:.6g}")
+            # 剪切修正系数：只有 >0 才写，默认 K=0 时 .dat 逐字节不变。
+            if t.K > 0.0:
+                f.append(f"K={t.K:.6g}")
             out.append(f"{t.id} " + " ".join(f))
         out.append("")
 
@@ -1049,7 +1513,8 @@ class BridgeSpec(BaseModel):
         out.append("! 边界约束（1=u, 2=v, 3=θ）")
         out.append("*BOUNDARY")
         for b in self.boundaries:
-            line = f"{b.node} {b.dofs} {b.value:.6g}"
+            # 自由度写法先规范化：内核 parseRange("1-2-3") 会静默截成 1..2。
+            line = f"{b.node} {_dof_ranges(b.dofs)} {b.value:.6g}"
             if b.k > 0:
                 line += f" K={b.k:.6g}"
             out.append(line)
@@ -1076,11 +1541,23 @@ class BridgeSpec(BaseModel):
             for ld in self.elem_loads:
                 hi = ld.e_to if ld.e_to is not None else ld.e_from
                 rng = str(ld.e_from) if hi == ld.e_from else f"{ld.e_from}-{hi}"
-                out.append(f"{rng} GY {ld.q:.6g} {ld.q:.6g}")
+                q2 = ld.q if ld.q2 is None else ld.q2
+                out.append(f"{rng} {ld.dir} {ld.q:.6g} {q2:.6g}")
+            out.append("")
+
+        # 显式自重/二期恒载（opt-in）：默认空表时一个字节都不多写。
+        if self.self_weights:
+            out.append("! 显式自重/二期恒载（跟随重力方向，与自动自重相加）")
+            out.append("*SELF_WEIGHT")
+            for sw in self.self_weights:
+                who = "ALL" if sw.elem is None else str(sw.elem)
+                out.append(f"{who} {sw.rule} {sw.value:.6g}")
             out.append("")
 
         member_h = any(t.h_th_mm > 0.0 for t in self.elem_types)
-        if self.creep_rh > 0.0 and self.creep_fcm > 0.0 and (self.creep_h > 0.0 or member_h):
+        jtg_creep = (self.creep_rh > 0.0 and self.creep_fcm > 0.0
+                     and (self.creep_h > 0.0 or member_h))
+        if jtg_creep:
             out.append("! 徐变：JTG 3362 附录 C.2.1。没写湿度时二维阶段不徐变。")
             h_bit = f" H={self.creep_h:.6g}" if self.creep_h > 0.0 else ""
             out.append(
@@ -1088,6 +1565,55 @@ class BridgeSpec(BaseModel):
                 f"RH={self.creep_rh:.6g}{h_bit} "
                 f"FCM={self.creep_fcm:.6g} T0={self.creep_t0:.6g}"
                 + (f" TS={self.shrinkage_ts:.6g}" if self.shrinkage_ts > 0.0 else ""))
+            out.append("")
+
+        # 徐变的解析式模型（非 JTG 规范曲线）：MODEL 非 CURVE 时内核走
+        # φ(t)=φ0·(Δt/(βH+Δt))^power。与上面的 JTG 分支互斥（校验层拦）。
+        if (not jtg_creep) and (self.creep_model
+                                or self.creep_phi0 > 0.0
+                                or self.creep_beta_h > 0.0
+                                or self.creep_power > 0.0):
+            out.append("! 徐变：解析式 φ(t)=φ0·(Δt/(βH+Δt))^power（opt-in）")
+            kv = [f"MODEL={self.creep_model or 'USER'}"]
+            if self.creep_phi0 > 0.0:
+                kv.append(f"PHI0={self.creep_phi0:.6g}")
+            if self.creep_t0 > 0.0:
+                kv.append(f"T0={self.creep_t0:.6g}")
+            if self.creep_beta_h > 0.0:
+                kv.append(f"BETA_H={self.creep_beta_h:.6g}")
+            if self.creep_power > 0.0:
+                kv.append(f"POWER={self.creep_power:.6g}")
+            out.append("*CREEP_MODEL " + " ".join(kv))
+            out.append("")
+
+        # 用户徐变时间曲线（MODEL=CURVE 插值）：点给定时内核按时间线性内插。
+        if self.creep_curve:
+            out.append("! 徐变时间曲线（t d, φ；MODEL=CURVE 内插，opt-in）")
+            out.append("*CREEP_CURVE")
+            for t, phi in self.creep_curve:
+                out.append(f"{t:.6g} {phi:.6g}")
+            out.append("")
+
+        # 收缩的解析式模型与时间曲线（与徐变同构，键名不同）。
+        if (self.shrinkage_model or self.shrinkage_ecs_inf > 0.0
+                or self.shrinkage_alpha_ds > 0.0 or self.shrinkage_power > 0.0):
+            out.append("! 收缩：解析式 εcs(t)=εcs∞·(Δt/(αds+Δt))^power（opt-in）")
+            kv = [f"MODEL={self.shrinkage_model or 'USER'}"]
+            if self.shrinkage_ecs_inf > 0.0:
+                kv.append(f"ECS_INF={self.shrinkage_ecs_inf:.6g}")
+            if self.shrinkage_ts > 0.0:
+                kv.append(f"TS={self.shrinkage_ts:.6g}")
+            if self.shrinkage_alpha_ds > 0.0:
+                kv.append(f"ALPHA_DS={self.shrinkage_alpha_ds:.6g}")
+            if self.shrinkage_power > 0.0:
+                kv.append(f"POWER={self.shrinkage_power:.6g}")
+            out.append("*SHRINKAGE_MODEL " + " ".join(kv))
+            out.append("")
+        if self.shrinkage_curve:
+            out.append("! 收缩时间曲线（t d, εcs；MODEL=CURVE 内插，opt-in）")
+            out.append("*SHRINKAGE_CURVE")
+            for t, ecs in self.shrinkage_curve:
+                out.append(f"{t:.6g} {ecs:.6g}")
             out.append("")
 
         # 2D 温度荷载（opt-in）：默认 None / 空表时一个字节都不多写。
@@ -1104,10 +1630,37 @@ class BridgeSpec(BaseModel):
                     out.append(f"{es} {t.kind} {t.dT:.6g}")
             out.append("")
 
+        # 规范竖向温度梯度（opt-in）：与 GRADIENT 不是一回事，见 TempProfileDef。
+        if self.temp_profiles:
+            out.append("! 规范竖向温度梯度（顶面 T1、深度 A 处 T2、到 B 归零）")
+            out.append("*TEMP_PROFILE")
+            for tp in self.temp_profiles:
+                for es in _expand_elem_selector(tp.elements):
+                    kv = [f"T1={tp.T1:.6g}", f"T2={tp.T2:.6g}",
+                          f"A={tp.A:.6g}"]
+                    if tp.B > 0.0:
+                        kv.append(f"B={tp.B:.6g}")
+                    if tp.H > 0.0:
+                        kv.append(f"H={tp.H:.6g}")
+                    out.append(f"{es} " + " ".join(kv))
+            out.append("")
+
         out.append("! 自重开关（必须显式给出：求解器 gy 默认 -9.81）")
         out.append("*GRAVITY")
         out.append(f"0 {self.gravity:.6g}")
         out.append("")
+
+        # 多自由度约束方程（opt-in）：罚函数实现，先给罚系数再给方程。
+        if self.ces:
+            if self.ce_penalty > 0.0:
+                out.append("! 约束方程罚系数（缺省由内核按最大对角元自动取 1e8·max")
+                out.append(f"*CE_PARAMETER PENALTY={self.ce_penalty:.6g}")
+            out.append("! 约束方程 Σcoef·u = constant（多重约束/刚臂/主从）")
+            out.append("*CE")
+            for ce in self.ces:
+                terms = " ".join(f"{n} {d} {c:.6g}" for n, d, c in ce.terms)
+                out.append(f"{ce.id} {ce.constant:.6g} {terms}")
+            out.append("")
 
         # 2D 分项预应力损失（第十次 opt-in）：默认空表时一个字节都不多写。
         # 内核在整份 .dat 读完后才解析 LOSSREF，故表与束出现在施工阶段之前
@@ -1177,6 +1730,131 @@ class BridgeSpec(BaseModel):
                         out.append(ps.to_dat(s.id))
                 out.append("")
 
+            # 阶段内支座体系转换（支架/临时支墩的增与拆）：内核先移除后添加。
+            if any(s.added_boundaries for s in self.stages):
+                out.append("! 阶段内新增约束（支架/临时支墩）")
+                out.append("*STAGE_BOUNDARY")
+                for s in self.stages:
+                    for b in s.added_boundaries:
+                        bits = [str(s.id), f"NODE={b.node}",
+                                f"DOF={_dof_ranges(b.dofs)}"]
+                        if b.value:
+                            bits.append(f"VALUE={b.value:.6g}")
+                        out.append(" ".join(bits))
+                out.append("")
+            if any(s.removed_boundaries for s in self.stages):
+                out.append("! 阶段内解除约束（落架/体系转换）")
+                out.append("*STAGE_UNBOUNDARY")
+                for s in self.stages:
+                    for b in s.removed_boundaries:
+                        out.append(f"{s.id} NODE={b.node} DOF={_dof_ranges(b.dofs)}")
+                out.append("")
+
+            # 阶段内卸除已累计荷载（施工临时堆载、张拉设备反力）。
+            if any(s.unloads for s in self.stages):
+                out.append("! 阶段内卸除已累计荷载")
+                out.append("*STAGE_UNLOAD")
+                for s in self.stages:
+                    for u in s.unloads:
+                        if u.elems:
+                            out.append(f"{s.id} ELEM={_int_ranges(u.elems)}")
+                        else:
+                            out.append(f"{s.id} NODE={u.node} "
+                                       f"DOF={_dof_ranges(u.dofs)}")
+                out.append("")
+
+            # 阶段内直接给徐变/收缩（与 TIME 互斥：内核写 TIME 时走龄期曲线）。
+            if any(s.creep_specs for s in self.stages):
+                out.append("! 阶段内徐变折减 E=E0/(1+χ·φ)（不写 TIME 时生效）")
+                out.append("*STAGE_CREEP")
+                for s in self.stages:
+                    for cs in s.creep_specs:
+                        who = "ALL" if not cs.elems else _int_ranges(cs.elems)
+                        out.append(f"{s.id} {who} PHI={cs.phi:.6g} "
+                                   f"CHI={cs.chi:.6g}")
+                out.append("")
+            if any(s.shrinkage_specs for s in self.stages):
+                out.append("! 阶段内收缩应变（正值缩短）")
+                out.append("*STAGE_SHRINKAGE")
+                for s in self.stages:
+                    for sh in s.shrinkage_specs:
+                        who = "ALL" if not sh.elems else _int_ranges(sh.elems)
+                        out.append(f"{s.id} {who} ECS={sh.ecs:.6g}")
+                out.append("")
+
+            # 阶段内竖向温度梯度：顶层 *TEMP_PROFILE 在阶段里会被内核清空，
+            # 所以阶段算温度必须写这一段。
+            if any(s.temp_profiles for s in self.stages):
+                out.append("! 阶段内竖向温度梯度（顶层 *TEMP_PROFILE 不参与阶段）")
+                out.append("*STAGE_TEMP_PROFILE")
+                for s in self.stages:
+                    for tp in s.temp_profiles:
+                        # 阶段段的 who 由 parseIntList 解析，支持 "1-5"/"1,3"/ALL，
+                        # 与顶层 *TEMP_PROFILE 的 parseRange 不同，故原样透传。
+                        es = "ALL" if not tp.elements or tp.elements.upper() == "ALL" \
+                            else tp.elements.strip()
+                        kv = [f"T1={tp.T1:.6g}", f"T2={tp.T2:.6g}",
+                              f"A={tp.A:.6g}"]
+                        if tp.B > 0.0:
+                            kv.append(f"B={tp.B:.6g}")
+                        if tp.H > 0.0:
+                            kv.append(f"H={tp.H:.6g}")
+                        out.append(f"{s.id} {es} " + " ".join(kv))
+                out.append("")
+
+        # 预拱度反算 / 实测反馈 / 正装-倒拆迭代（opt-in，全部需 example_stage.exe
+        # 的对应开关才真正运行；这里只保证输入契约能写出来）。
+        if self.cambers:
+            out.append("! 预拱度反算目标（example_stage.exe --camber-iterate 才执行）")
+            out.append("*CAMBER")
+            for c in self.cambers:
+                out.append(f"{c.node} {c.dof} {c.target:.6g}")
+            out.append("")
+        if self.feedbacks:
+            out.append("! 实测反馈（example_stage.exe --feedback 才执行）")
+            out.append("*FEEDBACK")
+            for f in self.feedbacks:
+                out.append(f"{f.node} {f.dof} {f.measured:.6g}")
+            out.append("")
+        if self.stage_targets:
+            out.append("! 正装-倒拆迭代的目标响应（配合 *STAGE_CONTROL）")
+            out.append("*STAGE_TARGET")
+            for tg in self.stage_targets:
+                bits = [f"TYPE={tg.kind}", f"VALUE={tg.value:.6g}"]
+                if tg.kind in ("DISP", "REACTION"):
+                    bits += [f"NODE={tg.node}", f"DOF={tg.dof}"]
+                else:
+                    bits += [f"ELEM={tg.elem}", f"COMPONENT={tg.component}",
+                             f"END={tg.end}"]
+                if tg.weight != 1.0:
+                    bits.append(f"WEIGHT={tg.weight:.6g}")
+                out.append(" ".join(bits))
+            out.append("")
+        if self.stage_controls:
+            out.append("! 正装-倒拆迭代的控制变量（阶段 + 第几束预应力）")
+            out.append("*STAGE_CONTROL")
+            for c in self.stage_controls:
+                bits = [f"STAGE={c.stage}", f"PRESTRESS={c.prestress_index}"]
+                if c.upper > 0.0:
+                    bits += [f"LOWER={c.lower:.6g}", f"UPPER={c.upper:.6g}"]
+                out.append(" ".join(bits))
+            out.append("")
+        if self.stage_constraints:
+            out.append("! 带上下界的阶段目标约束")
+            out.append("*STAGE_CONSTRAINT")
+            for sc in self.stage_constraints:
+                tg = sc.target
+                bits = [f"TYPE={tg.kind}", f"VALUE={tg.value:.6g}"]
+                if tg.kind in ("DISP", "REACTION"):
+                    bits += [f"NODE={tg.node}", f"DOF={tg.dof}"]
+                else:
+                    bits += [f"ELEM={tg.elem}", f"COMPONENT={tg.component}",
+                             f"END={tg.end}"]
+                if sc.upper > 0.0:
+                    bits += [f"LOWER={sc.lower:.6g}", f"UPPER={sc.upper:.6g}"]
+                out.append(" ".join(bits))
+            out.append("")
+
         if self.lanes:
             out.append("! 车道荷载（JTG D60 影响线最不利布载包络）")
             out.append("*LANE_LOAD")
@@ -1194,6 +1872,10 @@ class BridgeSpec(BaseModel):
                 parts.append(f"DIR={ln.dir}")
                 if ln.method != "LINEAR":
                     parts.append(f"METHOD={ln.method}")
+                # 冲击系数：1.0 表示交给内核按竖弯基频自动取 1+μ；
+                # 显式给别的值就直接写 IMPACT（已是 1+μ，不是 μ）。
+                if ln.impact != 1.0:
+                    parts.append(f"IMPACT={ln.impact:.6g}")
                 out.append(" ".join(parts))
             out.append("")
 

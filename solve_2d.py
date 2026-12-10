@@ -250,6 +250,16 @@ class Solve2DResult:
     opt: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": opt_2d.SOURCE})
+    # 2D 非线性预拱度迭代（opt-in）：读 <stem>_camber_iterated.txt。
+    # 默认 "not_requested"；只解析内核迭代结果，不由 Python 反算预抛高。
+    camber: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
+    # 2D 实测反馈修正（opt-in）：读 <stem>_feedback.txt。
+    feedback: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
+    # 2D 正装-倒拆迭代（opt-in）：读 <stem>_iterate.txt。
+    stage_iterate: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
 
     def modal_tables(self) -> dict[str, dict[str, Any]]:
         """报告 / 界面同源的表；无可用结果时为空 dict。
@@ -385,6 +395,85 @@ def _parse_stages(txt: str) -> list[dict[str, Any]]:
         except (ValueError, IndexError):
             continue
     return stages
+
+
+def _parse_camber_txt(txt: str) -> dict[str, Any]:
+    """解析 `_camber_iterated.txt`：ITER + 逐节点预拱度表。
+
+    内核已算完 LM 迭代，这里只搬运数字：不重算 Jacobian、不重跑阶段。
+    """
+    out: dict[str, Any] = {"status": "ok", "nodes": {}, "iterations": 0}
+    for raw in txt.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if parts[0].upper() == "ITER" and len(parts) >= 2:
+            out["iterations"] = int(float(parts[1]))
+            continue
+        if parts[0].lower() == "node":
+            continue
+        if len(parts) >= 5:
+            try:
+                out["nodes"][int(float(parts[0]))] = {
+                    "dof": int(float(parts[1])),
+                    "camber": float(parts[2]),
+                    "final_displacement": float(parts[3]),
+                    "target": float(parts[4])}
+            except ValueError:
+                continue
+    if not out["nodes"]:
+        out["status"] = "empty"
+    return out
+
+
+def _parse_feedback_txt(txt: str) -> dict[str, Any]:
+    """解析 `_feedback.txt`：NODE/DOF/MEASURED/CURRENT/DERIVATIVE/CORRECTION。"""
+    out: dict[str, Any] = {"status": "ok"}
+    keymap = {"NODE": ("node", int), "DOF": ("dof", int),
+              "MEASURED": ("measured", float), "CURRENT": ("current", float),
+              "DERIVATIVE": ("derivative", float),
+              "CORRECTION": ("correction", float)}
+    for raw in txt.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        hit = keymap.get(parts[0].upper())
+        if hit is None:
+            continue
+        try:
+            out[hit[0]] = hit[1](float(parts[1]))
+        except ValueError:
+            continue
+    if "correction" not in out:
+        out["status"] = "empty"
+    return out
+
+
+def _parse_iterate_txt(txt: str) -> dict[str, Any]:
+    """解析 `_iterate.txt`：ITER / CONTROL k scale / TARGET j value。"""
+    out: dict[str, Any] = {"status": "ok", "scales": {}, "targets": {},
+                           "iterations": 0}
+    for raw in txt.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        try:
+            if parts[0].upper() == "ITER" and len(parts) >= 2:
+                out["iterations"] = int(float(parts[1]))
+            elif parts[0].upper() == "CONTROL" and len(parts) >= 3:
+                out["scales"][int(float(parts[1]))] = float(parts[2])
+            elif parts[0].upper() == "TARGET" and len(parts) >= 3:
+                out["targets"][int(float(parts[1]))] = float(parts[2])
+        except (ValueError, IndexError):
+            continue
+    if not out["scales"]:
+        out["status"] = "empty"
+    return out
 
 
 def _parse_lane_envelope(txt: str) -> dict[tuple[int, str], dict[str, float]]:
@@ -529,6 +618,9 @@ def solve_2d(
     opt_detail: bool = False,
     compact_dat: bool = False,
     diagram_tables: bool = False,
+    camber_iterate: bool = False,
+    feedback: bool = False,
+    stage_iterate: bool = False,
 ) -> Solve2DResult:
     """求解一个 BridgeSpec，返回 `Solve2DResult`。
 
@@ -687,6 +779,28 @@ def solve_2d(
             _flags.append("--stage-loss-detail")
         if stage_force_detail:
             _flags.append("--stage-prestress-force")
+        # 三个互斥的迭代/反算模式：内核是 if/else 链，同时给只会跑第一个。
+        _modes = [n for n, v in (("camber_iterate", camber_iterate),
+                                 ("feedback", feedback),
+                                 ("stage_iterate", stage_iterate)) if v]
+        if len(_modes) > 1:
+            raise ValueError(
+                "camber_iterate / feedback / stage_iterate 三者互斥"
+                f"（收到 {_modes}）；内核 example_stage 只在 if/else 里跑第一个。")
+        if camber_iterate and not getattr(spec, "cambers", None):
+            raise ValueError(
+                "camber_iterate=True 但模型没有 *CAMBER：预拱度反算需要显式目标"
+                "（BridgeSpec.cambers）")
+        if stage_iterate and not (getattr(spec, "stage_targets", None)
+                                  and getattr(spec, "stage_controls", None)):
+            raise ValueError(
+                "stage_iterate=True 但模型缺 *STAGE_TARGET 或 *STAGE_CONTROL")
+        if feedback and not getattr(spec, "feedbacks", None):
+            raise ValueError("feedback=True 但模型没有 *FEEDBACK")
+        if camber_iterate:
+            _flags.append("--camber-iterate")
+        if stage_iterate:
+            _flags.append("--iterate")
         _extra = (_flags or None)
         stdout = _run(exe, dat_name, out, timeout, extra_args=_extra)
         if stage_loss_detail:
@@ -713,7 +827,13 @@ def solve_2d(
                                                 errors="replace"))
             res.diagnostics.append(
                 loss2d.force_status_text(res.prestress_stage_force))
-        stages_path = out / (dat_path.stem + "_stages.txt")
+        # 迭代/反算模式下内核写的是另一个文件名，不能再去读 _stages.txt。
+        if camber_iterate:
+            stages_path = out / (dat_path.stem + "_stages_camber_iterated.txt")
+        elif stage_iterate:
+            stages_path = out / (dat_path.stem + "_stages_iterated.txt")
+        else:
+            stages_path = out / (dat_path.stem + "_stages.txt")
         if not stages_path.is_file():
             raise SolverUnavailable2D(
                 f"内核未写出施工阶段结果 {stages_path.name}。\n{stdout}")
@@ -739,6 +859,50 @@ def solve_2d(
             f"施工阶段正装（{len(stages)} 个阶段，增量法）：成桥态取最后一个阶段的"
             "累计内力，与三维 final_beam 语义一致，可和活载包络配对组合。"
             + creep_note)
+
+        # 三个 opt-in 模式的机读产物（内核已算完，这里只解析）。
+        if camber_iterate:
+            p = out / (dat_path.stem + "_camber_iterated.txt")
+            if p.is_file():
+                res.camber = _parse_camber_txt(
+                    p.read_text(encoding="utf-8", errors="replace"))
+                res.diagnostics.append(
+                    f"非线性预拱度反算：{len(res.camber.get('nodes') or {})} 个节点，"
+                    f"迭代 {res.camber.get('iterations', 0)} 次（目标=成桥总位移）。")
+            else:
+                res.camber = {"status": "no_output", "stdout": (stdout or "")[-500:]}
+                res.diagnostics.append(
+                    "预拱度反算未产出 _camber_iterated.txt，见内核 stdout。")
+        if stage_iterate:
+            p = out / (dat_path.stem + "_iterate.txt")
+            if p.is_file():
+                res.stage_iterate = _parse_iterate_txt(
+                    p.read_text(encoding="utf-8", errors="replace"))
+                res.diagnostics.append(
+                    "正装-倒拆迭代：控制变量 "
+                    f"{len(res.stage_iterate.get('scales') or {})} 个，"
+                    f"迭代 {res.stage_iterate.get('iterations', 0)} 次。")
+            else:
+                res.stage_iterate = {"status": "no_output",
+                                     "stdout": (stdout or "")[-500:]}
+                res.diagnostics.append(
+                    "正装-倒拆迭代未产出 _iterate.txt，见内核 stdout。")
+        if feedback:
+            # 反馈是「查询」不是「另一种正装」：主求解照旧跑，这里再单跑一次。
+            fb_stdout = _run(exe, dat_name, out, timeout, extra_args=["--feedback"])
+            p = out / (dat_path.stem + "_feedback.txt")
+            if p.is_file():
+                res.feedback = _parse_feedback_txt(
+                    p.read_text(encoding="utf-8", errors="replace"))
+                res.diagnostics.append(
+                    "实测反馈修正：当前响应 "
+                    f"{res.feedback.get('current')}，灵敏度 "
+                    f"{res.feedback.get('derivative')}，修正量 "
+                    f"{res.feedback.get('correction')}。")
+            else:
+                res.feedback = {"status": "no_output",
+                                "stdout": (fb_stdout or "")[-500:]}
+                res.diagnostics.append("反馈修正未产出 _feedback.txt，见内核 stdout。")
     else:
         exe = _find_exe("example_mixed.exe")
         if exe is None:
