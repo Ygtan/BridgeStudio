@@ -1,6 +1,6 @@
 3D 段内键位级对账报告
 ============================================================
-通过 40/40，SKIP 0，失败 0
+通过 45/45，SKIP 0，失败 0
 
 口径：内核键清单现扫 readModel3D / readCfg；可触达 = 字段存在 + 写出侧有字面量；真跑锚点覆盖 REFERENCE / STAGE / COMPLETION 三种基底与优化/体系守卫键。
 
@@ -49,3 +49,8 @@
   - C8 TMIN = MINABS
   - C8 OBJECTIVE=MINENERGY
   - C8 SYSGUARD 三条限值出现
+  - C9 产物原文能被 _read_stability 读到
+  - C9 文件名按 BASIS 定优先级（不先到先得）
+  - C9 有产物时报告出「极值点稳定路径」章
+  - C9 表 49 行、8 列、列名含 λ/CTRL/PIVOT
+  - C9 无产物时不出章（默认零污染）

@@ -21,6 +21,10 @@ P0~P2 打通的是「前处理能把参数写进 `.dat`」；反过来的一面�
    ``pipeline`` 主求解链读它并进结果容器；``module`` 有独立解析模块但当前
    没有主链接线点；``redundant`` 内核另有产物/另一条路径覆盖同一能力
    （表里必须写明**覆盖者**，同样要可验证）；``gap`` 没人读也没有等价覆盖。
+4. **``pipeline`` 要拿接线点说话**。条目可选写 ``reader="mod.entry"``，写了就
+   必须能验（模块在 + 有 ``def`` + 可调用 + 源码里出现该产物名）；``alt_parser``
+   是同产物的第二解析入口，同样要能验。未写的条目不判 FAIL，但已写/总数
+   会算出来写进报告 —— 覆盖率是进度，不是「已全部验证」的许可。
 
 本脚本不改任何代码、不跑求解，只做静态对账 + 少量 import 自检。
 """
@@ -61,12 +65,18 @@ PRODUCTS: list[dict[str, Any]] = [
          parser=("fem_eigen_cable", "parse_cable_result"), status="pipeline",
          note="下料索长 / 成桥索力 / 预抬高 / 制造线形 / 成桥位移，一处读全"),
     dict(prod="_stability.txt", writer="cable_solver.cpp（全过程弧长法）",
-         parser=("stability_3d", "parse_stability_file"), status="module",
-         note="解析器只吃 [STABILITY] 段行；当前只有守 Verification 脚本在调，"
-              "主链未接线点是真实状态，不冒充已进计算书"),
+         parser=("stability_3d", "parse_stability_file"), status="pipeline",
+         reader="fem_eigen_cable._read_stability",
+         note="第 59 条接线：solve_cable_bridge 末尾读它 → res['stability'] → "
+              "SolveResult.stability → report_3d「极值点稳定路径」章；"
+              "无产物时返回空 dict 不出章"),
     dict(prod="_stage_stability.txt", writer="cable_solver.cpp（阶段稳定）",
-         parser=("ansys_stage_stability", "parse_fem_stability"),
-         status="module", note="阶段稳定全过程，同上：模块在、主链未接"),
+         parser=("stability_3d", "parse_stability_text"), status="pipeline",
+         reader="fem_eigen_cable._read_stability",
+         alt_parser=("ansys_stage_stability", "parse_fem_stability"),
+         note="STABASIS=STAGE 时主链按 BASIS 优先读它（避免与 REFERENCE 的同目录"
+              "旧文件先到先得串数据）；但 [STAGES] 中间态段只有 alt_parser "
+              "ansys_stage_stability 能读，那一条仍停在 module 侧"),
 
     # ---- example_3d_grillage / report / influence ------------------------
     dict(prod="_summary.txt", writer="example_3d_grillage.cpp（3D 主产物）",
@@ -227,6 +237,66 @@ def main() -> int:
     check("C3 每个「有解析器」的声明都可验证（模块存在 + 出现产物名 + 入口可调用）",
           not bad, "; ".join(bad)[:200] or f"{len([p for p in PRODUCTS if p['parser']])} 条全过")
 
+    # ---- alt_parser：同一产物还有第二个解析入口，也要能验 ----
+    bad_alt: list[str] = []
+    for p in PRODUCTS:
+        alt = p.get("alt_parser")
+        if not alt:
+            continue
+        mod, entry = alt
+        f = ROOT / f"{mod}.py"
+        if not f.is_file():
+            bad_alt.append(f"{p['prod']}：alt 模块 {mod}.py 不存在")
+        elif p["prod"] not in f.read_text(encoding="utf-8", errors="replace"):
+            bad_alt.append(f"{p['prod']}：alt 模块 {mod}.py 里没出现这个名字")
+        else:
+            try:
+                m = __import__(mod)
+                if not callable(getattr(m, entry, None)):
+                    bad_alt.append(f"{p['prod']}：alt {mod}.{entry} 不可调用")
+            except Exception as exc:                   # noqa: BLE001
+                bad_alt.append(f"{p['prod']}：alt import {mod} 失败（{exc}）")
+    check("C4 alt_parser（同产物第二解析入口）同样可验证",
+          not bad_alt, "; ".join(bad_alt)[:160]
+          or f"{len([p for p in PRODUCTS if p.get('alt_parser')])} 条")
+
+    # ---- reader：pipeline 的「接线点」必须是真函数，不是文档里的一句话 ----
+    # 口径：声明了 reader 的就必须可验证（模块在 + 有 def + 可调用 + 源码里出现
+    # 该产物名，证明它真的碰这个文件名）。未声明的不判 FAIL —— 历史条目尚未逐条
+    # 补接线点，这个数字如实写进报告，不拿它冒充「已全部验证」。
+    bad_rd: list[str] = []
+    for p in PRODUCTS:
+        rd = p.get("reader")
+        if not rd:
+            continue
+        if "." not in rd:
+            bad_rd.append(f"{p['prod']}：reader 要写成 mod.entry，收到「{rd}」")
+            continue
+        mod, entry = rd.split(".", 1)
+        f = ROOT / f"{mod}.py"
+        if not f.is_file():
+            bad_rd.append(f"{p['prod']}：reader 模块 {mod}.py 不存在")
+            continue
+        src = f.read_text(encoding="utf-8", errors="replace")
+        if f"def {entry}(" not in src:
+            bad_rd.append(f"{p['prod']}：{mod}.py 里没有 def {entry}(")
+            continue
+        if p["prod"] not in src:
+            bad_rd.append(f"{p['prod']}：{mod}.py 里没出现这个产物名，"
+                          f"说明它读的不是这个文件")
+            continue
+        try:
+            m = __import__(mod)
+            if not callable(getattr(m, entry, None)):
+                bad_rd.append(f"{p['prod']}：{mod}.{entry} 不可调用")
+        except Exception as exc:                       # noqa: BLE001
+            bad_rd.append(f"{p['prod']}：import {mod} 失败（{exc}）")
+    n_rd = len([p for p in PRODUCTS if p.get("reader")])
+    n_pl = len([p for p in PRODUCTS if p["status"] == "pipeline"])
+    check("C5 声明了 reader 的接线点都可验证（模块 + def + 可调用 + 出现产物名）",
+          not bad_rd, "; ".join(bad_rd)[:220]
+          or f"{n_rd}/{n_pl} 条 pipeline 已写成可验接线点，其余为历史条目")
+
     # ---- 逐条验证 redundant 的「覆盖者」也真的被读 ----
     prod_parser = {p["prod"]: p.get("parser") for p in PRODUCTS}
     bad2: list[str] = []
@@ -239,14 +309,14 @@ def main() -> int:
             continue
         if cov not in prod_parser or not prod_parser[cov]:
             bad2.append(f"{p['prod']}：覆盖者 {cov} 自己也没有解析器")
-    check("C4 每条 redundant 都写了覆盖者，且覆盖者自己真的被读",
+    check("C6 每条 redundant 都写了覆盖者，且覆盖者自己真的被读",
           not bad2, "; ".join(bad2)[:160] or "2 条全过")
 
     # ---- 状态四分的分布 ----
     cnt: dict[str, int] = {}
     for p in PRODUCTS:
         cnt[p["status"]] = cnt.get(p["status"], 0) + 1
-    check("C5 状态四分无未知值且 gap 为 0",
+    check("C7 状态四分无未知值且 gap 为 0",
           set(cnt) <= {"pipeline", "module", "redundant", "gap"}
           and cnt.get("gap", 0) == 0,
           "、".join(f"{k}={v}" for k, v in sorted(cnt.items())))
@@ -259,7 +329,7 @@ def main() -> int:
     detail = "\n".join(
         f"  {p['prod']:<24} "
         f"{('.' + p['parser'][0] + '.' + p['parser'][1]) if p['parser'] else '—':<48}"
-        f" {p['note']}" for p in PRODUCTS)
+        f" {p.get('reader') or '':<34} {p['note']}" for p in PRODUCTS)
     head = [
         "输出侧对账报告（OUTPUT_PARITY）",
         "=" * 78,
@@ -273,12 +343,15 @@ def main() -> int:
         "     redundant（另有覆盖，须写 covered_by 且覆盖者自己也被读）/ gap（真空缺）。",
         "  4. module 与 redundant 都不是「已全部打通」的遁词：前者缺接线点、后者缺独立",
         "     出入口，都如实写在说明里，不升格、不粉饰。",
+        "  5. reader 是「接线点」证据：写了就必须是真函数（模块在 + def 在 + 可调用 +",
+        "     源码里出现产物名）。未写的不判 FAIL，但覆盖率算出来写在判据明细里，",
+        "     不拿「大部分都有」冒充「已验证」。alt_parser 是同产物第二解析入口，同样可验。",
         "",
         "产物 × 状态 × 写出者",
         "-" * 78,
         rows,
         "",
-        "产物 × 解析入口 × 说明",
+        "产物 × 解析入口 × 接线点 × 说明",
         "-" * 78,
         detail,
         "",

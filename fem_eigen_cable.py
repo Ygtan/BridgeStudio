@@ -318,7 +318,38 @@ def solve_cable_bridge(model, out_dir: str | Path,
     res["stdout"] = proc.stdout
     res["returncode"] = proc.returncode
     res["converged"] = bool(res["meta"].get("converged", 0))
+    # 极值点稳定路径：`*CABLE_BRIDGE STABILITY=1` 时内核另写一份独立文件，
+    # 不在这份 `_cable.txt` 里。三种 BASIS 的落点不同，这里按存在性取，
+    # 取不到就给空 dict —— 报告层据此不出章，不补 λ、不冒充有结论。
+    #   REFERENCE / COMPLETION → `<stem>_stability.txt`
+    #   STAGE                  → `<stem>_stage_stability.txt`（另含 [STAGES] 段）
+    res["stability"] = _read_stability(
+        out, dat.stem,
+        basis=getattr(getattr(model, "cable_bridge", None), "stab_basis", "") or "")
     return res
+
+
+def _read_stability(out: Path, stem: str, basis: str = "") -> dict:
+    """读稳定产物原文并解析。没有产物时返回空 dict（不是 ERROR 段）。
+
+    文件名按 BASIS 定优先级，不按"谁先存在"：STAGE 基底写
+    `<stem>_stage_stability.txt`，另两种写 `<stem>_stability.txt`。
+    两种文件可能同时留在同一次求解目录里（先跑 REFERENCE 再跑 STAGE），
+    先到先得会把上一次的量当成这一次的 —— 那是静默串数据。
+    """
+    import stability_3d
+    if (basis or "").upper() == "STAGE":
+        names = (f"{stem}_stage_stability.txt", f"{stem}_stability.txt")
+    else:
+        names = (f"{stem}_stability.txt", f"{stem}_stage_stability.txt")
+    for name in names:
+        p = out / name
+        if p.is_file():
+            got = stability_3d.parse_stability_text(
+                p.read_text(encoding="utf-8", errors="replace"))
+            got["source_file"] = name
+            return got
+    return {}
 
 
 # ---------------------------------------------------------------- CLI 自检

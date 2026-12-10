@@ -2186,6 +2186,23 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                 status_text(cv) + "。本次不出曲率表；这不表示 κ0 为零，"
                 "只表示没有可解析的内核证据。")})
 
+    # 极值点稳定路径（opt-in）：只有模型给了 `STABILITY=1` 且内核真写了产物，
+    # `res.stability` 才非空。空 dict = 没请求，不出章、不补 λ、不拿线性屈曲 λ 冒充。
+    if res.stability:
+        from stability_3d import stability_report_table, stability_report_text
+        st_tab = stability_report_table(res.stability)
+        blocks.append({"type": "h1", "text": "极值点稳定路径"})
+        blocks.append({"type": "p", "text": stability_report_text(res.stability)})
+        if st_tab:
+            tabs["stability_path"] = st_tab
+            blocks.append({"type": "table", "key": "stability_path"})
+            blocks.append({"type": "note", "text": st_tab["note"]})
+        else:
+            blocks.append({"type": "note", "text": (
+                "本次不出平衡路径表：内核产物里没有平衡点。"
+                "这不表示结构稳定，只表示没有可解析的路径点 —— "
+                "错误码见上一段，不补 0、不插值。")})
+
     if opt:
         from cable_opt import opt_table
 

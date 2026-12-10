@@ -198,6 +198,9 @@ def _adapt_cable(model: Any, raw: dict, res: SolveResult) -> None:
     # 由 fem_eigen_cable 统一写 no_opt_section。
     res.cable_opt = dict(raw.get("cable_opt") or
                          empty_cable_opt("no_opt_section"))
+    # 极值点稳定路径：只有 `STABILITY=1` 才有独立产物。空 dict = 没请求，
+    # 报告层不出章；有产物但 STATUS/CONVERGED 不佳时照收，由报告如实写。
+    res.stability = dict(raw.get("stability") or {})
     meta = dict(raw.get("meta") or {})
     res.meta = meta
     res.converged = bool(raw.get("converged"))

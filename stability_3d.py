@@ -258,25 +258,37 @@ def stability_path_table(result: dict[str, Any]) -> list[list[Any]] | None:
             for p in result["points"]]
 
 
-def parse_stability_file(path: str | Path) -> dict[str, Any]:
-    """读一个**完整的**稳定产物文件，返回与 `parse_stability_section` 同形的字典。
+def stability_report_table(result: dict[str, Any]) -> dict[str, Any] | None:
+    """把解析结果转成 `report_3d` 四出口共用的表结构（headers/rows）。
 
-    两个文件名面量共用这一段格式，必须分清，不能混：
-
-    * ``<stem>_stability.txt`` —— ``cable_solver.exe`` 的 ``STABASIS=REFERENCE``
-      （默认）与 ``COMPLETION`` 独立模式走 ``runStabilityMode`` 写的文件；
-    * ``<stem>_stage_stability.txt`` —— ``STABASIS=STAGE`` 走另一支，
-      由 ``ansys_stage_stability.parse_fem_stability`` 读（那里还要一起读
-      ``[STAGES]`` 段，所以不复用本函数）。
-
-    本函数只做「整文件 → 段行」，段解析仍走 :func:`parse_stability_section`，
-    不重算 λ、不判极值点、不补零。
+    与 :func:`stability_path_table` 同源，只换渲染口径：状态无平衡点一律
+    返回 ``None``，由调用方写显式中文，不摆只有表头的空表。
     """
-    p = Path(path)
-    if not p.is_file():
-        out = empty_stability("no_stability_file")
-        return out
-    text = p.read_text(encoding="utf-8", errors="replace")
+    rows = stability_path_table(result)
+    if not rows:
+        return None
+    return {
+        "title": "平衡路径（球面弧长法全过程）",
+        "headers": ["步", "λ", "CTRL", "残差", "迭代", "ds", "PIVOT", "收敛"],
+        "rows": [[v if isinstance(v, int) else f"{v:.6g}" for v in r] for r in rows],
+        "note": (
+            "λ 是**参考荷载放大倍数**，不是规范意义上的稳定安全系数；"
+            "极限点由 λ 的转折判定，不是拿某个 λ 与限值比较。"
+            "CTRL 是控制自由度的位移：BASIS=reference_configuration 时为绝对位移，"
+            "BASIS=completion_state 时为**相对成桥态的增量**，BASIS=stage_state 时"
+            "为相对该阶段中间态的增量 —— 三者不可互相比较。"
+            "PIVOT 是全矩阵 LU 对角量级比（约束自由度已置 1），只反映病态程度，"
+            "不是奇异判据。" + BOUNDARY_NOTE)
+    }
+
+
+def parse_stability_text(text: str) -> dict[str, Any]:
+    """解析一份稳定产物文件的**原文**，返回与 `parse_stability_section` 同形的字典。
+
+    与 `parse_stability_file` 的差别只有入口类型（文本 / 路径）：报告层手里
+    常常是已经读进来的文本（求解结果里带着产物原文），不必为了复用解析器
+    再写一个临时文件 —— 写临时文件会让"报告读的是哪一版产物"说不清。
+    """
     lines = text.splitlines()
     # 只截出 [STABILITY] 到下一个段头之间的行；文件里可能还有 [BUCKLING] 等段。
     body: list[str] = []
@@ -289,9 +301,28 @@ def parse_stability_file(path: str | Path) -> dict[str, Any]:
         if inside:
             body.append(s)
     if not body:
-        out = empty_stability("no_stability_section")
-        return out
+        return empty_stability("no_stability_section")
     return parse_stability_section(body)
+
+
+def parse_stability_file(path: str | Path) -> dict[str, Any]:
+    """读一个**完整的**稳定产物文件，返回与 `parse_stability_section` 同形的字典。
+
+    两个文件名面量共用这一段格式，必须分清，不能混：
+
+    * ``<stem>_stability.txt`` —— ``cable_solver.exe`` 的 ``STABASIS=REFERENCE``
+      （默认）与 ``COMPLETION`` 独立模式走 ``runStabilityMode`` 写的文件；
+    * ``<stem>_stage_stability.txt`` —— ``STABASIS=STAGE`` 走另一支，
+      由 ``ansys_stage_stability.parse_fem_stability`` 读（那里还要一起读
+      ``[STAGES]`` 段，所以不复用本函数）。
+
+    本函数只做「文件 → 文本」，段解析走 :func:`parse_stability_text`，
+    不重算 λ、不判极值点、不补零。
+    """
+    p = Path(path)
+    if not p.is_file():
+        return empty_stability("no_stability_file")
+    return parse_stability_text(p.read_text(encoding="utf-8", errors="replace"))
 
 
 def main() -> int:

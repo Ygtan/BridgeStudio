@@ -414,6 +414,18 @@ class SolveResult:
     # 空 dict = 手工构造/旧序列化结果，此时不产生屈曲校核，也不假装验过。
     buckling: dict[str, Any] = field(default_factory=dict)
 
+    # ---- 极值点稳定路径（球面弧长法全过程）------------------------------
+    # 形状见 stability_3d.parse_stability_text（与 [STABILITY] 段同构）：
+    #   {"kind", "status", "basis", "pathmethod", "nstep", "npoint",
+    #    "converged", "ctrlnode", "ctrldof", "strain", "psi",
+    #    "lambda_final", "points": [{step, lambda, ctrl, res, iter, ds,
+    #    pivot, converged}], "error"}。
+    # 只有模型里显式给了 `*CABLE_BRIDGE STABILITY=1` 才可能有产物；默认空 dict，
+    # 此时报告不出章、不补 λ、不拿线性屈曲 λ 冒充。
+    # 三种 BASIS 的产物文件与量都不同：REFERENCE/COMPLETION 走 `_stability.txt`，
+    # STAGE 走 `_stage_stability.txt`（后者还要一起读 [STAGES] 段）。
+    stability: dict[str, Any] = field(default_factory=dict)
+
     # ---- 索长迭代 / 成桥态几何闭合过程量 --------------------------------
     # 内核 fem_3d_nl.hpp 的 IterationTrace3D → [LENGTH] 段，形状见
     # cable_length_3d.parse_cable_length_section：

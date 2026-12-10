@@ -720,6 +720,52 @@ def main() -> int:
             check("C8 OBJECTIVE=MINENERGY", "OBJECTIVE=MINENERGY" in t_o)
             check("C8 SYSGUARD 三条限值出现",
                   "SYSCHECK_LIMITS" in t_o and "ADJRATIO_MAX" in t_o)
+
+    # ---------------------------------------------------------------- C9
+    print("\n[C9] 稳定产物进报告主链（输入能触达 -> 产物有解析 -> 报告有章）")
+    st_src = TMP / "c5f" / "m_stability.txt"
+    if not st_src.is_file():
+        skip("C9 产物进报告", "C5 未产出 _stability.txt")
+    else:
+        import fem_eigen_cable
+        import report_3d
+        from result_3d import SolveResult
+        st = fem_eigen_cable._read_stability(TMP / "c5f", "m")
+        check("C9 产物原文能被 _read_stability 读到",
+              st.get("status") == "ok" and len(st.get("points") or []) >= 20,
+              f"{st.get('source_file')} / {len(st.get('points') or [])} 点")
+        # BASIS 决定文件名优先级：STAGE 优先读 _stage_stability.txt。
+        # 两种文件可能同时留在求解目录里（先 REFERENCE 后 STAGE），
+        # "先到先得"会把上一次的量当成这一次的 —— 静默串数据。
+        (TMP / "c9").mkdir(exist_ok=True)
+        for nm in ("m_stability.txt", "m_stage_stability.txt"):
+            (TMP / "c9" / nm).write_text(
+                st_src.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+        a = fem_eigen_cable._read_stability(TMP / "c9", "m", basis="STAGE")
+        b = fem_eigen_cable._read_stability(TMP / "c9", "m", basis="REFERENCE")
+        check("C9 文件名按 BASIS 定优先级（不先到先得）",
+              a.get("source_file") == "m_stage_stability.txt"
+              and b.get("source_file") == "m_stability.txt",
+              f"{a.get('source_file')} / {b.get('source_file')}")
+        mm = beam()
+        res = SolveResult(kind="cable_stayed", title="c9")
+        res.stability = st
+        rep = report_3d.build_document(res, mm, out_dir=TMP / "c9rep")
+        heads = [blk.get("text") for blk in rep.blocks if blk["type"] == "h1"]
+        check("C9 有产物时报告出「极值点稳定路径」章",
+              "极值点稳定路径" in heads, str(heads))
+        tab = rep.tables.get("stability_path") or {}
+        check("C9 表 49 行、8 列、列名含 λ/CTRL/PIVOT",
+              len(tab.get("rows") or []) == 49
+              and len(tab.get("headers") or []) == 8
+              and {"λ", "CTRL", "PIVOT"} <= set(tab.get("headers") or []),
+              f"{len(tab.get('rows') or [])} 行")
+        res2 = SolveResult(kind="cable_stayed", title="c9b")
+        rep2 = report_3d.build_document(res2, mm, out_dir=TMP / "c9rep2")
+        heads2 = [blk.get("text") for blk in rep2.blocks if blk["type"] == "h1"]
+        check("C9 无产物时不出章（默认零污染）",
+              "极值点稳定路径" not in heads2, str(heads2))
+
     return _report()
 
 

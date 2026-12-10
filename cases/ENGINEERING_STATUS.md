@@ -1486,7 +1486,7 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     缺的是**接线点**（计算书章节 / 界面出口），不是解析能力，不因此升格为已打通。
     不宣称 FEM≡Midas。
 
-59. **【3D 段内键位级对账：补齐 `*CABLE_BRIDGE` 28 个键 + `*STABILITY_LOAD`，40/40】**
+59. **【3D 段内键位级对账：补齐 `*CABLE_BRIDGE` 28 个键 + `*STABILITY_LOAD`；稳定产物接线进报告，45/45】**
     承接第 58 条末尾如实登记的三面之一「3D 段内键位级对账」。上一轮的 3D 契约
     守卫只做到**段级**（`*LANE_SURFACE_3D` / 材料非线性 5 键），段内的其它键
     是人工看的 —— 一看就露了：`*CABLE_BRIDGE` 的 39 个键里，前处理只写了 11 个。
@@ -1531,7 +1531,7 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     - `OPTIMIZE=1` 在 `MODE=STATIC` 下无效：优化产出的是**目标索力 T\\***，
       STATIC 按 `*CABLE` 的 L0 直接算，`[OPT]` 段照写、结果不变。
 
-    **(e) 守卫 `cases/verify_3d_key_parity.py`（40/40）**
+    **(e) 守卫 `cases/verify_3d_key_parity.py`（45/45；C0~C8 属第一批，C9 属 (i)）**
     补的是「段内键位」这一层，做法与 2D 契约守卫不同：**键清单从内核源码现扫**，
     不维护静态表。扫描面 = `readModel3D`（fem_3d.hpp）+ `readCfg`（cable_solver.cpp），
     共 21 段 / 约 200 个键位；映射表必须**恰好覆盖**，多一个少一个都 FAIL。
@@ -1549,8 +1549,10 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     | C6 | STAGE 真跑：同上，41 点，λ=2.301021，`[STAGES]` 证明取的是第 2 阶段 |
     | C7 | COMPLETION：归档 `.dat` 的 3 行 14 键改写成「一键一行 + `fmt()`」，`[STABILITY]` 段 **246 点逐字节相同**，λ=4.553068 |
     | C8 | 优化键真跑生效：`TMAXSRC=USER`、`TMIN=50000`（=MINABS）、`OBJECTIVE=MINENERGY`、`SYSCHECK_LIMITS` 出现 |
+    | C9 | **稳定产物进报告主链**：输入能触达 → 产物有解析 → 报告出章（见 (i)） |
 
-    C4 为什么必须验两道：界面是在**已存在的对象上改字段**，不会重建对象、
+    **(f) C4 为什么必须验两道**
+    界面是在**已存在的对象上改字段**，不会重建对象、
     也就不会重跑 pydantic validator。只挂 validator 的话，用户在界面上把
     `SENSITIVITY` 写成错值，要等到内核深处才抛异常。所以
     `validate_model_3d` 里也把 `_validate_cable_optin` 走一遍、转成 errors 条目。
@@ -1573,8 +1575,49 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     处置：本轮**不动**归档（重刷要先确认新编号下的结果仍与报告口径一致，是独立一件事），
     如实登记在此，避免下次把它误判成本轮回归。
 
-    **边界**：本轮补的是 `*CABLE_BRIDGE` 段与 `*STABILITY_LOAD` 段，**未**覆盖
-    「专用读入器（`cable_solver` / `discrete_solver`）的完整输入契约」与
-    「建模层能力矩阵」两面。`_stability.txt` / `_stage_stability.txt` /
-    `.curvature.txt` 三个 `module` 状态的**接线点**（计算书章节 / 界面出口）仍未做，
-    输入侧现在能触达了，但产物还没进报告主链。不宣称 FEM≡Midas。
+    **(i) 第二批：稳定产物接线进报告主链（`module` → `pipeline`）**
+    (a)~(h) 只解决了**输入侧**：参数能写进 `.dat`、内核也真按它算。但产物侧
+    还差最后一段 —— 内核写出 `_stability.txt` 之后没人读，报告里没有章。
+    这正是第 58 条留的 3 个 `module` 状态里的 2 个。补法：
+
+    | 层 | 改动 | 作用 |
+    |---|---|---|
+    | 解析 | `stability_3d.parse_stability_text(text)` | 从 `parse_stability_file` 抽出：报告层手里已有文本时不必落盘再读 |
+    | 解析 | `stability_3d.stability_report_table(res)` | **表结构与数值口径一处定义**，调用方不再各自拼表头（`步/λ/CTRL/残差/迭代/ds/PIVOT/收敛`） |
+    | 接线 | `fem_eigen_cable.solve_cable_bridge` 末尾写 `res["stability"]` | **按 `STABASIS` 定文件名优先级**，不按"谁先存在" |
+    | 容器 | `result_3d.SolveResult.stability` + `solver_3d._adapt_cable` | 进结果容器才能被报告层看见 |
+    | 报告 | `report_3d.build_document` 新增「极值点稳定路径」章 | 无平衡点时只出 note 不出空表 |
+
+    **文件名为什么必须按 BASIS 取、不能"先到先得"**：同一目录里可能同时留着
+    上一次 `REFERENCE` 的 `_stability.txt` 与这一次 `STAGE` 的
+    `_stage_stability.txt`。先到先得会把上一次的 λ 路径当这一次的量报出去 ——
+    数字有形、来源是错的，比缺章更坏。所以 `_read_stability(out, stem, basis)`
+    在 `basis == "STAGE"` 时先读 `_stage_stability.txt`，其余先读 `_stability.txt`。
+    C9 直接验这件事：两文件同时存在时，`basis` 一反，`source_file` 就跟着反。
+
+    `_stage_stability.txt` 的 parser 从 `ansys_stage_stability.parse_fem_stability`
+    改成 `stability_3d.parse_stability_text`（主链真正读它的那条），原入口降为
+    `alt_parser`，说明里写明：`[STAGES]` 中间态段**只有它能读**，那一条仍停在
+    `module` 侧，没跟着升格。
+
+    **`verify_output_parity.py` 两处口径加严**（状态数字跟着变）：
+    - 新增可选字段 `reader="mod.entry"`（**接线点证据**）：写了就必须能验
+      —— 模块在 + 有 `def` + 可调用 + 源码里出现该产物名（证明它读的确实是这个文件）。
+    - 新增可选字段 `alt_parser`：同产物的第二解析入口，同样要能验。
+    - 结果：27 产物 / **7 判据全绿**，状态分布 `pipeline=24、module=1、redundant=2`
+      （上一轮 22/3/2，剩的 `module` 是 `.curvature.txt`）。reader 覆盖 `2/24`，
+      **如实写进判据明细**，不拿"大部分都有"冒充"已验证"。
+
+    C9 五条全过：产物原文能被读到（49 点）；`basis` 反则文件名反；有产物时报告出
+    「极值点稳定路径」章；表 49 行 8 列含 λ/CTRL/PIVOT；**无产物时不出章**（默认零污染）。
+
+    **(j) 行尾复核纪律（本轮差点踩）**
+    改完立即 `git diff --numstat` 对 `git diff --ignore-cr-at-eol --numstat`。
+    本轮 6 个改动文件全是 **LF**（逐个 `b'\r\n' in bytes` 验过），没有整篇假 diff。
+    **不要假定全仓统一行尾**：`bridge_spec.py` 在仓库里就是 CRLF。
+
+    **边界**：本轮补的是 `*CABLE_BRIDGE` 段、`*STABILITY_LOAD` 段，以及
+    `_stability.txt` / `_stage_stability.txt` 两个产物的接线（`module` → `pipeline`）。
+    **未**覆盖「专用读入器（`cable_solver` / `discrete_solver`）的完整输入契约」、
+    「建模层能力矩阵」两面；`.curvature.txt` 的接线点（计算书章节 / 界面出口）仍未做；
+    `[STAGES]` 中间态段的独立解析入口仍停在 `module`。不宣称 FEM≡Midas。
