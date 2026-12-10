@@ -128,7 +128,15 @@ def build_midas(api, model, mcb: Path) -> tuple[dict, list[str]]:
     post("/db/NODE", {"Assign": {k: {"X": v[0], "Y": v[1], "Z": v[2]}
                                  for k, v in nodes.items()}})
 
-    kind = {t.id: t.kind for t in model.etypes}
+    # 单元类型映射：ModelSpec3D 用 CABLE，Midas 的对应词是 TENSTR，但
+    # **TENSTR 在 API 侧不可写**（返「[错误] 发现错误，将数据单元输入给了单元号 1」，
+    # 不是 Wrong Field —— 名字被接受、缺字段；EXVAL/L0/LTYPE/TENS 都试过无效，
+    # 见 cases/_probe_midas_tensr.py）。而本程序线性内核本来就把 CABLE 当 TRUSS
+    # 处理（solver_3d.py 有显式告警"可压"），所以用 **TRUSS 才是口径对等**的写法：
+    # 两侧都是线弹性桁架，解应当逐值相同。写成 "CABLE" 会直接 Wrong Field。
+    _MIDAS_TYPE = {"BEAM": "BEAM", "BEAM7": "BEAM", "TRUSS": "TRUSS",
+                   "CABLE": "TRUSS"}
+    kind = {t.id: _MIDAS_TYPE.get(t.kind, t.kind) for t in model.etypes}
     emap = {}
     for e in model.elements:
         et = next(t for t in model.etypes if t.id == e.etype)
@@ -153,17 +161,23 @@ def build_midas(api, model, mcb: Path) -> tuple[dict, list[str]]:
     # 结论：前 6 位**左对齐**对应 DX,DY,DZ,RX,RY,RZ，**第 7 位是补位、内容不参与**。
     # 曾经的错误写法是把占位补在开头（"0"+bits），等于把 DX 的约束位挤掉 ——
     # 平滑方向的单元一旦轴力无处可去就发散到 1e12 量级，而且不报任何错。
-    cons: dict[str, list[dict]] = {}
+    #
+    # **同一节点的多条 boundary 必须先合并成一条 ITEMS**：ModelSpec3D 允许用
+    # 多个闭区间描述同一节点的约束（例如索/桁架模型的自由端要分别约束
+    # DY、DZ、RX..RZ，因为 TRUSS 只提供轴向刚度）。旧写法给每个 boundary 各发
+    # 一条 ITEMS，Midas 对"同节点多条 ITEMS"逐条静默失败（返回 200、内容丢弃），
+    # 症状与 CNLD 那次一模一样：位移全 0、判据只报"相对偏差 1.0"。
+    # 三个缆索算例全部踩中（C1 节点 2 有 3 条、C2 节点 3 有 2 条、C3 节点 4 有 3 条），
+    # 而 frame_a/frame_b/g11zero 每个节点只有 1 条，所以之前没暴露。
+    cons_bits: dict[str, list[str]] = {}
     for b in model.boundaries:
-        bits = ["0"] * 6
+        bits = cons_bits.setdefault(str(b.node), ["0"] * 6)
         for d in range(b.dofs[0], b.dofs[1] + 1):
             if 1 <= d <= 6:
                 bits[d - 1] = "1"
-        cons.setdefault(str(b.node), []).append(
-            {"ID": len(cons.get(str(b.node), [])) + 1,
-             "GROUP_NAME": "BG1", "CONSTRAINT": "".join(bits) + "0"})
-    for node, items in cons.items():
-        post("/db/CONS", {"Assign": {node: {"ITEMS": items}}})
+    for node, bits in cons_bits.items():
+        post("/db/CONS", {"Assign": {node: {"ITEMS": [
+            {"ID": 1, "GROUP_NAME": "BG1", "CONSTRAINT": "".join(bits) + "0"}]}}})
 
     # 荷载：直接用 FEM 阶段里的全部节点力（含折算后的梁荷载/自重）。
     # 必须**按节点合并成一条 ITEMS**：Midas 对"同一节点多条 ITEMS、每条只填
