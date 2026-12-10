@@ -130,6 +130,12 @@ KIND_LABELS: dict[str, str] = {
     # 注册表里的第 4 个内核键：非线性施工阶段。结果对象的 kind 仍写
     # grillage3d（见 SolverSpec.result_kind），这里只给注册表 label 用。
     "stage_nl": "非线性施工阶段",
+    # 注册表里的第 6 个内核键：影响面（车行道面）。结果 kind 同样写
+    # grillage3d（见 SolverSpec.result_kind），这里只给注册表 label 用。
+    "influence_surface": "影响面（车行道面）",
+    # 注册表里的第 7 个内核键：Timoshenko 剪切参数明细。结果 kind 同样写
+    # grillage3d，这里只给注册表 label 用。
+    "shear3d_detail": "剪切参数明细（Timoshenko）",
 }
 
 #: 索的最小安全系数下限（JTG/T 3365-01-2020 拉索安全系数 ≥ 2.5）
@@ -383,6 +389,21 @@ class SolveResult:
     diagram: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": diagram_tables.SOURCE})
+
+    # ---- 3D 影响面（`*LANE_SURFACE_3D` + `*INFLUENCE_3D`）----------------
+    # 由 example_3d_influence_surface.exe 产出的 _surface.csv 解析而来。
+    # 与上面的 live/girder_live（单纵列车道包络）**不是同一件事**：这里有
+    # 横向维度。默认 not_requested；没有车行道面时永远是它，不摆空表。
+    influence_surface: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
+
+    # ---- 3D Timoshenko 剪切参数明细（`.shear3d.txt`）---------------------
+    # 由 example_3d_report.exe --shear3d-detail 产出，解析在 shear3d_detail_3d。
+    # **过程量**，不是应力/内力：φ = 12EI/(G·As·L²)，PHIY 配 ASZ、PHIZ 配 ASY。
+    # `shear3d=False` 时内核写 ERROR=shear3d_disabled → status="disabled"，
+    # 这是正常状态不是失败。默认 not_requested；不出表时不补零。
+    shear3d: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
 
     # ---- 线性屈曲荷载因子 ----------------------------------------------
     # (K + λ·Kg)φ = 0 由 FEM-Eigen 线性内核求解；形状见

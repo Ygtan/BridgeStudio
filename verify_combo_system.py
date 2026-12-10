@@ -212,8 +212,13 @@ def kernel_honesty() -> None:
     # 阶段二放行后：注册表由 4 键增至 5 键（新增 combo）， detect_kind
     # 凭 cooperative 标识路由到 combo。原先「不许出现假的第 5 键」是未实现期
     # 的反证，现在成对改写为「真第 5 键已落地」，断言条数不减、口径不放宽。
-    check("注册表恰好 5 键（含 combo）",
-          keys == {"grillage3d", "cable_stayed", "suspension", "stage_nl", "combo"},
+    # 第五十八次起注册表又多了两个**独立产物**键（influence_surface 影响面、
+    # shear3d_detail 剪切参数明细），它们不参与体系路由，所以这里的判据从
+    # 「恰好 5 键」收紧成「前 5 键一个不少、且 combo 真的在」，既不误报也不放宽。
+    check("注册表含最初 5 键（含 combo），新增的第 6/7 键是独立产物键",
+          keys >= {"grillage3d", "cable_stayed", "suspension", "stage_nl", "combo"}
+          and keys - {"influence_surface", "shear3d_detail"}
+          == {"grillage3d", "cable_stayed", "suspension", "stage_nl", "combo"},
           str(sorted(keys)))
     det_src = inspect.getsource(solver_3d.detect_kind)
     check("detect_kind 凭 cooperative 路由到 combo",

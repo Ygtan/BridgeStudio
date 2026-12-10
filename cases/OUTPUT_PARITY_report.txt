@@ -1,0 +1,80 @@
+输出侧对账报告（OUTPUT_PARITY）
+==============================================================================
+
+判据 5/5 通过；内核产物 27 个，表格 27 条
+
+口径
+  1. 产物清单每次运行都重新扫内核 *.{cpp,hpp} 的字符串面量，表格过期即 FAIL。
+  2. 「有解析器」= 模块文件存在 + 模块源码里真的出现该产物名 + 入口可调用。
+  3. 状态四分：pipeline（主链读并进结果容器）/ module（有模块、主链未接）/
+     redundant（另有覆盖，须写 covered_by 且覆盖者自己也被读）/ gap（真空缺）。
+  4. module 与 redundant 都不是「已全部打通」的遁词：前者缺接线点、后者缺独立
+     出入口，都如实写在说明里，不升格、不粉饰。
+
+产物 × 状态 × 写出者
+------------------------------------------------------------------------------
+  _cable.txt               pipeline   cable_solver.cpp（成桥态主产物）
+  _stability.txt           module     cable_solver.cpp（全过程弧长法）
+  _stage_stability.txt     module     cable_solver.cpp（阶段稳定）
+  _summary.txt             pipeline   example_3d_grillage.cpp（3D 主产物）
+  .report.txt              pipeline   example_3d_report.cpp
+  .curvature.txt           module     example_3d_report.cpp --curvature-detail
+  .shear3d.txt             pipeline   example_3d_report.cpp --shear3d-detail
+  _surface.csv             pipeline   example_3d_influence_surface.cpp
+  .result                  pipeline   example_mixed.cpp（2D 一次性静力主产物）
+  .modal.txt               pipeline   example_modal.cpp / example_3d_modal.cpp
+  .length.txt              pipeline   example_mixed.cpp --length-detail-only
+  .loss.txt                pipeline   example_mixed.cpp --loss-detail-only
+  .newton.txt              pipeline   example_mixed.cpp --newton-detail-only
+  .opt.txt                 pipeline   example_mixed.cpp --opt-detail-only
+  _stages.txt              pipeline   example_stage.cpp（正装）
+  _stages_backward.txt     pipeline   example_stage.cpp --backward
+  _stages_iterated.txt     pipeline   example_stage.cpp --iterate
+  _stages_camber_iterated.txt pipeline   example_stage.cpp --camber-iterate
+  _camber.txt              pipeline   example_stage.cpp（有 *CAMBER 就无条件写）
+  _camber_iterated.txt     pipeline   example_stage.cpp --camber-iterate
+  _feedback.txt            pipeline   example_stage.cpp --feedback
+  _iterate.txt             pipeline   example_stage.cpp --iterate
+  .stage.loss.txt          pipeline   example_stage.cpp --stage-loss-detail
+  .stage.force.txt         pipeline   example_stage.cpp --stage-prestress-force
+  .nlstage.txt             pipeline   example_3d_stage_nl.cpp
+  _stage_envelope.txt      redundant  example_stage_envelope.cpp
+  _live_envelope.csv       redundant  example_3d_beam_live.cpp
+
+产物 × 解析入口 × 说明
+------------------------------------------------------------------------------
+  _cable.txt               .fem_eigen_cable.parse_cable_result              下料索长 / 成桥索力 / 预抬高 / 制造线形 / 成桥位移，一处读全
+  _stability.txt           .stability_3d.parse_stability_file               解析器只吃 [STABILITY] 段行；当前只有守 Verification 脚本在调，主链未接线点是真实状态，不冒充已进计算书
+  _stage_stability.txt     .ansys_stage_stability.parse_fem_stability       阶段稳定全过程，同上：模块在、主链未接
+  _summary.txt             .fem_eigen_3d.parse_summary                      阶段位移包络 + 梁内力包络 + 活载包络，3D 主结果都从这里来
+  .report.txt              .ansys_bridge_3d.parse_fem_report_3d             与 ANSYS BEAM4 对拍用的纯文本报告
+  .curvature.txt           .curvature_3d.parse_curvature_txt                无应力曲率 κ0 明细；模块在、3D 计算书章节尚未接线
+  .shear3d.txt             .shear3d_detail_3d.parse_shear3d_txt             第五十八次回填：此前只有算例脚本私有函数读它，主链看不到
+  _surface.csv             .influence_surface_3d.parse_surface_csv          列固定 x_node,y_node,eta；多目标只留最后一个文件（已告警）
+  .result                  .fem_eigen_export.parse_result                   2D 无施工阶段时的唯一主结果
+  .modal.txt               .modal_2d.parse_modal_txt                        周期 + 参与质量 + 振型，2D 支;3D 支见 resonance
+  .length.txt              .length_2d.parse_length_txt                      平面索长闭合 [LENGTH2D]
+  .loss.txt                .prestress_loss_2d.parse_loss_txt                非阶段分项预应力损失 [PRESTRESSLOSS2D]
+  .newton.txt              .newton_2d.parse_newton_txt                      2D 内层 Newton 逐迭代过程量 [NEWTON2D]
+  .opt.txt                 .opt_2d.parse_opt_txt                            平面索力优化 [OPT2D]
+  _stages.txt              .solve_2d._parse_stages                          成桥态取最后一行（正装按阶段号递增写）
+  _stages_backward.txt     .solve_2d._parse_stages                          第五十八次回填：成桥态取**第一行**（倒拆按阶段号递减写）
+  _stages_iterated.txt     .solve_2d._parse_stages                          正装-倒拆迭代后的阶段结果
+  _stages_camber_iterated.txt .solve_2d._parse_stages                          预拱度迭代后的阶段结果
+  _camber.txt              .solve_2d._parse_plain_camber_txt                第五十八次回填：预拱度一次解 + 安装标高，此前完全没人读
+  _camber_iterated.txt     .solve_2d._parse_camber_txt                      迭代收敛后的预拱度，字段与 _camber.txt 不同，不能混用
+  _feedback.txt            .solve_2d._parse_feedback_txt                    实测反馈修正：实测/当前/灵敏度/修正量
+  _iterate.txt             .solve_2d._parse_iterate_txt                     控制变量缩放系数与目标响应终值
+  .stage.loss.txt          .prestress_loss_2d.parse_stage_loss_txt          阶段分项损失，与非阶段 .loss.txt 严格隔离
+  .stage.force.txt         .prestress_loss_2d.parse_stage_force_txt         阶段有效预加力 Pe=P·loss（不是分项损失，两个文件可同时开）
+  .nlstage.txt             .fem_eigen_stage_nl.parse_nlstage                3D 非线性施工阶段逐阶段收敛量与位移
+  _stage_envelope.txt      —                                                该 exe 前处理从未调用；同一「阶段包络」量由 solve_2d 从 _stages.txt 逐阶段取 min/max 得到（res.beam），口径相同。独立 exe 的价值是画图，前处理已有自己的绘图链，故不接
+  _live_envelope.csv       —                                                该 exe 前处理从未调用；3D 梁活载包络由 example_3d_grillage 的 _summary.txt（live beam envelope 段）经 parse_summary 读入 res.live_beam，envelope_3d 再统一出图出表
+
+判据明细
+------------------------------------------------------------------------------
+PASS  C1 内核源码枚举到了产物（扫描本身有效）    [27 个：.curvature.txt, .length.txt, .loss.txt, .modal.txt, .newton.txt, .nlstage.txt, .opt.txt, .report.txt, .result, .shear3d.…]
+PASS  C2 表格覆盖内核全部产物，且没有凭空多写    [27/27 一一对应]
+PASS  C3 每个「有解析器」的声明都可验证（模块存在 + 出现产物名 + 入口可调用）    [25 条全过]
+PASS  C4 每条 redundant 都写了覆盖者，且覆盖者自己真的被读    [2 条全过]
+PASS  C5 状态四分无未知值且 gap 为 0    [module=3、pipeline=22、redundant=2]

@@ -225,6 +225,113 @@ def parse_summary(path: Path) -> dict:
             "modal": modal, "buckling": buckling}
 
 
+def solve_influence_surface(model, out_dir: str | Path,
+                            dat_name: str = "surface.dat") -> dict:
+    """导出 .dat → 调 `example_3d_influence_surface.exe` → 读回影响面。
+
+    前置条件（缺一不可，都在 `validate_model_3d` 里预检过）：
+    `ModelSpec3D.lane_surface` 非空 + 至少一个 `*INFLUENCE_3D`。
+
+    内核每个影响目标都写**同一个** `<stem>_surface.csv`，多目标时只留最后
+    一个——这里如实返回 `influences` 数量并给出 `overwritten` 标记，不假装
+    拿到了全部。
+    """
+    import influence_surface_3d as surf3d
+
+    exe = _find_exe_surface()
+    out = Path(out_dir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    dat = (out / dat_name).resolve()
+    dat.write_text(model.to_dat(), encoding="utf-8")
+    proc = subprocess.run([str(exe), str(dat)], capture_output=True,
+                          text=True, cwd=str(out), timeout=900)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"FEM-Eigen 3D 影响面求解失败 (code={proc.returncode}):\n"
+            f"{proc.stdout}\n{proc.stderr}")
+    csv = dat.with_name(dat.stem + "_surface.csv")
+    if not csv.is_file():
+        raise RuntimeError(f"影响面求解器未产出 surface: {csv}")
+    vals = surf3d.parse_surface_csv(csv)
+    y_nodes = list(model.lane_surface.y_nodes) if model.lane_surface else []
+    n_inf = len(getattr(model, "influences", []) or [])
+    return {
+        "values": vals,
+        "surface": surf3d.table(vals, y_nodes),
+        "dat": dat,
+        "csv": csv,
+        "influences": n_inf,
+        "overwritten": n_inf > 1,
+        "stdout": proc.stdout,
+    }
+
+
+def _find_exe_surface() -> Path:
+    for name in ("example_3d_influence_surface.exe",
+                 "example_3d_influence_surface"):
+        for p in (Path(FEM_EIGEN_DIR) / "build" / name,
+                  Path.cwd() / name):
+            if p.is_file():
+                return p
+    raise FileNotFoundError(
+        "未找到 example_3d_influence_surface（影响面求解器），"
+        "请先 cmake --build build --target example_3d_influence_surface")
+
+
+def solve_shear3d_detail(model, out_dir: str | Path,
+                         dat_name: str = "shear3d.dat") -> dict:
+    """导出 .dat → 调 `example_3d_report.exe --shear3d-detail` → 读剪切明细。
+
+    **只在模型 `shear3d=True` 时才有意义**；`shear3d=False` 时内核照样写文件，
+    但内容是 ``ERROR=shear3d_disabled``（这是正常状态，不是错误，解析成
+    ``status="disabled"``，不补零、不猜 φ）。
+
+    产物是 ``<stem>.shear3d.txt``，与 ``.curvature.txt`` 同一支 exe、不同开关，
+    两者互不覆盖、可同时开。
+    """
+    import shear3d_detail_3d as sh3
+
+    exe = _find_exe_report()
+    out = Path(out_dir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    dat = (out / dat_name).resolve()
+    dat.write_text(model.to_dat(), encoding="utf-8")
+    txt_path = dat.with_name(dat.stem + ".shear3d.txt")
+    if txt_path.exists():
+        txt_path.unlink()   # 不读上一次的残留
+    proc = subprocess.run([str(exe), str(dat), "--shear3d-detail"],
+                          capture_output=True, text=True, cwd=str(out),
+                          timeout=900)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"FEM-Eigen 3D 剪切参数求解失败 (code={proc.returncode}):\n"
+            f"{proc.stdout}\n{proc.stderr}")
+    if not txt_path.is_file():
+        return {"status": "no_output", "source": sh3.SOURCE,
+                "stdout": proc.stdout, "dat": dat, "txt": txt_path,
+                "table": None}
+    parsed = sh3.parse_shear3d_txt(
+        txt_path.read_text(encoding="utf-8", errors="replace"))
+    return {
+        **parsed,
+        "table": sh3.shear_table(parsed),
+        "dat": dat,
+        "txt": txt_path,
+        "stdout": proc.stdout,
+    }
+
+
+def _find_exe_report() -> Path:
+    for name in ("example_3d_report.exe", "example_3d_report"):
+        for p in (Path(FEM_EIGEN_DIR) / "build" / name,
+                  Path.cwd() / name):
+            if p.is_file():
+                return p
+    raise FileNotFoundError(
+        "未找到 example_3d_report（3D 报告/明细器），"
+        "请先 cmake --build build --target example_3d_report")
+
+
 def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict:
     """导出 .dat → 调 example_3d_grillage.exe → 读回 summary。
 

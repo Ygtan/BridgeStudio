@@ -281,6 +281,17 @@ class RealConst3D(BaseModel):
     #: 默认 0：既有 .dat 逐字节不变；只有非零才写进 *R。
     ALPHA: float = 0.0
     H: float = 0.0
+    #: 逐单元材料非线性（opt-in，只在 3D 非线性路径生效）。内核
+    #: `fem_3d_nl.hpp` 按 MATKIND=STEEL/CONCRETE 构造矩形等效纤维截面
+    #: （Gauss-Legendre 网格，弹性段与 Kl12 的 EA/EIy/EIz 逐位一致）。
+    #: MATKIND: ""（不写，= ELASTIC）| ELASTIC | STEEL（需 MATFY>0，理想弹塑性）
+    #:          | CONCRETE（需 MATFT>0，受拉开裂退出）。
+    #: MATNFY/MATNFZ：纤维网格数（沿 y/z），0 = 内核默认 8×4。
+    MATKIND: str = ""
+    MATFY: float = 0.0
+    MATFT: float = 0.0
+    MATNFY: int = 0
+    MATNFZ: int = 0
     #: 混凝土梁截面的配筋（承载力验算用）。None = 无配筋信息（钢截面/索/
     #: 桁架杆不填），承载力验算跳过并说明。不写进 .dat、不参与力学求解。
     rebar: "RebarSpec3D | None" = None
@@ -1127,6 +1138,13 @@ class ModelSpec3D(BaseModel):
                 v = getattr(r, key)
                 if v:
                     kv.append(f"{key}={fmt(v)}")
+            # 材料非线性（opt-in）：字符串键不能进上面那个数值循环。
+            if r.MATKIND:
+                kv.append(f"MATKIND={r.MATKIND}")
+            for key in ("MATFY", "MATFT", "MATNFY", "MATNFZ"):
+                v = getattr(r, key)
+                if v:
+                    kv.append(f"{key}={fmt(v)}")
             L.append(" ".join(kv))
 
         # B3 opt-in：默认 False 时这一段完全不写，既有 .dat 逐位不变。
@@ -1606,6 +1624,52 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
             warnings.append(
                 "定义了车行道面但没有 *INFLUENCE_3D：影响面没有响应目标，"
                 "内核不会产出任何影响面结果")
+
+    # ---------------------------------------------------------- 材料非线性
+    # 内核 fem_3d_nl 只对 BEAM（12 自由度）构造纤维截面，且只在非线性路径
+    # 消费。写错了不会报错、只会静默按弹性算——所以必须在这里拦。
+    _mat_nl: list[str] = []
+    for r in model.reals:
+        kind = (r.MATKIND or "").upper()
+        if not kind:
+            if r.MATFY or r.MATFT:
+                errors.append(
+                    f"实常数 {r.id} 给了 MATFY/MATFT 但没给 MATKIND："
+                    "内核只在 MATKIND=STEEL/CONCRETE 时才构造纤维截面，"
+                    "这两个值会被静默忽略")
+            continue
+        if kind not in ("ELASTIC", "STEEL", "CONCRETE"):
+            errors.append(
+                f"实常数 {r.id} 的 MATKIND='{r.MATKIND}' 不受支持"
+                "（只能是 ELASTIC / STEEL / CONCRETE）")
+            continue
+        if kind == "STEEL" and r.MATFY <= 0.0:
+            errors.append(
+                f"实常数 {r.id} MATKIND=STEEL 需要正的 MATFY（屈服强度 Pa）")
+        if kind == "CONCRETE" and r.MATFT <= 0.0:
+            errors.append(
+                f"实常数 {r.id} MATKIND=CONCRETE 需要正的 MATFT（抗拉强度 Pa）")
+        if kind == "CONCRETE":
+            warnings.append(
+                f"实常数 {r.id} 用了 MATKIND=CONCRETE：3D 纤维截面**没有钢筋纤维**，"
+                "受拉开裂后切线刚度奇异——硬截面会报「矩阵分解失败」，软截面会"
+                "给出溢出位移而 `_nlstage.txt` 仍写 CONVERGED=1。"
+                "受弯为主的截面不要用它（只能用于受压为主或不开裂的截面）")
+        if kind == "ELASTIC" and (r.MATFY or r.MATFT):
+            errors.append(
+                f"实常数 {r.id} MATKIND=ELASTIC 却又给了 MATFY/MATFT："
+                "内核不会用它们（要么改成 STEEL/CONCRETE，要么去掉这两个值）")
+        if r.MATNFY < 0 or r.MATNFZ < 0:
+            errors.append(
+                f"实常数 {r.id} 的纤维网格数不能为负（MATNFY={r.MATNFY}, "
+                f"MATNFZ={r.MATNFZ}；0 表示内核默认 8×4）")
+        _mat_nl.append(f"实常数 {r.id}（{kind}）")
+    if _mat_nl:
+        warnings.append(
+            "逐单元材料非线性只在 3D 非线性求解路径生效（共转列式 / "
+            f"example_3d_stage_nl）：{', '.join(_mat_nl[:4])}"
+            + ("…" if len(_mat_nl) > 4 else "")
+            + "；线性静力会按弹性算，忽略 MATKIND")
 
     # ---------------------------------------------------------- 索专用检查
     # 索的两端若等高，竖向分量 ez = Δz/L = 0，目标索力 T = q·t/ez 会除零。

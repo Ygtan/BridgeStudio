@@ -1366,3 +1366,122 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
        「误差 < 1e-3·自由位移」+「罚系数 1e15 时误差至少小 50 倍」（后者才是
        `*CE_PARAMETER` 真正生效的直接证据）。
     9. 不宣称 FEM≡Midas、不宣称这些段与任何商业软件逐值等价、不升 Y/P/N。
+
+58. **【输入侧补完 + 输出侧对账：P0~P3 全量落地，2D 110/110、3D 50/50、产物对账 5/5】**
+    承接第 57 条的「2D 契约 15 类全通」与实际核实结论「**没有完全匹配**」。本轮按
+    P0→P3 逐项收口，并把「输出侧」从文档里的一句话变成**机器可校验**的表。
+    **全程不改 FEM-Eigen 内核力学、不写新 `.dat` 语法、不动 12 格冻结哈希、不升 Y/P/N**，
+    全部 opt-in 且默认 `.dat` 逐字节不变。
+
+    **(a) P0 — 2D `*INFLUENCE`（前处理此前无源头，内核解析器早已存在）**
+    `InfluenceDef(id, kind, node/dof 或 elem/component/end)`，四类目标
+    `DISP`/`REACTION`/`FORCE`/`STRESS`；`solve_2d` 按车道读
+    `_influence_lane<id>.txt`（复用 `vehicle_load_2d.parse_influence_file`）进
+    `res.influence`。H15 九条判据，锚点全是闭式：
+
+    | 判据 | 锚点 | 实测 |
+    |---|---|---|
+    | 左支座反力影响线 | `-(1-x/L)`（含符号） | max\|Δ\|=**3.33e-13**，η(L/2)=−0.5 |
+    | 右支座反力影响线 | `-x/L` | η(L/2)=−0.5 |
+    | 跨中位移影响线 | `x(3L²-4x²)/48EI` | rel **1.56e-06**（位移量级仅 7e-8 m，受线性求解器精度限制） |
+    | 截面 x0 弯矩影响线 | 三角形，峰 `-x0(L-x0)/L` | rel **2.50e-12**，峰 −1.333333 |
+    | 加载点被约束 | η=0（不经结构，**不是 bug**） | η(0)=0、η(L)=0 |
+
+    **两条必记语义**：单位荷载是 `+1.0` 沿车道 `DIR` 的 dof，配合「向下为负」的业务
+    约定等价于**向上的单位荷载**（故反力取负、位移取正）；η 是**相对基准态的增量**
+    （`evaluateInfluenceResponse − baseValue`），不是绝对值。**必须有 `*LANE_LOAD`**，
+    s 坐标与加载点都来自车道节点。
+
+    **(b) P1 — 3D `*LANE_SURFACE_3D`（车行道面）**
+    `LaneSurface3D(x_nodes, y_nodes, q, p, dof=3, reduction, lane_count, impact, code)`。
+    `validate_model_3d` 增加**网格完整性预检**：按内核同容差
+    `1e-6·max(1,坐标跨度)` 逐交点查 `(nodes[xn].x, nodes[yn].y)` 处是否真有节点，
+    报「x_node=… y_node=… 处最近节点相距 … m」；`REDUCTION<=0` 直接拦
+    （**为 0 会把整条车道荷载静默清零**）。K1~K4：单横线退化 rel **9.85e-07**、
+    三线横向对称 `max_rel=0.00e+00`（逐位相等）、缺格被拦、四类拦截全过。
+
+    **(c) P2 — 2D 顶层 `*CREEP` / `*SHRINKAGE`（不带施工阶段时的唯一可达路径）**
+    内核 `readModel2D` 末尾调 `processTimeEffects(m, nullptr, 0)` → `now=0` →
+    `useAge=false` → 直接用 `*CREEP` 给的 φ 一次性按 `E ← E0/(1+χφ)` 折减；
+    `*SHRINKAGE ECS=` 走 `uniformTempEquivalent(E, A, 1, -ecs)`。H16 九条：
+    位移比 **1.799999964** vs 闭式 1.8（rel 1e-7）、收缩端部 `-1.2e-3`（rel 1e-9）、
+    ALL 与显式单元列表逐值相同、四类拦截。
+
+    **(d) P2 — 3D 材料非线性 5 键（`MATKIND/MATFY/MATFT/MATNFY/MATNFZ`，此前完全不可达）**
+    只在 `BEAM` 且 `matKind∈{STEEL,CONCRETE}` 时构造矩形等效纤维截面
+    （**Gauss-Legendre 网格**，中点离散会给 Iz 带来 1.6% 误差），弹性段与 `Kl12` 的
+    EA/EIy/EIz **逐位一致**（rel<1e-12）。K5：屈服后位移 **1.1074** 倍、
+    CONCRETE 未开裂逐位一致、五类拦截。
+    **硬坑（已在前处理侧强制告警）**：3D 纤维截面**没有钢筋纤维**，CONCRETE 一旦受拉
+    开裂 → 切线刚度奇异。实测硬截面报「三维求解：矩阵分解失败」非零退出；软截面给出
+    溢出值 `dz≈2.83e147`、`du=inf`，而 `.nlstage.txt` 里**仍写 `CONVERGED=1`**
+    （残差 `RESLAST=1.9e7` 对 `TOLF=1e-6`）。判据因此改成「不得静默给出弹性量级结果」。
+
+    **(e) P3 — 影响面消费侧 `influence_surface_3d` + `solver_3d` 第 6 键**
+    `parse_surface_csv`（表头固定 `x_node,y_node,eta`，**inf/nan 跳过并计数**，全无效抛错）、
+    `surface_envelope`（逐 x 取横向 max/min，与内核 `envelope3DFromSurface` 同口径）。
+    K6 九项：21 格点、7 行、极值 `max_x=14`、单线极值 = `L³/48EI`、
+    **多目标 `overwritten=True`**（内核每个 `*INFLUENCE_3D` 都写同一个 `_surface.csv`，
+    只留最后一个，不冒充拿到全部）。
+
+    **(f) 本轮新增（由输出侧枚举反推出的三个真缺口 + 一张对账表）**
+
+    | # | 缺口 | 性质 | 处置与锚点 |
+    |---|---|---|---|
+    | 1 | `example_stage.exe --backward`（**倒拆法**） | 内核具备、前处理**零入口** | `solve_2d(backward_stages=True)` → 读 `_stages_backward.txt`。H17 九条 |
+    | 2 | `<stem>_camber.txt`（预拱度**一次解** + 安装标高） | 内核**无条件写**、前处理从不读 | `_parse_plain_camber_txt` → `res.camber_auto`。H18 六条 |
+    | 3 | `<stem>.shear3d.txt`（Timoshenko 剪切参数） | 只有算例脚本私有函数读，主链看不到 | 新模块 `shear3d_detail_3d.py` + 注册表第 7 键。K7 十条 |
+
+    **倒拆法三条必读口径**（H17 锚点全部由此推出）：
+    1. **成桥态在 `stages[0]`，不是 `[-1]`**。倒拆按阶段号**递减**写盘（实测
+       `order=[3,2,1]`、`final_stage=3`）。取错位置拿到的是全拆状态，后期激活单元
+       在内力表里**直接缺键**（实测缺 `[(4,'i'),(4,'j'),(5,'i'),(5,'j'),(6,'i'),(6,'j')]`）
+       → 下游 KeyError，**不是静默 0**。
+    2. 内核自己的定义式就是锚点：`forwardBackwardStageResidual` =
+       `forward.back() − backward.front()`，即「倒拆第一行就是成桥态」。对纯恒载、线性、
+       无束无时变的模型，倒拆与正装装配出的是同一串方程组（只是写盘顺序反过来），
+       故**按 stage 号对齐后逐阶段内力完全相同**（实测 `max rel=0.000e+00`）。
+    3. **倒拆不施加预应力、不计时变与温度**：`buildActiveModel` 里显式
+       `prestresses.clear()` / `creepSpecs.clear()` / `shrinkageSpecs.clear()` /
+       `tempProfiles.clear()`，而正装逐阶段带 `st.prestresses`。带束模型的两种结果
+       **必然不同**，那是真实力学差、不是 bug，**不许相加、不许互相冒充**。
+    4. `--backward` 挂在 `if(feedback)/camber-iterate/iterate` 之后的**最后一个 else**，
+       同一命令行同时给会被**静默忽略** → 前处理提前拦（`feedback` 不在此列：它是求解后
+       再单跑一次的「查询」，不共用主调用命令行）。
+
+    **(g) 输出侧对账：`cases/verify_output_parity.py`（5/5）**
+    把内核 **27 个**机读产物与解析器做成机器可校验的表。三条不能糊的口径：
+    产物清单每次重新扫内核 `*.{cpp,hpp}` 的字符串面量（**表格过期即 FAIL**）；
+    「有解析器」必须可验证（模块文件存在 + 模块源码里真的出现该产物名 + 入口可调用）；
+    状态四分 `pipeline`/`module`/`redundant`/`gap`，**`redundant` 必须写 `covered_by`
+    且覆盖者自己也被读**。当前分布：**pipeline 22、module 3、redundant 2、gap 0**。
+
+    两个 `redundant` 都不是遁词，各自写明覆盖关系：`_stage_envelope.txt`
+    （`example_stage_envelope.exe` 前处理从未调用，同量由 `solve_2d._stage_envelope`
+    从 `_stages.txt` 逐阶段 min/max 得到）、`_live_envelope.csv`
+    （`example_3d_beam_live.exe` 从未调用，3D 梁活载包络由 `_summary.txt` 的
+    live beam envelope 段经 `parse_summary` 进 `res.live_beam`）。
+    三个 `module` 如实登记「模块在、主链未接线」：`_stability.txt`（本轮补了文件级入口
+    `stability_3d.parse_stability_file`）、`_stage_stability.txt`、`.curvature.txt`。
+
+    **(h) 零污染证据（全部改动落地后复跑）**
+    `recompute --case 2d` → **12/12**（worst_rel=0、1m29s）；
+    `verify_2d_contract_gaps` → **110/110**（H0~H18）、`verify_3d_contract_gaps` → **50/50**
+    （K0~K7）、`verify_output_parity` → **5/5**；
+    `verify_capability_matrix` **362/362**、`verify_2d_export_import` **268/268**、
+    `verify_validate_2d` **83/83**、`verify_solve_2d` **20/20**、`verify_solver_3d` **71/71**、
+    `verify_validate_3d` **19/19**、`verify_grillage_3d` **13/13**、`verify_arch_3d` **26/26**、
+    `verify_truss_3d` **24/24**、`verify_combo_system` **120/120**、
+    `verify_report_3d` **149/149**、`verify_report_2d` **150/150**、
+    `verify_model_doc` **56/56**、`verify_modal_2d` **111/111**、`verify_newton_2d` **251/251**。
+
+    **两条守卫因注册表扩容而同步更新（不是放宽，是改判据形态）**：
+    `verify_solver_3d` 的「恰好 5 键」改为「7 键显式集合」；`verify_combo_system` 的
+    「恰好 5 键」改为「前 5 键一个不少 + 第 6/7 键只能是那两个独立产物键」。
+    `solver_3d._fallback_hints()` 补齐第 6/7 键 —— 少一个键，用户在模块导入失败时
+    会看到「未知内核键」而不是「请先编译」，降级提示就白写了。
+
+    **边界**：本轮**仍未**覆盖「3D 段内键位级对账」「专用读入器（`cable_solver` /
+    `discrete_solver`）的输入契约」「建模层能力矩阵」三面；`module` 状态的三项
+    缺的是**接线点**（计算书章节 / 界面出口），不是解析能力，不因此升格为已打通。
+    不宣称 FEM≡Midas。

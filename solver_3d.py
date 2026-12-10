@@ -302,6 +302,118 @@ def _adapt_stage_nl(model: Any, raw: dict, res: SolveResult) -> None:
 # ---------------------------------------------------------------- 注册表
 
 
+def _surface_available() -> bool:
+    try:
+        _find_surface_exe()
+        return True
+    except Exception:
+        return False
+
+
+def _find_surface_exe() -> Path:
+    from fem_eigen_3d import _find_exe_surface
+    return _find_exe_surface()
+
+
+def solve_influence_surface_3d(model: Any, out_dir: Path,
+                               dat_name: str) -> dict:
+    from fem_eigen_3d import solve_influence_surface
+    return solve_influence_surface(model, out_dir, dat_name)
+
+
+def _adapt_influence_surface(model: Any, raw: dict, res: SolveResult) -> None:
+    """影响面结果并进统一结果容器：不留任何"假装算过"的空表。
+
+    注意 `overwritten`：内核每个 `*INFLUENCE_3D` 都写同一个 `_surface.csv`，
+    多目标时只保留最后一个。这里把数量与标记带上来，由报告层如实说明，
+    不冒充"全部目标都拿到了"。
+    """
+    tbl = dict(raw.get("surface") or {})
+    if not tbl:
+        res.influence_surface = {"status": "empty"}
+        return
+    res.influence_surface = {
+        "status": "ok",
+        "source": "example_3d_influence_surface.exe → _surface.csv",
+        **tbl,
+        "influences": int(raw.get("influences") or 1),
+        "overwritten": bool(raw.get("overwritten")),
+        "path": str(raw.get("csv") or ""),
+    }
+    # 影响面本身不是位移/内力，不进 disp/beam；只补一条统计与说明。
+    res.stats["surface_cells"] = int(tbl.get("count") or 0)
+    res.meta.setdefault("notes", []).append(
+        f"影响面 {tbl.get('count')} 个格点，纵向最大 {tbl.get('max'):.6g}"
+        f"（x_node={tbl.get('max_x')}）。"
+        + ("模型声明了多个 *INFLUENCE_3D，但内核只保留最后一个目标的 "
+           "_surface.csv，其余被覆盖。" if res.influence_surface["overwritten"]
+           else ""))
+
+
+def _report_available() -> bool:
+    try:
+        _find_report_exe()
+        return True
+    except Exception:
+        return False
+
+
+def _find_report_exe() -> Path:
+    from fem_eigen_3d import _find_exe_report
+    return _find_exe_report()
+
+
+def solve_shear3d_detail_3d(model: Any, out_dir: Path,
+                            dat_name: str) -> dict:
+    from fem_eigen_3d import solve_shear3d_detail
+    return solve_shear3d_detail(model, out_dir, dat_name)
+
+
+def _adapt_shear3d_detail(model: Any, raw: dict, res: SolveResult) -> None:
+    """剪切参数明细并进统一结果容器。
+
+    三条不许省的口径（明细本身是**过程量**，不是应力/内力）：
+
+    * `shear3d=False` 时内核写 `ERROR=shear3d_disabled`，这是**正常状态**，
+      不是失败；如实记 `disabled`，不补零、不猜 κ。
+    * φ 只是 Timoshenko 剪切柔度参数，PHIY 配 ASZ、PHIZ 配 ASY（交叉），
+      报告图注必须照抄 `shear3d_detail_3d.NOTES`，不能写成"规范 κ"。
+    * φ>1 不是错误，是"深梁/短单元，剪切与弯曲同量级"的提示；不擅自放大
+      结果，也不静默丢掉这条提示。
+    """
+    status = raw.get("status") or "no_output"
+    if status != "ok":
+        res.shear3d = {
+            "status": status,
+            "source": raw.get("source")
+                      or "example_3d_report.exe --shear3d-detail → .shear3d.txt",
+            "path": str(raw.get("txt") or ""),
+            "raw_error": raw.get("raw_error"),
+        }
+        if status == "disabled":
+            res.meta.setdefault("notes", []).append(
+                "剪切参数明细：模型 SHEAR3D=0，内核显式声明未启用剪切变形"
+                "（这是正常状态，不是失败）。")
+        else:
+            res.meta.setdefault("notes", []).append(
+                f"剪切参数明细未出表（{status}），不补零。")
+        return
+    tbl = raw.get("table") or {}
+    res.shear3d = {
+        "status": "ok",
+        "source": raw.get("source"),
+        "path": str(raw.get("txt") or ""),
+        **tbl,
+    }
+    res.stats["shear3d_elems"] = int(tbl.get("count") or 0)
+    note = (f"剪切参数明细 {tbl.get('count')} 个 BEAM 单元，"
+            f"最大 φ={tbl.get('max_phi'):.6g}。")
+    if tbl.get("shear_dominated"):
+        note += ("φ>1：剪切柔度与弯曲柔度同量级或更大（深梁 / 短单元），"
+                 "剪切变形不是可忽略项。")
+    res.meta.setdefault("notes", []).append(note)
+
+
 def _registry() -> dict[str, SolverSpec]:
     """延迟构建：内核模块导入失败不该让整个界面崩掉。"""
     from fem_eigen_3d import fem_eigen_3d_available, solve_3d
@@ -358,8 +470,7 @@ def _registry() -> dict[str, SolverSpec]:
             adapt=_adapt_suspension,
             build_hint="cd D:/AI-work/FEM-Eigen && cmake --build build --target cable_solver",
         ),
-        # 非线性施工阶段：以前靠 ModelDoc.solve() 直接调
-        # fem_eigen_stage_nl.solve_staged_result() 旁路，注册表里查不到它，
+        # 非线性施工阶段：以前靠 ModelDoc.solve() 直接调        # fem_eigen_stage_nl.solve_staged_result() 旁路，注册表里查不到它，
         # capabilities()/require() 也管不到。现在正式登记，链路选择仍由
         # ModelDoc 的 staged + nonlinear_stages 参数决定（模型自述里没有
         # 这个开关，detect_kind 只看 cable_bridge，不能替它判）。
@@ -374,6 +485,37 @@ def _registry() -> dict[str, SolverSpec]:
             adapt=_adapt_stage_nl,
             build_hint="cd D:/AI-work/FEM-Eigen && cmake --build build "
                        "--target example_3d_stage_nl",
+            result_kind="grillage3d",
+        ),
+        # 影响面（`*LANE_SURFACE_3D` + `*INFLUENCE_3D`）：与上面的 live 包络
+        # 不是同一件事——那边是单纵列，这里有横向维度。产物是 _surface.csv，
+        # 解析在 influence_surface_3d。没有车行道面的模型不会走到这里
+        # （detect_kind 不选它），但显式 kind= 时会中文报错，不静默出空表。
+        "influence_surface": SolverSpec(
+            key="influence_surface",
+            exe_name="example_3d_influence_surface.exe",
+            available=lambda: _surface_available(),
+            find=_find_surface_exe,
+            run=lambda m, d, n: solve_influence_surface_3d(m, d, n),
+            adapt=_adapt_influence_surface,
+            build_hint="cd D:/AI-work/FEM-Eigen && cmake --build build "
+                       "--target example_3d_influence_surface",
+            result_kind="grillage3d",
+        ),
+        # 第 7 键：Timoshenko 剪切参数明细（`.shear3d.txt`）。此前只有算例脚本
+        # 读它，主求解链看不到——`shear3d=True` 也拿不到「内核用了多少剪切面积、
+        # φ 多大」。走 example_3d_report.exe（与 `.curvature.txt` 同一支 exe、
+        # 不同开关），产物独立、互不覆盖。`result_kind` 同 grillage3d：它只是
+        # 同一套 3D 结果容器的一份过程量明细，不是另一种体系。
+        "shear3d_detail": SolverSpec(
+            key="shear3d_detail",
+            exe_name="example_3d_report.exe",
+            available=lambda: _report_available(),
+            find=_find_report_exe,
+            run=lambda m, d, n: solve_shear3d_detail_3d(m, d, n),
+            adapt=_adapt_shear3d_detail,
+            build_hint="cd D:/AI-work/FEM-Eigen && cmake --build build "
+                       "--target example_3d_report",
             result_kind="grillage3d",
         ),
     }
@@ -445,9 +587,9 @@ def _fallback_hints() -> dict[str, SolverSpec]:
     """模块都导不进来时，至少把各内核的编译命令说清楚。
 
     键必须与真注册表一致（`grillage3d` / `cable_stayed` / `suspension` /
-    `combo` / `stage_nl`）：少一个键，用户在那种情况下会看到"未知内核键"而不是
-    "请先编译"，提示就白写了。`result_kind` 也要跟着填，否则降级提示里的
-    编译命令对得上、结果口径却对不上。
+    `combo` / `stage_nl` / `influence_surface` / `shear3d_detail`）：少一个键，
+    用户在那种情况下会看到"未知内核键"而不是"请先编译"，提示就白写了。
+    `result_kind` 也要跟着填，否则降级提示里的编译命令对得上、结果口径却对不上。
     """
     def _no() -> bool:
         return False
@@ -484,6 +626,17 @@ def _fallback_hints() -> dict[str, SolverSpec]:
              None),
             ("stage_nl", "example_3d_stage_nl.exe",
              "cd D:/AI-work/FEM-Eigen && cmake --build build --target example_3d_stage_nl",
+             "grillage3d"),
+            # 第 6 键：影响面（*LANE_SURFACE_3D + *INFLUENCE_3D）。独立 exe，
+            # 结果仍回 grillage3d 容器（它只是同一套 3D 结果的另一类产物）。
+            ("influence_surface", "example_3d_influence_surface.exe",
+             "cd D:/AI-work/FEM-Eigen && cmake --build build "
+             "--target example_3d_influence_surface",
+             "grillage3d"),
+            # 第 7 键：Timoshenko 剪切参数明细（.shear3d.txt），走
+            # example_3d_report.exe 的 --shear3d-detail。
+            ("shear3d_detail", "example_3d_report.exe",
+             "cd D:/AI-work/FEM-Eigen && cmake --build build --target example_3d_report",
              "grillage3d"),
         )
     }

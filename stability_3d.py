@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import math
 import re
+from pathlib import Path
 from typing import Any, Iterable
 
 BOUNDARY_NOTE = (
@@ -255,6 +256,42 @@ def stability_path_table(result: dict[str, Any]) -> list[list[Any]] | None:
     return [[p["step"], p["lambda"], -p["ctrl"], p["res"], p["iter"],
              p["ds"], p["pivot"], int(p["converged"])]
             for p in result["points"]]
+
+
+def parse_stability_file(path: str | Path) -> dict[str, Any]:
+    """读一个**完整的**稳定产物文件，返回与 `parse_stability_section` 同形的字典。
+
+    两个文件名面量共用这一段格式，必须分清，不能混：
+
+    * ``<stem>_stability.txt`` —— ``cable_solver.exe`` 的 ``STABASIS=REFERENCE``
+      （默认）与 ``COMPLETION`` 独立模式走 ``runStabilityMode`` 写的文件；
+    * ``<stem>_stage_stability.txt`` —— ``STABASIS=STAGE`` 走另一支，
+      由 ``ansys_stage_stability.parse_fem_stability`` 读（那里还要一起读
+      ``[STAGES]`` 段，所以不复用本函数）。
+
+    本函数只做「整文件 → 段行」，段解析仍走 :func:`parse_stability_section`，
+    不重算 λ、不判极值点、不补零。
+    """
+    p = Path(path)
+    if not p.is_file():
+        out = empty_stability("no_stability_file")
+        return out
+    text = p.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+    # 只截出 [STABILITY] 到下一个段头之间的行；文件里可能还有 [BUCKLING] 等段。
+    body: list[str] = []
+    inside = False
+    for raw in lines:
+        s = raw.strip()
+        if s.startswith("[") and s.endswith("]"):
+            inside = (s == "[STABILITY]")
+            continue
+        if inside:
+            body.append(s)
+    if not body:
+        out = empty_stability("no_stability_section")
+        return out
+    return parse_stability_section(body)
 
 
 def main() -> int:

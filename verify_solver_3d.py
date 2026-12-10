@@ -54,11 +54,15 @@ def main() -> int:
     # ---------------------------------------------------------- ① 注册表
     print("\n[① 注册表]")
     keys = solver_keys()
-    # 五个内核：梁格、斜拉桥成桥态、悬索桥成桥态、协作体系（斜拉-悬索）、
-    # 非线性施工阶段。中间三个共用 cable_solver.exe，但 adapt 与出口不同，
-    # 仍各占一键；combo 靠 SYSTEM=COOP 走协作找形，是阶段二放行的第 5 键。
-    expected = {"grillage3d", "cable_stayed", "suspension", "combo", "stage_nl"}
-    check("注册表含五个内核（含 combo）", set(keys) == expected, str(keys))
+    # 七个内核：梁格、斜拉桥成桥态、悬索桥成桥态、协作体系（斜拉-悬索）、
+    # 非线性施工阶段、影响面、剪切参数明细。中间三个共用 cable_solver.exe，
+    # 但 adapt 与出口不同，仍各占一键；combo 靠 SYSTEM=COOP 走协作找形，
+    # 是阶段二放行的第 5 键；第 6/7 键（影响面、剪切明细）各自独立 exe，
+    # result_kind 都回 grillage3d（它们只是同一套 3D 结果的另一类产物）。
+    expected = {"grillage3d", "cable_stayed", "suspension", "combo", "stage_nl",
+                "influence_surface", "shear3d_detail"}
+    check("注册表含七个内核（含 combo / 影响面 / 剪切明细）",
+          set(keys) == expected, str(keys))
     caps = capabilities()
     check("capabilities 与注册表同键", set(caps) == set(keys), str(caps))
     check("降级提示与注册表同键", set(_fallback_hints()) == set(keys),
