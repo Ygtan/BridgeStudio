@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import os as _os
 import subprocess
 import sys
 from pathlib import Path
@@ -32,8 +33,18 @@ sys.path.insert(0, str(ROOT))
 
 from bridge_spec import (ElemLoadDef, Lane2D, NodalLoadDef,  # noqa: E402
                          Prestress2D, PrestressLoss2D, build_beam_bridge)
-from env_config import ENV  # noqa: E402
 from solve_2d import solve_2d  # noqa: E402
+
+# ANSYS 路径优先走 cases/env_config.py 的跨机探测链（config.local.json >
+# 环境变量 > AWP_ROOT180 > 默认位置）；env_config 不在可导入路径时退回
+# ANSYS_EXE 环境变量与 ANSYS 18.0 默认位置，避免整脚本 import 失败。
+try:  # noqa: E402
+    from env_config import ENV
+    ANSYS_EXE = Path(ENV.ansys_exe)
+except Exception:  # pragma: no cover - 仅在非 cases 工作目录调用时触发
+    ANSYS_EXE = Path(_os.environ.get(
+        "ANSYS_EXE",
+        r"C:/Program Files/ANSYS Inc/v180/ANSYS/bin/winx64/ANSYS180.exe"))
 
 # ---------------------------------------------------------------- 常量
 E = 3.45e10
@@ -286,7 +297,7 @@ def write_inp_modal(stem: str, spec, nmodes: int = 10) -> Path:
 def run_ansys(stem: str) -> tuple[int, str]:
     inp = OUT / f"{stem}.inp"
     log = OUT / f"{stem}_ansys.out"
-    cmd = [str(ENV.ansys_exe), "-b", "-j", stem, "-i", str(inp), "-o", str(log)]
+    cmd = [str(ANSYS_EXE), "-b", "-j", stem, "-i", str(inp), "-o", str(log)]
     r = subprocess.run(cmd, cwd=str(OUT), capture_output=True, text=True,
                        encoding="gbk", errors="replace")
     return r.returncode, str(log)

@@ -386,12 +386,20 @@ class Prestress2D(BaseModel):
     E2: float = 0.0
     loss_ref: int = 1
     method: str = "EQUIV"
+    # 第二十八次 opt-in：TENDON 方式的预应力筋参数。内核按
+    # istrn = Pe/(Ep*Ap) 建 CABLE 筋单元 + 销接刚臂，需要面积与弹模；
+    # EQUIV 不用这两个数。默认 0 = 不写 APS/EPS，既有 .dat 逐字节不变。
+    Ap: float = 0.0             # 预应力筋面积 m²
+    Ep: float = 0.0             # 预应力筋弹性模量 Pa
 
     def to_dat(self) -> str:
+        tail = ""
+        if self.Ap > 0.0 or self.Ep > 0.0:
+            tail = f" APS={self.Ap:.6g} EPS={self.Ep:.6g}"
         return (
             f"{self.id} ELEM={_int_ranges(self.elems)} "
             f"P={self.P:.6g} F={self.F:.6g} E1={self.E1:.6g} E2={self.E2:.6g} "
-            f"LOSSREF={self.loss_ref} METHOD={self.method}")
+            f"LOSSREF={self.loss_ref} METHOD={self.method}" + tail)
 
 
 class Stage2D(BaseModel):
@@ -772,6 +780,27 @@ class BridgeSpec(BaseModel):
                 errs.append(f"*PRESTRESS 束 {ps.id} 的张拉控制力 P 必须 > 0")
             if ps.method.upper() not in ("EQUIV", "AUTO", "TENDON"):
                 errs.append(f"*PRESTRESS 束 {ps.id} 的 METHOD={ps.method} 不受支持")
+            # 第二十八次 opt-in：TENDON（以及 NONLINEAR 下的 AUTO）在内核里按
+            # istrn = Pe/(Ep*Ap) 建筋单元，缺 Ap/Ep 内核会直接报错。这里提前用
+            # 中文拦下，且只拦真正会走 TENDON 的组合，默认 LINEAR+EQUIV 零命中。
+            _m = ps.method.upper()
+            _auto_tendon = (_m == "AUTO"
+                            and str(getattr(self, "analysis", "LINEAR")).upper()
+                            == "NONLINEAR")
+            if _m == "TENDON" or _auto_tendon:
+                if ps.Ap <= 0.0 or ps.Ep <= 0.0:
+                    errs.append(
+                        f"*PRESTRESS 束 {ps.id} 的 METHOD={ps.method} 会走 TENDON"
+                        "（自动生成预应力筋单元），必须同时给 Ap（筋面积 m²）"
+                        "与 Ep（筋弹模 Pa）且均 > 0")
+            elif ps.Ap < 0.0 or ps.Ep < 0.0:
+                errs.append(
+                    f"*PRESTRESS 束 {ps.id} 的 Ap / Ep 不能为负"
+                    f"（当前 Ap={ps.Ap:g} Ep={ps.Ep:g}）")
+            elif (ps.Ap > 0.0) != (ps.Ep > 0.0):
+                errs.append(
+                    f"*PRESTRESS 束 {ps.id} 的 Ap 与 Ep 必须成对给出"
+                    f"（当前 Ap={ps.Ap:g} Ep={ps.Ep:g}）")
         if len(mat_ids) != len(self.materials):
             errs.append("存在重复材料 id")
         for t in self.elem_types:
