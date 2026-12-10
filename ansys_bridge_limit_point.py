@@ -54,8 +54,8 @@ from pathlib import Path
 from cable_stayed_3d import build_cable_stayed_3d
 from ansys_bridge_nl import spec_nl_to_apdl, initial_cable_strain
 from ansys_bridge_completion import (
-    COMPLETION_CFG, EPS0, design_coords, cable_elements, cable_l0,
-    node_load, read_curve_csv,
+    COMPLETION_CFG, EPS0, dat_with_l0_and_stability, design_coords,
+    cable_elements, cable_l0, node_load, read_curve_csv,
 )
 
 CASE_ID = "cb3d22_limit_point"
@@ -67,7 +67,7 @@ LIMIT_CFG = dict(COMPLETION_CFG)   # 唯一数据源 = ② 的原配置 + TOWER_
 
 PINC = 1.0e6          # FEM *STABILITY_LOAD 参考增量荷载 N（+X）
 EPS = EPS0            # 与 ② 同一初应变，保证 INISTATE / L0 同源
-CTRL_NODE, CTRL_DOF = 2009, 1
+CTRL_DOF = 1
 CTRL_COMP = "UX"      # ANSYS *GET 分量
 CTRL_F = "FX"         # ANSYS F 分量
 CTRLTARGET = 1.5      # FEM 弧长路径终止的控制位移增量 (m)
@@ -75,12 +75,27 @@ ARCTRM_U = 1.6        # ANSYS 位移保护阈值，略大于 FEM 终点 1.5017
 
 TITLE = "CB3D22 thin-tower cable-stayed bridge limit point - FEM vs ANSYS two-step"
 
-STAB_KEYS = (
-    "STABILITY=1 STABASIS=COMPLETION PATHMETHOD=SPHERE "
-    "CTRLNODE=2009 CTRLDOF=1 CTRLTARGET=1.5\n"
-    "DS0=0.001 DSMAX=0.01 DSMIN=1.0e-12 PSI=0.5\n"
-    "MAXPATHSTEP=2500 STABITER=60 STABTOL=1.0e-5 STRAIN=0\n"
-)
+def ctrl_node(model) -> int:
+    """左塔顶节点（z 最高的节点里 x 最小者）。原写死 2009 = 分块编号时代
+    的左塔顶；提交 `2584445 紧凑分块编号` 后该号不存在，`*STABILITY_LOAD`
+    里 `safeDof(2009)= -1` → Finc 全零 → `ERROR=zero_incremental_load`。
+    外壳只看 returncode 会把它当成「不收敛」—— 实测正是这个原因被误记成
+    「限点算例在当前 build 上不收敛（rc=2）」。按坐标定位后不再受编号影响。
+    """
+    zmax = max(n.z for n in model.nodes)
+    tops = [n for n in model.nodes if abs(n.z - zmax) <= 1e-9]
+    if not tops:
+        raise ValueError("模型里找不到塔顶节点（z 最大者）")
+    return min(tops, key=lambda n: n.x).id
+
+
+def stab_keys(ctrl_node: int) -> str:
+    return (
+        "STABILITY=1 STABASIS=COMPLETION PATHMETHOD=SPHERE "
+        f"CTRLNODE={ctrl_node} CTRLDOF={CTRL_DOF} CTRLTARGET=1.5\n"
+        "DS0=0.001 DSMAX=0.01 DSMIN=1.0e-12 PSI=0.5\n"
+        "MAXPATHSTEP=2500 STABITER=60 STABTOL=1.0e-5 STRAIN=0\n"
+    )
 
 # 两个 job 都用 TIME=1+LAMMAX_job，故 λ = TIME-1。
 # lp_load 只到 λ=1.5（极值点 λ_max≈1.625 之前）校核上升段；
@@ -110,41 +125,13 @@ def build_model():
 
 
 def fem_dat(model, l0: dict[int, float]) -> str:
-    """FEM .dat：ModelSpec3D.to_dat() + 显式 L0 + 稳定性键 + 增量荷载。"""
+    """FEM .dat：同一份公共改写（显式 L0 / 稳定键 / 增量荷载），只是符号为 +PINC。"""
     txt = model.to_dat()
     if "MODE=STATIC" not in txt:
         raise ValueError("模型不是 MODE=STATIC：③a 必须用 STATIC 保证起点闭合")
-    cables = {e.id: e for e in cable_elements(model)}
-    lines: list[str] = []
-    skip = 0
-    for ln in txt.splitlines():
-        if skip:
-            skip -= 1
-            continue
-        s = ln.strip()
-        if s.startswith("*DO I 9006 9008"):
-            skip = 2
-            for eid in (9006, 9007, 9008):
-                e = cables[eid]
-                lines.append(f"*EN,{eid},{e.n1},{e.n2} L0={l0[eid]:.17g}")
-            continue
-        m = re.match(r"^\*EN,(\d+),(\d+),(\d+)\s*$", s)
-        if m and int(m.group(1)) in l0:
-            eid = int(m.group(1))
-            lines.append(f"*EN,{eid},{m.group(2)},{m.group(3)} "
-                         f"L0={l0[eid]:.17g}")
-            continue
-        if s == "*CABLE":
-            lines.extend(STAB_KEYS.rstrip("\n").split("\n"))
-            lines.append(ln)
-            continue
-        if s == "*END":
-            lines.append("*STABILITY_LOAD")
-            lines.append(f"{CTRL_NODE} {CTRL_DOF} {PINC:.17g}")
-            lines.append(ln)
-            continue
-        lines.append(ln)
-    return "\n".join(lines) + "\n"
+    cn = ctrl_node(model)
+    return dat_with_l0_and_stability(
+        txt, l0, stab=stab_keys(cn), inc_load=f"{cn} {CTRL_DOF} {PINC:.17g}")
 
 
 def ansys_curve_apdl(model, l0: dict[int, float], *,
@@ -157,14 +144,15 @@ def ansys_curve_apdl(model, l0: dict[int, float], *,
             raise ValueError(f"索 {eid} 的 INISTATE eps={val} 与 EPS0 不同源")
     base, info = spec_nl_to_apdl(model, jobname=jobname, coords=coords,
                                  l0=l0, title=TITLE)
-    f_orig = node_load(model, CTRL_NODE, CTRL_DOF)   # 恒载里塔顶无水平力
+    cn = ctrl_node(model)
+    f_orig = node_load(model, cn, CTRL_DOF)   # 恒载里塔顶无水平力
     f_end = f_orig + case["lammax"] * PINC
     if abs(f_orig) > 1e-9:
         raise ValueError("③a 要求塔顶初始水平荷载为 0，才能用 λ=TIME-1")
 
     step2 = [
         f"! ---- load step 2: tower-top horizontal load ({case['desc']}) ----",
-        f"F,{CTRL_NODE},{CTRL_F},{f_end:.15g}",
+        f"F,{cn},{CTRL_F},{f_end:.15g}",
     ]
     if case["arclen"]:
         step2.append("ARCLEN,ON,0.005,1.0E-8")
@@ -172,7 +160,7 @@ def ansys_curve_apdl(model, l0: dict[int, float], *,
         "NSUBST,2000,5000,20",
         "NEQIT,60",
         f"TIME,{case['time2']:.12g}",
-        f"ARCTRM,U,{ARCTRM_U:.9g},{CTRL_NODE},{CTRL_COMP}",
+        f"ARCTRM,U,{ARCTRM_U:.9g},{cn},{CTRL_COMP}",
         "OUTRES,ALL,ALL",
         "SOLVE",
     ]
@@ -182,7 +170,7 @@ def ansys_curve_apdl(model, l0: dict[int, float], *,
         "*DIM,CURV,ARRAY,NSET,4",
         "*DO,I,1,NSET",
         " SET,,,,,,,I",
-        f" *GET,VX,NODE,{CTRL_NODE},U,{CTRL_COMP[-1]}",
+        f" *GET,VX,NODE,{cn},U,{CTRL_COMP[-1]}",
         " *GET,TNOW,ACTIVE,0,SET,TIME",
         " CURV(I,1)=I", " CURV(I,2)=TNOW", " CURV(I,3)=VX", " CURV(I,4)=0",
         "*ENDDO",
@@ -238,8 +226,9 @@ def parse_fem_stability(txt: str) -> dict:
 
 __all__ = [
     "CASE_ID", "LIMIT_CASE_NAME", "LIMIT_CFG", "TOWER_SCALE", "EPS",
-    "PINC", "CTRL_NODE", "CTRL_DOF", "CTRLTARGET", "ARCTRM_U",
-    "STAB_KEYS", "ANSYS_CASES", "TITLE", "build_model", "fem_dat",
+    "PINC", "CTRL_DOF", "CTRLTARGET", "ARCTRM_U",
+    "ctrl_node", "stab_keys", "ANSYS_CASES", "TITLE", "build_model",
+    "fem_dat",
     "ansys_curve_apdl", "parse_fem_stability", "read_curve_csv",
     "cable_l0", "design_coords",
 ]

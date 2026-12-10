@@ -46,7 +46,10 @@ from ansys_stage_stability import (  # noqa: E402
 )
 
 ANSYS_EXE = ENV.ansys_exe
-DEFAULT_FEM_EXE = ENV.fem_eigen_dir / "_d_build" / "cable_solver.exe"
+# 不能写死 `_c_build` / `_d_build` 这类临时构建目录：它们随时会被清理，
+# 于是脚本在「exe 不存在」上抛 FileNotFoundError，看着像算例失败。
+# ENV.fem_exe() 走 env_config 的跨机解析（build/ 或已登记的位置）。
+DEFAULT_FEM_EXE = ENV.fem_exe("cable_solver.exe")
 OUT = HERE / CASE_NAME
 STEM = CASE_ID
 BAD_ID = "st_bad_stage"

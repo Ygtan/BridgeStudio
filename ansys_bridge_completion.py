@@ -59,18 +59,43 @@ PINC = 1.0e6         # FEM *STABILITY_LOAD 的参考增量荷载 N（向下）
 LAMMAX = 4.55        # ANSYS step2 目标荷载 = F_orig - LAMMAX*PINC
                      # 略小于 FEM 定标路径 lambda_final=4.5530675，
                      # 保证全部 ANSYS 子步都落在 FEM 路径内、可对拍
-CTRL_NODE, CTRL_DOF = 1016, 3
+CTRL_DOF = 3
+#: 控制点按**坐标**定位，不按节点号。原先写死 `CTRL_NODE = 1016`（分块编号
+#: 1001/2001/3001 时代的桥面节点 x=67.3333）；提交 `2584445 全量切换紧凑分块
+#: 编号` 之后该号已不存在，内核 `*STABILITY_LOAD` 里 `safeDof(1016)= -1` →
+#: Finc 全零 → `[STABILITY] STATUS=not_applicable ERROR=zero_incremental_load`。
+#: 那不是"没算"，是控制点指空了；而下游 `compare_report` 又会因为路径为空
+#: 直接 IndexError。改成按坐标反查，建造器怎么重编号都指同一个物理点。
+CTRL_X = 67.33333333333334
 VMAX = 0.07          # ARCTRM 保护阈值；大于预期终点 |UZ|≈0.060，两个 job
                      # 都靠 TIME 终止、覆盖范围一致（不提前截断）
 
 TITLE = "CB3D21 completion-state stability path - FEM vs ANSYS two-step"
 
-STAB_KEYS = (
-    "STABILITY=1 STABASIS=COMPLETION PATHMETHOD=SPHERE "
-    "CTRLNODE=1016 CTRLDOF=3 CTRLTARGET=0.05\n"
-    "DS0=0.002 DSMAX=0.01 DSMIN=1.0e-9 PSI=0.5\n"
-    "MAXPATHSTEP=2000 STABITER=40 STABTOL=1.0e-7 STRAIN=0\n"
-)
+
+def ctrl_node(model) -> int:
+    """按设计线形反查控制点节点号：x 最接近 `CTRL_X` 的桥面节点（y=z=0）。"""
+    best, best_d = 0, float("inf")
+    for n in model.nodes:
+        if abs(n.y) > 1e-9 or abs(n.z) > 1e-9:
+            continue
+        d = abs(n.x - CTRL_X)
+        if d < best_d:
+            best, best_d = n.id, d
+    if not best or best_d > 1e-6:
+        raise ValueError(
+            "控制点 x=%.6g 处没有桥面节点（最近差 %.3g m）" % (CTRL_X, best_d))
+    return best
+
+
+def stab_keys(ctrl_node: int) -> str:
+    """`*CABLE_BRIDGE` 的稳定分析 opt-in 键（多行文本，控制点号由参数给定）。"""
+    return (
+        "STABILITY=1 STABASIS=COMPLETION PATHMETHOD=SPHERE "
+        f"CTRLNODE={ctrl_node} CTRLDOF={CTRL_DOF} CTRLTARGET=0.05\n"
+        "DS0=0.002 DSMAX=0.01 DSMIN=1.0e-9 PSI=0.5\n"
+        "MAXPATHSTEP=2000 STABITER=40 STABTOL=1.0e-7 STRAIN=0\n"
+    )
 
 ANSYS_CASES = [
     {"id": "cs_load", "arclen": False, "time2": 2.0,
@@ -119,43 +144,90 @@ def node_load(model, node: int, dof: int) -> float:
     return v
 
 
-def fem_dat(model, l0: dict[int, float]) -> str:
-    """FEM .dat：ModelSpec3D.to_dat() + 显式 L0 + 稳定性键 + 增量荷载。"""
-    txt = model.to_dat()
-    if "MODE=STATIC" not in txt:
-        raise ValueError("模型不是 MODE=STATIC：② 必须用 STATIC 保证起点闭合")
-    cables = {e.id: e for e in cable_elements(model)}
+def _do_en_expr(expr: str, i: int) -> int | None:
+    """求 `*DO` 块里 `*EN` 的 I 表达式：`I` / `I+k` / `I-k` / 常数，认不出返回 None。"""
+    e = expr.replace(" ", "")
+    if e == "I":
+        return i
+    m = re.match(r"^I([+-])(\d+)$", e)
+    if m:
+        k = int(m.group(2))
+        return i + k if m.group(1) == "+" else i - k
+    return int(e) if e.isdigit() else None
+
+
+def dat_with_l0_and_stability(txt: str, l0: dict[int, float], *,
+                              stab: str, inc_load: str) -> str:
+    """改写 `to_dat()` 的输出：索单元逐根写显式 L0；`*CABLE` 前插稳定键；
+    `*END` 前插 `*STABILITY_LOAD`（`inc_load` 是那一行文本）。
+
+    抽成公共函数是因为 CB3D21（成桥态起点）与 CB3D22（薄塔极值点）两个算例
+    的 .dat 改写逻辑完全同形，先前各写一份 —— 于是同一个「写死块号」的坑
+    在两边各埋一次，重编号后两边一起坏。
+    """
+    raw = txt.splitlines()
     lines: list[str] = []
-    skip = 0
-    for ln in txt.splitlines():
-        if skip:
-            skip -= 1
-            continue
-        s = ln.strip()
-        # to_dat() 把 9006~9008 写成 *DO 紧凑块；展开成显式三行才能逐根给 L0
-        if s.startswith("*DO I 9006 9008"):
-            skip = 2          # 跳过 *EN,I,... 与 *ENDDO
-            for eid in (9006, 9007, 9008):
-                e = cables[eid]
-                lines.append(f"*EN,{eid},{e.n1},{e.n2} L0={l0[eid]:.17g}")
-            continue
+    i = 0
+    while i < len(raw):
+        s = raw[i].strip()
+        # 紧凑块：*DO I a b / *EN,I,<expr>,<expr> / *ENDDO
+        mdo = re.match(r"^\*DO\s+I\s+(\d+)\s+(\d+)$", s)
+        if mdo and i + 2 < len(raw):
+            a, b = int(mdo.group(1)), int(mdo.group(2))
+            men = re.match(r"^\*EN,\s*I\s*,\s*([^,]+),\s*([^,\s]+)\s*$",
+                           raw[i + 1].strip())
+            if (men and raw[i + 2].strip() == "*ENDDO"
+                    and all(eid in l0 for eid in range(a, b + 1))):
+                pairs = [(_do_en_expr(men.group(1), eid),
+                          _do_en_expr(men.group(2), eid))
+                         for eid in range(a, b + 1)]
+                if all(p[0] is not None and p[1] is not None for p in pairs):
+                    for eid, (n1, n2) in zip(range(a, b + 1), pairs):
+                        lines.append(f"*EN,{eid},{n1},{n2} L0={l0[eid]:.17g}")
+                    i += 3
+                    continue
         m = re.match(r"^\*EN,(\d+),(\d+),(\d+)\s*$", s)
         if m and int(m.group(1)) in l0:
             eid = int(m.group(1))
             lines.append(f"*EN,{eid},{m.group(2)},{m.group(3)} "
                          f"L0={l0[eid]:.17g}")
+            i += 1
             continue
         if s == "*CABLE":
-            lines.extend(STAB_KEYS.rstrip("\n").split("\n"))
-            lines.append(ln)
+            lines.extend(stab.rstrip("\n").split("\n"))
+            lines.append(raw[i])
+            i += 1
             continue
         if s == "*END":
             lines.append("*STABILITY_LOAD")
-            lines.append(f"{CTRL_NODE} {CTRL_DOF} {-PINC:.17g}")
-            lines.append(ln)
+            lines.append(inc_load)
+            lines.append(raw[i])
+            i += 1
             continue
-        lines.append(ln)
+        lines.append(raw[i])
+        i += 1
     return "\n".join(lines) + "\n"
+
+
+def fem_dat(model, l0: dict[int, float]) -> str:
+    """FEM .dat：ModelSpec3D.to_dat() + 显式 L0 + 稳定性键 + 增量荷载。
+
+    索单元的显式 L0 必须逐根写（`*CABLE` 的 L0 缺省时内核按几何现算，
+    成桥态就不是同一回事）。`to_dat()` 会把规则段写成 `*DO I a b` +
+    `*EN,I,...` + `*ENDDO` 紧凑块，这里要把「索单元落在块内」的情况展开。
+
+    **不能写死块号**：原先只认 `*DO I 9006 9008`（分块编号 9001+ 时代的
+    三根中跨索）；提交 `2584445 紧凑分块编号` 后那三根变成 66~68，块号不再
+    匹配 → 三根索悄悄丢掉显式 L0 → 成桥态 u0 从 -9.93 mm 变成 -14.91 mm，
+    `FEM CTRL0 vs ANSYS step1 UZ` 差 4.98 mm 直接判 FAIL。现在按块内 id
+    是否都在 `l0` 里决定展不展开，与编号无关。
+    """
+    txt = model.to_dat()
+    if "MODE=STATIC" not in txt:
+        raise ValueError("模型不是 MODE=STATIC：② 必须用 STATIC 保证起点闭合")
+    cn = ctrl_node(model)
+    return dat_with_l0_and_stability(
+        txt, l0, stab=stab_keys(cn), inc_load=f"{cn} {CTRL_DOF} {-PINC:.17g}")
 
 
 def ansys_curve_apdl(model, l0: dict[int, float], *,
@@ -168,12 +240,13 @@ def ansys_curve_apdl(model, l0: dict[int, float], *,
             raise ValueError(f"索 {eid} 的 INISTATE eps={val} 与 EPS0 不同源")
     base, info = spec_nl_to_apdl(model, jobname=jobname, coords=coords,
                                  l0=l0, title=TITLE)
-    f_orig = node_load(model, CTRL_NODE, CTRL_DOF)
+    cn = ctrl_node(model)
+    f_orig = node_load(model, cn, CTRL_DOF)
     f_end = f_orig - LAMMAX * PINC
 
     step2 = [
         f"! ---- load step 2: incremental load ({case['desc']}) ----",
-        f"F,{CTRL_NODE},FZ,{f_end:.15g}",
+        f"F,{cn},FZ,{f_end:.15g}",
     ]
     if case["arclen"]:
         step2.append("ARCLEN,ON,0.01,1.0E-8")
@@ -181,7 +254,7 @@ def ansys_curve_apdl(model, l0: dict[int, float], *,
         "NSUBST,600,3000,20",
         "NEQIT,60",
         f"TIME,{case['time2']:.12g}",
-        f"ARCTRM,U,{VMAX:.9g},{CTRL_NODE},UZ",
+        f"ARCTRM,U,{VMAX:.9g},{cn},UZ",
         "OUTRES,ALL,ALL",
         "SOLVE",
     ]
@@ -191,7 +264,7 @@ def ansys_curve_apdl(model, l0: dict[int, float], *,
         "*DIM,CURV,ARRAY,NSET,4",
         "*DO,I,1,NSET",
         " SET,,,,,,,I",
-        f" *GET,VZ,NODE,{CTRL_NODE},U,Z",
+        f" *GET,VZ,NODE,{cn},U,Z",
         " *GET,TNOW,ACTIVE,0,SET,TIME",
         " CURV(I,1)=I", " CURV(I,2)=TNOW", " CURV(I,3)=VZ", " CURV(I,4)=0",
         "*ENDDO",
@@ -281,7 +354,7 @@ if __name__ == "__main__":
     print(f"model: {len(m.nodes)} nodes / {len(m.elements)} elems / "
           f"{len(l0)} cables")
     print(f"L0 range: {min(l0.values()):.9g} .. {max(l0.values()):.9g}")
-    print(f"F_orig(1016,FZ) = {node_load(m, CTRL_NODE, CTRL_DOF):.12g}")
+    print(f"F_orig({ctrl_node(m)},FZ) = {node_load(m, ctrl_node(m), CTRL_DOF):.12g}")
     print(f"dat: {len(dat.splitlines())} lines, MODE=STATIC ok, "
           f"STABASIS=COMPLETION ok, *STABILITY_LOAD ok")
     for c in ANSYS_CASES:

@@ -39,6 +39,14 @@
   * 恢复用覆盖式 copytree(dirs_exist_ok=True)，不用 rmtree + copytree——
     后者会触发受保护环境的批量删除拦截，造成 CSV 竞态误判与归档污染。
 
+两种跑法（按驱动脚本的 CLI 自动选，不用手工指定）：
+  * **单例模式**：脚本接受 ``--case``，逐个算例备份 → 跑 → 比对 → 恢复。
+  * **整脚本模式**：脚本不接受 ``--case``（一次跑完自己那一组），就跑一次，
+    但快照/恢复必须覆盖**同组全部目录** —— 否则「复算 A」会顺手把 B 的归档
+    刷成当前结果。跑完删掉本次新产出的文件（只删快照里没有的直系文件）。
+    这条是补的：此前注册表里 13/26 个驱动没有 ``--case``，``recompute --case
+    <它们>`` 一律 ``RUN_FAILED (exit=2)``，看着像回归、其实是调用方式不对。
+
 注意：
   * 需要 ANSYS / MSYS2 / FEM-Eigen 就绪（env_config --diagnose）；
     NL02 等纯内核算例不需要 ANSYS 许可。
@@ -236,6 +244,124 @@ def run_case(case: str, script: str, python_exe: str,
         return False, "启动失败: {}".format(exc)
 
 
+# ---------------------------------------------------------------- 驱动 CLI 审计
+#: 一部分驱动脚本是「一次跑完自己那一组算例」，根本不接受 `--case`。
+#: 注册表里却把它们当可单例复算 —— 于是 `recompute --case CB3D21` 永远拿到
+#: `RUN_FAILED (exit=2)`。这不是数值回归，却和真回归长得一模一样，最容易被
+#: 人当成"内核变了"去查。这里先静态审一遍，再决定用单例模式还是整脚本模式。
+_CASE_CLI_CACHE: dict[str, bool] = {}
+
+
+def script_supports_case(script: str) -> bool:
+    """驱动脚本是否接受 `--case`（扫源码，不启动子进程）。"""
+    if script not in _CASE_CLI_CACHE:
+        try:
+            t = (HERE / script).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            _CASE_CLI_CACHE[script] = False
+        else:
+            _CASE_CLI_CACHE[script] = ('"--case"' in t) or ("'--case'" in t)
+    return _CASE_CLI_CACHE[script]
+
+
+def cases_of_script(script: str) -> list[str]:
+    return [c for c, s in CASE_TO_SCRIPT.items() if s == script]
+
+
+def audit_drivers() -> tuple[list[str], list[str]]:
+    """返回 (支持 --case 的脚本, 只支持整脚本跑的脚本)。"""
+    per_case, whole = [], []
+    for script in sorted(set(CASE_TO_SCRIPT.values())):
+        (per_case if script_supports_case(script) else whole).append(script)
+    return per_case, whole
+
+
+def recompute_whole_script(script: str, want: list[str], rtol: float, atol: float,
+                           python_exe: str, dry_run: bool) -> dict[str, dict]:
+    """整脚本模式：跑一次驱动（它会写自己那一组算例），只比对 want 里的算例。
+
+    这个脚本会重写**同组全部算例目录**，所以快照/恢复也必须覆盖同组全部目录，
+    不能只快照被点名的那一个 —— 否则"复算 A"顺手把 B 的归档刷成当前结果了。
+    """
+    group = cases_of_script(script)
+    dirs = {c: case_dir(c) for c in group}
+    results: dict[str, dict] = {}
+    with tempfile.TemporaryDirectory(prefix="recompute_all_") as tmp:
+        snap: dict[str, Path] = {}
+        before: dict[str, set[str]] = {}
+        for c, d in dirs.items():
+            if d is None:
+                continue
+            dst = Path(tmp) / c
+            shutil.copytree(d, dst)
+            snap[c] = dst
+            before[c] = {p.name for p in d.iterdir() if p.is_file()}
+        old = {c: extract_numbers(snap[c]) for c in snap}
+
+        def _one(c: str, ok_run: bool, msg: str, dry: bool) -> dict:
+            base = dict(case=c, script=script, run_mode="whole_script",
+                        rtol=rtol, atol=atol, dry_run=dry, n_old_files=len(old.get(c, {})))
+            if c not in snap:
+                return {**base, "ok": False, "run_ok": ok_run, "run_msg": msg,
+                        "details": [dict(status="NO_DIR",
+                                         note="算例目录未找到或不唯一")]}
+            if not ok_run:
+                return {**base, "ok": False, "run_ok": False, "run_msg": msg,
+                        "details": [dict(status="RUN_FAILED", note=msg)]}
+            src = old[c] if dry else extract_numbers(dirs[c])
+            return {**base, "ok": True, "run_ok": True, "run_msg": msg,
+                    **compare_numbers(old[c], src, rtol, atol)}
+
+        if dry_run:
+            for c in want:
+                results[c] = _one(c, True, "(dry-run 未启动求解器)", True)
+            return results
+        try:
+            r = subprocess.run([python_exe, str(HERE / script)], cwd=str(HERE),
+                               text=True, env=ENV.env(),
+                               encoding="utf-8", errors="replace")
+            ok_run = r.returncode == 0
+            msg = "整脚本 exit={}".format(r.returncode)
+            for c in want:
+                results[c] = _one(c, ok_run, msg, False)
+        except OSError as exc:
+            for c in want:
+                results[c] = _one(c, False, "启动失败: {}".format(exc), False)
+        finally:
+            # 覆盖式恢复 + 删掉本次新产出的文件（只删快照里没有的直系文件，
+            # 也就是刚才这一跑写出来的那些），不留残留、不碰归档原有内容。
+            for c, d in dirs.items():
+                if d is None or c not in snap:
+                    continue
+                shutil.copytree(snap[c], d, dirs_exist_ok=True)
+                now = {p.name for p in d.iterdir() if p.is_file()}
+                for name in sorted(now - before[c]):
+                    try:
+                        (d / name).unlink()
+                    except OSError:
+                        pass
+    return results
+
+
+def recompute_cases(cases: list[str], rtol: float, atol: float,
+                    python_exe: str, dry_run: bool) -> list[dict]:
+    """按驱动脚本分组复算：支持 --case 的走单例，否则整脚本跑一次。"""
+    groups: dict[str, list[str]] = {}
+    for c in cases:
+        groups.setdefault(CASE_TO_SCRIPT[c], []).append(c)
+    got: dict[str, dict] = {}
+    for script, cs in groups.items():
+        if script_supports_case(script):
+            for c in cs:
+                print("[{}/{}] 复算 {} ...".format(len(got) + 1, len(cases), c), flush=True)
+                got[c] = recompute_one(c, rtol, atol, python_exe, dry_run)
+        else:
+            print("[{}/{}] 复算 {} ... （{} 不支持 --case，整脚本一次跑完）"
+                  .format(len(got) + 1, len(cases), ",".join(cs), script), flush=True)
+            got.update(recompute_whole_script(script, cs, rtol, atol, python_exe, dry_run))
+    return [got[c] for c in cases if c in got]
+
+
 def recompute_one(case: str, rtol: float, atol: float,
                   python_exe: str, dry_run: bool) -> dict:
     script = CASE_TO_SCRIPT.get(case)
@@ -245,7 +371,7 @@ def recompute_one(case: str, rtol: float, atol: float,
     if d is None:
         return dict(case=case, ok=False, error="算例目录未找到或不唯一: " + case)
 
-    result: dict = dict(case=case, script=script,
+    result: dict = dict(case=case, script=script, run_mode="per_case",
                         rtol=rtol, atol=atol, dry_run=dry_run)
 
     with tempfile.TemporaryDirectory(prefix="recompute_") as tmp:
@@ -302,11 +428,13 @@ def main() -> int:
         print("未登记算例: " + ", ".join(unknown), file=sys.stderr)
         return 2
 
-    results = []
-    for i, case in enumerate(cases, 1):
-        print("[{}/{}] 复算 {} ...".format(i, len(cases), case), flush=True)
-        r = recompute_one(case, args.rtol, args.atol, args.python, args.dry_run)
-        results.append(r)
+    per_case, whole = audit_drivers()
+    if whole:
+        print("驱动审计: {} 个脚本支持 --case；{} 个只能整脚本跑（{}）".format(
+            len(per_case), len(whole), ", ".join(whole)), flush=True)
+
+    results = recompute_cases(cases, args.rtol, args.atol, args.python, args.dry_run)
+    for r in results:
         flag = "OK" if r.get("ok") else "FAIL"
         print("   {} ({})  {}".format(flag, r.get("script", "-"),
                                       r.get("error") or r.get("run_msg", "")))

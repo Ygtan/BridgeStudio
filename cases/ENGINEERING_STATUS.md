@@ -1621,3 +1621,84 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     **未**覆盖「专用读入器（`cable_solver` / `discrete_solver`）的完整输入契约」、
     「建模层能力矩阵」两面；`.curvature.txt` 的接线点（计算书章节 / 界面出口）仍未做；
     `[STAGES]` 中间态段的独立解析入口仍停在 `module`。不宣称 FEM≡Midas。
+
+60. **【数值契约之外的一层：算例脚本与复算工具被「紧凑重编号」打断的三处硬编码】**
+    第 59 条收的是「输入契约 / 产物接线」。这一轮把探针转向**回归工具本身**，
+    一按下就弹出一个 `RUN_FAILED`，顺着挖出 5 个真实缺陷 —— 全都不是内核问题，
+    而是**脚本层写死了节点号 / 单元号 / 临时构建目录**，在提交
+    `2584445 全量切换紧凑分块编号` 之后悄悄失效。
+
+    **(a) 复算工具：注册表说能单例复算，13/26 个驱动根本不认 `--case`**
+    `recompute --case CB3D21` 永远拿到 `RUN_FAILED (exit=2)`。exit=2 其实是
+    argparse 的 "unrecognized arguments"，**和数值回归长得一模一样**，
+    最容易被人当成"内核变了"去查（我就查错过一次，见 (c)）。
+    修法（`cases/recompute.py`）：
+    - 启动时静态审计驱动 CLI（扫源码是否含 `--case`），打印
+      「14 个支持 / 12 个只能整脚本跑」；
+    - 不支持的走**整脚本模式**：跑一次驱动（它会写自己那一组算例），
+      只比对点名的算例；
+    - 快照/恢复必须覆盖**同组全部目录**，不能只覆盖被点名的那一个 ——
+      否则「复算 A」会顺手把 B 的归档刷成当前结果；
+    - 恢复后删掉本次新产出的直系文件（只删快照里没有的那些），不留残留。
+    - 报告里每个算例记 `run_mode = per_case | whole_script`。
+
+    **(b) 三处写死的编号（同一个坑，三个位置）**
+
+    | 位置 | 写死的东西 | 重编号后 | 症状 |
+    |---|---|---|---|
+    | `ansys_bridge_completion.CTRL_NODE` | `1016` | 桥面节点变 `16` | `safeDof(1016)=-1` → Finc 全零 → `ERROR=zero_incremental_load` |
+    | `ansys_bridge_completion.fem_dat` | `*DO I 9006 9008` | 那三根索变 `66~68` | 块不匹配 → 三根索**丢掉显式 L0** → 成桥态 u0 从 −9.93 mm 偏到 −14.91 mm |
+    | `ansys_bridge_limit_point.CTRL_NODE` | `2009` | 左塔顶变 `49` | 同上 `zero_incremental_load`；外壳只看 returncode 就报"不收敛" |
+
+    外加两处：`run_cases_limit_point.py` 写死 `_c_build/cable_solver.exe`、
+    `run_cases_stage_state.py` 写死 `_d_build/cable_solver.exe` —— 临时构建目录
+    早被清掉，脚本在 `subprocess` 处抛 `FileNotFoundError`。改用
+    `ENV.fem_exe("cable_solver.exe")`（跨机解析）。
+
+    修法：**控制点按坐标反查，不按节点号**
+    - CB3D21：`ctrl_node(model)` = x 最接近 `CTRL_X=67.3333333` 的桥面节点（y=z=0）；
+    - CB3D22：`ctrl_node(model)` = z 最高节点里 x 最小者（左塔顶）；
+    - 索 L0 展开：不再认块号，改成「块内 id **全部**落在 `l0` 里就展开」，
+      并把 `*EN,I,<expr>,<expr>` 的 `I` / `I±k` 表达式求值（`_do_en_expr`）；
+    - 改写逻辑抽成公共函数 `ansys_bridge_completion.dat_with_l0_and_stability()`，
+      两个算例共用 —— 先前各写一份，于是同一个坑在两边各埋一次。
+
+    **(c) 一处必须收回的旧结论**
+    第 59 条曾把 CB3D22 记成「对迭代极敏感，重编译后手拼版同样失败，不是契约问题」。
+    **这个结论是错的**：rc=2 是 argparse 不认 `--case`，真正跑不出来是因为
+    控制点 `2009` 不存在 → `zero_incremental_load`。改成按坐标定位后，
+    同一个 exe、同一份 ANSYS 许可，CB3D22 直接 `all 20 checks passed`
+    （λmax FEM=1.62494051 vs ANSYS=1.62274808，与原冻结值同位）。
+
+    **(d) 修复后实测（不是"应该能跑"，是跑过）**
+
+    | 算例 | 判据 | 关键数值 | 与原冻结值 |
+    |---|---|---|---|
+    | CB3D21 | `RESULT: ALL CHECKS PASSED` | `NPOINT=246`、`CTRL0=-0.00993250616197`、`LAMBDA_FINAL=4.55306751`、vs ANSYS `|d|=1.736e-06 m` | **逐位相同** |
+    | CB3D22 | `all 20 checks passed` | `NPOINT=553`、λmax 1.62494051、上升段 125 点 worst\|dλ\|=5.493e-03、下降段 427 点 mean=3.273e-03 | **同位** |
+
+    两例的 FEM 侧都先用「生成的 .dat 直接喂 `cable_solver.exe`」单独验过
+    （CB3D21 `NPOINT=246`、CB3D22 `NPOINT=553`），确认不是外壳碰巧绿。
+
+    **(e) 本轮**没有**做的事（说清楚，不冒充已收口）**
+    5 个算例的**归档**仍是分块编号（`CB3D05 / CB3D11 / CB3D12 / CB3D21 / CB3D22`），
+    因为重刷归档会连带动 `cases/.regression/golden.csv` 的 sha256 与
+    `*_calcbook.html`（合流器逐字搬运 + 报告 SHA 两道判据）。本轮只修脚本，
+    **不动冻结基线**：`git checkout` 把两个算例目录原样还原，
+    `verify_calcbook` 仍 238/238。
+    重刷步骤（下次做，按此顺序即可）：
+    1. 跑驱动（`run_cases_completion.py` / `run_cases_limit_point.py` /
+       `run_cases_susp.py` / `run_cable_solver_smoke.py`）；
+    2. `cases/merge_calcbook.py --case <短码>` 重生成计算书；
+    3. 更新 `golden.csv` 该行 sha256 与产物计数，再跑 `recompute --case <短码>`
+       确认 `PASS`（此时归档与当前建造器同编号，数值比对才真正可比）。
+    在此之前，这 5 个算例的 `recompute` 报 `MISMATCH` 是**已知归档漂移**，
+    不是数值回归 —— 判据是「拿归档 `.dat` 重跑，产物与归档逐字节一致
+    （只差 `elapsed_ms`）」，CB3D11 已实测过这条。
+
+    **(f) 零污染 / 回归**
+    - 默认 `.dat` 不受影响：`dat_with_l0_and_stability()` 只在算例脚本里被调用，
+      `model_spec_3d.to_dat()` 一行未改；`verify_completion_stability_3d` 100/100、
+      `verify_stability_3d` 30/30、`verify_3d_key_parity` 45/45、
+      `verify_output_parity` 7/7、`verify_calcbook` 238/238、2D 复算 12/12。
+    - 两个算例目录已 `git checkout` 还原，`git status` 只剩 6 个源码/脚本文件。

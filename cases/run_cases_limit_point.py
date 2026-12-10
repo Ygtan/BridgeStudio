@@ -40,19 +40,22 @@ os.environ["PATH"] = ENV.env()["PATH"]
 from ansys_bridge_completion import model_json, node_load  # noqa: E402
 from ansys_bridge_limit_point import (  # noqa: E402
     CASE_ID, LIMIT_CASE_NAME, LIMIT_CFG, TOWER_SCALE, EPS, PINC,
-    CTRL_NODE, CTRL_DOF, CTRLTARGET, ARCTRM_U, STAB_KEYS, ANSYS_CASES,
+    CTRL_DOF, CTRLTARGET, ARCTRM_U, ctrl_node, stab_keys, ANSYS_CASES,
     build_model, design_coords, cable_l0, cable_elements, fem_dat,
     ansys_curve_apdl, read_curve_csv, parse_fem_stability,
 )
 
 ANSYS_EXE = ENV.ansys_exe
-DEFAULT_FEM_EXE = ENV.fem_eigen_dir / "_c_build" / "cable_solver.exe"
+# 不能写死 `_c_build` / `_d_build` 这类临时构建目录：它们随时会被清理，
+# 于是脚本在「exe 不存在」上抛 FileNotFoundError，看着像算例失败。
+# ENV.fem_exe() 走 env_config 的跨机解析（build/ 或已登记的位置）。
+DEFAULT_FEM_EXE = ENV.fem_exe("cable_solver.exe")
 OUT = HERE / LIMIT_CASE_NAME
 STEM = CASE_ID
 DEFAULT_ID = "lp_default"
 
 TOL_RES0_REL = 1.0e-8       # RES0 / |F0|
-TOL_CTRL0 = 1.0e-10         # CTRL0 ≡ [U](2009,1)；[U] 段按 10 位有效数字写出
+TOL_CTRL0 = 1.0e-10         # CTRL0 ≡ [U](塔顶,1)；[U] 段按 10 位有效数字写出
 TOL_EPS = 1.0e-12           # INISTATE eps ≡ EPS0
 TOL_LAMBDA_MAX_REL = 1.0e-2  # 极值点荷载因子 FEM vs ANSYS（实测 1.35e-3）
 TOL_UX_LIMIT_REL = 1.0e-2   # 极值点位移 FEM vs ANSYS（实测 3.85e-3）
@@ -143,6 +146,7 @@ def generate(fem_exe: Path) -> dict:
     model, _ = build_model()
     coords = design_coords(model)
     l0 = cable_l0(model, coords)
+    CN = ctrl_node(model)
     dat = fem_dat(model, l0)
     (OUT / f"{STEM}.dat").write_text(dat, encoding="utf-8", newline="\n")
     (OUT / f"{STEM}.model.json").write_text(model_json(model), encoding="utf-8")
@@ -153,8 +157,8 @@ def generate(fem_exe: Path) -> dict:
                       for k, v in LIMIT_CFG.items()},
         "tower_scale": TOWER_SCALE,
         "eps0": EPS, "pinc": PINC,
-        "ctrl": [CTRL_NODE, CTRL_DOF], "ctrl_target": CTRLTARGET,
-        "arctrm_u": ARCTRM_U, "stab_keys": STAB_KEYS.strip(),
+        "ctrl": [CN, CTRL_DOF], "ctrl_target": CTRLTARGET,
+        "arctrm_u": ARCTRM_U, "stab_keys": stab_keys(CN).strip(),
         "l0": {str(k): v for k, v in sorted(l0.items())},
         "ansys_cases": ANSYS_CASES,
         "fem_exe": str(fem_exe),
@@ -167,7 +171,8 @@ def generate(fem_exe: Path) -> dict:
                      if not ln.startswith("STABILITY=1 STABASIS=COMPLETION")
                      and not ln.startswith("DS0=")
                      and not ln.startswith("MAXPATHSTEP=")) + "\n"
-    dflt = re.sub(r"\*STABILITY_LOAD\n2009 1 [^\n]*\n", "", dflt)
+    dflt = re.sub(r"\*STABILITY_LOAD\n%d %d [^\n]*\n" % (CN, CTRL_DOF),
+                  "", dflt)
     (OUT / f"{DEFAULT_ID}.dat").write_text(dflt, encoding="utf-8", newline="\n")
 
     apdl_info = {}
@@ -176,14 +181,14 @@ def generate(fem_exe: Path) -> dict:
         (OUT / f"{c['id']}.inp").write_text(apdl, encoding="ascii", newline="\n")
         apdl_info[c["id"]] = info
     return {"model": model, "coords": coords, "l0": l0, "dat": dat,
-            "apdl_info": apdl_info}
+            "apdl_info": apdl_info, "CN": CN}
 
 
 def check_generation(g: dict) -> None:
     dat, l0, coords = g["dat"], g["l0"], g["coords"]
     ok("MODE=STATIC" in dat, "FEM .dat 不是 MODE=STATIC")
     ok("STABASIS=COMPLETION" in dat, "FEM .dat 缺 STABASIS=COMPLETION")
-    ok(f"{CTRL_NODE} {CTRL_DOF} {PINC:.17g}" in dat, "FEM .dat 增量荷载不同源")
+    ok(f"{g['CN']} {CTRL_DOF} {PINC:.17g}" in dat, "FEM .dat 增量荷载不同源")
     worst = 0.0
     for eid, L0 in l0.items():
         e = next(e for e in cable_elements(g["model"]) if e.id == eid)
@@ -199,7 +204,7 @@ def check_generation(g: dict) -> None:
         ok(all(abs(e - EPS) < TOL_EPS for e in epss),
            f"{c['id']} INISTATE eps 与 EPS0 不同源")
         ok(apdl.count("SOLVE") == 2, f"{c['id']} SOLVE 数 != 2（必须两段）")
-        ok(len(re.findall(r"^F,2009,FX,", apdl, re.M)) == 1,
+        ok(len(re.findall(r"^F,%d,FX," % g["CN"], apdl, re.M)) == 1,
            f"{c['id']} 塔顶增量荷载数 != 1")
         ok(("ARCLEN,ON" in apdl) == c["arclen"],
            f"{c['id']} ARCLEN 开关与 case 定义不符")
@@ -260,6 +265,11 @@ def live_ansys(fem_exe: Path) -> None:
 
 def check_results() -> dict:
     fem_txt = (OUT / f"{STEM}_cable.txt").read_text(encoding="utf-8", errors="replace")
+    # 控制节点号从**已生成的 .dat** 里取（`CTRLNODE=` 一行），不另传参数：
+    # `--check-only` 不重建模型，这里也必须能判，所以唯一可信来源是磁盘上的输入。
+    mcn = re.search(r"CTRLNODE=(\d+)", (OUT / f"{STEM}.dat").read_text(
+        encoding="utf-8", errors="replace"))
+    cn = int(mcn.group(1)) if mcn else -1
     st = parse_fem_stability(fem_txt)
     ok(st.get("present") is True, "FEM 缺 [STABILITY] 段")
     if not st.get("present"):
@@ -271,9 +281,10 @@ def check_results() -> dict:
     ok(state["RES0"] / state["F0_NORM"] < TOL_RES0_REL,
        f"FEM RES0/|F0|={state['RES0'] / state['F0_NORM']:.3e} 未闭合")
     usec = re.search(r"^\[U\]\n(.*?)(?=^\[[A-Z_]+\]|\Z)", fem_txt, re.S | re.M)
-    uline = re.search(r"^2009 1 (\S+)", usec.group(1), re.M) if usec else None
+    uline = (re.search(r"^%d %d (\S+)" % (cn, CTRL_DOF),
+                       usec.group(1), re.M) if usec else None)
     ok(uline is not None and abs(state["CTRL0"] - float(uline.group(1))) < TOL_CTRL0,
-       "FEM CTRL0 与 [U](2009,1) 不同源（[U] 段 10 位有效数字）")
+       "FEM CTRL0 与 [U](%d,%d) 不同源（[U] 段 10 位有效数字）" % (cn, CTRL_DOF))
     ok(abs(state["FINC_NORM"] - PINC) < 1e-9, "FINC_NORM 与 PINC 不同源")
     ok("ERROR=nonlinear_state_not_supported" in fem_txt,
        "[BUCKLING] ERROR 段被删")
@@ -345,6 +356,13 @@ def check_results() -> dict:
 
 
 def write_reports(g: dict, res: dict) -> None:
+    # `--check-only` 走的是 `write_reports({}, res)`，没有 g —— 控制点号从 .dat 兜底，
+    # 不能直接 g["CN"]（那样只跑判据就 KeyError）。
+    cn = g.get("CN")
+    if cn is None:
+        mcn = re.search(r"CTRLNODE=(\d+)", (OUT / f"{STEM}.dat").read_text(
+            encoding="utf-8", errors="replace"))
+        cn = int(mcn.group(1)) if mcn else -1
     st = res.get("fem", {})
     pts = st.get("points", [])
     curve = [(p[2], p[1]) for p in pts]
@@ -356,7 +374,7 @@ def write_reports(g: dict, res: dict) -> None:
         "=" * 72,
         "构型: 与 CB3D21 同一座 50 节点 / 63 单元 / 16 索双塔三跨斜拉桥，",
         f"      仅桥塔截面按 TOWER_SCALE={TOWER_SCALE} 缩放（稳定敏感构型，",
-        "      不是实际设计尺寸），增量荷载改为塔顶 2009 节点 +X 水平力。",
+        "      不是实际设计尺寸），增量荷载改为塔顶 %d 节点 +X 水平力。" % cn,
         f"同源: 16 根索 L0 = L_design/(1+EPS0), EPS0={EPS}, INISTATE eps≡EPS0",
         "口径: FEM R=F0+λ·Finc−Fint(u); ANSYS step1 TIME=1 成桥态,",
         "      step2 λ=TIME−1; 按 ΔUX 插值 λ 对拍（λ 非单调）。",

@@ -55,7 +55,7 @@ os.environ["PATH"] = ENV.env()["PATH"]
 
 from ansys_bridge_completion import (  # noqa: E402
     CASE_ID, COMPLETION_CASE_NAME, COMPLETION_CFG, EPS0, PINC, LAMMAX,
-    CTRL_NODE, CTRL_DOF, VMAX, STAB_KEYS, ANSYS_CASES,
+    CTRL_DOF, CTRL_X, ctrl_node, stab_keys, VMAX, ANSYS_CASES,
     build_model, design_coords, cable_l0, cable_elements, node_load,
     fem_dat, ansys_curve_apdl, read_curve_csv, read_fem_path,
     interp_ctrl, model_json,
@@ -97,7 +97,7 @@ def _log_summary(path: Path) -> tuple[int, int]:
     return grab("ERROR"), grab("WARNING")
 
 
-def read_fem_header(path: Path) -> dict:
+def read_fem_header(path: Path, ctrl: int) -> dict:
     """解析 FEM [STABILITY] 段头 + [NEWTON] RESLAST。"""
     out: dict = {"has_stability": False}
     if not path.exists():
@@ -133,16 +133,16 @@ def read_fem_header(path: Path) -> dict:
     m = re.search(r"\[NEWTON\][\s\S]*?RESLAST=(\S+)", txt)
     if m:
         out["reslast"] = float(m.group(1))
-    m = re.search(r"\[U\][\s\S]*?^%d\s+%d\s+(\S+)" % (CTRL_NODE, CTRL_DOF),
+    m = re.search(r"\[U\][\s\S]*?^%d\s+%d\s+(\S+)" % (ctrl, CTRL_DOF),
                   txt, re.M)
     if m:
         out["u_ctrl"] = float(m.group(1))
     return out
 
 
-def without_stability(dat: str) -> str:
+def without_stability(dat: str, stab: str) -> str:
     """删掉 opt-in 键与 *STABILITY_LOAD 段，得到默认零污染对照 .dat。"""
-    keys = {s.strip() for s in STAB_KEYS.strip().splitlines()}
+    keys = {s.strip() for s in stab.strip().splitlines()}
     out: list[str] = []
     i = 0
     lines = dat.splitlines()
@@ -170,7 +170,7 @@ def split_curve(curve: list[tuple[float, float, float]]):
 
 def compare_report(fem_hdr: dict, fem_path: list, ansys: dict,
                    warns: dict, default_hdr: dict, cfg: dict,
-                   apdl_info: dict) -> tuple[str, bool]:
+                   apdl_info: dict, ctrl: int) -> tuple[str, bool]:
     lines: list[str] = []
     ok = True
 
@@ -190,7 +190,7 @@ def compare_report(fem_hdr: dict, fem_path: list, ansys: dict,
                      COMPLETION_CFG["tower_height"], COMPLETION_CFG["n_cable"],
                      COMPLETION_CFG["panel"]))
     lines.append("EPS0=%.3g  PINC=%.6g N  LAMMAX=%.6g  CTRL=(%d,%d)  "
-                 "VMAX=%.6g m" % (EPS0, PINC, LAMMAX, CTRL_NODE, CTRL_DOF, VMAX))
+                 "VMAX=%.6g m" % (EPS0, PINC, LAMMAX, ctrl, CTRL_DOF, VMAX))
     lines.append("FEM  R = F0 + lambda*Finc - Fint(u),  u(0)=u0 (成桥态)")
     lines.append("ANSYS step1 TIME=1 恒载成桥态；step2 F_orig=%.9g N -> "
                  "F_end=%.9g N" % (apdl_info.get("f_orig", 0.0),
@@ -218,7 +218,8 @@ def compare_report(fem_hdr: dict, fem_path: list, ansys: dict,
               res0, rl, res0 / rl if rl else 9.9, TOL_RES0_NEWTON))
     ctrl0 = fem_hdr.get("ctrl0", float("nan"))
     u_ctrl = fem_hdr.get("u_ctrl", float("nan"))
-    judge("STATE CTRL0 == [U](1016,3)", abs(ctrl0 - u_ctrl) <= 1e-10,
+    judge("STATE CTRL0 == [U](%d,%d)" % (ctrl, CTRL_DOF),
+          abs(ctrl0 - u_ctrl) <= 1e-10,
           "CTRL0=%.12g  [U]=%.12g  |d|=%.3e" % (
               ctrl0, u_ctrl, abs(ctrl0 - u_ctrl)))
     lines.append("  FINC_NORM=%.9g N ; LAMBDA_FINAL=%.9g" % (
@@ -254,10 +255,15 @@ def compare_report(fem_hdr: dict, fem_path: list, ansys: dict,
         judge("FEM CTRL0 vs ANSYS step1 UZ", abs(ctrl0 - uz0) <= TOL_START_UZ,
               "FEM=%.9g m  ANSYS=%.9g m  |d|=%.3e m (tol %.1e)" % (
                   ctrl0, uz0, abs(ctrl0 - uz0), TOL_START_UZ))
+        # FEM 路径为空时（典型原因：CTRLNODE 指到不存在的节点，内核报
+        # zero_incremental_load）这里不能直接 lams[-1] —— 那会 IndexError，
+        # 把"控制点指空了"伪装成驱动崩溃。留空即全部跳过，上面的
+        # 「FEM 路径覆盖 ANSYS 全部子步」判据会如实判 False。
+        hi_lam = lams[-1] if lams else float("-inf")
         worst, wlam, cnt = 0.0, 0.0, 0
         for iset, tnow, uz in s2:
             lam = (tnow - 1.0) * LAMMAX
-            if lam < -TOL_LAMBDA or lam > lams[-1] + TOL_LAMBDA:
+            if lam < -TOL_LAMBDA or lam > hi_lam + TOL_LAMBDA:
                 continue
             d = abs((uz - uz0) - interp_ctrl(fem_path, lam))
             cnt += 1
@@ -316,7 +322,7 @@ def compare_report(fem_hdr: dict, fem_path: list, ansys: dict,
     return "\n".join(lines) + "\n", ok
 
 
-def manifest(cfg: dict, apdl_info: dict) -> str:
+def manifest(cfg: dict, apdl_info: dict, ctrl: int, stab: str) -> str:
     L: list[str] = [
         "CB3D21 manifest - completion-state stability path vs ANSYS two-step",
         "case_id = %s" % CASE_ID,
@@ -335,11 +341,11 @@ def manifest(cfg: dict, apdl_info: dict) -> str:
         "EPS0 = %.12g" % EPS0,
         "PINC = %.12g" % PINC,
         "LAMMAX = %.12g" % LAMMAX,
-        "CTRL_NODE = %d ; CTRL_DOF = %d ; VMAX = %.12g" % (
-            CTRL_NODE, CTRL_DOF, VMAX),
-        "STAB_KEYS = %s" % " ".join(STAB_KEYS.split()),
-        "F_orig(%d,FZ) = %.12g N" % (CTRL_NODE, apdl_info.get("f_orig", 0.0)),
-        "F_end(%d,FZ)  = %.12g N" % (CTRL_NODE, apdl_info.get("f_end", 0.0)),
+        "CTRL_NODE = %d ; CTRL_DOF = %d ; CTRL_X = %.9g ; VMAX = %.12g" % (
+            ctrl, CTRL_DOF, CTRL_X, VMAX),
+        "STAB_KEYS = %s" % " ".join(stab.split()),
+        "F_orig(%d,FZ) = %.12g N" % (ctrl, apdl_info.get("f_orig", 0.0)),
+        "F_end(%d,FZ)  = %.12g N" % (ctrl, apdl_info.get("f_end", 0.0)),
         "INISTATE eps_uniform = %.12g" % apdl_info.get("eps_uniform", 0.0),
         "",
         "ANSYS cases:",
@@ -373,10 +379,12 @@ def run(generate_only: bool, sync: str | None) -> int:
     log: list[str] = ["CB3D21 run log", "=" * 60]
 
     m, _info = build_model()
+    ctrl = ctrl_node(m)
+    stab = stab_keys(ctrl)
     coords = design_coords(m)
     l0 = cable_l0(m, coords)
     dat = fem_dat(m, l0)
-    dat_default = without_stability(dat)
+    dat_default = without_stability(dat, stab)
 
     (OUT / (STEM + ".dat")).write_text(dat, encoding="utf-8")
     (OUT / (DEFAULT_ID + ".dat")).write_text(dat_default, encoding="utf-8")
@@ -386,13 +394,13 @@ def run(generate_only: bool, sync: str | None) -> int:
         "case_id": CASE_ID,
         "COMPLETION_CFG": COMPLETION_CFG,
         "EPS0": EPS0, "PINC": PINC, "LAMMAX": LAMMAX,
-        "CTRL_NODE": CTRL_NODE, "CTRL_DOF": CTRL_DOF, "VMAX": VMAX,
-        "STAB_KEYS": STAB_KEYS,
+        "CTRL_NODE": ctrl, "CTRL_X": CTRL_X, "CTRL_DOF": CTRL_DOF, "VMAX": VMAX,
+        "STAB_KEYS": stab,
         "ANSYS_CASES": ANSYS_CASES,
         "cable_L0": {str(k): v for k, v in l0.items()},
         "nodes": len(m.nodes), "elements": len(m.elements),
         "cables": len(cable_elements(m)),
-        "F_orig": node_load(m, CTRL_NODE, CTRL_DOF),
+        "F_orig": node_load(m, ctrl, CTRL_DOF),
     }
     (OUT / (STEM + ".cfg.json")).write_text(
         json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -439,15 +447,15 @@ def run(generate_only: bool, sync: str | None) -> int:
         warns[cid] = _log_summary(OUT / (cid + "_ansys.out"))
 
     fem_txt = OUT / (STEM + "_cable.txt")
-    fem_hdr = read_fem_header(fem_txt)
+    fem_hdr = read_fem_header(fem_txt, ctrl)
     fem_path = read_fem_path(fem_txt) if fem_txt.exists() else []
-    default_hdr = read_fem_header(OUT / (DEFAULT_ID + "_cable.txt"))
+    default_hdr = read_fem_header(OUT / (DEFAULT_ID + "_cable.txt"), ctrl)
 
     report, ok = compare_report(fem_hdr, fem_path, ansys, warns,
-                                default_hdr, cfg, apdl_info)
+                                default_hdr, cfg, apdl_info, ctrl)
     (OUT / (STEM + "_compare_report.txt")).write_text(report, encoding="utf-8")
     (OUT / (STEM + "_manifest.txt")).write_text(
-        manifest(cfg, apdl_info), encoding="utf-8")
+        manifest(cfg, apdl_info, ctrl, stab), encoding="utf-8")
     (OUT / (STEM + "_run_log.txt")).write_text("\n".join(log) + "\n",
                                                encoding="ascii", errors="replace")
     print(report)
