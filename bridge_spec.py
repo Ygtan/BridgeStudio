@@ -573,6 +573,40 @@ class Lane2D(BaseModel):
     impact: float = 1.0
 
 
+class InfluenceDef(BaseModel):
+    """自定义影响线目标（`*INFLUENCE`）：内核按车道纵列逐位置加载单位力取响应。
+
+    内核 `computeInfluenceCurve` 沿车道 `DIR` 方向逐节点施加 **单位荷载**，
+    输出 `s`（车道里程）与 `eta`（该响应相对基准态的增量）。单位荷载方向为
+    `DIR=GY` → dof 2、`DIR=GX` → dof 1（不是「向下为负」的业务荷载，别混）。
+
+    四类 `kind`：
+      * `DISP` / `REACTION` —— 需 `node` + `dof`（1 纵向 / 2 竖向 / 3 转角）；
+      * `FORCE`  —— 需 `elem` + `component ∈ {N,V,M}` + `end ∈ {1,2}`；
+      * `STRESS` —— 需 `elem` + `component ∈ {AXIAL,TOP,BOT}` + `end ∈ {1,2}`。
+
+    **必须有 `*LANE_LOAD`**：内核的 `s` 坐标与逐位置加载点都来自车道节点，
+    没有车道就没有影响线（`example_influence` 直接报错）。
+    空表时不写段，默认 `.dat` 逐字节不变。
+    """
+
+    id: int
+    kind: Literal["DISP", "REACTION", "FORCE", "STRESS"] = "DISP"
+    node: int | None = None       # DISP / REACTION
+    dof: int = 2                  # DISP / REACTION：1 纵向、2 竖向、3 转角
+    elem: int | None = None       # FORCE / STRESS
+    component: str = ""           # FORCE: N/V/M；STRESS: AXIAL/TOP/BOT
+    end: int = 1                  # 1 = i 端，2 = j 端
+
+    def to_dat(self) -> str:
+        """输出一行 `*INFLUENCE`；字段个数按 kind 区分，与内核解析严格对齐。"""
+        kind = self.kind.upper()
+        if kind in ("DISP", "REACTION"):
+            return f"{self.id} {kind} {self.node} {self.dof}"
+        return (f"{self.id} {kind} {self.elem} "
+                f"{self.component.upper()} {self.end}")
+
+
 def _dof_ranges(dofs: str) -> str:
     """把自由度写法规范成内核 `parseRange` 能正确解析的形式。
 
@@ -927,6 +961,9 @@ class BridgeSpec(BaseModel):
     stage_targets: list[StageTargetDef] = Field(default_factory=list)
     stage_controls: list[StageControlDef] = Field(default_factory=list)
     stage_constraints: list[StageConstraintDef] = Field(default_factory=list)
+    # 自定义影响线目标（`*INFLUENCE`，example_influence.exe）：默认空表不写段。
+    # 有它内核才写 `<stem>_influence_lane<id>.txt` 明细；没有则只写默认包络。
+    influences: list[InfluenceDef] = Field(default_factory=list)
 
     # ------------------------------------------------------------ 校验
 
@@ -1174,6 +1211,40 @@ class BridgeSpec(BaseModel):
                 errs.append(
                     f"车道荷载 IMPACT={lane.impact:g} 必须大于 0"
                     "（写的是 1+μ 本身，1.0 表示交给内核按基频自动取）")
+
+        # 自定义影响线目标（`*INFLUENCE`）：字段按 kind 分别必填，
+        # 且必须有车道（内核的 s 坐标与逐位置加载点都来自车道节点）。
+        elem_ids_all = {e.id for e in self.elements}
+        if self.influences and not self.lanes:
+            errs.append(
+                "*INFLUENCE 需要至少一个 *LANE_LOAD：内核沿车道节点逐位置施加"
+                "单位荷载取响应，没有车道就没有 s 坐标与加载点")
+        _inf_seen: set[int] = set()
+        for inf in self.influences:
+            tag = f"*INFLUENCE {inf.id}"
+            if inf.id <= 0:
+                errs.append(f"{tag} 的编号必须为正")
+            elif inf.id in _inf_seen:
+                errs.append(f"{tag} 编号重复（内核按 id 作文件名后缀 "
+                            "_influence_lane，重复会互相覆盖）")
+            _inf_seen.add(inf.id)
+            kind = inf.kind.upper()
+            if kind in ("DISP", "REACTION"):
+                if inf.node is None or inf.node not in node_ids:
+                    errs.append(f"{tag}（{kind}）需要存在的 node")
+                if inf.dof not in (1, 2, 3):
+                    errs.append(f"{tag}（{kind}）dof={inf.dof} 越界（只允许 1~3）")
+            else:
+                if inf.elem is None or inf.elem not in elem_ids_all:
+                    errs.append(f"{tag}（{kind}）需要存在的 elem")
+                if inf.end not in (1, 2):
+                    errs.append(f"{tag}（{kind}）end={inf.end} 只能是 1（i 端）或 2（j 端）")
+                allowed = ("N", "V", "M") if kind == "FORCE" else ("AXIAL", "TOP", "BOT")
+                comp = (inf.component or "").upper()
+                if comp not in allowed:
+                    errs.append(
+                        f"{tag}（{kind}）component='{inf.component}' 不受支持，"
+                        f"只能是 {'/'.join(allowed)}")
 
         for ld in self.nodal_loads:
             if ld.dof not in (1, 2, 3):
@@ -1877,6 +1948,15 @@ class BridgeSpec(BaseModel):
                 if ln.impact != 1.0:
                     parts.append(f"IMPACT={ln.impact:.6g}")
                 out.append(" ".join(parts))
+            out.append("")
+
+        if self.influences:
+            # 自定义影响线目标：只有定义了才写，空表时旧 .dat 逐字节不变。
+            # 内核要求同时有 *LANE_LOAD（s 坐标与加载点都来自车道节点）。
+            out.append("! 自定义影响线目标（单位荷载沿车道逐位置）")
+            out.append("*INFLUENCE")
+            for inf in self.influences:
+                out.append(inf.to_dat())
             out.append("")
 
         out.append("*END")

@@ -260,6 +260,10 @@ class Solve2DResult:
     # 2D 正装-倒拆迭代（opt-in）：读 <stem>_iterate.txt。
     stage_iterate: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested"})
+    # 2D 自定义影响线（opt-in）：`*INFLUENCE` 存在时读
+    # `<stem>_influence_lane<id>.txt`，按车道分组。默认 "not_requested"。
+    influence: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
 
     def modal_tables(self) -> dict[str, dict[str, Any]]:
         """报告 / 界面同源的表；无可用结果时为空 dict。
@@ -963,6 +967,34 @@ def solve_2d(
             else:
                 res.diagnostics.append(
                     f"example_influence.exe 未写出活载包络，组合只出恒载项。\n{stdout}")
+            # 自定义影响线明细（opt-in）：只有 .dat 里写了 *INFLUENCE 内核才产出
+            # `<stem>_influence_lane<id>.txt`；没有该段时这几行一个字都不写。
+            if getattr(spec, "influences", None):
+                curves: dict[int, dict[str, Any]] = {}
+                for lane_id in range(1, len(spec.lanes) + 1):
+                    p = out / f"{dat_path.stem}_influence_lane{lane_id}.txt"
+                    if not p.is_file():
+                        continue
+                    try:
+                        curves[lane_id] = vehicle_load_2d.parse_influence_file(p)
+                    except ValueError as exc:
+                        res.diagnostics.append(
+                            f"影响线文件 {p.name} 解析失败：{exc}")
+                if curves:
+                    total = sum(len(c) for c in curves.values())
+                    res.influence = {"status": "ok", "lanes": curves,
+                                     "count": total}
+                    ids = sorted({k for c in curves.values() for k in c})
+                    res.diagnostics.append(
+                        f"自定义影响线 {total} 条（{len(curves)} 条车道，"
+                        f"目标 id {'/'.join(ids)}）：单位荷载沿车道逐位置，"
+                        "值为相对基准态的增量。")
+                else:
+                    res.influence = {"status": "no_output",
+                                     "stdout": (stdout or "")[-500:]}
+                    res.diagnostics.append(
+                        ".dat 里有 *INFLUENCE，但内核未写出影响线明细，"
+                        f"见 example_influence.exe 输出。\n{stdout}")
     # ②b 车辆列阵 opt-in：只读同一次 example_influence.exe 写出的影响线，
     #    不改 .dat、不改①②的包络与组合输入。
     vehicle_load_2d.apply_vehicle_cases(spec, res, out)

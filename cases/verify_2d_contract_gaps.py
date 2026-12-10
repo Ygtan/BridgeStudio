@@ -25,6 +25,8 @@
   H13 契约拦截：坏参数在 Python 侧中文拦下（不漏到内核）
   H14 反算/迭代：*CAMBER 命中目标、*STAGE_CONTROL+TARGET 解可先算（x=1.2）、
       *FEEDBACK 修正量公式自洽 + 灵敏度 = d₁
+  H15 自定义影响线：*INFLUENCE 四类 kind 对经典影响线（反力 1-x/L、跨中挠度
+      闭式、截面弯矩三角形），并锁住「加载点被约束则 η=0」这条内核语义
 
 铁律：不改既有算例、不动 12 格冻结哈希、不宣称与任何商业软件等同。
 """
@@ -188,7 +190,7 @@ def h0() -> None:
               "*STAGE_BOUNDARY", "*STAGE_UNBOUNDARY", "*STAGE_UNLOAD",
               "*STAGE_CREEP", "*STAGE_SHRINKAGE", "*STAGE_TEMP_PROFILE",
               "*CREEP_CURVE", "*SHRINKAGE_CURVE", "*STAGE_TARGET",
-              "*STAGE_CONTROL", "*STAGE_CONSTRAINT", "IMPACT=")
+              "*STAGE_CONTROL", "*STAGE_CONSTRAINT", "IMPACT=", "*INFLUENCE")
     text = a.to_dat() + b.to_dat() + c.to_dat()
     hit = [k for k in banned if k in text]
     check("H0 默认模型不出现任何新段/新键", not hit, f"命中 {hit}")
@@ -931,6 +933,123 @@ def h14() -> None:
     check("H14 三模式同时请求被拦（内核是 if/else 链）", ok)
 
 
+# ---------------------------------------------------------------- H15
+def h15() -> None:
+    """`*INFLUENCE`：自定义影响线目标（四类 kind）对经典闭式影响线。
+
+    单位荷载是 **+1.0 沿车道 DIR 对应的 dof**（GY→dof2），配合本程序
+    「向下为负」的业务约定，等价于**向上的单位荷载**。故：
+      * 支座反力影响线为 **负**（反力与向上荷载反向）；
+      * 竖向位移影响线为 **正**（向上荷载产生向上位移）。
+    这两条符号约定在本节里被显式断言，不是靠肉眼看图。
+
+    另有两条内核语义必须记住（都用断言锁住）：
+      * **加载点本身被约束时 η=0**：`computeInfluenceCurve` 里
+        `if (!a.isConstrained[d])` 才加单位荷载——落在支座上直接由支座承担，
+        不经结构，故 s=0 与 s=L 两端恒为 0（不是 bug）。
+      * η 是**相对基准态的增量**（`evaluateInfluenceResponse(...) - baseValue`），
+        基准态有荷载时影响线依然可加，但不能与绝对内力混用。
+    """
+    print("\nH15 自定义影响线：*INFLUENCE 四类目标对经典影响线")
+    from bridge_spec import InfluenceDef, Lane2D
+    from solve_2d import solve_2d
+
+    L, n, E, I = 6.0, 6, 3.0e10, 2.1333333333e-3
+    x0 = 2.0                      # 目标截面位置（m）
+    e_sec = 3                     # 覆盖 x0 的单元（1..6，每单元 1 m）
+    s = beam(n=n, L=L, E=E, I=I, left="1-2", right="2")
+    s.lanes = [Lane2D(nodes=list(range(1, n + 2)), code="", q=0.0, p=0.0)]
+    s.influences = [
+        InfluenceDef(id=1, kind="REACTION", node=1, dof=2),
+        InfluenceDef(id=2, kind="REACTION", node=n + 1, dof=2),
+        InfluenceDef(id=3, kind="DISP", node=n // 2 + 1, dof=2),
+        InfluenceDef(id=4, kind="FORCE", elem=e_sec, component="M", end=1),
+    ]
+
+    # --- 契约：缺车道必须被拦（内核没有车道就没有 s 坐标与加载点）
+    s_bad = beam(n=n, L=L, E=E, I=I)
+    s_bad.influences = [InfluenceDef(id=1, kind="REACTION", node=1, dof=2)]
+    check("H15 有 *INFLUENCE 但无车道被拦",
+          any("需要至少一个 *LANE_LOAD" in e for e in s_bad.validate_model()),
+          str(s_bad.validate_model())[:70])
+    # 分量写错也要在 Python 侧拦（不漏到内核抛 INFLUENCE FORCE 未知分量）
+    s_bad2 = beam(n=n, L=L, E=E, I=I)
+    s_bad2.lanes = [Lane2D(nodes=[1, 2])]
+    s_bad2.influences = [InfluenceDef(id=1, kind="FORCE", elem=1,
+                                      component="Q", end=1)]
+    check("H15 FORCE 分量写错被拦",
+          any("不受支持" in e for e in s_bad2.validate_model()),
+          str(s_bad2.validate_model())[:70])
+
+    # --- 出具：内核明细 + 解析
+    r = solve_2d(s, out_dir=OUT)
+    lane = (r.influence.get("lanes") or {}).get(1, {})
+    check("H15 内核产出 4 条影响线并被解析",
+          r.influence.get("status") == "ok" and len(lane) == 4,
+          f"status={r.influence.get('status')} n={len(lane)}")
+    if len(lane) != 4:
+        return
+
+    def curve(i: int) -> tuple[list[float], list[float]]:
+        c = lane[str(i)]
+        return c["s"], c["eta"]
+
+    # --- 1) 反力影响线（左端）：η = -(1 - x/L)，两端因加载点被约束而恒 0
+    ss, eta = curve(1)
+    want = [-(1.0 - x / L) if 0.0 < x < L else 0.0 for x in ss]
+    check("H15 左支座反力影响线 = -(1-x/L)（含符号，逐点 rel<1e-6）",
+          all(rel(a, b) < 1e-6 for a, b in zip(eta, want)),
+          f"max|Δ|={max(abs(a - b) for a, b in zip(eta, want)):.2e} "
+          f"η(s=L/2)={eta[3]:.6f}")
+
+    # --- 2) 右端：η = -x/L
+    ss2, eta2 = curve(2)
+    want2 = [-x / L if 0.0 < x < L else 0.0 for x in ss2]
+    check("H15 右支座反力影响线 = -x/L（含符号，逐点 rel<1e-6）",
+          all(rel(a, b) < 1e-6 for a, b in zip(eta2, want2)),
+          f"η(s=L/2)={eta2[3]:.6f}")
+
+    # --- 3) 跨中挠度影响线：x≤L/2 时 δ = x(3L²-4x²)/(48EI)（正号）
+    ss3, eta3 = curve(3)
+    ok3 = True
+    worst = 0.0
+    for x, got in zip(ss3, eta3):
+        exp = 0.0 if (x <= 0.0 or x >= L) else \
+            x * (3 * L ** 2 - 4 * x ** 2) / (48 * E * I) if x <= L / 2 else \
+            (L - x) * (3 * L ** 2 - 4 * (L - x) ** 2) / (48 * E * I)
+        d = rel(got, exp)
+        worst = max(worst, d)
+        ok3 = ok3 and d < 1e-5
+    check("H15 跨中位移影响线 = x(3L²-4x²)/48EI（对称，rel<1e-5）", ok3,
+          f"worst_rel={worst:.2e} η(L/2)={eta3[3]:.6e}"
+          "（位移量级仅 1e-8 m，受线性求解器精度限制）")
+
+    # --- 4) 截面 x0 的弯矩影响线（对经典三角形 + 峰值 x0(L-x0)/L）
+    ss4, eta4 = curve(4)
+    ok4 = True
+    worst4 = 0.0
+    peak = 0.0
+    for x, got in zip(ss4, eta4):
+        if x <= 0.0 or x >= L:
+            exp = 0.0
+        elif x <= x0:
+            exp = -(x / L) * (L - x0)          # 荷载在截面左侧：M = -R_B(L-x0)
+        else:
+            exp = -((L - x) / L) * x0          # 荷载在截面右侧：M = -R_A·x0
+        d = rel(got, exp)
+        worst4 = max(worst4, d)
+        ok4 = ok4 and (d < 1e-6 or (abs(got) < 1e-15 and abs(exp) < 1e-15))
+        if abs(got) > abs(peak):
+            peak = got
+    check("H15 截面 x0 弯矩影响线 = 三角形（峰值 x0(L-x0)/L，rel<1e-6）", ok4,
+          f"worst_rel={worst4:.2e} 峰={peak:.6f} 闭式峰={-x0 * (L - x0) / L:.6f}")
+
+    # --- 5) 显式锁住「加载点被约束则 η=0」这条语义
+    check("H15 加载点被约束时 η=0（s=0 与 s=L 两端，不是 bug）",
+          abs(eta[0]) < 1e-15 and abs(eta[-1]) < 1e-15,
+          f"η(0)={eta[0]:.1e} η(L)={eta[-1]:.1e}")
+
+
 # ---------------------------------------------------------------- 报告
 def write_report() -> None:
     total = len(PASS)
@@ -966,6 +1085,10 @@ def write_report() -> None:
         "     <1e-9）+ 预拱度非零反号」；STAGE_CONTROL 先独立跑 x=1.0 得 d₁、把目标",
         "     设成 1.2·d₁（EQUIV 通道 d(x)=x·d₁，故解必为 1.2，**跑前可算**）；",
         "     FEEDBACK 用「修正量=(实测−当前)/灵敏度」+「灵敏度=d₁」。",
+        " 10. H15 的单位荷载是 +1.0 沿车道 DIR 对应的 dof，配合本程序「向下为负」",
+        "     的业务约定，等价于**向上的单位荷载**：故反力影响线取负、位移影响线取正，",
+        "     两条符号都在断言里写死。另锁住两条内核语义：加载点被约束时 η=0",
+        "     （不经结构，不是 bug）；η 是相对基准态的增量。",
         "",
         "判据明细",
         "-" * 78,
@@ -980,7 +1103,7 @@ def write_report() -> None:
 
 def main() -> int:
     for fn in (h0, h0b, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12,
-               h13, h14):
+               h13, h14, h15):
         try:
             fn()
         except Exception as exc:
