@@ -588,6 +588,48 @@ class Lane3D(BaseModel):
     code: str = ""                           # "JTG_D60" 或空
 
 
+class LaneSurface3D(BaseModel):
+    """车行道面（`*LANE_SURFACE_3D`）：规则网格上的影响面加载定义。
+
+    内核 `surfaceGridNode` 用「交点坐标」定位节点：给定纵向节点 `xNodes` 与
+    横向节点 `yNodes`，每个交点必须是**坐标 ( nodes[xn].x , nodes[yn].y ) 处
+    真实存在的节点**，否则内核报「需要规则的节点网格」。因此前处理侧必须先
+    校验网格完整性（`validate_model()` 里逐交点查），不能等到内核抛错。
+
+    `reduction` / `lane_count` 与 `*LANE_3D` 语义一致（多车道横向折减）；
+    `dof` 是加载方向（3D 竖向为 3）；`impact` 是**放大倍数 1+μ**，1.0 表示
+    交给内核按竖向基频自动取。
+    """
+
+    x_nodes: list[int] = Field(min_length=2)   # 纵向节点（顺序即行车方向）
+    y_nodes: list[int] = Field(min_length=1)   # 横向节点（定义车道宽度方向）
+    q: float = 0.0                             # N/m（CODE 模式下可缺省）
+    p: float = 0.0                             # N
+    dof: int = 3                               # 加载方向自由度（3=竖向）
+    reduction: float = 1.0                     # 多车道横向折减系数
+    lane_count: int = 1                        # 横向设计车道数
+    impact: float = 1.0                        # 冲击放大倍数（1+μ）
+    code: str = ""                             # "JTG_D60" 或空
+
+    def to_dat(self) -> str:
+        """输出一行 `*LANE_SURFACE_3D`：键序与内核解析一致，与 3D 既有段同风格。"""
+        parts = ["X_NODES=" + ",".join(str(i) for i in self.x_nodes),
+                 "Y_NODES=" + ",".join(str(i) for i in self.y_nodes)]
+        if self.code:
+            parts.append(f"CODE={self.code}")
+        else:
+            parts.append(f"Q={self.q:.10g}")
+            parts.append(f"P={self.p:.10g}")
+        parts.append(f"DOF={self.dof}")
+        if self.reduction != 1.0:
+            parts.append(f"REDUCTION={self.reduction:.10g}")
+        if self.lane_count != 1:
+            parts.append(f"LANE_COUNT={self.lane_count}")
+        if self.impact != 1.0:
+            parts.append(f"IMPACT={self.impact:.10g}")
+        return " ".join(parts)
+
+
 class CableSpec3D(BaseModel):
     """一根待定索：单元 id + 梁侧锚点 + 目标成桥索力（0 = 自动定）。"""
     elem: int
@@ -717,6 +759,11 @@ class ModelSpec3D(BaseModel):
     plate_cases: list[Any] = Field(default_factory=list)
     influences: list[Influence3D] = Field(default_factory=list)
     lanes: list[Lane3D] = Field(default_factory=list)
+    # 车行道面（`*LANE_SURFACE_3D`，opt-in）：X_NODES × Y_NODES 定义的规则网格，
+    # 配合 `influences` 求**影响面**（每纵向位置取横向最不利）。默认 None →
+    # 一个字节都不写，既有 3D .dat 逐位不变。与 `lanes`（单纵列 *LANE_3D）
+    # 并存但互不替代：一个有横向维度，一个只有纵向。
+    lane_surface: "LaneSurface3D | None" = None
     cable_bridge: "CableBridge3D | None" = None
     # 全模型一个徐变系数。刚度用 E/(1+χφ)。0 表示不折减。
     # 这不是按龄期分阶段的 AEMM。
@@ -1241,6 +1288,11 @@ class ModelSpec3D(BaseModel):
                 parts.append(f"ECCENTRICITY={fmt(lane.eccentricity)}")
             L.append(" ".join(parts))
 
+        # 车行道面（opt-in）：只在显式给了才写，默认 3D .dat 逐位不变。
+        if self.lane_surface is not None:
+            L.append("*LANE_SURFACE_3D")
+            L.append(self.lane_surface.to_dat())
+
         if self.cable_bridge is not None:
             cb = self.cable_bridge
             L.append("*CABLE_BRIDGE")
@@ -1498,6 +1550,62 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                 warnings.append(
                     f"阶段 {s.id} 的 CE {cid} 覆盖值为 0：等价于本阶段不额外顶推，"
                     f"请确认是否有意")
+
+    # ---------------------------------------------------------- 车行道面
+    # 内核 `surfaceGridNode` 用「交点坐标」找节点，找不到就报「需要规则的
+    # 节点网格」。这里按**同一容差**（1e-6·max(1,坐标跨度)）逐交点预检，
+    # 免得用户拿到一个内核抛出的、指不清哪个交点的错误。
+    if model.lane_surface is not None:
+        surf = model.lane_surface
+        _miss = [n for n in list(surf.x_nodes) + list(surf.y_nodes)
+                 if n not in node_ids]
+        if _miss:
+            errors.append(f"车行道面 *LANE_SURFACE_3D 引用了不存在的节点 {_miss}")
+        if not (1 <= surf.dof <= 6):
+            errors.append(f"车行道面 DOF={surf.dof} 越界（1~6）")
+        if surf.reduction <= 0.0:
+            errors.append(
+                f"车行道面 REDUCTION={surf.reduction:g} 必须大于 0"
+                "（为 0 会把整条车道荷载静默清零）")
+        if surf.lane_count < 1:
+            errors.append(f"车行道面 LANE_COUNT={surf.lane_count} 必须 ≥1")
+        if surf.impact <= 0.0:
+            errors.append(f"车行道面 IMPACT={surf.impact:g} 必须大于 0")
+        if not surf.code and not surf.q and not surf.p:
+            warnings.append(
+                "车行道面既没有 CODE 也没有 Q/P：荷载恒为 0，影响面全为零")
+
+        if not _miss:
+            span = 1.0
+            for n in model.nodes:
+                span = max(span, abs(n.x), abs(n.y))
+            tol = 1e-6 * max(1.0, span)
+            bad: list[tuple[int, int, float]] = []
+            for xn in surf.x_nodes:
+                for yn in surf.y_nodes:
+                    tx, ty = node_xyz[xn].x, node_xyz[yn].y
+                    d2 = min((n.x - tx) ** 2 + (n.y - ty) ** 2
+                             for n in model.nodes)
+                    if math.sqrt(d2) > tol:
+                        bad.append((xn, yn, math.sqrt(d2)))
+            if bad:
+                errors.append(
+                    "车行道面需要规则节点网格："
+                    f"{len(bad)} 个交点处没有节点（纵向 {surf.x_nodes} × 横向 "
+                    f"{surf.y_nodes}），首个缺口 x_node={bad[0][0]} "
+                    f"y_node={bad[0][1]} 处最近节点相距 {bad[0][2]:.4g} m")
+
+        # 内核 `example_3d_influence_surface` 对每个 *INFLUENCE_3D 都写同一个
+        # `<stem>_surface.csv` —— 多个目标会互相覆盖，只留最后一个。
+        if len(model.influences) > 1:
+            warnings.append(
+                f"车行道面配了 {len(model.influences)} 个 *INFLUENCE_3D，"
+                "但内核每算一个都写同一个 _surface.csv，前几个会被覆盖；"
+                "需要全部影响面时请分模型各跑一次")
+        elif not model.influences:
+            warnings.append(
+                "定义了车行道面但没有 *INFLUENCE_3D：影响面没有响应目标，"
+                "内核不会产出任何影响面结果")
 
     # ---------------------------------------------------------- 索专用检查
     # 索的两端若等高，竖向分量 ez = Δz/L = 0，目标索力 T = q·t/ez 会除零。
