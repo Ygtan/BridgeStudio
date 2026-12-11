@@ -25,6 +25,12 @@
 > `verify_independent_apdl.py` 12/12 证明两条生成路径的 ANSYS 结果逐位一致 + 闭式解锚点。
 > 口径：仍为 ANSYS 18.0 / BEAM3，**是独立生成路径对拍，不是第三方软件验证**；
 > MIDAS 等非同源软件对拍仍需外部环境。
+>
+> **单元加密的口径（2026-12-11 更正）**：要「单元数 ×3」用
+> `mesh_refine_3d.subdivide_model(model, k=3)`——每段 BEAM 沿自身轴线一分为 k，
+> 原节点与缆索/吊杆连接一根不动。**不要用建造器参数重建**（`panel/3`、
+> `n_elem*3`）当加密：那会移动吊杆/索锚，等于换一座桥。详见 ENGINEERING_STATUS 第 63 条，
+> 实测证据见 `GENERALITY3D_report.txt`（含「改参数重建」对照与索切分即机构）。
 
 ## 1. 口径分档（先分清「和谁比」）
 
@@ -76,7 +82,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CONTRACT3D | 3D 契约缺口对账：`*LANE_SURFACE_3D` 车行道面（K1 单线退化对闭式 rel 9.85e-07、K2 三线横向对称逐位相等、K3 缺交点预检、K4 四类拦截）、3D 材料非线性 5 键 `MATKIND/MATFY/MATFT/MATNFY/MATNFZ`（K5 弹性段与 `Kl12` 逐位一致、CONCRETE 开裂不得给弹性量级）、影响面消费侧（K6 注册键→解析→报告表、多目标 `overwritten`）、剪切参数明细（K7 φ 与 `12EI/(G·As·L²)` 闭式逐位对拍 rel<1e-9）；K0 零污染（只新增行、既有行未改）；**50/50**，锚点是闭式解/退化极限，无商业软件对标 | verify_3d_contract_gaps.py | CONTRACT3D_report.txt | **B\*** |
 | OUTPUT_PARITY | 输出侧对账：内核 **27 个**机读产物 × 前处理解析器。产物清单每次重扫内核 `*.{cpp,hpp}` 字符串面量（表格过期即 FAIL）；「有解析器」三重可验证（模块存在 + 源码出现产物名 + 入口可调用）；状态四分 `pipeline` 22 / `module` 3 / `redundant` 2 / `gap` 0，`redundant` 必须写 `covered_by` 且覆盖者自己也被读；**5/5** | verify_output_parity.py | OUTPUT_PARITY_report.txt | **B\*** |
 | KEYPARITY3D | **3D 段内键位级**对账：键清单每次现扫 `readModel3D`（fem_3d.hpp）与 `readCfg`（cable_solver.cpp），映射表须**恰好覆盖**（多/少都 FAIL）；补齐 `*CABLE_BRIDGE` 28 键（优化 5、体系守卫 4、协作找形 2、稳定路径 15、迭代/下限/灵敏度 3）与 `*STABILITY_LOAD` 段；C4 每条拦截验两道（构造器 raise + `validate_model_3d` errors）；C5/C6 REFERENCE·STAGE 字段版与手拼版**逐字节相同**（49/41 点），C7 COMPLETION 一键一行改写后 `[STABILITY]` **246 点逐字节相同**，C8 优化键真跑生效（`TMAXSRC=USER`/`TMIN=MINABS`）；**40/40**，锚点是内核定义式与自比对，无商业软件对标 | verify_3d_key_parity.py | KEYPARITY3D_report.txt | **B\*** |
-| GENERALITY3D | **前处理通用性 + 荷载参数化**：8 族（梁/梁格/桁架/60m 独塔斜拉/60m 拱/200m 双塔斜拉/300m 悬索/120m 协作）按建造器参数把**主梁单元数 ×3** 重建（总数会稀释：斜拉 18→42 只 2.33×、主梁 12→36 正是 3.00×；`panel/3` 也不等于 3×，按单元数反求 `panel=1.8848` 得 64→193）；收敛判据用 1×/3×/9× 三级趋势（Δ₁₂≤5%、Δ₂₃≤max(3%,Δ₁₂/2)；10→30 差 3.4% 是 O(h²) 正常，不能判 2%）；荷载用 `sum(s)=C+s·Q` 二水平分解，证明 q 项严格线性（残差 ≤1.3e-10）且响应 2.000000/0.375000；**4 族 ANSYS 对拍**（BEAM4 与 BEAM4+LINK180 **逐位相同**、LINK180 3.27e-08），Midas 会话不可用（404 client does not exist）如实标注；**8/8 族、62 条判据** | verify_generality_3d.py | GENERALITY3D_report.txt | **B\*** |
+| GENERALITY3D | **前处理通用性（单元细分，不改拓扑）+ 荷载参数化**：8 族（梁/梁格/桁架/60m 独塔斜拉/60m 拱/200m 双塔斜拉/300m 悬索/120m 协作）。`mesh_refine_3d` 把每段 BEAM 沿轴线**一分为 k**：原节点逐位不动、缆索/吊杆连接不动、新点共线（≤1.8e-15 m）、梁总长不变 → 结构不变，只有离散密度变；**第 62 条的"改参数重建"已更正**（斜拉 12→36 根吊杆=换了一座桥，`--rebuild-contrast` 量化共有节点位移差 0.68~8.13 倍）。判据三层：结构不变量 6 条 + 原节点位移不变（线性 ≤1e-6 实测 0~1e-10；索承 ≤5e-4 实测 ≤7.2e-5）+ dat 荷载总量逐位不变；k=3/k=4 两组。**"吊杆之间 ≥1 节点"这条规则首次可兑现**：基准 suspension/combo 实测 0 个 → k=3 得 2 个，`refine_deck()` 自动定 k=2。CABLE/TRUSS 一律不切（轴力杆插点即机构、索长是垂度参数）。ANSYS 同网格对拍：梁/独塔斜拉/拱 **0.0**、桁架 2.4e-08；BEAM188 按 max\|u\| 归一差 4.6%（只量化）。Midas 会话 404，未完成如实标注。**8/8 族、118 条判据** | verify_generality_3d.py | GENERALITY3D_report.txt | **B\*** |
 | CB3D01 | 三跨 3D 箱梁，BEAM4(EB) 严格一致 + BEAM188 差异量化 | run_cases_3d.py | compare_report.txt | B |
 | CB3D02 | 3D 空间效应，同上双基准 | run_cases_3d.py | compare_report.txt | B |
 | CB3D03 | 3D 斜拉桥，BEAM4 + LINK180 | run_cases_cable.py | compare_report.txt | B |
