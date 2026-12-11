@@ -199,14 +199,23 @@ def write_variable(model: Any, var: Variable, value: float,
     """把变量写进模型（就地修改传入的副本）。"""
     if var.kind == "L0":
         k = _first_stage_of(model, var.elem) if var.stage is None else int(var.stage)
-        st = model.stages[k]
         # 语义冲突：同一根索不能同时有 TENSION= 与 L0=（内核会报错）。
         # 反演的目的正是把"目标力"换成"下料长度"，故移除并**显式登记**。
-        if var.elem in st.tensions:
-            st.tensions.pop(var.elem)
-            if notes is not None:
-                notes.append(f"阶段{k + 1}的 TENSION= 被 L0 取代（elem {var.elem}）")
-        st.unstrained[var.elem] = float(value)
+        #
+        # 必须清**所有阶段**的 TENSION=，不能只清首激活阶段：真实施工模拟里
+        # 同一根索常在多个阶段分级张拉（实测 200 m 双塔斜拉 48 根索、15 阶段，
+        # 每根索在后续阶段还有 TENSION=）。只清首个阶段时，后续阶段的
+        # TENSION= 会把内核反算出的 L0 再写一遍，L0 变量**完全失效**——
+        # 表现是 Jacobian 整列全 0、秩 0、线搜索一步不动。
+        dropped: list[str] = []
+        for i, st in enumerate(model.stages):
+            if var.elem in st.tensions:
+                st.tensions.pop(var.elem)
+                dropped.append(str(st.id))
+        if dropped and notes is not None:
+            notes.append(f"elem {var.elem} 的 TENSION= 在阶段 {','.join(dropped)} "
+                         f"被 L0 取代（多阶段分级张拉的每个阶段都要清）")
+        model.stages[k].unstrained[var.elem] = float(value)
         return
     if var.kind == "KAPPA0":
         setattr(_elem_map(model)[var.elem], _AXIS[var.axis], float(value))
@@ -654,6 +663,10 @@ def trace_text(result: dict[str, Any]) -> str:
         "残差（原量纲）:",
     ] + [f"  {k}: {v:.6e}" for k, v in zip(result["target"], result["residual_phys"])]
     tail += ["", f"收敛: {'是' if result['converged'] else '否'} —— {result['reason']}"]
-    if result["notes"]:
-        tail += ["", "注记:"] + [f"  - {x}" for x in result["notes"]]
+    nts = result["notes"]
+    if nts:
+        # 48 根索的真桥会把同类注记写成 48 条，这里只列前 4 条 + 汇总
+        tail += ["", "注记:"] + [f"  - {x}" for x in nts[:4]]
+        if len(nts) > 4:
+            tail.append(f"  …… 另有 {len(nts) - 4} 条同类注记（逐构件略）")
     return "\n".join(head + rows + tail)
