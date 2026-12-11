@@ -154,6 +154,16 @@ PRODUCTS: list[dict[str, Any]] = [
          parser=("fem_eigen_stage_nl", "parse_nlstage"), status="pipeline",
          note="3D 非线性施工阶段逐阶段收敛量与位移"),
 
+    # ---- example_3d_stage_backward.exe（opt-in 倒拆，2026-12-11）---------
+    # 两条分开登记而不是合并成一条：文件名不同、口径不同（线性/非线性），
+    # 而且线性口径有 O(ε0²) 的索预应力误差，报告里必须能区分是哪一种结果。
+    dict(prod=".backward.txt", writer="example_3d_stage_backward.cpp",
+         parser=("fem_eigen_stage_nl", "parse_backward"), status="pipeline",
+         note="3D 施工阶段倒拆（线性口径）：**首项是成桥态**，按阶段号递减"),
+    dict(prod=".backward_nl.txt", writer="example_3d_stage_backward.cpp --nl",
+         parser=("fem_eigen_stage_nl", "parse_backward"), status="pipeline",
+         note="3D 施工阶段倒拆（非线性口径，索承体系用这个）：首项同样是成桥态"),
+
     # ---- 等价覆盖（不是缺口，但必须写清谁覆盖） ---------------------------
     dict(prod="_stage_envelope.txt", writer="example_stage_envelope.cpp",
          parser=None, status="redundant",

@@ -215,9 +215,12 @@ def kernel_honesty() -> None:
     # 第五十八次起注册表又多了两个**独立产物**键（influence_surface 影响面、
     # shear3d_detail 剪切参数明细），它们不参与体系路由，所以这里的判据从
     # 「恰好 5 键」收紧成「前 5 键一个不少、且 combo 真的在」，既不误报也不放宽。
-    check("注册表含最初 5 键（含 combo），新增的第 6/7 键是独立产物键",
+    # stage_backward（倒拆）与 influence_surface / shear3d_detail 一样是
+    # **独立产物键**，不参与体系路由，所以从差集里一并排除；
+    # 「前 5 键一个不少、且 combo 真在」这条口径不变。
+    check("注册表含最初 5 键（含 combo），新增的产物键不参与体系路由",
           keys >= {"grillage3d", "cable_stayed", "suspension", "stage_nl", "combo"}
-          and keys - {"influence_surface", "shear3d_detail"}
+          and keys - {"influence_surface", "shear3d_detail", "stage_backward"}
           == {"grillage3d", "cable_stayed", "suspension", "stage_nl", "combo"},
           str(sorted(keys)))
     det_src = inspect.getsource(solver_3d.detect_kind)

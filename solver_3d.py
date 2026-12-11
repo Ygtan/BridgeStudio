@@ -421,7 +421,11 @@ def _registry() -> dict[str, SolverSpec]:
     """延迟构建：内核模块导入失败不该让整个界面崩掉。"""
     from fem_eigen_3d import fem_eigen_3d_available, solve_3d
     from fem_eigen_cable import cable_solver_available, find_cable_solver, solve_cable_bridge
-    from fem_eigen_stage_nl import find_stage_nl_exe, run_stage_nl, stage_nl_available
+    from fem_eigen_stage_nl import (
+        find_stage_backward_exe, find_stage_nl_exe,
+        run_stage_backward, run_stage_nl,
+        stage_backward_available, stage_nl_available,
+    )
 
     def _find_grillage() -> Path:
         from fem_eigen_3d import _find_exe
@@ -488,6 +492,23 @@ def _registry() -> dict[str, SolverSpec]:
             adapt=_adapt_stage_nl,
             build_hint="cd D:/AI-work/FEM-Eigen && cmake --build build "
                        "--target example_3d_stage_nl",
+            result_kind="grillage3d",
+        ),
+        # 施工阶段**倒拆**（无应力状态法，opt-in）：新增独立 exe，正装路径不动。
+        # adapt 复用 stage_nl 的适配器，靠返回字典里的 backward 标记决定
+        # 「首项是成桥态」。`run` 默认走非线性口径（索承体系必须用非线性：
+        # 线性倒拆的索预应力靠 istrn 折算，误差 O(ε0²)）。
+        # 与 stage_nl 的区别是结果按阶段号**递减**，报告里必须写明，
+        # 否则读者会以为"后期位移变小"是卸载。
+        "stage_backward": SolverSpec(
+            key="stage_backward",
+            exe_name="example_3d_stage_backward.exe",
+            available=stage_backward_available,
+            find=find_stage_backward_exe,
+            run=lambda m, d, n: run_stage_backward(m, d, n),
+            adapt=_adapt_stage_nl,
+            build_hint="cd D:/AI-work/FEM-Eigen && cmake --build build "
+                       "--target example_3d_stage_backward",
             result_kind="grillage3d",
         ),
         # 影响面（`*LANE_SURFACE_3D` + `*INFLUENCE_3D`）：与上面的 live 包络
@@ -590,7 +611,7 @@ def _fallback_hints() -> dict[str, SolverSpec]:
     """模块都导不进来时，至少把各内核的编译命令说清楚。
 
     键必须与真注册表一致（`grillage3d` / `cable_stayed` / `suspension` /
-    `combo` / `stage_nl` / `influence_surface` / `shear3d_detail`）：少一个键，
+    `combo` / `stage_nl` / `stage_backward` / `influence_surface` / `shear3d_detail`）：少一个键，
     用户在那种情况下会看到"未知内核键"而不是"请先编译"，提示就白写了。
     `result_kind` 也要跟着填，否则降级提示里的编译命令对得上、结果口径却对不上。
     """
@@ -629,6 +650,9 @@ def _fallback_hints() -> dict[str, SolverSpec]:
              None),
             ("stage_nl", "example_3d_stage_nl.exe",
              "cd D:/AI-work/FEM-Eigen && cmake --build build --target example_3d_stage_nl",
+             "grillage3d"),
+            ("stage_backward", "example_3d_stage_backward.exe",
+             "cd D:/AI-work/FEM-Eigen && cmake --build build --target example_3d_stage_backward",
              "grillage3d"),
             # 第 6 键：影响面（*LANE_SURFACE_3D + *INFLUENCE_3D）。独立 exe，
             # 结果仍回 grillage3d 容器（它只是同一套 3D 结果的另一类产物）。

@@ -59,9 +59,13 @@ def main() -> int:
     # 但 adapt 与出口不同，仍各占一键；combo 靠 SYSTEM=COOP 走协作找形，
     # 是阶段二放行的第 5 键；第 6/7 键（影响面、剪切明细）各自独立 exe，
     # result_kind 都回 grillage3d（它们只是同一套 3D 结果的另一类产物）。
+    # 第 8 键 stage_backward（施工阶段倒拆，无应力状态法）是 opt-in：
+    # 独立 exe、复用 stage_nl 的适配器，result_kind 同样回 grillage3d。
+    # 它与 stage_nl 是一对方向相反的操作（正装 / 倒拆），必须各占一键，
+    # 不能合并——两者输出顺序相反，合并会让调用方分不清 rows[0] 是谁。
     expected = {"grillage3d", "cable_stayed", "suspension", "combo", "stage_nl",
-                "influence_surface", "shear3d_detail"}
-    check("注册表含七个内核（含 combo / 影响面 / 剪切明细）",
+                "stage_backward", "influence_surface", "shear3d_detail"}
+    check("注册表含八个内核（含 combo / 倒拆 / 影响面 / 剪切明细）",
           set(keys) == expected, str(keys))
     caps = capabilities()
     check("capabilities 与注册表同键", set(caps) == set(keys), str(caps))

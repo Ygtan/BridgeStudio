@@ -33,6 +33,80 @@ def find_stage_nl_exe() -> Path:
     return path
 
 
+def find_stage_backward_exe() -> Path:
+    """倒拆入口（opt-in）：原有正装 exe 不动，倒拆是独立可执行文件。"""
+    if FEM_EIGEN_DIR is None:
+        raise FileNotFoundError("未设置 FEM_EIGEN_DIR")
+    path = FEM_EIGEN_DIR / "build" / "example_3d_stage_backward.exe"
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"未找到 {path}。请在 FEM-Eigen 里编译 example_3d_stage_backward")
+    return path
+
+
+def stage_backward_available() -> bool:
+    """注册表 `available` 钩子：只做存在性判断，不抛异常。"""
+    try:
+        return find_stage_backward_exe().is_file()
+    except Exception:                       # noqa: BLE001
+        return False
+
+
+def parse_backward(text: str) -> list[dict]:
+    """解析 `.backward*.txt`：**顺序是倒的，首项为成桥态**。
+
+    与 `parse_nlstage` 分开写而不是复用：倒拆没有 `converged=` 标记，
+    也没有 `[NEWTON]` 段；套用正装解析器会把每个阶段判成未收敛、并给
+    每条结果挂上 `no_newton_section` 的假错误。
+    """
+    stages: list[dict] = []
+    cur: dict | None = None
+    section = ""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("STAGE ") and "=" not in line.split()[1]:
+            parts = line.split()
+            ndof = 0
+            for tok in parts[2:]:
+                if tok.startswith("ndof="):
+                    try:
+                        ndof = int(tok.split("=", 1)[1])
+                    except ValueError:
+                        ndof = 0
+            cur = {"id": int(parts[1]), "converged": True, "u": {},
+                   "cables": {}, "beams": {}, "ndof": ndof, "backward": True,
+                   "newton": {}}
+            stages.append(cur)
+            section = ""
+            continue
+        if line == "[U]":
+            section = "U"
+            continue
+        if line == "[CABLE]":
+            section = "CABLE"
+            continue
+        if line.startswith("["):
+            section = ""
+            continue
+        if cur is None:
+            continue
+        t = line.split()
+        try:
+            if section == "U" and len(t) >= 3:
+                cur["u"][(int(t[0]), int(t[1]))] = float(t[2])
+            elif section == "CABLE" and len(t) >= 3:
+                eid = int(t[0])
+                cur["cables"][eid] = {
+                    "T": float(t[1]), "L0": float(t[2]),
+                    "target": 0.0, "dev": 0.0, "Tdes": 0.0, "devDes": 0.0,
+                }
+        except ValueError:
+            pass
+    return stages
+
+
 def stage_nl_available() -> bool:
     """注册表 `available` 钩子：只做存在性判断，不抛异常。"""
     try:
@@ -209,7 +283,36 @@ def run_stage_nl(model, out_dir: str | Path, dat_name: str,
             "solver": "example_3d_stage_nl.exe"}
 
 
-def as_solve_result(model, rows: list[dict], *, dat_path: Path) -> SolveResult:
+def run_stage_backward(model, out_dir: str | Path, dat_name: str, *,
+                       nonlinear: bool = True, timeout: int = 1800) -> dict:
+    """`solver_3d.SolverSpec.run` 钩子：跑倒拆 exe + 解析，返回原始字典。
+
+    返回里带 `backward: True`，适配器据此把**首项**当成桥态（正装取末项）。
+    这是最容易搞反的地方：倒拆输出按阶段号递减，`rows[-1]` 是初始态，
+    看起来"位移全是 0"。
+    """
+    exe = find_stage_backward_exe()
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    dat = out / dat_name
+    dat.write_text(model.to_dat(), encoding="utf-8")
+    suffix = ".backward_nl.txt" if nonlinear else ".backward.txt"
+    result = Path(str(dat) + suffix)
+    result.unlink(missing_ok=True)          # 防读到上一次残留
+    args = [str(exe), dat.name] + (["--nl"] if nonlinear else [])
+    p = subprocess.run(args, cwd=str(out), capture_output=True, text=True,
+                       timeout=timeout)
+    if p.returncode != 0:
+        raise RuntimeError(
+            f"倒拆失败（exit={p.returncode}）：{p.stderr.strip()[:300]}")
+    if not result.is_file():
+        raise RuntimeError(f"倒拆没有产出 {result.name}")
+    rows = parse_backward(result.read_text(encoding="utf-8"))
+    return {"dat": str(dat), "rows": rows, "solver": exe.name, "backward": True}
+
+
+def as_solve_result(model, rows: list[dict], *, dat_path: Path,
+                    backward: bool = False) -> SolveResult:
     """把非线性阶段结果收成界面用的 SolveResult。
 
     梁端内力取最后一个阶段。位移包络是各阶段全量位移的最小和最大，
@@ -222,11 +325,14 @@ def as_solve_result(model, rows: list[dict], *, dat_path: Path) -> SolveResult:
         for key, u in row["u"].items():
             lo, hi = env.get(key, (u, u))
             env[key] = (min(lo, u), max(hi, u))
-    final = dict(rows[-1]["u"]) if rows else {}
+    # 倒拆顺序是逆的：首项才是成桥态。取末项会拿到初始态（位移接近 0）。
+    final = dict(rows[0]["u"]) if (backward and rows) else (
+        dict(rows[-1]["u"]) if rows else {})
     girder_ends: dict[tuple[int, int], dict[str, float]] = {}
     final_beam: dict[tuple[int, str], dict[str, float]] = {}
-    if rows:
-        for eid, ends in rows[-1].get("beams", {}).items():
+    beam_row = (rows[0] if backward else rows[-1]) if rows else None
+    if beam_row:
+        for eid, ends in beam_row.get("beams", {}).items():
             for end, name in ((1, "i"), (2, "j")):
                 src = ends.get(end)
                 if not src:
@@ -241,7 +347,8 @@ def as_solve_result(model, rows: list[dict], *, dat_path: Path) -> SolveResult:
                 }
     tdes: dict[int, float] = {}
     stage_cables: dict[tuple[int, int], dict[str, float]] = {}
-    for stage, row in zip(model.stages, rows):
+    stage_list = list(reversed(model.stages)) if backward else list(model.stages)
+    for stage, row in zip(stage_list, rows):
         for eid, target in stage.tensions.items():
             tdes[int(eid)] = float(target)
         for eid, cab in row["cables"].items():
@@ -323,7 +430,8 @@ def adapt_stage_nl(model, raw: dict, res: SolveResult) -> None:
     必须保留，不能被搬运覆盖。
     """
     tmp = as_solve_result(model, list(raw.get("rows") or []),
-                          dat_path=Path(raw["dat"]))
+                          dat_path=Path(raw["dat"]),
+                          backward=bool(raw.get("backward")))
     keep_kind = res.kind
     for f in fields(SolveResult):
         setattr(res, f.name, getattr(tmp, f.name))

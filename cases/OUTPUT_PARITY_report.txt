@@ -1,7 +1,7 @@
 输出侧对账报告（OUTPUT_PARITY）
 ==============================================================================
 
-判据 7/7 通过；内核产物 27 个，表格 27 条
+判据 7/7 通过；内核产物 29 个，表格 29 条
 
 口径
   1. 产物清单每次运行都重新扫内核 *.{cpp,hpp} 的字符串面量，表格过期即 FAIL。
@@ -41,6 +41,8 @@
   .stage.loss.txt          pipeline   example_stage.cpp --stage-loss-detail
   .stage.force.txt         pipeline   example_stage.cpp --stage-prestress-force
   .nlstage.txt             pipeline   example_3d_stage_nl.cpp
+  .backward.txt            pipeline   example_3d_stage_backward.cpp
+  .backward_nl.txt         pipeline   example_3d_stage_backward.cpp --nl
   _stage_envelope.txt      redundant  example_stage_envelope.cpp
   _live_envelope.csv       redundant  example_3d_beam_live.cpp
 
@@ -71,15 +73,17 @@
   .stage.loss.txt          .prestress_loss_2d.parse_stage_loss_txt                                             阶段分项损失，与非阶段 .loss.txt 严格隔离
   .stage.force.txt         .prestress_loss_2d.parse_stage_force_txt                                            阶段有效预加力 Pe=P·loss（不是分项损失，两个文件可同时开）
   .nlstage.txt             .fem_eigen_stage_nl.parse_nlstage                                                   3D 非线性施工阶段逐阶段收敛量与位移
+  .backward.txt            .fem_eigen_stage_nl.parse_backward                                                  3D 施工阶段倒拆（线性口径）：**首项是成桥态**，按阶段号递减
+  .backward_nl.txt         .fem_eigen_stage_nl.parse_backward                                                  3D 施工阶段倒拆（非线性口径，索承体系用这个）：首项同样是成桥态
   _stage_envelope.txt      —                                                                                   该 exe 前处理从未调用；同一「阶段包络」量由 solve_2d 从 _stages.txt 逐阶段取 min/max 得到（res.beam），口径相同。独立 exe 的价值是画图，前处理已有自己的绘图链，故不接
   _live_envelope.csv       —                                                                                   该 exe 前处理从未调用；3D 梁活载包络由 example_3d_grillage 的 _summary.txt（live beam envelope 段）经 parse_summary 读入 res.live_beam，envelope_3d 再统一出图出表
 
 判据明细
 ------------------------------------------------------------------------------
-PASS  C1 内核源码枚举到了产物（扫描本身有效）    [27 个：.curvature.txt, .length.txt, .loss.txt, .modal.txt, .newton.txt, .nlstage.txt, .opt.txt, .report.txt, .result, .shear3d.…]
-PASS  C2 表格覆盖内核全部产物，且没有凭空多写    [27/27 一一对应]
-PASS  C3 每个「有解析器」的声明都可验证（模块存在 + 出现产物名 + 入口可调用）    [25 条全过]
+PASS  C1 内核源码枚举到了产物（扫描本身有效）    [29 个：.backward.txt, .backward_nl.txt, .curvature.txt, .length.txt, .loss.txt, .modal.txt, .newton.txt, .nlstage.txt, .opt.txt…]
+PASS  C2 表格覆盖内核全部产物，且没有凭空多写    [29/29 一一对应]
+PASS  C3 每个「有解析器」的声明都可验证（模块存在 + 出现产物名 + 入口可调用）    [27 条全过]
 PASS  C4 alt_parser（同产物第二解析入口）同样可验证    [1 条]
-PASS  C5 声明了 reader 的接线点都可验证（模块 + def + 可调用 + 出现产物名）    [2/24 条 pipeline 已写成可验接线点，其余为历史条目]
+PASS  C5 声明了 reader 的接线点都可验证（模块 + def + 可调用 + 出现产物名）    [2/26 条 pipeline 已写成可验接线点，其余为历史条目]
 PASS  C6 每条 redundant 都写了覆盖者，且覆盖者自己真的被读    [2 条全过]
-PASS  C7 状态四分无未知值且 gap 为 0    [module=1、pipeline=24、redundant=2]
+PASS  C7 状态四分无未知值且 gap 为 0    [module=1、pipeline=26、redundant=2]
