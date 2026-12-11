@@ -142,5 +142,5 @@ CB3D21 报告首版生成于 2026-11-15，文末「起点不同源缺陷待修 /
 
 **该说明现在由报告生成脚本产出**（`run_cases_completion.compare_report`），
 不再是手工追加 —— 手工追加的内容一重跑归档就没了，2026-12-11 重刷时实测
-丢过三次（CB3D05 / CB3D21 / CB3D22）。CB3D15 的同类注记仍在归档里、脚本
-尚未回填，重刷该例前必须先补（见 ENGINEERING_STATUS.md 第 61 条 (b)(i)）。
+丢过三次（CB3D05 / CB3D21 / CB3D22）。CB3D15 的同类注记也已回填进
+`ansys_bridge_sag.bridge_report()`（见 ENGINEERING_STATUS.md 第 61 条 (b)(i)）。
