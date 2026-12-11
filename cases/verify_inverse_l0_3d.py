@@ -100,6 +100,9 @@ def family_12() -> None:
     # `.nlstage.txt` 的 `[U]` 行用内核默认 ostream 精度（6 位有效数字），
     # 例：`2 1 -0.05`。所以位移只能读到 ~1e-7 m，反演能稳定达到的 L0
     # 精度也就是 1e-6 量级。这不是算法问题：收紧 tol 下不去（见 1.4）。
+    # 注：本判据的容差保持归档口径不动；第 66 条已实测默认口径 L0 精度
+    # 实为 2.9e-8 m（本族给出 2.7e-08），并把打印精度/调索容差开成 opt-in。
+    # 归档报告里"文本天花板"的表述**保留原文**，以第 65/66 条为准。
     PREC = 1e-6
 
     # ---- 1 目标位移 → L0（解析 L0 = L + u*）
@@ -517,10 +520,14 @@ def family_7() -> None:
                       max_iter=10, tol=1e-4, fd_step_abs=2e-3,
                       refresh_every=0)
     el = time.time() - t0
+    # 耗时只打到控制台，**不进报告**：报告要进 golden 做字节级哈希，
+    # 带上 || 时间会让归档每跑一次就变一次（第 66 条踩到过）。
+    print(f"[info] 族 7 真桥反演耗时 {el:.1f}s，"
+          f"单次正演 {el / max(r['n_solve'], 1):.2f}s")
     check("7.2 48 变量从 −0.1% 扰动出发，≤8 轮收敛",
           r["converged"] and r["iterations"] <= 8,
-          f"{r['iterations']} 轮 / {r['n_solve']} 次正演 / {el:.1f}s"
-          f"（单次正演 {el / max(r['n_solve'], 1):.2f}s，基线 {t_base:.2f}s）")
+          f"{r['iterations']} 轮 / {r['n_solve']} 次正演"
+          f"（耗时不写进判据，见控制台）")
     check("7.3 48 个目标索力全部命中（相对残差 ≤1e-6）",
           max(abs(v) for v in r["residual"]) <= 1e-4,
           f"末轮归一化残差 {max(abs(v) for v in r['residual']):.1e}"

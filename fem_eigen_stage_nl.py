@@ -241,18 +241,30 @@ def _kv(text: str) -> dict[str, float]:
 
 
 def _run_exe(model, out_dir: str | Path, dat_name: str,
-             timeout: int) -> tuple[Path, list[dict]]:
+             timeout: int, *, prec: int | None = None,
+             tol_tension: float | None = None) -> tuple[Path, list[dict]]:
     """写 .dat → 起 exe → 解析，返回 (dat 绝对路径, 各阶段原始行)。
 
     注册表 `run` 钩子与旧的 `solve_stages_nonlinear()` 共用这一条路径，
     避免「界面走一条、脚本走另一条」导致两份 .dat / 两份结果口径分叉。
+
+    `prec` / `tol_tension` 是**opt-in**，默认 None 表示不加开关、走历史口径
+    （结果文件 6 位有效数字、`TENSION=` 外层容差 1e-4），此时输出与既有
+    归档逐字节一致。要读 1e-9 m 级位移（反演/灵敏度）才显式传 `prec=17`；
+    要收紧调索才传 `tol_tension=1e-8`。两者互不依赖：只加 `prec` 只是把
+    同样的数打印得更长，只加 `tol_tension` 会改变解但看不出来。
     """
     exe = find_stage_nl_exe()
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     dat = (out / dat_name).resolve()
     dat.write_text(model.to_dat(compact=False), encoding="utf-8")
-    proc = subprocess.run([str(exe), str(dat)], capture_output=True, text=True,
+    args = [str(exe), str(dat)]
+    if prec is not None:
+        args.append(f"--prec={int(prec)}")
+    if tol_tension is not None:
+        args.append(f"--tol-tension={float(tol_tension):.12g}")
+    proc = subprocess.run(args, capture_output=True, text=True,
                           cwd=str(out.resolve()), timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(
@@ -266,9 +278,15 @@ def _run_exe(model, out_dir: str | Path, dat_name: str,
 
 def solve_stages_nonlinear(model, out_dir: str | Path,
                            dat_name: str = "stage_nl.dat",
-                           timeout: int = 180) -> list[dict]:
-    """写出 .dat 并求解。返回各阶段的全量平衡结果。"""
-    _, rows = _run_exe(model, out_dir, dat_name, timeout)
+                           timeout: int = 180, *,
+                           prec: int | None = None,
+                           tol_tension: float | None = None) -> list[dict]:
+    """写出 .dat 并求解。返回各阶段的全量平衡结果。
+
+    `prec` / `tol_tension` 见 `_run_exe`：默认 None，历史口径不变。
+    """
+    _, rows = _run_exe(model, out_dir, dat_name, timeout,
+                       prec=prec, tol_tension=tol_tension)
     return rows
 
 
@@ -284,12 +302,15 @@ def run_stage_nl(model, out_dir: str | Path, dat_name: str,
 
 
 def run_stage_backward(model, out_dir: str | Path, dat_name: str, *,
-                       nonlinear: bool = True, timeout: int = 1800) -> dict:
+                       nonlinear: bool = True, timeout: int = 1800,
+                       prec: int | None = None) -> dict:
     """`solver_3d.SolverSpec.run` 钩子：跑倒拆 exe + 解析，返回原始字典。
 
     返回里带 `backward: True`，适配器据此把**首项**当成桥态（正装取末项）。
     这是最容易搞反的地方：倒拆输出按阶段号递减，`rows[-1]` 是初始态，
     看起来"位移全是 0"。
+
+    `prec` 同正装：默认 None 不加开关，历史口径；要读 1e-9 m 级位移才传 17。
     """
     exe = find_stage_backward_exe()
     out = Path(out_dir)
@@ -300,6 +321,8 @@ def run_stage_backward(model, out_dir: str | Path, dat_name: str, *,
     result = Path(str(dat) + suffix)
     result.unlink(missing_ok=True)          # 防读到上一次残留
     args = [str(exe), dat.name] + (["--nl"] if nonlinear else [])
+    if prec is not None:
+        args.append(f"--prec={int(prec)}")
     p = subprocess.run(args, cwd=str(out), capture_output=True, text=True,
                        timeout=timeout)
     if p.returncode != 0:

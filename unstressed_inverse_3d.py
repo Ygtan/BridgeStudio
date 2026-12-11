@@ -352,7 +352,9 @@ def solve_inverse(model: Any, variables: Sequence[Variable],
                   stage_index: int = -1, timeout: int = 900,
                   out_dir: str | Path | None = None,
                   dat_name: str = "inv3d.dat",
-                  verbose: bool = False) -> dict[str, Any]:
+                  verbose: bool = False,
+                  prec: int | None = None,
+                  tol_tension: float | None = None) -> dict[str, Any]:
     """以成桥目标反算无应力量（阻尼 Gauss-Newton，内核当黑箱）。
 
     参数
@@ -377,13 +379,24 @@ def solve_inverse(model: Any, variables: Sequence[Variable],
         用哪个阶段的响应当"成桥态"，默认 -1（末阶段）。
     out_dir : str | Path | None
         迭代工作目录；None 自动临时目录，返回前清理。
+    prec : int | None
+        内核结果文件的有效数字位数（opt-in）。默认 None = 不加开关，走历史口径
+        （6 位有效数字，位移读数分辨率约 1e-7 m），此时反演稳定精度约 1e-6 m。
+        传 17 可把读数拉到机器精度，配合更小的 ``fd_step_abs`` / ``tol`` 才用得上；
+        提高精度不会改变解，只是把同样的数打印得更长——**精度天花板不是它，
+        是 ``tol_tension``**（见下）。
+    tol_tension : float | None
+        内核 `TENSION=` 外层调索容差。默认 None = 保持内核 1e-4（历史口径，
+        10 m 索约 1 mm 索力对应长度误差）。实测 1e-4 时索力对目标本身就有
+        1.6e-5 的相对偏差、L0 差 0.04 mm；要下料级精度必须同时传 1e-8 与
+        ``prec=17``。**只传 prec 不改解**。
 
     返回
     ----
     dict: ``x``（{变量名: 值}）、``model``（已写入解的深拷贝，未收敛时是末轮试解）、
     ``converged``、``iterations``、``n_solve``、``residual``（归一化）、
     ``residual_phys``（原量纲）、``jacobian``、``rank``、``do_type``、``trace``、
-    ``reason``、``notes``。
+    ``reason``、``notes``、``prec``/``tol_tension``（本次实际使用的口径）。
     """
     if not variables:
         raise ValueError("至少给一个控制变量")
@@ -432,7 +445,7 @@ def solve_inverse(model: Any, variables: Sequence[Variable],
         n_solve += 1
         rows = solve_stages_nonlinear(
             trial, out_dir=work, dat_name=f"{stem}_{n_solve:04d}.dat",
-            timeout=timeout)
+            timeout=timeout, prec=prec, tol_tension=tol_tension)
         resp = _response(rows, targets, stage_index=stage_index,
                          model=trial, init_coord=init_coord)
         r = [weights[i] * (resp[i] - tvals[i]) / scales[i] for i in range(len(targets))]
@@ -615,6 +628,10 @@ def solve_inverse(model: Any, variables: Sequence[Variable],
         "tol": tol,
         "notes": notes,
         "names": names,
+        # 本次实际使用的内核精度口径（None = 历史口径）。报告里要写出来，
+        # 否则读者无法判断"残差 1e-6"是算法极限还是打印精度极限。
+        "prec": prec,
+        "tol_tension": tol_tension,
     }
 
 
