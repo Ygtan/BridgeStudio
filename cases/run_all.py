@@ -147,6 +147,12 @@ PASS_MARKERS = ("总判定: PASS", "PASS ——", "RESULT: ALL CHECKS PASSED",
                 # CB3D22 等报告的收尾是「判据: N checks, 0 failed」，无 PASS 字样
                 "checks, 0 failed")
 
+#: verdict_line 的两级标记：行首（判定行的真正形态）优先，包含匹配兜底。
+VERDICT_HEAD_MARKERS = ("总判定", "RESULT:", "CASE PASSED", "ALL CHECKS PASSED",
+                        "[PASS]", "结论", "判据:", "判定:")
+VERDICT_ANY_MARKERS = ("总判定", "RESULT", "PASSED", "PASS ——", "[PASS]",
+                       "结论", "通过")
+
 
 # ---------------------------------------------------------------------------
 # 2. 报告发现与判定
@@ -183,13 +189,20 @@ def judge_report(path: Path) -> str:
 
 
 def verdict_line(text: str) -> str:
-    """提取报告的判定行，供 golden 存人工可读摘要。"""
-    for line in reversed(text.splitlines()):
-        s = line.strip()
-        if not s:
-            continue
-        if any(m in s for m in ("总判定", "RESULT", "PASSED", "PASS ——",
-                                "[PASS]", "结论", "通过")):
+    """提取报告的判定行，供 golden 存人工可读摘要。
+
+    分两轮，**先认行首、再退回包含**：报告末尾常有人手口径注记（"不改上方
+    冻结判定" 这类），注记里也会出现「判定 / RESULT」字样。只按「包含」
+    从后往前找，注记那行会把真正的判定行顶掉 —— 2026-12-11 重刷 CB3D21
+    就踩到了：verdict_line 从 `RESULT: ALL CHECKS PASSED` 退化成注记末句。
+    行首标记才是判定行的形态，包含匹配只作兜底。
+    """
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    for s in reversed(lines):
+        if s.startswith(VERDICT_HEAD_MARKERS):
+            return s[:200]
+    for s in reversed(lines):
+        if any(m in s for m in VERDICT_ANY_MARKERS):
             return s[:200]
     return ""
 

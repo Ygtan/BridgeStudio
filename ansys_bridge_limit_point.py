@@ -17,8 +17,9 @@
    极值点也随之消失（实测）。本模块保留 `COMPLETION_CFG` 的**全部节点
    荷载 / 几何 / 材料 / 索**，只改刚度，等价于「塔采用轻质等效材料」的
    研究构型；
-2. 增量荷载改为**塔顶 2009 节点 X 向**（水平推向跨中），控制自由度
-   `CTRLNODE=2009 CTRLDOF=1`；
+2. 增量荷载改为**塔顶控制节点 X 向**（水平推向跨中），控制自由度
+   `CTRLNODE=<塔顶，按坐标反查> CTRLDOF=1`（早期写死 2009，紧凑重编号后
+   该号不存在，见 `ctrl_node()` 的说明）；
 3. ANSYS step2 以 `ARCLEN` 为主 job（荷载控制无法越过极值点），另跑
    一个只到 λ=1.5 的荷载控制 job 校核上升段。
 
@@ -26,7 +27,7 @@
 
     ModelSpec3D (mode=STATIC, 设计线形, 细塔)
       ├─ *.dat : 显式 L0 = L_design/(1+EPS0) + STABASIS=COMPLETION 键
-      │          + *STABILITY_LOAD (2009 dof1, +PINC)
+      │          + *STABILITY_LOAD (<塔顶节点> dof1, +PINC)
       └─ *.inp : 同一份坐标 + INISTATE eps≡EPS0 + 两段求解
                  (step1 恒载成桥态 TIME=1 / step2 塔顶水平增量荷载)
 

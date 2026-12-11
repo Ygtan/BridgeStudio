@@ -14,7 +14,7 @@ pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:
 white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
 table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
 padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
-.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}.unknown{color:#9a6700;font-weight:600}
 .note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
 padding-top:12px;color:var(--mut);font-size:12.5px}
 </style></head><body>
@@ -32,7 +32,7 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 <div><span class="k">算例目录</span>CB3D23_stage_state_vs_ansys</div>
 <div><span class="k">校核报告</span>cb3d23_stage_state_compare_report.txt</div>
 <div><span class="k">冻结 SHA256</span><code>d5b766dea918df0e93597addc56a0b53c115425a44c75110e3d8e884f93c1a17</code></div>
-<div><span class="k">总判定</span><span class="fail">UNKNOWN</span></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
 <div><span class="k">判定原文</span>RESULT: ALL CHECKS PASSED</div>
 <div><span class="k">冻结时间</span>2026-11-24 11:05:28</div>
 <div><span class="k">产物计数</span>前处理 3 / APDL 2 / FEM 2 / ANSYS 2 / 证据 2</div>
@@ -42,7 +42,7 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 
 <h2>三、判定行清单（B 档）</h2>
 <table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
-<tbody><tr><td>[PASS] [STAGES] [1, 2, 3]；STAGE=2 NELEM=3 NDOF=12，阶段 1 NELEM=2</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 起点闭合 RES0/|F0|=6.34e-13，CTRL0=-0.000952173872（非零初态）</td><td class='pass'>PASS</td></tr><tr><td>[PASS] FEM 路径 NPOINT=134 λ_end=2.57577583 |ΔUY|_end=0.00502513021（单调）</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 负例 STAGEID=99 -&gt; ERROR=stage_not_found，无静默降级</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 同源锚点：APDL N/E/F 与 .dat / cfg.json 逐项一致，2 个 job 各含 3 个阶段 2 单元</td><td class='pass'>PASS</td></tr><tr><td>[PASS] st_load: step1 UY=-0.000951910681；step2 27 点，共同区间 |ΔUY|=[1.28988e-05, 0.00502513] 覆盖 FEM 路径 99.7%，逐点 worst|Δλ|=0.005124 mean=0.001891</td><td class='pass'>PASS</td></tr><tr><td>[PASS] st_arc: step1 UY=-0.000951910681；step2 25 点，共同区间 |ΔUY|=[1.28988e-05, 0.00502513] 覆盖 FEM 路径 99.7%，逐点 worst|Δλ|=0.005109 mean=0.001881</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 两个 job：0 error，λ=TIME−1 且终点覆盖整个 FEM 路径</td><td class='pass'>PASS</td></tr></tbody></table>
+<tbody><tr><td>[PASS] [STAGES] [1, 2, 3]；STAGE=2 NELEM=3 NDOF=12，阶段 1 NELEM=2</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 起点闭合 RES0/|F0|=6.34e-13，CTRL0=-0.000952173872（非零初态）</td><td class='pass'>PASS</td></tr><tr><td>[PASS] FEM 路径 NPOINT=134 λ_end=2.57577583 |ΔUY|_end=0.00502513021（单调）</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 负例 STAGEID=99 -&gt; ERROR=stage_not_found，无静默降级</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 同源锚点：APDL N/E/F 与 .dat / cfg.json 逐项一致，2 个 job 各含 3 个阶段 2 单元</td><td class='pass'>PASS</td></tr><tr><td>[PASS] st_load: step1 UY=-0.000951910681；step2 27 点，共同区间 |ΔUY|=[1.28988e-05, 0.00502513] 覆盖 FEM 路径 99.7%，逐点 worst|Δλ|=0.005124 mean=0.001891</td><td class='pass'>PASS</td></tr><tr><td>[PASS] st_arc: step1 UY=-0.000951910681；step2 25 点，共同区间 |ΔUY|=[1.28988e-05, 0.00502513] 覆盖 FEM 路径 99.7%，逐点 worst|Δλ|=0.005109 mean=0.001881</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 两个 job：0 error，λ=TIME−1 且终点覆盖整个 FEM 路径</td><td class='pass'>PASS</td></tr><tr><td>结论  : 72 checks, 0 failed</td><td class='pass'>PASS</td></tr><tr><td>RESULT: ALL CHECKS PASSED</td><td class='pass'>PASS</td></tr></tbody></table>
 <p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
 
 <h2>四、报告章节结构（B 档）</h2>

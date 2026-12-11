@@ -16,6 +16,10 @@
 > 数值一致再 `source_fingerprint.py --freeze`。CI（`.github/workflows/guards.yml`）跑前两层，
 > 不跑 ANSYS/recompute（无 Windows 许可/exe），详见 `ENGINEERING_STATUS.md` §1b。
 >
+> **重刷单个算例的归档**（2026-12-11 起）：`python cases/refresh_golden.py --case CB3D21`
+> 只刷新点名算例的 golden 行，其余行逐字节不动、内容无变化时不盖 `frozen_at`。
+> 不要用 `run_all.py freeze` 全量重建来「只更新一个算例」—— 它会把 46 行时间戳全改。
+>
 > **独立 APDL 对拍**（阶段 M，不纳入上表 32 个 CB/NL 口径）：`IND01_independent_apdl`
 > 用 `independent_apdl.py` 手写参数化 APDL（不经 `spec_to_apdl`）重建 CB01 同物理模型，
 > `verify_independent_apdl.py` 12/12 证明两条生成路径的 ANSYS 结果逐位一致 + 闭式解锚点。
@@ -92,7 +96,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 | CB3D18 | 60m 空间钢桁架全 TRUSS vs LINK180（荷载双写：顶层 + stage） | run_cases_truss.py | compare_report.txt | B |
 | CB3D19 | CR 梁刚架后屈曲 vs BEAM188 + ARCLEN | run_cases_frame.py | cb3d19_frame_postbuckling_compare_report.txt | B |
 | CB3D21 | 成桥态起点全过程稳定，ANSYS 两段对标 | run_cases_completion.py | cb3d21_completion_stability_compare_report.txt | B |
-| CB3D22 | 真实斜拉桥越过极值点 + 下降段（20 checks） | run_cases_limit_point.py | cb3d22_limit_point_compare_report.txt | B |
+| CB3D22 | 真实斜拉桥越过极值点 + 下降段（45 checks，`--check-only` 路径只跑其中 20 条） | run_cases_limit_point.py | cb3d22_limit_point_compare_report.txt | B |
 | CB3D23 | 施工阶段中间态起点全过程稳定（72 checks） | run_cases_stage_state.py | cb3d23_stage_state_compare_report.txt | B |
 | CB3D24 | B5 无应力曲率 κ0 vs ANSYS BEAM4 等效节点力矩（12 逐值 + 2 解析锚点） | run_cases_curvature.py | compare_report.txt | A |
 | CB3D25 | 斜拉-悬索协作体系真实分担 35%（20 根斜拉索）vs ANSYS NLGEOM+LINK180；coop_ok=0 如实登记 | run_cases_combo.py | cb3d25_combo_nl_compare_report.txt | B |
@@ -132,6 +136,11 @@ ANSYS 二进制结果按算例单独压缩、不放进 git。
 
 ## 4. 已知口径更新
 
-CB3D21 报告生成于 2026-11-15，文末「起点不同源缺陷待修 / B3 仍 P」在
-第 22 次收口（2026-11-16）后已过时；报告末尾已追加更新说明，原始文字保留
-作历史证据，不改任何冻结数值。
+CB3D21 报告首版生成于 2026-11-15，文末「起点不同源缺陷待修 / B3 仍 P」在
+第 22 次收口（2026-11-16）后已过时；报告末尾的更新说明保留原文作历史证据，
+不改任何冻结数值。
+
+**该说明现在由报告生成脚本产出**（`run_cases_completion.compare_report`），
+不再是手工追加 —— 手工追加的内容一重跑归档就没了，2026-12-11 重刷时实测
+丢过三次（CB3D05 / CB3D21 / CB3D22）。CB3D15 的同类注记仍在归档里、脚本
+尚未回填，重刷该例前必须先补（见 ENGINEERING_STATUS.md 第 61 条 (b)(i)）。

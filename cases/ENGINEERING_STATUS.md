@@ -1695,6 +1695,7 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     在此之前，这 5 个算例的 `recompute` 报 `MISMATCH` 是**已知归档漂移**，
     不是数值回归 —— 判据是「拿归档 `.dat` 重跑，产物与归档逐字节一致
     （只差 `elapsed_ms`）」，CB3D11 已实测过这条。
+    **→ 2026-12-11 已按上面四步做完，见第 61 条**（用户授权动基线）。
 
     **(f) 零污染 / 回归**
     - 默认 `.dat` 不受影响：`dat_with_l0_and_stability()` 只在算例脚本里被调用，
@@ -1702,3 +1703,116 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       `verify_stability_3d` 30/30、`verify_3d_key_parity` 45/45、
       `verify_output_parity` 7/7、`verify_calcbook` 238/238、2D 复算 12/12。
     - 两个算例目录已 `git checkout` 还原，`git status` 只剩 6 个源码/脚本文件。
+
+61. **【动冻结基线：5 个算例归档按当前建造器重刷 + golden 定向刷新 + 三处「脚本不产出」的归档内容回填】**
+    第 60 条 (e) 把「5 个算例归档仍是分块编号」登记为已知漂移。用户 2026-12-11
+    授权「可以动基线」，本轮一次做完：跑驱动 → 刷 golden → 重生成计算书 →
+    `recompute` 验 PASS。过程中又挖出 4 个**只在重刷时才暴露**的缺陷，一并修。
+
+    **(a) 重刷前后：只差编号，判定与数值逐位不变**
+
+    | 算例 | 驱动 | 判据 | 关键数值（重刷后 = 重刷前） |
+    |---|---|---|---|
+    | CB3D05 | `run_cable_solver_smoke.py` | PASS | cables=48 iterations=6 closure_err=1.422e-09 |
+    | CB3D11 | `run_cases_susp.py` | PASS | 位移 243 项相对 6.145e-04、索力 37 项相对 7.129e-06 |
+    | CB3D12 | `run_cases_susp.py` | PASS | 位移 237 项相对 1.013e-03、索力 37 项 |
+    | CB3D21 | `run_cases_completion.py` | `RESULT: ALL CHECKS PASSED` | NPOINT=246、CTRL0=-0.00993250616197、LAMBDA_FINAL=4.55306751 |
+    | CB3D22 | `run_cases_limit_point.py` | `all 45 checks passed` | λmax FEM 1.62494051 / ANSYS 1.62274808、d-λ=0.001349 |
+
+    `.dat` / `.inp` / `*_cable.txt` / `*.model.json` 的 diff 全部是编号
+    （1001→1、2009→49、9006→68 之类）。`*.model.json` 另有一批**新默认字段**
+    （`spectrum_cases` / `element_temperatures` / `shear3d` / `ces` / `tendons` /
+    `plate_cases` / `k0_creep_*`）—— 这是 `ModelSpec3D` 后续新增字段的序列化，
+    节点/单元/荷载/边界计数逐项相同。
+
+    **(b) 三处归档内容「脚本不产出」—— 一重跑就丢**
+
+    这是本轮最该记住的一条。归档报告里有人手追加的口径注记，而写报告的
+    脚本里没有这段 —— 重刷归档 = 注记静默消失。
+
+    | 位置 | 注记内容 | 丢了会怎样 |
+    |---|---|---|
+    | `CB3D05/smoke_report.txt` | 「本例是内核自洽判据，不是商业软件对标」 | C 档 PASS 被读成「已通过商业软件校核」 |
+    | `CB3D21/*_compare_report.txt` | 「λ 不是 JTG 稳定安全系数」「B3 由 P 推 Y 的边界」 | completion_state 的 λ 被当规范安全系数 |
+    | `CB3D15/...report.txt` | 同上（本轮**未重刷**，注记仍在） | 下次重刷同样会丢 |
+
+    修法不是「重跑完再手工补一遍」—— 那样下一个重跑的人还会丢。改成把注记
+    写进**报告生成代码**：`run_cable_solver_smoke.py` / `run_cases_completion.py` /
+    `run_cases_limit_point.py` 各追加一段固定文本。CB3D05 重跑后报告与归档
+    **逐字节相同**（`git diff` 无输出），证明回填正确。
+
+    **(c) `cases/refresh_golden.py`：定向刷新，且不伪造冻结时间**
+
+    `run_all.py freeze` 是全量重建，会给全部 46 行盖当前时间戳 —— 只动 5 个
+    算例也会让整表 43 行全红。新工具只替换点名的行：
+
+    - 复用 `run_all` 的 `sha256` / `judge_report` / `verdict_line` /
+      `artifact_counts`，不另写一份判定；
+    - **内容字段无变化时不动 `frozen_at`**（CB3D05 报告逐字节未变 → 该行一字不改）；
+    - 任一报告非 PASS 则整体不写盘（冻结基线不许留 FAIL 行）。
+
+    另一个坑：`golden.csv` 的行尾是历史脏数据 —— 实测同时存在 `\r\r\r\n`
+    与 `\r\n` 两种（早年文本模式多次转换的残留）。用 `csv.DictWriter` 重写会
+    把全表规整成一种行尾，43 行假 diff。所以工具改成**按 `\n` 切段、每段
+    保留自己的原行尾字节**，只换命中段的内容。实测 diff 从 43 行降到 4 行。
+
+    **(d) `verdict_line` 被注记抢位**
+
+    原实现从后往前找「含`判定`/`RESULT`/`通过`」的行。加了注记之后，
+    CB3D21 的 verdict_line 从 `RESULT: ALL CHECKS PASSED` 退化成注记末句
+    「判定与数值口径逐位不变：以上方 [PASS] 行与 RESULT 行为准」。
+    改成**先认行首标记、再退回包含匹配**（`VERDICT_HEAD_MARKERS` /
+    `VERDICT_ANY_MARKERS`）。对全部 45 份报告做新旧对照：只有 2 处变化，
+    且都是改进 —— CB3D21 恢复真判定行，CB3D22 从空串变成
+    `判据: 45 checks, 0 failed`。
+
+    **(e) 计算书首页把 8 份 PASS 画成红字 UNKNOWN**
+
+    `merge_calcbook.parse_report` 只认 `总判定: PASS` / `RESULT: PASS` 两种形态，
+    而归档里另有 `RESULT: ALL CHECKS PASSED`、`<CASE> CASE PASSED`、
+    `判据: N checks, 0 failed`、`结论: N checks, 0 failed` 四种收尾 →
+    8 份判成 UNKNOWN；而渲染里 `total_cls = "pass" if total=="PASS" else "fail"`
+    又把 UNKNOWN 染成 fail 红 —— 首页对一份通过的报告显示红字。
+    修：`TOTAL_PATTERNS` 补齐五种形态；`total_cls` 三态（UNKNOWN 用中性色）；
+    报告确实没有总判定行时（CB3D15 只有逐条 `[PASS]`）取归档冻结判定，
+    并在页面写明「（报告无总判定行，取自归档冻结判定）」。
+    修后 46/46 份计算书判定与 golden 全一致（此前 8 份不一致）。
+
+    **(f) 守卫自己也在写死编号 —— 重刷后立刻假红**
+
+    `verify_completion_stability_3d` 有 3 条判据写死了旧世界：
+    `F,1016,FZ,`（现 16）、`"20 checks, 0 failed"`（完整流程现 45 条）。
+    重刷归档后 100/100 掉到 97/100，**而归档完全正常**。改为：控制点号从同目录
+    `.dat` 的 `CTRLNODE=` 读，判据数用 `\d+ checks, 0 failed` 模式匹配。
+    教训与第 60 条同源：**任何写死编号的断言，都会在下一次重编号时变成假警报**。
+
+    **(g) ANSYS 重跑存在末位 1 ulp 抖动（如实登记）**
+
+    CB3D21 的 `cs_load_curve.csv` 第 9 步 `-0.494520153337` → `-0.494520153336`；
+    CB3D12 位移最大绝对差 `1.864466e-06` → `1.864465e-06`。同 `.inp` 重跑，
+    末位差 1 ulp。判据阈值都在 1e-3 量级，不受影响；但这条要写下来——
+    否则下次有人看到归档末位变了会去查内核。
+
+    **(h) 实测（真跑，不是推断）**
+
+    | 项 | 结果 |
+    |---|---|
+    | `recompute --case CB3D11,CB3D12` | 2/2 一致 PASS |
+    | `recompute --case CB3D05,CB3D21,CB3D22` | 3/3 一致 PASS（整脚本模式） |
+    | `run_all check --strict-hash` | 45/45（报告 SHA 与冻结值一致） |
+    | `verify_calcbook` | 238/238（修前 237/238，CB3D15 假红） |
+    | `verify_completion_stability_3d` | 100/100（修前 97/100） |
+    | 其余 | stability 30/30、report_3d 149/149、validate_3d 19/19、solver_3d 71/71、3d_key_parity 45/45、output_parity 7/7、3d_contract_gaps 50/50、combo_system 120/120、grillage_3d 13/13、apdl_import 89/89 |
+
+    **(i) 本轮**没有**做的**
+    - `_calcbook.html` 全部 45 份各多 1 行 diff（CSS 里加了 `.unknown` 类）。
+      这是共享模板的真实改动，不是噪声；若要做成零 diff 只能每份内联 style，
+      不值得。
+    - CB3D15 的注记仍在归档里、脚本仍不产出它（本轮未重刷该例）。已登记，
+      下次重刷 CB3D15 前必须先做同样的回填。
+    - `verify_apdl_import` 里的 `1000/1016` 与本轮无关（那是它自带测试模型的
+      节点号，不是 CB3D21 的桥面节点），未动。
+
+    **(j) 零污染**
+    `model_spec_3d.to_dat()` 一行未改；本轮改的脚本只在算例驱动里被调用。
+    默认 `.dat` 逐字节不变这一点未受影响（第 59 条已验）。

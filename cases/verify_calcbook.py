@@ -96,10 +96,13 @@ def run() -> Checks:
                  "{} 条判定行全部搬运".format(len(parsed["checks"]))
                  if not lost else "丢失: " + str(lost[:2]))
 
-        # 总判定传递
-        ck.check(tag + " 总判定=" + parsed["total"],
-                 ">{}</span>".format(html.escape(parsed["total"])) in doc
-                 or parsed["total"] in doc,
+        # 总判定传递：计算书展示的判定 = 报告里的总判定；报告**没有**总判定行时
+        # 取归档冻结判定（合流器正是这么做的，页面上也写明了来源）。守卫口径必须
+        # 与合流器一致，否则「只有逐条判据、没有收尾总判定」的报告（如 CB3D15）
+        # 会永远假 FAIL —— 那会逼着人去删掉正确行为，而不是发现真问题。
+        expected = parsed["total"] if parsed["total"] != "UNKNOWN" else row["verdict"]
+        ck.check(tag + " 总判定=" + expected,
+                 ">{}</span>".format(html.escape(expected)) in doc,
                  "总判定入计算书")
 
     return ck

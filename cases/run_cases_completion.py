@@ -319,6 +319,29 @@ def compare_report(fem_hdr: dict, fem_path: list, ansys: dict,
     lines.append("② 完成后 B3 能力矩阵仍标 P 不标 Y。")
     lines.append("")
     lines.append("RESULT: %s" % ("ALL CHECKS PASSED" if ok else "FAILED"))
+    # 口径注记必须是**脚本产出**。下面两段原先是人手追加在归档文件末尾的，
+    # 脚本里没有 —— 一重跑就丢。丢掉的是「λ 不是 JTG 稳定安全系数」「B3 由 P
+    # 推 Y 的边界」「本报告改过哪些编号」，比丢数值更坏：数值还在，读的人却会
+    # 把 completion_state 的 λ 当成规范安全系数。
+    lines.append("")
+    lines.append("--- 口径更新（2026-11-19，不改上方冻结判定与任何数值）---")
+    lines.append("本报告首版生成于 2026-11-15。上文「该缺陷登记为独立后续项」与「B3 仍 P」是")
+    lines.append("当时的真实状态，保留作历史证据。其后的第 22 次收口（2026-11-16）已完成")
+    lines.append("①/②「成桥态起点同源」：RES0/|F0| 由 1.06 降到 2.502e-9，能力矩阵")
+    lines.append("「非线性稳定全过程 3D」格由 P 推 Y；本算例采用的 MODE=STATIC + 显式 L0")
+    lines.append("路径继续有效。Y 的边界仍成立：全部能力 opt-in 默认关闭、STABILITY=0")
+    lines.append("既有输出逐位不变、λ 非 JTG 稳定安全系数（见 README 质量保障闭环与能力矩阵）。")
+    lines.append("")
+    lines.append("--- 归档重刷（2026-12-11，不改任何判定与数值口径）---")
+    lines.append("提交 2584445「全量切换紧凑分块编号」之后本目录归档仍停在分块编号")
+    lines.append("（桥面节点 1001+、索单元 9001+），与当前建造器不一致，故 .dat / .inp /")
+    lines.append("_cable.txt 按新编号重建。两处硬编码编号一并改成按位置 / 按 L0 键判定：")
+    lines.append("  * 控制点 1016 -> %d（同一物理点 x=%g m、y=z=0；改为按 CTRL_X 反查）"
+                 % (ctrl, CTRL_X))
+    lines.append("  * 索单元 9006~9008 -> 当前中跨三根（显式 L0 展开从「写死块号」改为")
+    lines.append("    「块内 id 全在 l0 里就展开」；否则这三根索丢显式 L0，成桥态 u0 从")
+    lines.append("    -9.93 mm 偏到 -14.91 mm，上文 STATE 判定会假 FAIL）")
+    lines.append("判定与数值口径逐位不变：以上方 [PASS] 行与 RESULT 行为准。")
     return "\n".join(lines) + "\n", ok
 
 

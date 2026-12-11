@@ -14,7 +14,7 @@ pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:
 white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
 table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
 padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
-.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}.unknown{color:#9a6700;font-weight:600}
 .note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
 padding-top:12px;color:var(--mut);font-size:12.5px}
 </style></head><body>
@@ -32,7 +32,7 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 <div><span class="k">算例目录</span>CB3D16_large_rotation_beam_column</div>
 <div><span class="k">校核报告</span>cb3d16_beam_nl_compare_report.txt</div>
 <div><span class="k">冻结 SHA256</span><code>0f5b1ee5eebed1748b8fb8bf025dc2ff029fbe393d02c15d00ce905fb406d989</code></div>
-<div><span class="k">总判定</span><span class="fail">UNKNOWN</span></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
 <div><span class="k">判定原文</span>CB3D16 LARGE-ROTATION BEAM-COLUMN CASE PASSED</div>
 <div><span class="k">冻结时间</span>2026-11-24 11:05:28</div>
 <div><span class="k">产物计数</span>前处理 2 / APDL 8 / FEM 1 / ANSYS 16 / 证据 2</div>
@@ -42,7 +42,7 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 
 <h2>三、判定行清单（B 档）</h2>
 <table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
-<tbody><tr><td>cir025    CIRCLE   3.8140e-10  2.0510e-10  6.5285e-08      PASS  quarter circle, theta=pi/2</td><td class='pass'>PASS</td></tr><tr><td>cir050    CIRCLE   5.0400e-10  4.9360e-10  7.8559e-08      PASS  half circle, theta=pi</td><td class='pass'>PASS</td></tr><tr><td>cir075    CIRCLE   3.7700e-09  3.8470e-10  1.5510e-07      PASS  three-quarter circle, theta=3pi/2</td><td class='pass'>PASS</td></tr><tr><td>cir100    CIRCLE   3.6090e-10  4.1020e-10  4.0626e-08      PASS  full circle, theta=2pi, tip returns to root</td><td class='pass'>PASS</td></tr><tr><td>pd000     PDELTA   4.8074e-09  2.0416e-10  8.3986e-02      PASS  no axial force, linear EB baseline</td><td class='pass'>PASS</td></tr><tr><td>pd025     PDELTA   8.7494e-07  2.6746e-07  1.4223e-01      PASS  P/Pcr=0.25, mild P-Delta</td><td class='pass'>PASS</td></tr><tr><td>pd050     PDELTA   3.5556e-06  1.0985e-06  2.3084e-01      PASS  P/Pcr=0.50, matches test_3d_nl.cpp beam-column</td><td class='pass'>PASS</td></tr><tr><td>pd075     PDELTA   2.3436e-05  7.3381e-06  6.7657e-01      PASS  P/Pcr=0.75, strong P-Delta amplification</td><td class='pass'>PASS</td></tr><tr><td>full-circle closure |tip-root| = 2.6301e-12 m   [PASS]</td><td class='pass'>PASS</td></tr><tr><td>amplification factor monotonically increases 1 -&gt; 3.957   [PASS]</td><td class='pass'>PASS</td></tr></tbody></table>
+<tbody><tr><td>cir025    CIRCLE   3.8140e-10  2.0510e-10  6.5285e-08      PASS  quarter circle, theta=pi/2</td><td class='pass'>PASS</td></tr><tr><td>cir050    CIRCLE   5.0400e-10  4.9360e-10  7.8559e-08      PASS  half circle, theta=pi</td><td class='pass'>PASS</td></tr><tr><td>cir075    CIRCLE   3.7700e-09  3.8470e-10  1.5510e-07      PASS  three-quarter circle, theta=3pi/2</td><td class='pass'>PASS</td></tr><tr><td>cir100    CIRCLE   3.6090e-10  4.1020e-10  4.0626e-08      PASS  full circle, theta=2pi, tip returns to root</td><td class='pass'>PASS</td></tr><tr><td>pd000     PDELTA   4.8074e-09  2.0416e-10  8.3986e-02      PASS  no axial force, linear EB baseline</td><td class='pass'>PASS</td></tr><tr><td>pd025     PDELTA   8.7494e-07  2.6746e-07  1.4223e-01      PASS  P/Pcr=0.25, mild P-Delta</td><td class='pass'>PASS</td></tr><tr><td>pd050     PDELTA   3.5556e-06  1.0985e-06  2.3084e-01      PASS  P/Pcr=0.50, matches test_3d_nl.cpp beam-column</td><td class='pass'>PASS</td></tr><tr><td>pd075     PDELTA   2.3436e-05  7.3381e-06  6.7657e-01      PASS  P/Pcr=0.75, strong P-Delta amplification</td><td class='pass'>PASS</td></tr><tr><td>full-circle closure |tip-root| = 2.6301e-12 m   [PASS]</td><td class='pass'>PASS</td></tr><tr><td>amplification factor monotonically increases 1 -&gt; 3.957   [PASS]</td><td class='pass'>PASS</td></tr><tr><td>CB3D16 LARGE-ROTATION BEAM-COLUMN CASE PASSED</td><td class='pass'>PASS</td></tr></tbody></table>
 <p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
 
 <h2>四、报告章节结构（B 档）</h2>

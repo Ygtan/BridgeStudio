@@ -6,7 +6,7 @@
 
     ModelSpec3D (mode=STATIC, 设计线形)
       ├─ *.dat   : *EN ... L0=L/(1+EPS0)  +  STABASIS=COMPLETION 键
-      │            + *STABILITY_LOAD (跨中节点 1016 的 Z 向增量荷载)
+      │            + *STABILITY_LOAD (跨中控制节点的 Z 向增量荷载)
       └─ *.inp   : 同一份设计线形坐标 + INISTATE eps=(L-L0)/L0=EPS0
                    + 两段求解（step1 恒载静力 / step2 增量荷载）
 
@@ -18,8 +18,9 @@ FEM-Eigen/tests/benchmark/completion_stability_3d/probes/README.md）：
   `[NEWTON] RESLAST` 同量级（实测 ~1e-2 N），起点严格闭合。
   **不能用 `MODE=COMPLETION`**：索长迭代改写 `m.elements[*].L0`，
   与 `u0` 不同源，实测 `RES0=3.15 MN`。
-* ANSYS 侧 `step1`（`TIME=1`）先求成桥态；`step2` 把 1016 节点的
-  荷载从 `F_orig` ramp 到 `F_orig − LAMMAX·PINC`，`TIME=1→2`。
+* ANSYS 侧 `step1`（`TIME=1`）先求成桥态；`step2` 把**控制节点**（按
+  `CTRL_X` 坐标反查的跨中桥面节点，早期写死 1016）的荷载从 `F_orig`
+  ramp 到 `F_orig − LAMMAX·PINC`，`TIME=1→2`。
   荷载控制主 job 的 `λ_FEM = (TIME−1)·LAMMAX`，
   `ΔUZ = UZ − UZ_step1` 与 FEM `[STABILITY]` 的 `(λ, CTRL)` 逐点对拍。
   `ARCLEN` 交叉验证 job 只比终点位移（其 `TIME` 不是 λ）。

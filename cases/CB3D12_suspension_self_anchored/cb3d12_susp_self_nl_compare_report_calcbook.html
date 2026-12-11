@@ -14,7 +14,7 @@ pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:
 white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
 table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
 padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
-.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}.unknown{color:#9a6700;font-weight:600}
 .note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
 padding-top:12px;color:var(--mut);font-size:12.5px}
 </style></head><body>
@@ -31,10 +31,10 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 <div class="meta">
 <div><span class="k">算例目录</span>CB3D12_suspension_self_anchored</div>
 <div><span class="k">校核报告</span>cb3d12_susp_self_nl_compare_report.txt</div>
-<div><span class="k">冻结 SHA256</span><code>26469afd33c3c989d35ba234b9bfd05fdb899aa7269a92b6d789f52634ab25fb</code></div>
+<div><span class="k">冻结 SHA256</span><code>796b45de582c2d63b17924f8d152ffeef3e2a3687b9ff96e9c9f4ca546a1a374</code></div>
 <div><span class="k">总判定</span><span class="pass">PASS</span></div>
 <div><span class="k">判定原文</span>总判定: PASS —— 自锚式悬索桥成桥态与 ANSYS NLGEOM+LINK180 对标通过</div>
-<div><span class="k">冻结时间</span>2026-11-24 11:05:28</div>
+<div><span class="k">冻结时间</span>2026-12-11 11:36:26</div>
 <div><span class="k">产物计数</span>前处理 2 / APDL 1 / FEM 1 / ANSYS 4 / 证据 2</div>
 </div>
 <p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
@@ -42,7 +42,7 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 
 <h2>三、判定行清单（B 档）</h2>
 <table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
-<tbody><tr><td>当作 ANSYS 初始几何，实测位移相对差 0.25（FAIL）。</td><td class='fail'>FAIL</td></tr><tr><td>位移                     237 项; 最大绝对差 1.864466e-06, 量级 1.841381e-03, 相对 1.013e-03  PASS</td><td class='pass'>PASS</td></tr><tr><td>索力                     37 项; 最大绝对差 1.245570e+02, 量级 3.383454e+06, 相对 3.681e-05  PASS</td><td class='pass'>PASS</td></tr><tr><td>反力                     8 项; 最大绝对差 9.575500e+01, 量级 4.930122e+06, 相对 1.942e-05  PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 自锚式悬索桥成桥态与 ANSYS NLGEOM+LINK180 对标通过</td><td class='pass'>PASS</td></tr></tbody></table>
+<tbody><tr><td>当作 ANSYS 初始几何，实测位移相对差 0.25（FAIL）。</td><td class='fail'>FAIL</td></tr><tr><td>位移                     237 项; 最大绝对差 1.864465e-06, 量级 1.841381e-03, 相对 1.013e-03  PASS</td><td class='pass'>PASS</td></tr><tr><td>索力                     37 项; 最大绝对差 1.245570e+02, 量级 3.383454e+06, 相对 3.681e-05  PASS</td><td class='pass'>PASS</td></tr><tr><td>反力                     8 项; 最大绝对差 9.575500e+01, 量级 4.930122e+06, 相对 1.942e-05  PASS</td><td class='pass'>PASS</td></tr><tr><td>总判定: PASS —— 自锚式悬索桥成桥态与 ANSYS NLGEOM+LINK180 对标通过</td><td class='pass'>PASS</td></tr></tbody></table>
 <p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
 
 <h2>四、报告章节结构（B 档）</h2>
@@ -75,19 +75,19 @@ ANSYS 提示 KEYOPT(3)=1 为 undocumented option：实测压缩时轴力归零�
           当作 ANSYS 初始几何，实测位移相对差 0.25（FAIL）。
 
 [1] 节点位移（相对设计几何 D，FEM [U] vs ANSYS U）
-  位移                     237 项; 最大绝对差 1.864466e-06, 量级 1.841381e-03, 相对 1.013e-03  PASS
-    最大差项: n2011_d3  FEM=4.395538e-05  ANSYS=4.5819846e-05
+  位移                     237 项; 最大绝对差 1.864465e-06, 量级 1.841381e-03, 相对 1.013e-03  PASS
+    最大差项: n59_d3  FEM=4.395538e-05  ANSYS=4.5819846e-05
 
 [2] 成桥索力（主缆分段 + 吊索，LINK180 SMISC 1）
   索力                     37 项; 最大绝对差 1.245570e+02, 量级 3.383454e+06, 相对 3.681e-05  PASS
-    最大差项: e3004  FEM=3383329.2  ANSYS=3383453.8
+    最大差项: e54  FEM=3383329.2  ANSYS=3383453.8
   FEM 索力范围 199.6 .. 3383.3 kN
   ANSYS 索力范围 199.6 .. 3383.5 kN
   吊索力 199.6 .. 200.2 kN（FEM [HANGER]）
 
 [3] 支座反力（FEM [REACTION]）
   反力                     8 项; 最大绝对差 9.575500e+01, 量级 4.930122e+06, 相对 1.942e-05  PASS
-    最大差项: n4001_d3  FEM=4930026.1  ANSYS=4930121.9
+    最大差项: n41_d3  FEM=4930026.1  ANSYS=4930121.9
   自锚式：主缆锚于加劲梁端，H 以轴压形式进入加劲梁；
           纵向约束置于跨中，对称荷载下其支反力恒为零。
 

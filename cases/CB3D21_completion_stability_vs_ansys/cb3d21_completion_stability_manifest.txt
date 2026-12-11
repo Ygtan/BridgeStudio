@@ -26,10 +26,10 @@ COMPLETION_CFG:
 EPS0 = 0.0008
 PINC = 1000000
 LAMMAX = 4.55
-CTRL_NODE = 1016 ; CTRL_DOF = 3 ; VMAX = 0.07
-STAB_KEYS = STABILITY=1 STABASIS=COMPLETION PATHMETHOD=SPHERE CTRLNODE=1016 CTRLDOF=3 CTRLTARGET=0.05 DS0=0.002 DSMAX=0.01 DSMIN=1.0e-9 PSI=0.5 MAXPATHSTEP=2000 STABITER=40 STABTOL=1.0e-7 STRAIN=0
-F_orig(1016,FZ) = -266666.666667 N
-F_end(1016,FZ)  = -4816666.66667 N
+CTRL_NODE = 16 ; CTRL_DOF = 3 ; CTRL_X = 67.3333333 ; VMAX = 0.07
+STAB_KEYS = STABILITY=1 STABASIS=COMPLETION PATHMETHOD=SPHERE CTRLNODE=16 CTRLDOF=3 CTRLTARGET=0.05 DS0=0.002 DSMAX=0.01 DSMIN=1.0e-9 PSI=0.5 MAXPATHSTEP=2000 STABITER=40 STABTOL=1.0e-7 STRAIN=0
+F_orig(16,FZ) = -266666.666667 N
+F_end(16,FZ)  = -4816666.66667 N
 INISTATE eps_uniform = 0.0008
 
 ANSYS cases:
@@ -42,6 +42,9 @@ Files (frozen as benchmark evidence):
   cb3d21_completion_stability.model.json
   cb3d21_completion_stability_cable.txt
   cb3d21_completion_stability_compare_report.txt
+  cb3d21_completion_stability_compare_report_calcbook.html
+  cb3d21_completion_stability_manifest.txt
+  cb3d21_completion_stability_run_log.txt
   cs_arc.DSP
   cs_arc.arc
   cs_arc.emat

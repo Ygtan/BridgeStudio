@@ -78,11 +78,28 @@ TIER_INFO = {
 # ---------------------------------------------------------------- 报告解析
 
 VERDICT_RE = re.compile(r"\b(PASS|FAIL)\b")
-TOTAL_RE = re.compile(r"(?:总判定|RESULT)\s*[:：]\s*(PASS|FAIL)")
+#: 总判定的多种真实形态。**只认 `总判定: PASS` / `RESULT: PASS` 是不够的**：
+#: 46 份归档里另有 `RESULT: ALL CHECKS PASSED`、`<CASE> CASE PASSED`、
+#: `判据: N checks, 0 failed`、`结论  : N checks, 0 failed` 四种收尾，全都会被
+#: 漏成 UNKNOWN —— 而 UNKNOWN 在渲染里走的又是 fail 色，等于把 8 份 PASS 报告
+#: 在计算书首页画成红字。2026-12-11 重刷归档时按逐份统计补齐。
+TOTAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?:总判定|RESULT)\s*[:：]\s*(PASS|FAIL)"), "verdict"),
+    (re.compile(r"\bALL\s+CHECKS\s+PASSED\b"), "PASS"),
+    (re.compile(r"\bCASE\s+PASSED\b"), "PASS"),
+    (re.compile(r"(?:判据|结论)\s*[:：]\s*\d+\s*checks?,\s*(\d+)\s*failed"), "failed"),
+)
 
 
-def parse_report(text: str) -> dict:
-    """从报告文本抽取：总判定、判定行清单、章节标题。不重算任何数值。"""
+def parse_report(text: str, fallback: str = "") -> dict:
+    """从报告文本抽取：总判定、判定行清单、章节标题。不重算任何数值。
+
+    ``fallback``：报告里**没有**总判定行时用它（归档的冻结判定）。少数报告
+    （如 CB3D15）只有逐条 ``[PASS]`` 判据、没有收尾总判定 —— 那种情况应当
+    如实标 UNKNOWN 还是取冻结判定？取冻结判定，并在页面上注明来源：读者要的
+    是"这份归档到底通没通过"，冻结判定就是权威答案；标 UNKNOWN 只会让人以为
+    流程没跑完。
+    """
     lines = text.splitlines()
     total = ""
     checks: list[tuple[str, str]] = []   # (原始行, PASS/FAIL)
@@ -91,10 +108,21 @@ def parse_report(text: str) -> dict:
         s = ln.strip()
         if not s:
             continue
-        m = TOTAL_RE.search(s)
-        if m:
-            total = m.group(1)
-            checks.append((s, m.group(1)))
+        hit = None
+        for pat, kind in TOTAL_PATTERNS:
+            m = pat.search(s)
+            if not m:
+                continue
+            if kind == "verdict":
+                hit = m.group(1)
+            elif kind == "failed":
+                hit = "PASS" if m.group(1).strip() == "0" else "FAIL"
+            else:
+                hit = kind
+            break
+        if hit:
+            total = hit
+            checks.append((s, hit))
             continue
         # 章节标题：[1] / 【1】 / 分隔线内的标题
         if re.match(r"^[\[【]\s*\d+[a-z]?\s*[\]】]", s):
@@ -103,7 +131,9 @@ def parse_report(text: str) -> dict:
         m = VERDICT_RE.search(s)
         if m:
             checks.append((s, m.group(1)))
-    return dict(total=total or "UNKNOWN", checks=checks, sections=sections)
+    if not total:
+        total = fallback or "UNKNOWN"
+    return dict(total=total, checks=checks, sections=sections)
 
 
 def sha256_file(p: Path) -> str:
@@ -134,7 +164,7 @@ pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:
 white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
 table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
 padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
-.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}.unknown{color:#9a6700;font-weight:600}
 .note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
 padding-top:12px;color:var(--mut);font-size:12.5px}
 """
@@ -143,10 +173,17 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 def render(case_dir: str, report_name: str, row: dict, text: str) -> str:
     tier = case_tier(case_dir)
     label, meaning, color = TIER_INFO[tier]
-    parsed = parse_report(text)
     e = html.escape
+    # 报告里没有总判定行时取归档冻结判定（见 parse_report 的 fallback 说明），
+    # 并在页面上写明来源 —— 不能让读者以为那个 PASS 是从报告正文里读出来的。
+    parsed = parse_report(text)
     total = parsed["total"]
-    total_cls = "pass" if total == "PASS" else "fail"
+    total_src = ""
+    if total == "UNKNOWN" and row.get("verdict"):
+        total = row["verdict"]
+        total_src = "（报告无总判定行，取自归档冻结判定）"
+    # 三态染色：UNKNOWN 走 fail 色会把没判定的报告画成红色，与"失败"混淆。
+    total_cls = {"PASS": "pass", "FAIL": "fail"}.get(total, "unknown")
 
     checks_html = "".join(
         "<tr><td>{}</td><td class='{}'>{}</td></tr>".format(
@@ -172,7 +209,7 @@ def render(case_dir: str, report_name: str, row: dict, text: str) -> str:
 <div><span class="k">算例目录</span>{case_dir}</div>
 <div><span class="k">校核报告</span>{report_name}</div>
 <div><span class="k">冻结 SHA256</span><code>{sha}</code></div>
-<div><span class="k">总判定</span><span class="{total_cls}">{total}</span></div>
+<div><span class="k">总判定</span><span class="{total_cls}">{total}</span>{total_src}</div>
 <div><span class="k">判定原文</span>{verdict_line}</div>
 <div><span class="k">冻结时间</span>{frozen_at}</div>
 <div><span class="k">产物计数</span>前处理 {n_pre} / APDL {n_apdl} / FEM {n_fem} / ANSYS {n_ansys} / 证据 {n_evidence}</div>
@@ -209,6 +246,7 @@ def render(case_dir: str, report_name: str, row: dict, text: str) -> str:
         title=e(case_dir), css=CSS, color=color, label=e(label), tier=e(tier),
         meaning=e(meaning), case_dir=e(case_dir), report_name=e(report_name),
         sha=e(row.get("sha256", "")), total_cls=total_cls, total=e(total),
+        total_src=e(total_src),
         verdict_line=e(row.get("verdict_line", "")), frozen_at=e(row.get("frozen_at", "")),
         n_pre=e(row.get("n_pre", "")), n_apdl=e(row.get("n_apdl", "")),
         n_fem=e(row.get("n_fem", "")), n_ansys=e(row.get("n_ansys", "")),
@@ -244,7 +282,7 @@ def process(row: dict, write: bool = True) -> dict:
     return dict(case=case_dir, report=report_name, tier=tier, out=str(out.relative_to(HERE.parent)),
                 ok=(before == after == row["sha256"]) and (not write or out.is_file()),
                 report_sha_unchanged=before == after == row["sha256"],
-                total=parse_report(text)["total"])
+                total=parse_report(text, row.get("verdict", ""))["total"])
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -37,6 +37,7 @@ CB3D23 同源导出与两个 ANSYS 两段 job、第 26 项 CTest / 26 个 CTest
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -256,12 +257,20 @@ def stage2_contract() -> None:
           cb_case.is_dir()
           and "ALL CHECKS PASSED" in read(
               cb_case / "cb3d21_completion_stability_compare_report.txt"))
+    # 控制节点号**不能写死**：建造器改过一次编号（提交 2584445 由分块编号
+    # 1001+/9001+ 换成紧凑编号，桥面控制点 1016 -> 16）。写死的话守卫会在
+    # 「归档其实完全正常」时报 FAIL，把人引去看内核。从同一目录的 .dat 里
+    # 读 CTRLNODE=，检查的就是这一份归档自己声明的控制点。
+    _cn = re.search(r"CTRLNODE=(\d+)",
+                    read(cb_case / "cb3d21_completion_stability.dat"))
+    _ctrl = _cn.group(1) if _cn else ""
     for job in ("cs_load", "cs_arc"):
         inp = read(cb_case / (job + ".inp"))
         check(f"② ANSYS {job} 恰有 2 个 SOLVE / 2 条 F / 16 条 INISTATE",
-              len([x for x in inp.splitlines() if x.strip() == "SOLVE"]) == 2
+              bool(_ctrl)
+              and len([x for x in inp.splitlines() if x.strip() == "SOLVE"]) == 2
               and len([x for x in inp.splitlines()
-                       if x.startswith("F,1016,FZ,")]) == 2
+                       if x.startswith("F,{},FZ,".format(_ctrl))]) == 2
               and inp.count("INISTATE,DEFINE,") == 16)
     check("② 主 job 荷载控制、交叉 job 才有 ARCLEN",
           "ARCLEN,ON" not in read(cb_case / "cs_load.inp")
@@ -320,10 +329,14 @@ def stage3_contract() -> None:
     check("③a ANSYS 两段仍用 λ = TIME − 1、ARCLEN 只给 lp_arc",
           "λ = TIME − 1" in lp and "ARCTRM,U," in lp
           and "ARCLEN,ON" in lp)
-    check("③a 正式算例目录与 20 checks / 0 failed 报告在位",
+    # 判据条数同样不写死：`--check-only` 只跑结果段（20 条），完整流程连
+    # 输入生成段一起跑（45 条）。守卫要的是「0 failed」，不是某个具体条数 ——
+    # 写死 20 会让归档按完整流程重刷后假 FAIL。
+    check("③a 正式算例目录与 N checks / 0 failed 报告在位",
           case_dir.is_dir()
-          and "20 checks, 0 failed" in read(
-              case_dir / "cb3d22_limit_point_compare_report.txt"))
+          and re.search(r"\d+ checks, 0 failed",
+                        read(case_dir / "cb3d22_limit_point_compare_report.txt"))
+          is not None)
     for job in ("lp_load", "lp_arc"):
         inp = read(case_dir / (job + ".inp"))
         out = read(case_dir / (job + "_ansys.out"))

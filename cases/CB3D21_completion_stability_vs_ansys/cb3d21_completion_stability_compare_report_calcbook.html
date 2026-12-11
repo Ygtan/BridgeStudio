@@ -14,7 +14,7 @@ pre{background:var(--soft);border:1px solid var(--bd);border-radius:6px;padding:
 white-space:pre-wrap;word-break:break-word;font:13px/1.55 Consolas,"Courier New",monospace}
 table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid var(--bd);
 padding:6px 10px;text-align:left;font-size:14px}th{background:var(--soft)}
-.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}
+.pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}.unknown{color:#9a6700;font-weight:600}
 .note{color:var(--mut);font-size:13.5px}.footer{margin-top:36px;border-top:1px solid var(--bd);
 padding-top:12px;color:var(--mut);font-size:12.5px}
 </style></head><body>
@@ -31,10 +31,10 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 <div class="meta">
 <div><span class="k">算例目录</span>CB3D21_completion_stability_vs_ansys</div>
 <div><span class="k">校核报告</span>cb3d21_completion_stability_compare_report.txt</div>
-<div><span class="k">冻结 SHA256</span><code>69885714f6ada90dccd6fb44f32a79d1d9ccb7f36541affeccdbbee58919c0aa</code></div>
-<div><span class="k">总判定</span><span class="fail">UNKNOWN</span></div>
+<div><span class="k">冻结 SHA256</span><code>ee8dcd06a5cd1c7363104e810b1e5ebad4760ef53f3bfb148ffdbb5ccda6c1bc</code></div>
+<div><span class="k">总判定</span><span class="pass">PASS</span></div>
 <div><span class="k">判定原文</span>RESULT: ALL CHECKS PASSED</div>
-<div><span class="k">冻结时间</span>2026-11-24 11:05:28</div>
+<div><span class="k">冻结时间</span>2026-12-11 11:36:26</div>
 <div><span class="k">产物计数</span>前处理 3 / APDL 2 / FEM 2 / ANSYS 2 / 证据 2</div>
 </div>
 <p class="note">SHA256 由 <code>run_all.py check --strict-hash</code> 守护；本计算书只读该报告，
@@ -42,7 +42,7 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 
 <h2>三、判定行清单（B 档）</h2>
 <table><thead><tr><th>报告原文判定行</th><th>结论</th></tr></thead>
-<tbody><tr><td>[PASS] BASIS=completion_state / CONVERGED : basis=completion_state converged=1 error=none NPOINT=246</td><td class='pass'>PASS</td></tr><tr><td>[PASS] RES0 / F0_NORM &lt;= 1.0e-06 : RES0=0.00797259 N  F0_NORM=2.95721e+06 N  rel=2.696e-09</td><td class='pass'>PASS</td></tr><tr><td>[PASS] RES0 与 [NEWTON] RESLAST 同量级 : RES0=0.00797259 N  RESLAST=0.005957 N  ratio=1.338 (tol 10.0)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] STATE CTRL0 == [U](1016,3) : CTRL0=-0.00993250616197  [U]=-0.009932506162  |d|=3.060e-14</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 路径单调硬化、无极限点（本算例口径） : NPOINT=246  lambda 0 -&gt; 4.55306751</td><td class='pass'>PASS</td></tr><tr><td>[PASS] FEM 路径覆盖 ANSYS 全部子步 : lambda_final=4.55306751 &gt;= LAMMAX=4.55</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 默认零污染负例无 [STABILITY] 段 : cs_default has_stability=False</td><td class='pass'>PASS</td></tr><tr><td>[PASS] FEM CTRL0 vs ANSYS step1 UZ : FEM=-0.00993250616 m  ANSYS=-0.00993424188 m  |d|=1.736e-06 m (tol 1.0e-04)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 逐子步 |DeltaUZ - FEM CTRL| &lt;= 1.0e-04 m : worst=1.852186e-05 m @ lambda=4.55, n=28 (tol 1.0e-04)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 初始线性段斜率 FEM vs ANSYS : k_ansys=9.09722e+07 N/m  k_fem=9.09847e+07 N/m  rel=1.374e-04 (tol 2.0e-02)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ARCLEN job 终点 vs 荷载控制终点 : ARCLEN UZ=-0.0599351672 m  load UZ=-0.0599350982 m  |d|=6.901e-08 m (tol 1.0e-04)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 日志 0 error [cs_load] : errors=0 warnings=1</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 日志 0 error [cs_arc] : errors=0 warnings=2</td><td class='pass'>PASS</td></tr></tbody></table>
+<tbody><tr><td>[PASS] BASIS=completion_state / CONVERGED : basis=completion_state converged=1 error=none NPOINT=246</td><td class='pass'>PASS</td></tr><tr><td>[PASS] RES0 / F0_NORM &lt;= 1.0e-06 : RES0=0.00797259 N  F0_NORM=2.95721e+06 N  rel=2.696e-09</td><td class='pass'>PASS</td></tr><tr><td>[PASS] RES0 与 [NEWTON] RESLAST 同量级 : RES0=0.00797259 N  RESLAST=0.005957 N  ratio=1.338 (tol 10.0)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] STATE CTRL0 == [U](16,3) : CTRL0=-0.00993250616197  [U]=-0.009932506162  |d|=3.060e-14</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 路径单调硬化、无极限点（本算例口径） : NPOINT=246  lambda 0 -&gt; 4.55306751</td><td class='pass'>PASS</td></tr><tr><td>[PASS] FEM 路径覆盖 ANSYS 全部子步 : lambda_final=4.55306751 &gt;= LAMMAX=4.55</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 默认零污染负例无 [STABILITY] 段 : cs_default has_stability=False</td><td class='pass'>PASS</td></tr><tr><td>[PASS] FEM CTRL0 vs ANSYS step1 UZ : FEM=-0.00993250616 m  ANSYS=-0.00993424188 m  |d|=1.736e-06 m (tol 1.0e-04)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 逐子步 |DeltaUZ - FEM CTRL| &lt;= 1.0e-04 m : worst=1.852186e-05 m @ lambda=4.55, n=28 (tol 1.0e-04)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] 初始线性段斜率 FEM vs ANSYS : k_ansys=9.09722e+07 N/m  k_fem=9.09847e+07 N/m  rel=1.374e-04 (tol 2.0e-02)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ARCLEN job 终点 vs 荷载控制终点 : ARCLEN UZ=-0.0599351672 m  load UZ=-0.0599350982 m  |d|=6.901e-08 m (tol 1.0e-04)</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 日志 0 error [cs_load] : errors=0 warnings=1</td><td class='pass'>PASS</td></tr><tr><td>[PASS] ANSYS 日志 0 error [cs_arc] : errors=0 warnings=2</td><td class='pass'>PASS</td></tr><tr><td>RESULT: ALL CHECKS PASSED</td><td class='pass'>PASS</td></tr><tr><td>-9.93 mm 偏到 -14.91 mm，上文 STATE 判定会假 FAIL）</td><td class='fail'>FAIL</td></tr><tr><td>判定与数值口径逐位不变：以上方 [PASS] 行与 RESULT 行为准。</td><td class='pass'>PASS</td></tr></tbody></table>
 <p class="note">逐行摘自原报告，未筛选、未改写。总判定与分项的口径差异以原报告为准。</p>
 
 <h2>四、报告章节结构（B 档）</h2>
@@ -53,7 +53,7 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 ==============================================================================
 双塔三跨斜拉桥（与 CB3D10 同几何/材料/恒载）；MODE=STATIC + 设计线形 + 16 根索显式 L0
 main_span=80.0 m side_span=30.0 m tower_height=25.0 m n_cable=4 panel=10.0 m
-EPS0=0.0008  PINC=1e+06 N  LAMMAX=4.55  CTRL=(1016,3)  VMAX=0.07 m
+EPS0=0.0008  PINC=1e+06 N  LAMMAX=4.55  CTRL=(16,3)  VMAX=0.07 m
 FEM  R = F0 + lambda*Finc - Fint(u),  u(0)=u0 (成桥态)
 ANSYS step1 TIME=1 恒载成桥态；step2 F_orig=-266666.667 N -&gt; F_end=-4816666.67 N
 lambda_FEM=(TIME-1)*LAMMAX（荷载控制）；不用反力求和（多荷载模型不可靠）
@@ -62,7 +62,7 @@ lambda_FEM=(TIME-1)*LAMMAX（荷载控制）；不用反力求和（多荷载模
 [PASS] BASIS=completion_state / CONVERGED : basis=completion_state converged=1 error=none NPOINT=246
 [PASS] RES0 / F0_NORM &lt;= 1.0e-06 : RES0=0.00797259 N  F0_NORM=2.95721e+06 N  rel=2.696e-09
 [PASS] RES0 与 [NEWTON] RESLAST 同量级 : RES0=0.00797259 N  RESLAST=0.005957 N  ratio=1.338 (tol 10.0)
-[PASS] STATE CTRL0 == [U](1016,3) : CTRL0=-0.00993250616197  [U]=-0.009932506162  |d|=3.060e-14
+[PASS] STATE CTRL0 == [U](16,3) : CTRL0=-0.00993250616197  [U]=-0.009932506162  |d|=3.060e-14
   FINC_NORM=1000000 N ; LAMBDA_FINAL=4.55306751
 
 --- FEM 弧长路径自洽 ---
@@ -93,12 +93,22 @@ MODE=COMPLETION 索长迭代改写 L0 导致 u0 与 m 不同源，
 RESULT: ALL CHECKS PASSED
 
 --- 口径更新（2026-11-19，不改上方冻结判定与任何数值）---
-本报告生成于 2026-11-15 15:37。上文「该缺陷登记为独立后续项」与「B3 仍 P」是
+本报告首版生成于 2026-11-15。上文「该缺陷登记为独立后续项」与「B3 仍 P」是
 当时的真实状态，保留作历史证据。其后的第 22 次收口（2026-11-16）已完成
 ①/②「成桥态起点同源」：RES0/|F0| 由 1.06 降到 2.502e-9，能力矩阵
 「非线性稳定全过程 3D」格由 P 推 Y；本算例采用的 MODE=STATIC + 显式 L0
 路径继续有效。Y 的边界仍成立：全部能力 opt-in 默认关闭、STABILITY=0
 既有输出逐位不变、λ 非 JTG 稳定安全系数（见 README 质量保障闭环与能力矩阵）。
+
+--- 归档重刷（2026-12-11，不改任何判定与数值口径）---
+提交 2584445「全量切换紧凑分块编号」之后本目录归档仍停在分块编号
+（桥面节点 1001+、索单元 9001+），与当前建造器不一致，故 .dat / .inp /
+_cable.txt 按新编号重建。两处硬编码编号一并改成按位置 / 按 L0 键判定：
+  * 控制点 1016 -&gt; 16（同一物理点 x=67.3333 m、y=z=0；改为按 CTRL_X 反查）
+  * 索单元 9006~9008 -&gt; 当前中跨三根（显式 L0 展开从「写死块号」改为
+    「块内 id 全在 l0 里就展开」；否则这三根索丢显式 L0，成桥态 u0 从
+    -9.93 mm 偏到 -14.91 mm，上文 STATE 判定会假 FAIL）
+判定与数值口径逐位不变：以上方 [PASS] 行与 RESULT 行为准。
 </pre>
 
 <h2>六、口径边界声明（B 档）</h2>
