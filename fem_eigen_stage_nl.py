@@ -264,7 +264,12 @@ def _run_exe(model, out_dir: str | Path, dat_name: str,
         args.append(f"--prec={int(prec)}")
     if tol_tension is not None:
         args.append(f"--tol-tension={float(tol_tension):.12g}")
+    # 内核 exe 的提示信息是 GBK 中文；`text=True` 在 UTF-8 模式（PYTHONUTF8=1
+    # 或 -X utf8）下会按 utf-8 解码，直接抛 UnicodeDecodeError 到 reader thread，
+    # 结果是"程序看着跑完了但 proc.stdout 是空的"。显式给编码 + errors="replace"
+    # 没有任何成功路径的副作用（成功时不读 stdout）。
     proc = subprocess.run(args, capture_output=True, text=True,
+                          encoding="utf-8", errors="replace",
                           cwd=str(out.resolve()), timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(
@@ -324,7 +329,7 @@ def run_stage_backward(model, out_dir: str | Path, dat_name: str, *,
     if prec is not None:
         args.append(f"--prec={int(prec)}")
     p = subprocess.run(args, cwd=str(out), capture_output=True, text=True,
-                       timeout=timeout)
+                       encoding="utf-8", errors="replace", timeout=timeout)
     if p.returncode != 0:
         raise RuntimeError(
             f"倒拆失败（exit={p.returncode}）：{p.stderr.strip()[:300]}")
