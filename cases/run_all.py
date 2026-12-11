@@ -234,6 +234,14 @@ GOLDEN_FIELDS = ["case", "report", "sha256", "verdict", "verdict_line",
 
 
 def freeze() -> int:
+    """全量重建 golden.csv。
+
+    **只更新几个算例时不要用本函数** —— 它给每一行都盖当前时间戳、并按
+    csv 默认行尾整表重写（golden.csv 现状是 `\r\r\r\n` 与 `\r\n` 混存的
+    历史脏数据，整表重写会造出几十行假 diff）。单算例刷新用
+    ``python cases/refresh_golden.py --case <短码>``：只换命中行、保留每行
+    自己的行尾、内容没变时不碰 frozen_at。
+    """
     GOLDEN.parent.mkdir(parents=True, exist_ok=True)
     rows: list[dict] = []
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
