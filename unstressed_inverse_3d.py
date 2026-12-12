@@ -42,6 +42,19 @@
 - 解的唯一性：变量数 > 目标数（欠定）时给最小范数解并标 ``underdetermined``；
   目标数 > 变量数（超定）时给最小二乘解并标 ``least_squares``。
   **不宣称"得到了唯一正确的下料长度"**——这只在变量数=目标数且 J 满秩时成立。
+
+对称张拉组（工程可施加的自由度）
+--------------------------------
+逐根独立反演 48 根索是病态的（远端索对近端锚点影响只有 1e-4，条件数 1e8，
+解顶到箱约束）。工程上用的是**对称张拉组**，由几何自动配对：
+
+- :func:`mirror_groups` —— 按 ``x`` 镜像两两配对（单索面，48 → 24 组）；
+- :func:`plane_groups` —— **多索面分层**：先按梁端 ``y`` 分出上游/下游索面，
+  层内按 ``x`` 镜像、跨层按同索位配对，闭合的四根一组
+  （双索面 48 → 12 组，绕竖直轴的 180° 旋转对称）。
+
+两者都要求"互指"，缺一条边就退化并**如实登记**（``unmatched`` / ``partial``），
+不做链式匹配、不猜索面。
 """
 from __future__ import annotations
 
@@ -168,9 +181,15 @@ class GroupVariable:
         if self.axis not in _AXIS:
             raise ValueError(f"axis 必须是 'y' 或 'z'，收到 {self.axis!r}")
         if not self.name:
-            self.name = (f"{self.kind}G:e{min(self.elems)}-{max(self.elems)}"
-                         if len(self.elems) > 1
-                         else f"{self.kind}G:e{self.elems[0]}")
+            # 名字必须能反查成员：多索面分组是 4 个**非连续**单元（如 e1/e2/e30/e31），
+            # 写成 "e1-e31" 会让人误以为组里有 31 根索。所以连续号段才用 "a-b"。
+            es = list(self.elems)
+            if len(es) == 1:
+                self.name = f"{self.kind}G:e{es[0]}"
+            elif all(es[i + 1] == es[i] + 1 for i in range(len(es) - 1)):
+                self.name = f"{self.kind}G:e{es[0]}-{es[-1]}"
+            else:
+                self.name = f"{self.kind}G:" + "+".join(f"e{e}" for e in es)
 
 
 @dataclass
@@ -926,6 +945,73 @@ def solve_inverse(model: Any, variables: Sequence[Any],
 
 
 # --------------------------------------------------------------------- 便捷封装
+def _deck_end_xy(model: Any, elem: int, deck_z: float) -> tuple[float, float]:
+    """索的**梁端**节点坐标 ``(x, y)``（``|z − deck_z|`` 较小的那端）。
+
+    梁端是"索位"的自然标识：塔上锚点会随索号变化，梁上锚点的
+    ``(x, y)`` 才是这根索在桥面上的位置（``y`` 就是它属于哪个索面）。
+    """
+    nm, em = _node_map(model), _elem_map(model)
+    el = em[int(elem)]
+    a, b = nm[el.n1], nm[el.n2]
+    na = a if abs(a.z - deck_z) <= abs(b.z - deck_z) else b
+    return float(na.x), float(na.y)
+
+
+def _nearest_by(vals: dict[int, float], ids: Sequence[int], target: float,
+                tol: float) -> int | None:
+    """在 ``ids`` 里找 ``vals`` 最接近 ``target`` 的一个；超出 ``tol`` 返回 None。"""
+    best, best_d = None, float("inf")
+    for i in ids:
+        d = abs(vals[i] - target)
+        if d < best_d:
+            best, best_d = i, d
+    return best if (best is not None and best_d <= tol) else None
+
+
+def _pair_by_x(dx: dict[int, float], ids: Sequence[int], x_mid: float,
+               tol: float) -> tuple[list[tuple[int, int]], list[int], float]:
+    """关于 ``x = x_mid`` 的两两镜像配对（**互指**才算数）。
+
+    返回 ``(pairs, unmatched, max_mismatch)``。
+    """
+    ids = list(ids)
+    partner: dict[int, int] = {}
+    for a in ids:
+        best = _nearest_by(dx, [b for b in ids if b != a],
+                           2.0 * x_mid - dx[a], tol)
+        if best is not None:
+            partner[a] = best
+    pairs: list[tuple[int, int]] = []
+    seen: set[int] = set()
+    for a in ids:
+        b = partner.get(a)
+        # 非互指（A→B 而 B→C）一律丢弃：链式错配比不配对更危险。
+        if b is None or partner.get(b) != a or a in seen or b in seen:
+            continue
+        pairs.append((a, b))
+        seen.update((a, b))
+    unmatched = [e for e in ids if e not in seen]
+    max_mis = max((abs(dx[a] + dx[b] - 2.0 * x_mid) for a, b in pairs),
+                  default=0.0)
+    return pairs, unmatched, max_mis
+
+
+def _cluster_1d(vals: Sequence[float], tol: float) -> list[tuple[float, list[int]]]:
+    """一维聚类：排序后相邻间隔 > ``tol`` 断开，返回 ``[(中心, 下标)]``。"""
+    order = sorted(range(len(vals)), key=lambda i: vals[i])
+    out: list[tuple[float, list[int]]] = []
+    cur: list[int] = []
+    for i in order:
+        if cur and abs(vals[i] - vals[cur[-1]]) > tol:
+            out.append((sum(vals[k] for k in cur) / len(cur), cur))
+            cur = []
+        cur.append(i)
+    if cur:
+        out.append((sum(vals[k] for k in cur) / len(cur), cur))
+    return out
+
+
 def mirror_groups(model: Any, elems: Sequence[int], *,
                   x_mid: float | None = None, deck_z: float = 0.0,
                   tol: float = 0.05, kind: str = "L0",
@@ -947,6 +1033,10 @@ def mirror_groups(model: Any, elems: Sequence[int], *,
     4. **必须互指**（A 的最优是 B 且 B 的最优是 A）才成组，
        否则视为"无镜像"——链式错配（A→B→C）比不配对更危险。
 
+    **单索面专用**。双索面（上游/下游两排索）要用 :func:`plane_groups`：
+    这里只按 ``x`` 配，会把"上游的某根"和"下游的同一索位"当成一对——
+    组内 y 不同、几何上并不镜像，张拉组是错的。
+
     返回
     ----
     (groups, info)：``groups`` 是 ``GroupVariable`` 列表；``info`` 含
@@ -956,54 +1046,245 @@ def mirror_groups(model: Any, elems: Sequence[int], *,
     ``include_unmatched=True``（默认）时，配不上的索各自成一个单元素组，
     保证"每根索都有变量"，不会出现"这 3 根索没人管"的静默遗漏。
     """
-    nm = _node_map(model)
-    em = _elem_map(model)
-    xs = [float(n.x) for n in model.nodes]
+    ids = sorted({int(e) for e in elems})
+    if not ids:
+        raise ValueError("mirror_groups 的 elems 为空")
     if x_mid is None:
+        xs = [float(n.x) for n in model.nodes]
         x_mid = 0.5 * (min(xs) + max(xs))
-
-    def deck_x(e: int) -> float:
-        el = em[int(e)]
-        a, b = nm[el.n1], nm[el.n2]
-        na, nb = (a, b) if abs(a.z - deck_z) <= abs(b.z - deck_z) else (b, a)
-        return float(na.x)
-
-    dx = {int(e): deck_x(e) for e in elems}
-    ids = sorted(dx)
-    partner: dict[int, int] = {}
-    for a in ids:
-        want = 2.0 * x_mid - dx[a]
-        best, best_d = 0, float("inf")
-        for b in ids:
-            if b == a:
-                continue
-            d = abs(dx[b] - want)
-            if d < best_d:
-                best, best_d = b, d
-        if best and best_d <= tol and partner.get(best, a) == a and best != a:
-            # 互指检查放在下面统一做：这里先记录"我选谁"，
-            # 然后过滤掉非互指的，避免 A→B 而 B→C 的链式错配。
-            partner[a] = best
-
-    pairs: list[tuple[int, int]] = []
-    seen: set[int] = set()
-    for a in ids:
-        b = partner.get(a)
-        if b is None or partner.get(b) != a or a in seen or b in seen:
-            continue
-        pairs.append((a, b))
-        seen.update((a, b))
-
-    unmatched = [e for e in ids if e not in seen]
-    max_mis = max((abs(dx[a] - (2.0 * x_mid - dx[b])) for a, b in pairs),
-                  default=0.0)
+    dx = {e: _deck_end_xy(model, e, deck_z)[0] for e in ids}
+    pairs, unmatched, max_mis = _pair_by_x(dx, ids, float(x_mid), tol)
 
     groups = [GroupVariable(kind=kind, elems=list(p), **kw) for p in pairs]
     if include_unmatched:
         groups += [GroupVariable(kind=kind, elems=[e], **kw) for e in unmatched]
-
     info = {"x_mid": float(x_mid), "pairs": pairs, "unmatched": unmatched,
             "max_mismatch": float(max_mis), "deck_x": dx}
+    return groups, info
+
+
+def plane_groups(model: Any, elems: Sequence[int], *,
+                 x_mid: float | None = None, y_mid: float | None = None,
+                 deck_z: float = 0.0, tol: float = 0.05, y_tol: float = 0.05,
+                 kind: str = "L0", planes: Any = "auto",
+                 include_unmatched: bool = True,
+                 **kw: Any) -> tuple[list[GroupVariable], dict[str, Any]]:
+    """**多索面分层**配对：先按索面分层，再在层内做 x 镜像，最后跨层合并。
+
+    为什么需要第二层
+    ----------------
+    真实斜拉桥多为**双索面**（上游/下游两排索，梁端 y = ±b）。
+    :func:`mirror_groups` 只按 ``x`` 镜像配对，会把"上游的 e_a"与"下游的
+    同一索位 e_b"配成一组——组内两根 y 差 2b、几何上并不镜像，虽然共享
+    一个相对改动量在数学上仍可算，但**语义错了**：它把"左跨"和"右跨"
+    的对称关系错认成"同跨上下游"的关系。
+
+    正确的对称轨道是四根一组（x 镜像 × y 镜像，即绕竖直轴的 180° 旋转）::
+
+        (x, +b)  ⇄  (2·x_mid − x, +b)
+           ⇅                ⇅
+        (x, −b)  ⇄  (2·x_mid − x, −b)
+
+    48 根索的双索面桥因此 48 → **12 组**（单索面是 48 → 24 组）。
+
+    配对规则（每步都要求**互指**，不做链式匹配）
+    --------------------------------------------
+    1. 取每根索梁端 ``(x, y)``；按 ``y`` 用 ``y_tol`` 一维聚类得索面；
+    2. 索面本身按 ``y`` 关于 ``y_mid`` 镜像配对（上游↔下游）；
+    3. 层内按 ``x`` 关于 ``x_mid`` 镜像配对；
+    4. 跨层要求**同一 x**（同一索位的上下游两根）；
+    5. 四条边都闭合（x 镜像在两层都成立、跨层 x 相同）才成 4 元组。
+       缺任何一条 → 退化成 2 元组（层内 x 镜像）并记进 ``info["partial"]``；
+       连 x 镜像都没有 → 单元素组（``include_unmatched``）。
+
+    参数
+    ----
+    planes : "auto" | int | Sequence[float]
+        - ``"auto"``（默认）：按梁端 y 聚类自动识别索面层数；
+        - ``int``：期望层数。**与几何识别结果不一致时报错**，不静默重聚类
+          （层数认错会把两个索面并成一层，解出来的组全是错的）；
+        - 序列：显式给索面中心的 y 坐标，按最近中心分配。
+
+    返回
+    ----
+    ``(groups, info)``。``info`` 含 ``n_layer`` / ``planes``（各层中心 y）/
+    ``plane_of``（elem→层号）/ ``plane_pairs`` / ``quads`` / ``pairs`` /
+    ``unmatched`` / ``partial`` / ``sizes`` / ``max_mismatch``（层内 x 镜像
+    偏差）/ ``max_xshift``（跨层同索位 x 偏差）/ ``max_ymismatch``（层中心
+    相对 ``y_mid`` 的镜像偏差）/ ``deck_x``、``deck_xy``。
+
+    不宣称"自动识别出真实索面"
+    --------------------------
+    聚类只看梁端 y。若上下游索在桥面上**不等宽**（斜拉索锚在横梁不同位置）
+    或某侧缺索，聚类会如实给出更多层 / ``partial``，此时应显式给 ``planes``
+    或先人工确认——工具不猜。
+    """
+    ids = sorted({int(e) for e in elems})
+    if not ids:
+        raise ValueError("plane_groups 的 elems 为空")
+    xy = {e: _deck_end_xy(model, e, deck_z) for e in ids}
+    if x_mid is None:
+        # 与 mirror_groups 一致：取**全模型** x 的中点（桥轴），而不是只看这
+        # 几根索。只看索时，只要某一索面的锚点沿 x 有偏移，中点就跟着漂，
+        # 另一索面本来成立的镜像也随之全部失效（实测全变单元素组）。
+        xs = [float(n.x) for n in model.nodes]
+        x_mid = 0.5 * (min(xs) + max(xs))
+    if y_mid is None:
+        y_mid = 0.5 * (min(v[1] for v in xy.values())
+                       + max(v[1] for v in xy.values()))
+    x_mid, y_mid = float(x_mid), float(y_mid)
+    dx = {e: xy[e][0] for e in ids}
+    dy = {e: xy[e][1] for e in ids}
+
+    # ---------------------------------------------------------------- 分层
+    clusters = _cluster_1d([dy[e] for e in ids], y_tol)
+    if isinstance(planes, str):
+        if planes != "auto":
+            raise ValueError(f"planes 只能是 'auto' / 整数 / y 坐标序列，收到 {planes!r}")
+        centers = [c for c, _ in clusters]
+        plane_of: dict[int, int] = {}
+        for ci, (_, members) in enumerate(clusters):
+            for k in members:
+                plane_of[ids[k]] = ci
+    elif isinstance(planes, int) and not isinstance(planes, bool):
+        if int(planes) != len(clusters):
+            raise ValueError(
+                f"planes={planes} 与几何识别出的 {len(clusters)} 个索面不一致"
+                f"（各层 y 中心 {[round(c, 4) for c, _ in clusters]}）。"
+                f"若这是对的，请直接传 y 坐标序列；否则调 y_tol。"
+                "不静默重聚类：层数认错会让每组的成员全错。")
+        centers = [c for c, _ in clusters]
+        plane_of = {}
+        for ci, (_, members) in enumerate(clusters):
+            for k in members:
+                plane_of[ids[k]] = ci
+    else:
+        centers = [float(v) for v in planes]
+        if not centers:
+            raise ValueError("planes 序列不能为空")
+        plane_of = {}
+        for e in ids:
+            ci = min(range(len(centers)), key=lambda k: abs(centers[k] - dy[e]))
+            if abs(centers[ci] - dy[e]) > y_tol:
+                raise ValueError(
+                    f"单元 {e} 梁端 y={dy[e]:.4f} 距最近给定索面中心 "
+                    f"{centers[ci]:.4f} 超过 y_tol={y_tol}")
+            plane_of[e] = ci
+
+    n_layer = len(centers)
+    plane_ids = {ci: [e for e in ids if plane_of[e] == ci] for ci in range(n_layer)}
+
+    # ------------------------------------------------- 层内 x 镜像 + 跨层同 x
+    xp: dict[int, tuple[list[tuple[int, int]], list[int], float]] = {
+        ci: _pair_by_x(dx, plane_ids[ci], x_mid, tol) for ci in range(n_layer)}
+    xpartner: dict[int, int] = {}
+    for ci in range(n_layer):
+        for a, b in xp[ci][0]:
+            xpartner[a] = b
+            xpartner[b] = a
+
+    # 索面按 y 关于 y_mid 镜像配对
+    plane_best: dict[int, int] = {}
+    for ci in range(n_layer):
+        cj = _nearest_by({k: centers[k] for k in range(n_layer)},
+                         [k for k in range(n_layer) if k != ci],
+                         2.0 * y_mid - centers[ci], y_tol)
+        if cj is not None:
+            plane_best[ci] = cj
+    plane_pairs = sorted({tuple(sorted((a, b)))
+                          for a, b in plane_best.items()
+                          if plane_best.get(b) == a})
+
+    def cross_map(ci: int, cj: int) -> dict[int, int]:
+        """``ci`` 层里每根索在 ``cj`` 层的同索位（同 x、互指）。"""
+        out: dict[int, int] = {}
+        for a in plane_ids[ci]:
+            c = _nearest_by(dx, plane_ids[cj], dx[a], tol)
+            if c is None:
+                continue
+            if _nearest_by(dx, plane_ids[ci], dx[c], tol) == a:
+                out[a] = c
+        return out
+
+    # ---------------------------------------------------------------- 组队
+    quads: list[tuple[int, int, int, int]] = []
+    pairs2: list[tuple[int, int]] = []
+    partial: list[dict[str, Any]] = []
+    used: set[int] = set()
+
+    def build_pair(a: int, b: int, ci: int, cj: int | None,
+                   xo: dict[int, int], xo_q: dict[int, int]) -> None:
+        if a in used or b in used:
+            return
+        if cj is not None:
+            c, d = xo.get(a), xo.get(b)
+            # 闭合条件（四条边都互指）：层内 xpartner(a)=b、层内 xpartner(c)=d、
+            # 跨层 cross(a)=c、cross(b)=d。cross 由 cross_map 保证互指，
+            # 所以只需查"b 的对面同索位是不是 d"（曾错查成 q 层的 xpartner(c)==d，
+            # 那是 d 的对面同索位，方向错了一层，导致全部退化）。
+            if (c is not None and d is not None and c != d
+                    and xo.get(b) == d and xo_q.get(c) == a
+                    and xo_q.get(d) == b
+                    and c not in used and d not in used):
+                quads.append(tuple(sorted((a, b, c, d))))
+                used.update((a, b, c, d))
+                return
+            # 每个没能升成 4 元组的 2 元组都记一条 partial（口径：partial 条数
+            # == 带对面索面上下文的 2 元组数）。同一索位在两层各成一个变量，
+            # 所以两层各记一条是**对的**，不是重复计数。
+            missing = [e for e, v in ((a, c), (b, d)) if v is None]
+            partial.append(dict(
+                elems=[a, b], layer=ci, partner_layer=cj, missing=missing,
+                reason=("对面索面无同索位索 "
+                        + ",".join(f"e{e}" for e in missing))
+                if missing else "对面索面无镜像配对"))
+        pairs2.append((a, b))
+        used.update((a, b))
+
+    for ci, cj in plane_pairs:
+        xo, xo_q = cross_map(ci, cj), cross_map(cj, ci)
+        for a, b in xp[ci][0]:
+            build_pair(a, b, ci, cj, xo, xo_q)
+        # 反向：对面层里自己镜像是通的、但对面缺同索位的 x 对，也要成 2 元组，
+        # 并把"缺的是谁"记进 partial（两个方向都记，才不会有半边静默）。
+        for a, b in xp[cj][0]:
+            build_pair(a, b, cj, ci, xo_q, xo)
+
+    for ci in range(n_layer):
+        for a, b in xp[ci][0]:
+            build_pair(a, b, ci, None, {}, {})
+
+    singles = [e for e in ids if e not in used]
+
+    groups = [GroupVariable(kind=kind, elems=list(q), **kw) for q in quads]
+    groups += [GroupVariable(kind=kind, elems=list(p), **kw) for p in pairs2]
+    if include_unmatched:
+        groups += [GroupVariable(kind=kind, elems=[e], **kw) for e in singles]
+
+    # ---------------------------------------------------------------- 统计
+    max_mis = max((abs(dx[a] + dx[b] - 2.0 * x_mid)
+                   for ci in range(n_layer) for a, b in xp[ci][0]), default=0.0)
+    xshift = 0.0
+    for ci, cj in plane_pairs:
+        # 跨层同索位偏差取"最近邻距离"，**不用** cross_map（那份要求互指，
+        # 失配时为空——把 0.5 m 的错位误报成 0，正是 C2 抓到的坑）。
+        for a in plane_ids[ci]:
+            near = _nearest_by(dx, plane_ids[cj], dx[a], float("inf"))
+            if near is not None:
+                xshift = max(xshift, abs(dx[a] - dx[near]))
+    ymis = max((abs(centers[ci] + centers[cj] - 2.0 * y_mid)
+                for ci, cj in plane_pairs), default=0.0)
+
+    info = {
+        "x_mid": x_mid, "y_mid": y_mid, "n_layer": n_layer,
+        "planes": [float(c) for c in centers], "plane_of": plane_of,
+        "plane_pairs": plane_pairs, "quads": quads, "pairs": pairs2,
+        "unmatched": singles, "partial": partial,
+        "sizes": {4: len(quads), 2: len(pairs2), 1: len(singles)},
+        "max_mismatch": float(max_mis), "max_xshift": float(xshift),
+        "max_ymismatch": float(ymis),
+        "deck_x": dx, "deck_xy": xy,
+    }
     return groups, info
 
 
