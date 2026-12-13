@@ -110,6 +110,13 @@ def build_cable_stayed_3d(
     system: str = "semi",               # semi 半漂浮 | fixed 塔梁固结；staged 时强制 fixed
     q2_deck: float = 0.0,               # 二期恒载 N/m（铺装+护栏）；0 = 二期为 0
     retune: bool = True,                # 合拢后二次调索到成桥目标（施工闭环）
+    cable_planes: int = 1,              # 1=单索面（默认，既有口径）；2=双索面
+    tower_struts: tuple[float, ...] | None = (0.5, 0.75, 1.0),
+                                        # 双索面时两肢塔柱横撑的高度比；None=不加
+    release_deck_torsion: bool | None = None,
+                                        # 双索面是否解除主梁 (4,4) 扭转定位；
+                                        # None = 双索面时解除（有横梁成格栅）、
+                                        # 单索面不涉及。见 dual_plane_3d 说明。
     title: str = "双塔三跨斜拉桥",
 ) -> tuple[ModelSpec3D, dict]:
     """生成双塔三跨斜拉桥 ModelSpec3D（含成桥态工况）。
@@ -119,6 +126,9 @@ def build_cable_stayed_3d(
     """
     if n_cable < 2:
         raise ValueError("每塔每侧索数 n_cable 至少 2")
+    if cable_planes not in (1, 2):
+        raise ValueError(f"cable_planes 只能是 1（单索面）或 2（双索面），"
+                         f"收到 {cable_planes!r}")
     # 塔的分段数不能少于单侧索数：否则多根索会锚到同一个塔节点上
     n_tower_seg = max(n_tower_seg, n_cable)
     L_tot = 2.0 * side_span + main_span
@@ -538,6 +548,34 @@ def build_cable_stayed_3d(
         "q2_deck": q2_deck,
         "target_tensions": tensions if staged else {},   # 施工张拉目标（成桥目标索力）
     }
+
+    # ---------------------------------------------------------- 双索面（opt-in）
+    # 拓扑镜像而不是在这里重写一套"两片梁 + 双腿 + 横梁 + 悬臂划分"：
+    # 两片梁线各承担一半截面与一半恒载、索数量翻倍、横梁随主梁段逐根激活——
+    # 这套逻辑 `dual_plane_3d` 已经在悬索/拱上验证过，重复实现只会两处走样。
+    # 默认 cable_planes=1 时本段不执行，模型与既有口径逐字节相同。
+    if cable_planes == 2:
+        from dual_plane_3d import mirror_to_dual_plane
+
+        model, model_meta = mirror_to_dual_plane(
+            model, model_meta, B=B, kind="cable_stayed",
+            half_real_ids=(1, 2), tower_struts=tower_struts,
+            release_deck_torsion=(True if release_deck_torsion is None
+                                  else bool(release_deck_torsion)))
+        off, noff = model_meta["elem_offset"], model_meta["node_offset"]
+        # 单索面的 cable_ids 只有一片索面，镜像后必须补齐（否则界面/反演
+        # 只认 48 根、找不到另 48 根，表现为"分组数少一半"的静默缺失）。
+        model_meta["cable_ids"] = list(cable_ids) + [e + off for e in cable_ids]
+        model_meta["n_cable_actual"] = len(model_meta["cable_ids"])
+        model_meta["deck_trib"] = ({k: v for k, v in trib_map.items()}
+                                   | {k + noff: v for k, v in trib_map.items()})
+        if staged:
+            # 镜像把索力按"两片各一半"分掉，目标索力表同样要跟着改，
+            # 否则二次调索会把两倍的目标力压到一根索上。
+            model_meta["target_tensions"] = {
+                **{e: t * 0.5 for e, t in tensions.items()},
+                **{e + off: t * 0.5 for e, t in tensions.items()},
+            }
     return model, model_meta
 
 

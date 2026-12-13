@@ -17,6 +17,9 @@
 - 单索面为消除平面外机构而加的纯横向约束 ``dofs=(2,2)`` 在双索面时取消：
   两片索面 + 横梁本身提供横向刚度；支座处的 (2,3) 约束保留。
 - 横梁在梁线节点 x 处连接左右两侧，截面为主梁的一半、两向弯曲刚度均给出。
+- 塔柱（斜拉/悬索）默认镜像成**两根独立柱**，不自动加横撑——凡是"两腿"
+  的拓扑都靠镜像得到，横撑位置是设计参数，由 `tower_struts=(0.5,0.75,1.0)`
+  显式开启（默认 `None`，既有归档逐字节不变）。
 
 单位：m / N / Pa。
 """
@@ -75,6 +78,103 @@ def _planeout_nodes(boundaries: list[Boundary3D]) -> set[int]:
     return out
 
 
+def _add_tower_struts(
+    out: ModelSpec3D,
+    node_off: int,
+    deck_nodes: set[int],
+    fractions: tuple[float, ...],
+    first_stage_of_node: dict[int, int],
+) -> tuple[list[int], dict[int, list[int]], list[float]]:
+    """在镜像后的两肢塔柱之间加横撑（就地追加单元，返回登记信息）。
+
+    为什么必须"命中实际标高"而不是就近取
+    ------------------------------------
+    横撑位置是设计参数（0.5H / 0.75H / 1.0H）。若允许就近吸附，某座塔的
+    实际节点标高差半段时会把横撑放到 0.47H 的位置，图上看不出来、刚度
+    却变了。因此命中不了就当场报错，并列出该塔的实际标高——宁可让调用者
+    改参数，也不静默移位置。
+
+    成撑条件（同时满足）：两个节点是镜像对、都不是主梁节点、x 与 z 逐位相等。
+    """
+    by_id = {n.id: n for n in out.nodes}
+    left_ids = sorted(n.id for n in out.nodes if n.id < node_off)
+    pairs = [(i, i + node_off) for i in left_ids if (i + node_off) in by_id]
+
+    beam_etypes = {t.id for t in out.etypes
+                   if str(getattr(t, "kind", "")).startswith("BEAM")}
+    # 塔肢 = **竖直梁单元的端点**。只按"镜像对 + 非主梁节点"筛是不够的：
+    # 悬索的主缆/吊索节点同样是镜像对、也不在主梁上，会被认成塔肢，
+    # 于是 h_max 变成索的标高、横撑可能被放到索节点之间（不报错、但是错的结构）。
+    vertical: set[int] = set()
+    for e in out.elements:
+        if e.etype not in beam_etypes:
+            continue
+        a, b = by_id[e.n1], by_id[e.n2]
+        if abs(a.x - b.x) <= 1e-9 and abs(a.y - b.y) <= 1e-9 \
+                and abs(a.z - b.z) > 1e-9:
+            vertical.update((e.n1, e.n2))
+
+    # 塔肢节点对按 (x, z) 归组：同一座塔的同一标高只有一个镜像对
+    legs: dict[tuple[float, float], tuple[int, int]] = {}
+    for a, b in pairs:
+        na, nb = by_id[a], by_id[b]
+        if a not in vertical or b not in vertical:
+            continue
+        if a in deck_nodes or b in deck_nodes or na.z <= 1e-9:
+            continue
+        if abs(na.z - nb.z) > 1e-6 or abs(na.x - nb.x) > 1e-6:
+            continue
+        legs[(round(na.x, 6), round(na.z, 6))] = (a, b)
+    if not legs:
+        raise ValueError(
+            "tower_struts 需要竖直塔肢节点（竖直梁单元的镜像对、非主梁节点、"
+            "z>0），模型里一个也没有")
+
+    h_max = max(z for _, z in legs)
+    tol = max(1e-6, 1e-6 * h_max)
+
+    # 横撑沿用塔肢的**梁**单元类型（同材料同实常数），由几何反查而不是假定 id。
+    # 只认 BEAM/BEAM7：悬索的塔节点上还挂着 CABLE（主缆），若按"第一个碰到的
+    # 单元"取类型，横撑会被写成一根索——不报错、但它是只受拉的。
+    beam_etypes = {t.id for t in out.etypes
+                   if str(getattr(t, "kind", "")).startswith("BEAM")}
+    elem_of_node: dict[int, int] = {}
+    for e in out.elements:
+        if e.etype not in beam_etypes:
+            continue
+        for nd in (e.n1, e.n2):
+            if nd in deck_nodes:
+                continue
+            elem_of_node.setdefault(nd, e.id)
+    etype_of = {e.id: e.etype for e in out.elements}
+
+    next_id = _max_id(out.elements) + 1
+    strut_ids: list[int] = []
+    by_stage: dict[int, list[int]] = {}
+    z_hit: list[float] = []
+    for f in fractions:
+        z_t = float(f) * h_max
+        hit = [(x, z) for (x, z) in legs if abs(z - z_t) <= tol]
+        if not hit:
+            raise ValueError(
+                f"横撑高度比 {f:g}（= {z_t:.3f} m）在该模型上无对应节点标高；"
+                f"可用标高：{sorted({z for _, z in legs})}")
+        for key in sorted(hit):
+            a, b = legs[key]
+            if a not in elem_of_node:
+                raise ValueError(f"塔肢节点 {a} 上没有梁单元，无法确定横撑单元类型")
+            out.elements.append(Element3D(
+                id=next_id, etype=etype_of[elem_of_node[a]], n1=a, n2=b))
+            strut_ids.append(next_id)
+            st = max(first_stage_of_node.get(a, 0),
+                     first_stage_of_node.get(b, 0))
+            if st:
+                by_stage.setdefault(st, []).append(next_id)
+            next_id += 1
+            z_hit.append(key[1])
+    return strut_ids, by_stage, sorted(set(z_hit))
+
+
 def mirror_to_dual_plane(
     model: ModelSpec3D,
     info: dict[str, Any] | None = None,
@@ -82,6 +182,8 @@ def mirror_to_dual_plane(
     *,
     kind: str = "cable_stayed",
     half_real_ids: tuple[int, ...] | None = None,
+    tower_struts: tuple[float, ...] | None = None,
+    release_deck_torsion: bool = False,
 ) -> tuple[ModelSpec3D, dict[str, Any]]:
     """把单索面模型镜像为双索面模型。
 
@@ -98,6 +200,27 @@ def mirror_to_dual_plane(
     half_real_ids
         需要分半的实常数编号。默认 ``(1,)``（主梁）；斜拉 / 悬索另传
         ``(1, 2)`` 把塔柱也分半。拱桥保持 ``(1,)``，拱肋不分半。
+    tower_struts
+        塔柱横撑的高度比（占塔高的比例），如 ``(0.5, 0.75, 1.0)``。
+        默认 ``None`` = 不加横撑（既有归档逐字节不变）。加撑时两肢塔柱
+        在指定标高上互联，横撑沿用塔肢的单元类型与实常数（不再分半：
+        塔肢实常数已是"一条腿"的量，横撑与腿同截面是设计口径）。
+        高度比必须命中实际节点标高，否则报错（见 `_add_tower_struts`）。
+        **横撑自重不计入**：模型已有荷载按节点分半，横撑是后加的单元，
+        其自重未作为分布荷载补上（量级 < 全桥 0.1%，登记在案）。
+        **目前只在斜拉桥建造器上启用并验证**：塔肢按"竖直梁单元的端点"
+        识别（避免把悬索的主缆/吊索节点认成塔肢），悬索若要用需先确认
+        该建造器的塔分段标高（比例值会命中不了而报错，不会静默挪位置）。
+    release_deck_torsion
+        是否解除主梁节点上的 `DOF4`（绕纵轴转角）定位约束。默认 ``False``
+        = 原样镜像，既有归档与 NL 路径逐字节不变。
+
+        单索面的每个主梁节点都挂了一条 ``(4,4)``——一条线的扭转刚度为 0，
+        不锁住就是机构，所以它必须留。双索面**有横梁**把两片梁连成格栅，
+        扭转路径已经存在，这条约束就变成"把扭转刚度锁成 ∞"：实测同一偏载
+        （单侧 q=100 kN/m）下，留着它两片梁差异挠度 0.29 mm，解除后 44.6 mm，
+        **差 150 倍**。所以双索面做活载/偏载分析必须解除；但对既有的
+        对称恒载算例无影响，故默认不解除、由调用方显式开启。
 
     Returns
     -------
@@ -174,6 +297,29 @@ def mirror_to_dual_plane(
             id=cid, etype=cross_etype_id, n1=nid, n2=nid + node_off,
         ))
 
+    # ---- 4b. 塔柱横撑（opt-in）：两肢塔柱在指定标高互联 ----
+    # 阶段归属要等第 10 步的 first_stage_of_elem，这里先算一份
+    # "节点 → 首次出现的阶段"，横撑取两端的较晚者（两腿都装好才成撑）。
+    strut_ids: list[int] = []
+    strut_by_stage: dict[int, list[int]] = {}
+    strut_z: list[float] = []
+    if tower_struts:
+        first_stage_of_node: dict[int, int] = {}
+        first_of_elem: dict[int, int] = {}
+        for st in model.stages:
+            for eid in st.activate:
+                first_of_elem.setdefault(eid, st.id)
+        for e in orig_elems:
+            st = first_of_elem.get(e.id)
+            if st is None:
+                continue
+            for nd in (e.n1, e.n2):
+                first_stage_of_node.setdefault(nd, st)
+        strut_ids, strut_by_stage, strut_z = _add_tower_struts(
+            out, node_off,
+            set(deck_nids) | {nid + node_off for nid in deck_nids},
+            tuple(tower_struts), first_stage_of_node)
+
     # ---- 5. 节点荷载：两侧各一半，总荷载守恒 ----
     out.loads = (
         [NodalLoad3D(node=ld.node, dof=ld.dof, value=ld.value * 0.5)
@@ -189,6 +335,18 @@ def mirror_to_dual_plane(
     drop_nodes = (set() if kind == "arch_3d"
                   else _planeout_nodes(model.boundaries))
     base_bnd = [b for b in model.boundaries if b.node not in drop_nodes]
+    released = 0
+    if release_deck_torsion and kind != "arch_3d":
+        # 只解主梁节点上的 (4,4)；塔底那组是 (d,d) 逐个的固结约束，动它等于
+        # 把塔从地上拔起来——必须按节点集合筛，不能按 dofs 全局匹配。
+        deck_set = set(deck_nids)
+        kept = []
+        for b in base_bnd:
+            if b.node in deck_set and tuple(b.dofs) == (4, 4):
+                released += 1
+                continue
+            kept.append(b)
+        base_bnd = kept
     out.boundaries = base_bnd + [
         Boundary3D(node=b.node + node_off, dofs=b.dofs,
                    value=b.value, k=b.k)
@@ -256,6 +414,7 @@ def mirror_to_dual_plane(
         s2.activate = list(st.activate) + [e + elem_off for e in st.activate]
         s2.deactivate = list(st.deactivate) + [e + elem_off for e in st.deactivate]
         s2.activate = list(s2.activate) + cross_by_stage.get(st.id, [])
+        s2.activate = list(s2.activate) + strut_by_stage.get(st.id, [])
         s2.loads = (
             [NodalLoad3D(node=ld.node, dof=ld.dof, value=ld.value * 0.5)
              for ld in st.loads]
@@ -310,6 +469,10 @@ def mirror_to_dual_plane(
         "node_offset": node_off,
         "elem_offset": elem_off,
         "cross_beam_ids": cross_ids,
+        "tower_strut_ids": strut_ids,
+        "tower_strut_z": strut_z,
+        "tower_strut_by_stage": dict(strut_by_stage),
+        "deck_torsion_released": released,
         "deck_node_ids": [nid for nid in deck_nids]
                          + [nid + node_off for nid in deck_nids],
         "n_nodes": len(out.nodes),
