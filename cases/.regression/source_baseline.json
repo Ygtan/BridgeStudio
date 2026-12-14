@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-14 13:50:03",
+  "created_at": "2026-12-14 13:52:30",
   "fem_head": "282f63f",
-  "studio_head": "3f08a0e",
+  "studio_head": "5bbba74",
   "n_files": 446,
-  "aggregate": "4769ae1e9ea4f1d2b5f3f4110ac570d5127b976708ad426e9a66f160b56fbb2e",
+  "aggregate": "c5429df93dab32b779fdea1a8b1bc72f5febfb1745758aaca1f43bafc58a9f00",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -428,7 +428,7 @@
     "cases_driver/verify_midas_tendon_profile.py": "6ee49ace66a5d089f23fc78d4010f20be4f01a3ab014f1305e044a6890b5d0c0",
     "cases_driver/verify_midas_tenscomp.py": "9928e88b3d6e23d7301d1cf83e5d23f350738f2413f0838ec9fb74964c59ef89",
     "cases_driver/verify_nl_to_cases.py": "6f8e1c86d31111de56b32ff9d81614c827cebfc27baa96d30c7850b864fb359e",
-    "cases_driver/verify_optin_reachability.py": "4e59c4819eb904d4ea558c27729c87dc8edb8551a556bc09bf34ec50ef6ccf6a",
+    "cases_driver/verify_optin_reachability.py": "9ccc1ea44ebd22db196964cf836b2f811a15f2e85143ab5974f12f17ac031e4f",
     "cases_driver/verify_output_parity.py": "c27aa25fb27a69983e59d1cbbad1d60b0d267c12e292e4b0e6b1ccb16ab7ff50",
     "cases_driver/verify_performance_benchmark.py": "b05856fd1e8b93f71222be53093ed1625cfff57dbb6d929f4cb7c61540bbc8af",
     "cases_driver/verify_pk_span_basis.py": "3dc26968cc8b79e20fad296f59f7fbf726bf43a028a77bac676449f2f4883b27",
