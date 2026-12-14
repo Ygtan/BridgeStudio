@@ -312,7 +312,10 @@ def main() -> int:
             "BEAM188 标准矩形截面默认 2×2 截面积分点，塑性段不可用（故用二维平面应力）",
         ],
     }
-    dst = ROOT / "out" / "ansys_matnl_result.json"
+    # 离线运行**不能覆盖**带 ANSYS 的完整产物：否则 CI 跑一次 --offline
+    # 就把守卫要用的第三方数据清空（守卫会退化成 SKIP）。
+    dst = ROOT / "out" / ("ansys_matnl_result_offline.json" if args.offline
+                          else "ansys_matnl_result.json")
     dst.write_text(json.dumps(summary, ensure_ascii=False, indent=2),
                    encoding="utf-8")
     print(f"\n已写 {dst}")
