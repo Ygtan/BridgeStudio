@@ -274,6 +274,33 @@ def main() -> int:
                        b7.get("warping_comparable") is False
                        and b7.get("bimoment_comparable") is False))
 
+    # BEAM7 **主解**（阶段线性内核）对拍：与上面那份"φ/B 明细路径"是两条
+    # 代码路径，不能互相代替——建造器漏写 ACTIVATE 时主解全零而 φ/B 照样对。
+    b7main = ROOT / "out" / "midas_beam7_main.json"
+    if b7main.exists():
+        m7 = json.loads(b7main.read_text(encoding="utf-8"))
+        checks.append(("BEAM7 主解对拍全绿",
+                       m7.get("case") == "BEAM7_MIDAS_MAIN_SOLVE"
+                       and bool(m7.get("ok")) and m7.get("bad") == 0))
+        checks.append(("BEAM7 主解 306 项（51 节点×6 分量）",
+                       m7.get("checks") == 306 and m7.get("n_disp_checks") == 306))
+        checks.append(("BEAM7 主解端部挠度/转角对闭式",
+                       abs(m7.get("fem_tip_dz", 0.0)
+                           / m7.get("exact_tip_dz", 1.0) - 1.0) < 1e-5
+                       and abs(m7.get("fem_tip_ry", 0.0)
+                               / m7.get("exact_tip_ry", 1.0) - 1.0) < 1e-5))
+
+    # 单位荷载响应 η（影响线/影响面的基元）逐个位置对拍 Midas 静力工况。
+    eta = ROOT / "out" / "midas_eta_result.json"
+    if eta.exists():
+        e = json.loads(eta.read_text(encoding="utf-8"))
+        checks.append(("η 单位荷载对拍全绿",
+                       e.get("case") == "ETA_UNIT_LOAD_VS_MIDAS_STATIC"
+                       and bool(e.get("ok")) and e.get("bad") == 0))
+        checks.append(("η 对拍 300 项（50 位置×6 分量）",
+                       e.get("checks") == 300 and e.get("n_positions") == 50
+                       and e.get("worst_rel", 1.0) < 1e-5))
+
     # out/ 忽略目录：本地有官方 GUI 算例复现结果时，锁定 7 工况逐行 PASS 与
     # 报告声明的 4.08e-05 m 最差误差一致，避免"写了全绿但明细残留旧值"。
     wagle_result = (ROOT / "out" / "midas_reference" / "wagle_fem"
