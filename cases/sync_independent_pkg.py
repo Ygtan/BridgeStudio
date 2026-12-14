@@ -3,23 +3,50 @@
 背景
 ----
 `BridgeStudio-App` 是发布用独立包，位于 BridgeStudio 仓库**外**的兄弟目录，
-不受 git 管理。核心 .py 由 `verify_apdl_import.py` / `verify_saddle_ce.py`
-守卫逐字节比对；源码升级后若不手动同步，守卫会 FAIL。本脚本把同步动作
-固化下来：递归发现依赖闭包 → 时间戳备份 → 逐文件复制 → 哈希复核。
+不受 git 管理。它由三块拼成：
 
-依赖发现而非硬编码清单：从三个守卫检查的核心文件出发，递归扫描项目内
-import，得到完整闭包。这样源码新增依赖后无需改脚本；换电脑后源目录结构
-保持兄弟关系即可一键同步。
+    BridgeStudio-App/
+    ├── app/            # 前端 .py（发布子集，86 个）
+    ├── solver/build/   # FEM-Eigen 求解器 exe
+    └── runtime/        # 内嵌 python（含 pydantic / streamlit）
+
+源码升级后不同步，发布包会静默停在旧版本：前端算术口径与主仓不同、求解器
+还是几周前的构建。本脚本把同步动作固化下来：递归发现依赖闭包 → 确定发货
+范围 → 时间戳备份 → 逐文件复制 → 哈希复核。
+
+两种作用域
+----------
+* ``full``（默认）：**发货子集全量** + 闭包中独立包缺失的依赖，外加求解器
+  exe。语义是「独立包发出去的每个文件都必须与源逐字节一致」；守卫
+  ``verify_independent_pkg_sync.py`` 按同一口径检查，源码一动就会红。
+* ``core``：只同步守卫点名要求的核心文件（``SEEDS``）+ 缺失依赖，不动其余
+  模块。仅用于临时试探，正常发布不用它。
+
+求解器范围同样靠发现而非硬编码：扫描发货 .py 里的 ``*.exe`` 字符串面量，
+取 FEM-Eigen 构建目录里真实存在的那些；独立包已带但源不再引用的 exe 保留
+（只同步、不删文件，避免替发布包做删除决定）。
+
+为什么不是「只同步核心」
+------------------------
+曾用「核心 + 缺失依赖」作默认口径（3+8=11 文件），实际漏掉了 19 个发货模块：
+前端 ``solver_3d``/``result_3d``/``report_3d``/``dual_plane_3d`` 与主仓差几周，
+独立包算出来的数和主仓不是一回事，而守卫只看三个核心文件、照样报绿。发布包
+的正确性判据是「整包子集 == 源」，不是「几个文件相等」。
 
 用法
 ----
-    python cases/sync_independent_pkg.py              # 同步（默认）
-    python cases/sync_independent_pkg.py --check      # 只校验，不改文件
-    python cases/sync_independent_pkg.py --dry-run    # 预览将同步哪些文件
+    python cases/sync_independent_pkg.py                  # 同步（默认全口径）
+    python cases/sync_independent_pkg.py --check          # 只校验，不改文件
+    python cases/sync_independent_pkg.py --dry-run        # 预览将同步哪些文件
+    python cases/sync_independent_pkg.py --scope core     # 只同步核心文件
+    python cases/sync_independent_pkg.py --no-solver      # 不碰求解器
     python cases/sync_independent_pkg.py --app-dir D:/other/BridgeStudio-App/app
 
-独立包路径优先级：--app-dir > 环境变量 BRIDGESTUDIO_APP_DIR > 默认兄弟目录。
-备份落在独立包同级 `.sync_backup/<时间戳>/`，只备份将被覆盖的文件。
+独立包路径优先级：``--app-dir`` > 环境变量 ``BRIDGESTUDIO_APP_DIR`` > 默认
+兄弟目录；求解器构建目录优先级：``--solver-build`` > 环境变量
+``FEM_EIGEN_DIR`` > ``../FEM-Eigen/build``。备份落在独立包同级
+``.sync_backup/<时间戳>/``（前端）与 ``…/solver-build/``（求解器），只备份
+将被覆盖的文件。
 零污染：不改 BridgeStudio 源文件，不碰 App 目录的其他文件，不写 .dat。
 """
 
@@ -35,8 +62,14 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-#: 守卫要求逐字节一致的核心文件，也是依赖发现的种子。
-SEEDS = ("ui_3d.py", "model_doc.py", "model_spec_3d.py")
+#: 守卫点名要求逐字节一致的核心文件（``verify_apdl_import.py`` 查 apdl_io/ui_3d，
+#: ``verify_saddle_ce.py`` 查 suspension_3d/model_doc/model_spec_3d），也是依赖
+#: 发现的种子。守卫查谁，这里就得同步谁——否则守卫会红而默认同步不管。
+SEEDS = ("ui_3d.py", "model_doc.py", "model_spec_3d.py",
+         "suspension_3d.py", "apdl_io.py")
+SCOPES = ("full", "core")
+#: 独立包内求解器子目录（相对 App 根）。
+SOLVER_PARTS = ("solver", "build")
 
 
 def default_app_dir() -> Path:
@@ -45,6 +78,15 @@ def default_app_dir() -> Path:
     if env:
         return Path(env).expanduser()
     return ROOT.parent / "BridgeStudio-App" / "app"
+
+
+def default_solver_dir() -> Path:
+    """FEM-Eigen 构建目录（求解器 exe 的来源）。"""
+    env = os.environ.get("FEM_EIGEN_DIR", "").strip()
+    if env:
+        p = Path(env).expanduser()
+        return p if p.name.lower() == "build" else p / "build"
+    return ROOT.parent / "FEM-Eigen" / "build"
 
 
 def discover_required(src: Path, seeds: tuple[str, ...] = SEEDS) -> list[str]:
@@ -83,30 +125,102 @@ def discover_required(src: Path, seeds: tuple[str, ...] = SEEDS) -> list[str]:
     return sorted(found)
 
 
-def discover_targets(src: Path, app: Path,
-                     seeds: tuple[str, ...] = SEEDS) -> list[str]:
-    """同步/校验范围 = 守卫核心文件 + 独立包缺失的闭包依赖。
+def discover_shipped(src: Path, app: Path) -> list[str]:
+    """独立包当前发货的 .py（App 目录里已有、且源里还存在的那部分）。
 
-    独立包是筛选过的发布子集（源 221 个 .py，独立包 75 个），闭包里存在
-    但版本较旧的非核心模块属于独立包自维护范围，既不覆盖也不校验——守卫
-    只要求三个核心文件逐字节一致。换电脑后若 App 副本缺依赖，这里会自动
-    把它们纳入同步清单。
+    独立包是筛选过的发布子集（源 250 个 .py，独立包 86 个）。新增模块不会
+    因为源里有了就自动进发布面——那属于发布决策，不由同步脚本代劳。
     """
-    closure = discover_required(src, seeds)
-    targets = {s for s in seeds if (src / s).is_file()}
-    targets.update(f for f in closure if not (app / f).is_file())
+    return sorted(p.name for p in app.glob("*.py")
+                  if p.is_file() and (src / p.name).is_file())
+
+
+def discover_orphans(src: Path, app: Path) -> list[str]:
+    """App 有、源已无的 .py（改名/删除后的残留）。只报不删。"""
+    return sorted(p.name for p in app.glob("*.py")
+                  if p.is_file() and not (src / p.name).is_file())
+
+
+def discover_targets(src: Path, app: Path, seeds: tuple[str, ...] = SEEDS,
+                     scope: str = "full") -> list[str]:
+    """同步/校验范围。
+
+    * ``full``：发货子集全量 + 闭包中独立包缺失的依赖；
+    * ``core``：seeds + 闭包中独立包缺失的依赖。
+
+    两种口径都包含「缺失依赖」——闭包里独立包没有的模块一旦被发货模块
+    导入，运行到那条分支就是 ``ModuleNotFoundError``，属于必须补的洞。
+    """
+    if scope not in SCOPES:
+        raise ValueError(f"未知作用域：{scope}（可选 {', '.join(SCOPES)}）")
+    targets: set[str] = set()
+    if scope == "full":
+        targets.update(discover_shipped(src, app))
+    targets.update(s for s in seeds if (src / s).is_file())
+    targets.update(f for f in discover_required(src, seeds)
+                   if not (app / f).is_file())
     return sorted(targets)
+
+
+def _exe_literals(path: Path) -> set[str]:
+    """模块里出现过的 ``*.exe`` 字符串面量（只看裸文件名，不含路径分隔符）。"""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError, OSError):
+        return set()
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            v = node.value
+            if v.lower().endswith(".exe") and "/" not in v and "\\" not in v:
+                out.add(v)
+    return out
+
+
+def discover_solver_targets(src: Path, app: Path, solver_build: Path) -> list[str]:
+    """求解器同步范围 = 发货模块引用到的 exe ∪ 独立包已带的 exe。
+
+    前半靠发现：前端调哪个求解器就同步哪个，不维护第二份清单；后半是
+    「已发货的也保持新」——旧构建留在包里同样是版本漂移。
+    """
+    names: set[str] = set()
+    for name in discover_shipped(src, app):
+        names |= _exe_literals(src / name)
+    names = {n for n in names if (solver_build / n).is_file()}
+    app_solver = app.parent.joinpath(*SOLVER_PARTS)
+    if app_solver.is_dir():
+        names |= {p.name for p in app_solver.glob("*.exe") if p.is_file()}
+    return sorted(names)
 
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def inspect(src: Path, app: Path, files: list[str]) -> dict:
-    """分类：一致 / 需同步（缺失或不同） / 源缺失（跳过）。"""
+def build_plan(src: Path, app: Path, *, scope: str = "full",
+               solver_build: Path | None = None,
+               app_solver: Path | None = None,
+               with_solver: bool = True) -> dict:
+    """把「同步什么、从哪到哪」整理成清单：两条通道 + 孤儿文件。"""
+    pys = discover_targets(src, app, scope=scope)
+    plan: dict = {
+        "py": [(n, src / n, app / n) for n in pys],
+        "exe": [],
+        "orphans": discover_orphans(src, app),
+        "scope": scope,
+        "solver_build": None,
+    }
+    if with_solver and solver_build is not None:
+        dst_dir = app_solver if app_solver is not None else app.parent.joinpath(*SOLVER_PARTS)
+        plan["solver_build"] = str(solver_build)
+        plan["exe"] = [(n, solver_build / n, dst_dir / n)
+                       for n in discover_solver_targets(src, app, solver_build)]
+    return plan
+
+
+def _triage(pairs: list[tuple[str, Path, Path]]) -> dict:
     same, todo, no_source = [], [], []
-    for name in files:
-        s, d = src / name, app / name
+    for name, s, d in pairs:
         if not s.is_file():
             no_source.append(name)
         elif d.is_file() and s.read_bytes() == d.read_bytes():
@@ -116,32 +230,46 @@ def inspect(src: Path, app: Path, files: list[str]) -> dict:
     return {"same": same, "todo": todo, "no_source": no_source}
 
 
-def check(src: Path, app: Path, files: list[str] | None = None) -> tuple[bool, list[str], list[str]]:
-    """只读校验：(是否全一致, 缺失文件, 不一致文件)。"""
+def check_plan(plan: dict) -> tuple[bool, dict]:
+    """只读校验：按通道给出缺失 / 不一致 / 源缺失。"""
+    res = {}
+    for key in ("py", "exe"):
+        state = _triage(plan[key])
+        pairs = plan[key]
+        res[key] = {
+            "n": len(pairs),
+            "same": state["same"],
+            "no_source": state["no_source"],
+            "missing": [n for n, s, d in pairs if s.is_file() and not d.is_file()],
+            "mismatch": [n for n, s, d in pairs
+                         if s.is_file() and d.is_file()
+                         and s.read_bytes() != d.read_bytes()],
+        }
+    ok = not any(res[k]["missing"] or res[k]["mismatch"] for k in res)
+    return ok, res
+
+
+def check(src: Path, app: Path, files: list[str] | None = None
+          ) -> tuple[bool, list[str], list[str]]:
+    """只读校验前端通道：(是否全一致, 缺失文件, 不一致文件)。"""
     files = files if files is not None else discover_targets(src, app)
-    missing = [f for f in files
-               if (src / f).is_file() and not (app / f).is_file()]
-    mismatch = [f for f in files
-                if (src / f).is_file() and (app / f).is_file()
-                and (src / f).read_bytes() != (app / f).read_bytes()]
-    return not missing and not mismatch, missing, mismatch
+    ok, res = check_plan({"py": [(f, src / f, app / f) for f in files],
+                          "exe": [], "orphans": []})
+    return ok, res["py"]["missing"], res["py"]["mismatch"]
 
 
-def sync(src: Path, app: Path, files: list[str] | None = None,
-         backup_root: Path | None = None, dry_run: bool = False) -> dict:
+def sync_plan(plan: dict, backup_root: Path | None = None,
+              dry_run: bool = False, app: Path | None = None) -> dict:
     """备份将被覆盖的文件，然后逐字节同步并复核。"""
-    files = files if files is not None else discover_targets(src, app)
-    state = inspect(src, app, files)
-    result: dict = {
-        "files": files,
-        "same": state["same"],
-        "todo": state["todo"],
-        "no_source": state["no_source"],
-        "backup_dir": None,
-        "verified": [],
-        "failed": [],
-    }
-    if dry_run or not state["todo"]:
+    app = app if app is not None else (plan["py"][0][2].parent if plan["py"] else Path("."))
+    result: dict = {"py": {}, "exe": {}, "backup_dir": None, "scope": plan.get("scope")}
+    for key in ("py", "exe"):
+        state = _triage(plan[key])
+        result[key] = {k: state[k] for k in ("same", "todo", "no_source")}
+        result[key]["verified"] = []
+        result[key]["failed"] = []
+    todo_any = result["py"]["todo"] or result["exe"]["todo"]
+    if dry_run or not todo_any:
         return result
 
     stamp = time.strftime("%Y%m%d_%H%M%S") + f"_{time.time_ns() % 1_000_000:06d}"
@@ -149,45 +277,88 @@ def sync(src: Path, app: Path, files: list[str] | None = None,
     backup.mkdir(parents=True, exist_ok=True)
     result["backup_dir"] = str(backup)
 
-    for name in state["todo"]:
-        dst = app / name
-        if dst.is_file():
-            shutil.copy2(dst, backup / name)
-    for name in state["todo"]:
-        shutil.copy2(src / name, app / name)
+    for key, sub in (("py", backup), ("exe", backup / "solver-build")):
+        for name, _s, dst in plan[key]:
+            if name in result[key]["todo"] and dst.is_file():
+                sub.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dst, sub / name)
+    for key in ("py", "exe"):
+        for name, src_path, dst in plan[key]:
+            if name in result[key]["todo"]:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_path, dst)
 
-    for name in files:
-        s, d = src / name, app / name
-        if not s.is_file():
-            continue
-        if d.is_file() and s.read_bytes() == d.read_bytes():
-            result["verified"].append(name)
-        else:
-            result["failed"].append(name)
+    for key in ("py", "exe"):
+        for name, src_path, dst in plan[key]:
+            if not src_path.is_file():
+                continue
+            if dst.is_file() and src_path.read_bytes() == dst.read_bytes():
+                result[key]["verified"].append(name)
+            else:
+                result[key]["failed"].append(name)
     return result
+
+
+def sync(src: Path, app: Path, files: list[str] | None = None,
+         backup_root: Path | None = None, dry_run: bool = False) -> dict:
+    """前端通道同步（兼容旧接口）：返回含 todo/same/verified/failed 的 dict。"""
+    files = files if files is not None else discover_targets(src, app)
+    res = sync_plan({"py": [(f, src / f, app / f) for f in files],
+                     "exe": [], "orphans": []},
+                    backup_root=backup_root, dry_run=dry_run, app=app)
+    out = dict(res["py"])
+    out["files"] = files
+    out["backup_dir"] = res["backup_dir"]
+    return out
+
+
+def _report_check(res: dict, plan: dict) -> None:
+    for key, label in (("py", "前端"), ("exe", "求解器")):
+        r = res[key]
+        for name in r["missing"]:
+            print(f"  MISS  {label}缺失：{name}")
+        for name in r["mismatch"]:
+            pairs = {n: (s, d) for n, s, d in plan[key]}
+            s, d = pairs[name]
+            print(f"  DIFF  {label}不一致：{name}  src={sha256(s)[:12]}"
+                  f"  app={sha256(d)[:12]}")
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="BridgeStudio-App 独立包同步")
     ap.add_argument("--check", action="store_true", help="只校验，不修改文件")
     ap.add_argument("--dry-run", action="store_true", help="预览将同步哪些文件")
+    ap.add_argument("--scope", choices=SCOPES, default="full",
+                    help="同步作用域：full=发货子集全量（默认），core=核心文件")
+    ap.add_argument("--no-solver", action="store_true", help="不同步求解器 exe")
     ap.add_argument("--app-dir", type=Path, default=None,
                     help="独立包 app 目录（覆盖环境变量与默认路径）")
+    ap.add_argument("--solver-build", type=Path, default=None,
+                    help="FEM-Eigen 构建目录（求解器 exe 来源）")
     ap.add_argument("--backup-dir", type=Path, default=None,
                     help="备份根目录（默认独立包同级 .sync_backup）")
     args = ap.parse_args(argv)
 
     src = ROOT
     app = args.app_dir if args.app_dir is not None else default_app_dir()
+    solver_build = args.solver_build if args.solver_build is not None else default_solver_dir()
     if not src.is_dir():
         print(f"FAIL  源目录不存在：{src}")
         return 2
 
-    files = discover_targets(src, app)
+    plan = build_plan(src, app, scope=args.scope, solver_build=solver_build,
+                      with_solver=not args.no_solver)
+    n_shipped = len(discover_shipped(src, app)) if app.is_dir() else 0
     print(f"源目录：{src}")
     print(f"独立包：{app}")
-    print(f"同步范围：{len(files)} 个文件（核心 {len(SEEDS)} + 缺失依赖 "
-          f"{len(files) - len(SEEDS)}）")
+    print(f"作用域：{args.scope}（发货子集 {n_shipped} 个 .py）"
+          if args.scope == "full" else f"作用域：{args.scope}")
+    print(f"同步范围：前端 {len(plan['py'])} 个"
+          + (f"，求解器 {len(plan['exe'])} 个（源 {solver_build}）"
+             if plan["exe"] else "，求解器不参与"))
+    if plan["orphans"]:
+        print(f"  注意  独立包有 {len(plan['orphans'])} 个源里已不存在的 .py"
+              f"（不自动删除）：{', '.join(plan['orphans'])}")
 
     if not app.is_dir():
         if args.check:
@@ -195,34 +366,43 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         print(f"FAIL  独立包目录不存在，无法同步：{app}")
         return 2
+    if plan["exe"] and not solver_build.is_dir():
+        print(f"FAIL  求解器构建目录不存在：{solver_build}（用 --no-solver 跳过）")
+        return 2
 
     if args.check:
-        ok, missing, mismatch = check(src, app, files)
-        for name in missing:
-            print(f"  MISS  缺失：{name}")
-        for name in mismatch:
-            print(f"  DIFF  不一致：{name}  src={sha256(src / name)[:12]}"
-                  f"  app={sha256(app / name)[:12]}")
+        ok, res = check_plan(plan)
+        _report_check(res, plan)
+        n_all = res["py"]["n"] + res["exe"]["n"]
+        n_bad = sum(len(res[k]["missing"]) + len(res[k]["mismatch"]) for k in res)
         print(f"{'PASS' if ok else 'FAIL'}  独立包校验："
-              f"{len(files) - len(missing) - len(mismatch)}/{len(files)} 一致")
+              f"{n_all - n_bad}/{n_all} 一致"
+              f"（前端 {res['py']['n'] - len(res['py']['missing']) - len(res['py']['mismatch'])}"
+              f"/{res['py']['n']}"
+              + (f"，求解器 {res['exe']['n'] - len(res['exe']['missing']) - len(res['exe']['mismatch'])}"
+                 f"/{res['exe']['n']}" if res["exe"]["n"] else "") + "）")
         return 0 if ok else 1
 
-    result = sync(src, app, files, backup_root=args.backup_dir, dry_run=args.dry_run)
+    result = sync_plan(plan, backup_root=args.backup_dir, dry_run=args.dry_run, app=app)
     prefix = "预览" if args.dry_run else "同步"
-    print(f"{prefix}清单：{len(result['todo'])} 个待同步，"
-          f"{len(result['same'])} 个已一致，"
-          f"{len(result['no_source'])} 个源缺失跳过")
-    for name in result["todo"]:
-        print(f"  -> {name}")
+    for key, label in (("py", "前端"), ("exe", "求解器")):
+        r = result[key]
+        print(f"{prefix}清单[{label}]：{len(r['todo'])} 个待同步，"
+              f"{len(r['same'])} 个已一致，{len(r['no_source'])} 个源缺失跳过")
+        for name in r["todo"]:
+            print(f"  -> {name}")
     if args.dry_run:
         return 0
     if result["backup_dir"]:
-        print(f"备份：{result['backup_dir']}（{len(result['todo'])} 个原文件）")
-    if result["failed"]:
-        for name in result["failed"]:
+        print(f"备份：{result['backup_dir']}（原文件，前端在前、求解器在 solver-build/）")
+    failed = result["py"]["failed"] + result["exe"]["failed"]
+    if failed:
+        for name in failed:
             print(f"  FAIL  复核未通过：{name}")
         return 1
-    print(f"PASS  逐字节复核：{len(result['verified'])}/{len(files)} 一致")
+    n_py, n_exe = len(result["py"]["verified"]), len(result["exe"]["verified"])
+    print(f"PASS  逐字节复核：前端 {n_py}/{len(plan['py'])}"
+          + (f"，求解器 {n_exe}/{len(plan['exe'])}" if plan["exe"] else "") + " 一致")
     return 0
 
 

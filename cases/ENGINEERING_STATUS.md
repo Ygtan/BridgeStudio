@@ -2967,4 +2967,104 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     - **独立包（BridgeStudio-App）早已不同步**：`sync_independent_pkg --check`
       报 0/11 一致，连本次**没改**的 `model_spec_3d.py` / `ui_3d.py` 都 DIFF。
       这是比本次改动更早的既有状态，需要单独一轮同步 + 回归，本次不动。
+      **【已完成，2026-12-14，见第 74 条】**，且实际范围远大于此：不是 11 个
+      文件，是**整包 94 个前端 + 12 个求解器**。
     - Midas 无应力状态法对拍仍等 API。
+
+74. **【独立包整包同步 + 回归（2026-12-14）】**
+
+    **(a) 问题不是"落后一点"，是三块都漂了**
+
+    1. **前端 21 个发货模块与主仓不同**：`app.py`、`bridge_spec`、
+       `cable_stayed_3d`、`combo_3d`、`construction_wizard`、`dual_plane_3d`、
+       `export_2d_formats`、`fem_eigen_3d`、`fem_eigen_cable`、
+       `fem_eigen_export`、`fem_eigen_stage_nl`、`mct_io`、`model_doc`、
+       `model_spec`、`model_spec_3d`、`report_2d`、`report_3d`、`result_3d`、
+       `solve_2d`、`solver_3d`、`ui_3d`。核心 `model_doc.py` 的副本对应提交
+       `b504d9a`（2026-12-03），此后 **87 个提交**没同步。**全部 21 个旧副本
+       的 blob 都用 `git hash-object` 在主仓历史里逐一命中**——是纯历史快照、
+       没有独立包私有改动，覆盖安全；这是本次敢整包覆盖的唯一依据（包里没有
+       任何源里找不到的改动，孤儿文件也为 0）。
+    2. **8 个闭包依赖在包里根本不存在**：`influence_surface_2d/3d`、
+       `mct_load_transfer`、`plate_influence_surface`、`plate_shell_3d`、
+       `shear3d_detail_3d`、`stability_3d`、`unstressed_inverse_3d`。它们被
+       `solver_3d` / `result_3d` / `report_3d` / `mct_io` / `ui_3d` 在**函数内**
+       懒引用，所以模块导入正常、点到该功能才 `ModuleNotFoundError`。
+    3. **求解器还是 11-17/18 的构建**（内核已到 12-11，差约 3 周），且**缺 4 个
+       exe**：`example_3d_report`、`example_3d_influence_surface`、
+       `example_3d_stage_backward`、`inerter_td_probe`。同步前
+       `solver_3d.capabilities()` 里 `stage_backward` / `influence_surface` /
+       `shear3d_detail` 三项是 False，包内对应功能按下去只会报"没编译"。
+
+    **(b) 为什么旧口径看不见这些**
+
+    旧默认作用域是「3 个核心文件 + 闭包缺失依赖 = 11 个」：它只保证
+    `verify_apdl_import` / `verify_saddle_ce` 点名的几个文件相等，其余发货模块
+    一律不查。于是包里 `solver_3d` / `result_3d` / `report_3d` 与主仓差几周、
+    算出来的数不是一回事，守卫照样 11/11 报绿。**发布包的正确性判据是
+    「整包子集 == 源」，不是「几个文件相等」。**
+
+    另一处不对称：`SEEDS` 只有 3 个文件，而两个守卫实际点名 5 个
+    （`suspension_3d`、`apdl_io` 不在种子里）——种子比守卫窄，`core` 口径
+    本身就补不全守卫要求。
+
+    **(c) 改法**
+
+    - `discover_targets(..., scope="full")` 作默认：`full` = **发货子集全量**
+      （App 已有 .py ∩ 源）+ 闭包缺失依赖 = 94 个；`core` 保留给临时试探。
+      「发货子集」用 App 现有文件定义，**新增模块不自动进发布面**——那是发布
+      决策，不由同步脚本代劳。
+    - 新增求解器通道：扫发货 .py 的 `*.exe` 字符串面量 → 取 `FEM-Eigen/build`
+      里真实存在的（不维护第二份清单，扫描范围限定在发货模块内，所以
+      `snap_probe` 之类的验算探针不会被拖进发布包）→ 再并上包里已带的 exe
+      = **12 个**。备份分 `solver-build/` 子目录，前端仍在备份根。
+    - `SEEDS` 补到守卫点名要求的 5 个。
+    - 孤儿（App 有、源已无）**只报不删**，不替发布包做删除决定。
+
+    **(d) 实测**
+
+    | 项 | 同步前 | 同步后 |
+    |---|---|---|
+    | 前端 | 65/94 一致（21 DIFF + 8 缺失） | **94/94** |
+    | 求解器 | 0/12（8 个版本旧 + 4 个缺失） | **12/12** |
+    | 备份 | — | `.sync_backup/20261214_110604_810900`，33 MB（前端 29 + exe 8） |
+    | 内嵌 runtime 导入 | — | 91 个发货模块 **0 失败** |
+    | 各族 `.dat` | — | 8 格（梁/拱/斜拉/悬索 × 2D/3D）与主仓**同哈希** |
+    | 端到端（包内自带 exe） | 3 个内核能力 False | **8 个内核全可用**，三族指标与主仓逐字相同 |
+    | 界面（AppTest） | — | 0 异常；双索面控件出现、单索面时整行隐藏 |
+
+    **(e) 守卫 `verify_independent_pkg_sync` 39/39**
+
+    A 依赖与作用域 6（含"full 与 core 在存在未被引用的发货模块时必须不同"，
+    否则 full 等于白设）、B 求解器发现与备份路径 6、C 备份/同步/复核 7、
+    D 负例 3、E 实机整包 94+12 一致 + 无孤儿 + 5 个核心 8、F runtime 导入 +
+    `.dat` 同哈希 2、G 端到端 2、H 界面 5。
+
+    **(f) 四个坑**
+
+    1. **AppTest 不把脚本目录加进 `sys.path`**：直接 `AppTest.from_file` 会
+       在 `from llm_parser import ...` 处报 `ModuleNotFoundError`，而
+       `streamlit run` 自己是会把脚本目录插进去的（`bootstrap` 的
+       `_fix_sys_path`）。守卫里必须显式把 App 目录放进 `PYTHONPATH`，否则
+       得到的是假失败。
+    2. **条件渲染的控件不能按"面板里有"来断言**：`塔柱横梁道数`、`拱肋横撑`
+       都挂在 `cable_planes == 2` 下，用默认参数（单索面）取样会全部缺，看
+       起来像界面没暴露。判据要成对：单索面**必须没有**、双索面**必须有**
+       ——这才验证的是"条件渲染"，不是"写了就渲染"。
+    3. **`_exe_literals` 会捞到 `Path(...) / "build" / "xxx.exe"` 这种拼路径**
+       的面量（`discrete_solve.py` 的 `inerter_td_probe.exe`），这不是误报，
+       按名字过滤后它确实该进包。
+    4. **备份目录结构要跟通道分开**：前端文件留在备份根（旧断言
+       `backup/a.py` 仍成立），exe 进 `solver-build/`，否则同名文件会互相覆盖。
+
+    **(g) 未完成项**
+
+    - 包内 `runtime/`（python 3.13.5 + pydantic 2.10.3）本次**未动**：与主仓
+      解释器/pydantic 恰好同版本，所以 `.dat` 同哈希；**换版本要重跑 (d) 那
+      三行**，同哈希不成立就得查是不是 pydantic 序列化差异。
+    - exe 同步只按名字对齐，**没有校验来源构建指纹**（不知道某个 exe 是不是
+      当前内核 HEAD 编的）。要彻底闭环得让内核构建写版本戳、同步时比对。
+    - 求解器集合靠 `*.exe` 面量发现，若某功能把 exe 名拼成 f-string 就漏；
+      当前打包集与源码引用一致，但这是**发现式**而非声明式。
+    - 包内 `__pycache__` 未清（python 按 mtime 自行失效，本次 91 个模块导入
+      未出现 stale pyc 问题）。
