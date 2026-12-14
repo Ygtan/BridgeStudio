@@ -98,7 +98,7 @@
   INPUT FILE COPY MODE (-c)    = COPY
 
  RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
- CURRENT JOBNAME=cb3d01_3span  19:01:32  DEC 14, 2026 CP=      0.219
+ CURRENT JOBNAME=cb3d01_3span  18:27:53  NOV 13, 2026 CP=      0.203
 
      1  /BATCH  
      2  /TITLE,CB3D01 three-span box beam 3D 3x30m nodalized UDL - BEAM188  
@@ -323,7 +323,7 @@
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   19:01:32  DEC 14, 2026 CP=      0.281
+ 00000000  VERSION=WINDOWS x64   18:27:53  NOV 13, 2026 CP=      0.250
 
  CB3D01 three-span box beam 3D 3x30m nodalized UDL - BEAM188                   
 
@@ -624,7 +624,7 @@
   REAL= -30000.0000       IMAG=  0.00000000    
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.297
+ ***** ROUTINE COMPLETED *****  CP =         0.250
 
 
 
@@ -648,7 +648,7 @@
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   19:01:32  DEC 14, 2026 CP=      0.297
+ 00000000  VERSION=WINDOWS x64   18:27:53  NOV 13, 2026 CP=      0.250
 
  CB3D01 three-span box beam 3D 3x30m nodalized UDL - BEAM188                   
 
@@ -661,11 +661,11 @@
    ANALYSIS TYPE . . . . . . . . . . . . . . . . .STATIC (STEADY-STATE)
    GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
 
- *** NOTE ***                            CP =       0.297   TIME= 19:01:32
+ *** NOTE ***                            CP =       0.250   TIME= 18:27:53
  Present time 0 is less than or equal to the previous time.  Time will   
  default to 1.                                                           
 
- *** NOTE ***                            CP =       0.312   TIME= 19:01:32
+ *** NOTE ***                            CP =       0.250   TIME= 18:27:53
  The conditions for direct assembly have been met.  No .emat or .erot    
  files will be produced.                                                 
 
@@ -682,7 +682,7 @@
 
  SOLUTION MONITORING INFO IS WRITTEN TO FILE= cb3d01_3span.mntr                                                                                                                                                                                                                                                   
 
- *** NOTE ***                            CP =       0.328   TIME= 19:01:33
+ *** NOTE ***                            CP =       0.266   TIME= 18:27:53
  Predictor is ON by default for structural elements with rotational      
  degrees of freedom.  Use the PRED,OFF command to turn the predictor     
  OFF if it adversely affects the convergence.                            
@@ -696,7 +696,7 @@
      TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
 
         1        30  BEAM188       0.000   0.000000
- Time at end of element matrix formulation CP = 0.34375.                 
+ Time at end of element matrix formulation CP = 0.265625.                
 
  SPARSE MATRIX DIRECT SOLVER.
   Number of equations =         178,    Maximum wavefront =     12
@@ -704,14 +704,14 @@
   Memory required for in-core solution     =     0.149 MB
   Memory required for out-of-core solution =     0.125 MB
 
- *** NOTE ***                            CP =       0.516   TIME= 19:01:33
+ *** NOTE ***                            CP =       0.328   TIME= 18:27:53
  The Sparse Matrix Solver is currently running in the in-core memory     
  mode.  This memory mode uses the most amount of memory in order to      
  avoid using the hard drive as much as possible, which most often        
  results in the fastest solution time.  This mode is recommended if      
  enough physical memory is present to accommodate all of the solver      
  data.                                                                   
- Sparse solver maximum pivot= 5.246508792E+11 at node 20 ROTZ.           
+ Sparse solver maximum pivot= 5.246508792E+11 at node 22 ROTZ.           
  Sparse solver minimum pivot= 146245289 at node 23 UY.                   
  Sparse solver minimum pivot in absolute value= 146245289 at node 23 UY. 
 
@@ -736,13 +736,13 @@
  FINISH SOLUTION PROCESSING
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.672
+ ***** ROUTINE COMPLETED *****  CP =         0.391
 
 
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   19:01:33  DEC 14, 2026 CP=      0.703
+ 00000000  VERSION=WINDOWS x64   18:27:53  NOV 13, 2026 CP=      0.422
 
  CB3D01 three-span box beam 3D 3x30m nodalized UDL - BEAM188                   
 
@@ -750,7 +750,7 @@
 
           ***** ANSYS RESULTS INTERPRETATION (POST1) *****
 
- *** NOTE ***                            CP =       0.703   TIME= 19:01:33
+ *** NOTE ***                            CP =       0.422   TIME= 18:27:53
  Reading results into the database (SET command) will update the current 
  displacement and force boundary conditions in the database with the     
  values from the results file for that load set.  Note that any          
@@ -925,7 +925,7 @@
  EXIT THE ANSYS POST1 DATABASE PROCESSOR
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.797
+ ***** ROUTINE COMPLETED *****  CP =         0.484
 
 
 
@@ -938,7 +938,7 @@
 +--------------------- A N S Y S   S T A T I S T I C S ------------------------+
 
 Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
-Date Run: 12/14/2026   Time: 19:01     Process ID: 6160
+Date Run: 11/13/2026   Time: 18:27     Process ID: 25576
 Operating System: Windows 10  (Build: 19045)
 
 Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
@@ -959,17 +959,17 @@ GPU Acceleration: Not Requested
 Job Name: cb3d01_3span
 Working Directory: D:\AI-work\BridgeStudio\cases\CB3D01_three_span_box_beam_3d
 
-Total CPU time for main thread                    :        0.6 seconds
+Total CPU time for main thread                    :        0.5 seconds
 Total CPU time summed for all threads             :        0.8 seconds
 
 Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
 Elapsed time spent solution - preprocessing       :        0.0 seconds
-Elapsed time spent computing solution             :        0.3 seconds
+Elapsed time spent computing solution             :        0.1 seconds
 Elapsed time spent solution - postprocessing      :        0.0 seconds
-Elapsed time spent post-processing model (/POST1) :        0.1 seconds
+Elapsed time spent post-processing model (/POST1) :        0.0 seconds
  
 Equation solver used                              :            Sparse (symmetric)
-Equation solver computational rate                :        1.2 Mflops
+Equation solver computational rate                :        5.0 Mflops
 
 Maximum total memory used                         :       10.0 MB
 Maximum total memory allocated                    :     2112.0 MB
@@ -993,7 +993,7 @@ Total physical memory available                   :         16 GB
  |                                                                           |
  |---------------------------------------------------------------------------|
  |                                                                           |
- |        CP Time      (sec) =          0.828       Time  =  19:01:33        |
- |        Elapsed Time (sec) =         12.000       Date  =  12/14/2026      |
+ |        CP Time      (sec) =          0.797       Time  =  18:27:54        |
+ |        Elapsed Time (sec) =         13.000       Date  =  11/13/2026      |
  |                                                                           |
  *---------------------------------------------------------------------------*

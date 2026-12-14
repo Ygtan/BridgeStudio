@@ -98,7 +98,7 @@
   INPUT FILE COPY MODE (-c)    = COPY
 
  RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
- CURRENT JOBNAME=cb3d02_space_b4  19:01:45  DEC 14, 2026 CP=      0.188
+ CURRENT JOBNAME=cb3d02_space_b4  18:28:05  NOV 13, 2026 CP=      0.203
 
      1  /BATCH  
      2  /TITLE,CB3D02 three-span box beam 3D lateral force + torsion - BEAM4
@@ -108,7 +108,7 @@
      6  R,1,0.478,3.37510373333,0.414799583333,2,8,0.0  
      7  ! RMORE: ISTRN, IXX(=J torsion constant), SHEARZ, SHEARY, SPIN, ADDMAS  
      8  ! SHEARZ/SHEARY=0 -> no transverse shear, pure Euler-Bernoulli  
-     9  RMORE,0.0,1.18862715755,0,0,0.0,0.0 
+     9  RMORE,0.0,1.18862715755,0.0,0.0,0.0,0.0 
     10  REAL,1  
     11  MP,EX,1,206000000000
     12  MP,PRXY,1,0.3   
@@ -326,7 +326,7 @@
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   19:01:45  DEC 14, 2026 CP=      0.234
+ 00000000  VERSION=WINDOWS x64   18:28:05  NOV 13, 2026 CP=      0.250
 
  CB3D02 three-span box beam 3D lateral force + torsion - BEAM4                 
 
@@ -606,7 +606,7 @@
   REAL=  50000.0000       IMAG=  0.00000000    
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.234
+ ***** ROUTINE COMPLETED *****  CP =         0.266
 
 
 
@@ -620,7 +620,7 @@
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   19:01:45  DEC 14, 2026 CP=      0.234
+ 00000000  VERSION=WINDOWS x64   18:28:05  NOV 13, 2026 CP=      0.266
 
  CB3D02 three-span box beam 3D lateral force + torsion - BEAM4                 
 
@@ -633,7 +633,7 @@
    ANALYSIS TYPE . . . . . . . . . . . . . . . . .STATIC (STEADY-STATE)
    GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
 
- *** NOTE ***                            CP =       0.234   TIME= 19:01:45
+ *** NOTE ***                            CP =       0.266   TIME= 18:28:05
  Present time 0 is less than or equal to the previous time.  Time will   
  default to 1.                                                           
 
@@ -659,7 +659,7 @@
      TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
 
         1        30  BEAM4         0.000   0.000000
- Time at end of element matrix formulation CP = 0.25.                    
+ Time at end of element matrix formulation CP = 0.28125.                 
 
  SPARSE MATRIX DIRECT SOLVER.
   Number of equations =         178,    Maximum wavefront =     12
@@ -667,7 +667,7 @@
   Memory required for in-core solution     =     0.149 MB
   Memory required for out-of-core solution =     0.125 MB
 
- *** NOTE ***                            CP =       0.359   TIME= 19:01:45
+ *** NOTE ***                            CP =       0.344   TIME= 18:28:05
  The Sparse Matrix Solver is currently running in the in-core memory     
  mode.  This memory mode uses the most amount of memory in order to      
  avoid using the hard drive as much as possible, which most often        
@@ -701,13 +701,13 @@
  FINISH SOLUTION PROCESSING
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.469
+ ***** ROUTINE COMPLETED *****  CP =         0.438
 
 
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   19:01:45  DEC 14, 2026 CP=      0.500
+ 00000000  VERSION=WINDOWS x64   18:28:05  NOV 13, 2026 CP=      0.469
 
  CB3D02 three-span box beam 3D lateral force + torsion - BEAM4                 
 
@@ -715,7 +715,7 @@
 
           ***** ANSYS RESULTS INTERPRETATION (POST1) *****
 
- *** NOTE ***                            CP =       0.500   TIME= 19:01:45
+ *** NOTE ***                            CP =       0.469   TIME= 18:28:05
  Reading results into the database (SET command) will update the current 
  displacement and force boundary conditions in the database with the     
  values from the results file for that load set.  Note that any          
@@ -890,7 +890,7 @@
  EXIT THE ANSYS POST1 DATABASE PROCESSOR
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.594
+ ***** ROUTINE COMPLETED *****  CP =         0.516
 
 
 
@@ -903,7 +903,7 @@
 +--------------------- A N S Y S   S T A T I S T I C S ------------------------+
 
 Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
-Date Run: 12/14/2026   Time: 19:01     Process ID: 21112
+Date Run: 11/13/2026   Time: 18:28     Process ID: 24972
 Operating System: Windows 10  (Build: 19045)
 
 Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
@@ -924,18 +924,17 @@ GPU Acceleration: Not Requested
 Job Name: cb3d02_space_b4
 Working Directory: D:\AI-work\BridgeStudio\cases\CB3D02_space_effects
 
-Total CPU time for main thread                    :        0.5 seconds
+Total CPU time for main thread                    :        0.4 seconds
 Total CPU time summed for all threads             :        0.8 seconds
 
 Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
 Elapsed time spent solution - preprocessing       :        0.0 seconds
-Elapsed time spent computing solution             :        0.2 seconds
+Elapsed time spent computing solution             :        0.1 seconds
 Elapsed time spent solution - postprocessing      :        0.0 seconds
 Elapsed time spent post-processing model (/POST1) :        0.0 seconds
  
 Equation solver used                              :            Sparse (symmetric)
-Equation solver computational rate                :        4.3 Mflops
-Equation solver effective I/O rate                :      147.4 MB/sec
+Equation solver computational rate                :        5.0 Mflops
 
 Maximum total memory used                         :       10.0 MB
 Maximum total memory allocated                    :     2112.0 MB
@@ -959,7 +958,7 @@ Total physical memory available                   :         16 GB
  |                                                                           |
  |---------------------------------------------------------------------------|
  |                                                                           |
- |        CP Time      (sec) =          0.766       Time  =  19:01:46        |
- |        Elapsed Time (sec) =          5.000       Date  =  12/14/2026      |
+ |        CP Time      (sec) =          0.812       Time  =  18:28:06        |
+ |        Elapsed Time (sec) =          5.000       Date  =  11/13/2026      |
  |                                                                           |
  *---------------------------------------------------------------------------*
