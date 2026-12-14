@@ -25,7 +25,7 @@
 [7] 后处理可达（结果字段 / 报告章 / 图 / 表）
 [8] 界面接线顺序（rebuild → 专项 → 求解）
 [9] 实机渲染（AppTest 真跑界面脚本：勾选框出现 / 默认真不勾 / 非法即停）
-[10] 影响面端到端（真跑内核：表真出行 / 报告章真出现 / 主解不被改动）
+[10] 影响面端到端（真跑内核：表真出行 / 报告章真出现 / η→车道荷载效应换算）
 
 不调内核、不写归档；第 [10] 组是唯一真跑内核的（约 15 s），内核未编译时
 SKIP 而不是 FAIL——它守的是"表真出行"，源码级断言看不出这一类假支持。
@@ -630,7 +630,10 @@ def group_live_surface() -> None:
     cfg2["items"]["lane_surface"].update(
         {"enabled": True, **_minimal("lane_surface", d2),
          "x_nodes": f"{xs2[0]}-{xs2[-1]}",
-         "y_nodes": ",".join(map(str, ys2)), "target": tgt})
+         "y_nodes": ",".join(map(str, ys2)), "target": tgt,
+         # 冲击/车道数/横向折减：效应表的放大系数就来自这三个，填非 1 值才
+         # 能证明"真乘进去了"（都填 1 时乘与不乘看不出来）。
+         "impact": 1.25, "lane_count": 3, "reduction": 0.78})
     rep2 = O.apply_all(d2, cfg2)
     check("多目标：配置应用无错", not rep2["errors"], str(rep2["errors"])[:80])
     n_tgt = len(m2.influences)
@@ -652,6 +655,118 @@ def group_live_surface() -> None:
     check("多目标：各目标影响面不是同一份数据（没有串用）",
           len(_vs) >= 2 and _vs[0] != _vs[1],
           f"{len(_vs)} 份 values")
+
+    # ---- η → 车道荷载效应（`surface_load_3d`，本程序侧后处理）------------
+    # 为什么要单独的解析锚点：换算这一步**没有任何内核产物可以比对**，写错了
+    # 只会在报告里安静地差 5~6 个数量级（η 是 1/N 量纲、效应是 N·m）。唯一
+    # 能钉住它的就是闭式解。
+    print("   -- η → 车道荷载效应（影响线加载换算）")
+    SL = None
+    try:
+        import surface_load_3d as SL
+
+        def _raises(fn) -> bool:
+            try:
+                fn()
+            except ValueError:
+                return True
+            return False
+
+        # 简支梁跨中弯矩影响线：L=10 m 三角线（0→L/4=2.5→0，峰在 x=5），
+        # 影响线加载的闭式解 = qL²/8 + PL/4 = 1000·100/8 + 1e4·10/4 = 37500。
+        _vals = {(1, 1): 0.0, (2, 1): 2.5, (3, 1): 0.0}
+        _eff = SL.lane_effects(_vals, {1: 0.0, 2: 5.0, 3: 10.0}, {1: 0.0},
+                               q=1000.0, p=1.0e4)
+        check("换算锚点：简支跨中弯矩 qL²/8+PL/4 逐位一致",
+              _eff.get("status") == "ok" and abs(_eff["max"] - 37500.0) < 1e-9,
+              f"max={_eff.get('max')!r} 期望 37500.0")
+        check("换算锚点：跨零按线性插值切分、正负不互相抵消",
+              SL._pos_neg_integral([(0.0, 1.0), (1.0, -1.0)]) == (0.25, -0.25)
+              and SL._pos_neg_integral([(0.0, 1.0), (1.0, -1.0),
+                                        (2.0, 1.0)])[0] > 0.25,
+              str(SL._pos_neg_integral([(0.0, 1.0), (1.0, -1.0)])))
+        _qj, _pj = SL.jtg_d60_peak(10.0)
+        check("换算锚点：JTG D60 Pk 按跨径内插（L=10 m → 280 kN）",
+              abs(_qj - 10.5e3) < 1e-9 and abs(_pj - 280.0e3) < 1e-6,
+              f"qk={_qj} Pk={_pj}")
+        check("换算锚点：车道数×折减≤0 与负 q 中文拒绝",
+              _raises(lambda: SL.lane_effects(_vals, {1: 0.0, 2: 5.0}, {1: 0.0},
+                                              q=1.0, lanes=0))
+              and _raises(lambda: SL.lane_effects(_vals, {1: 0.0, 2: 5.0},
+                                                  {1: 0.0}, q=-1.0)))
+    except Exception as e:                             # noqa: BLE001
+        skip("η→效应换算锚点", f"{type(e).__name__}: {e}")
+
+    # 实机：把冲击/折减/车道数填进同一次多目标求解，效应表必须逐目标各一张、
+    # 放大系数真乘进去、报告小节真出现。
+    _lt = {k: v for k, v in _tabs2.items()
+           if str(k).startswith("surface_lane_table")}
+    check("效应表：逐目标各一张（与影响面表同序）", len(_lt) == n_tgt,
+          f"{sorted(_lt)} 期望 {n_tgt} 张")
+    check("效应表：每张都真出行", bool(_lt) and all(
+        len(v.get("rows") or []) >= 2 for v in _lt.values()),
+        str({k: len(v.get("rows") or []) for k, v in _lt.items()}))
+    _ex = [v.get("extrema") or {} for v in _lt.values()]
+    check("效应表：给极值位置（不是只有一行汇总）",
+          bool(_ex) and all("max_x" in e and "min" in e for e in _ex),
+          str(_ex[:1])[:120])
+    # 放大系数必须**真乘进数值**：拿同一份 η 按 impact=reduction=lanes=1 重算
+    # 一遍，两者的比值就该正好是 1.25×3×0.78。表注里写 factor、数值却没乘，
+    # 是本项目见过的经典假支持形态（比值会等于 1.0）。
+    _want = 1.25 * 3 * 0.78
+    _ratios: list[float] = []
+    if SL is not None and _lt and (sf2.get("targets") or []):
+        _xc2 = {n.id: float(n.x) for n in m2.nodes}
+        _yc2 = {n.id: float(n.y) for n in m2.nodes}
+        _span = (max(_xc2.values()) - min(_xc2.values())) if len(_xc2) > 1 else 0.0
+        _q2, _p2 = SL.jtg_d60_peak(_span) if _span > 0.0 else (0.0, 0.0)
+        for _k, _tab in sorted(_lt.items()):
+            _i = 1 if _k == "surface_lane_table" else int(_k.rsplit("_", 1)[1])
+            _sfi = (sf2.get("targets") or [])[_i - 1]
+            _solo = SL.lane_effects(_sfi.get("values") or {}, _xc2, _yc2,
+                                    q=_q2, p=_p2)
+            _em = float((_tab.get("extrema") or {}).get("max") or 0.0)
+            if _solo.get("status") == "ok" and abs(_solo["max"]) > 0.0:
+                _ratios.append(_em / _solo["max"])
+    check("效应表：冲击×车道数×折减真乘进数值（不是只写在表注里）",
+          len(_ratios) == n_tgt
+          and all(abs(r / _want - 1.0) < 1e-9 for r in _ratios),
+          f"期望放大 {_want:g}，实测比值 {[round(r, 9) for r in _ratios]}")
+
+    doc_rep2 = report_3d.build_document(res2, m2, project="影响面效应端到端",
+                                        out_dir=Path(tempfile.mkdtemp(
+                                            prefix="oi_lane_")))
+    _blocks = list(doc_rep2.blocks)
+    _h2 = [b.get("text") for b in _blocks if b.get("type") == "h2"]
+    check("报告：出现「车道荷载效应」小节",
+          any("车道荷载效应" in str(t) for t in _h2), str(_h2))
+    # 必须**在本小节里**按顺序挂上（不能只出现在文末明细表区：那样读者顺着
+    # 正文读根本看不到效应表，而键存在、行也存在，源码断言全绿）。
+    _i2 = next((i for i, b in enumerate(_blocks)
+                if b.get("type") == "h2"
+                and "车道荷载效应" in str(b.get("text"))), -1)
+    _in_sec: list[str] = []
+    for _b in _blocks[_i2 + 1:]:
+        if _b.get("type") in ("h1", "h2"):
+            break
+        if _b.get("type") == "table":
+            _in_sec.append(str(_b.get("key")))
+    _want_keys = ["surface_lane_table"] + [
+        f"surface_lane_table_{i}" for i in range(2, n_tgt + 1)]
+    check("报告：效应表挂进小节（逐目标都在，按顺序）",
+          _in_sec == _want_keys or (_in_sec[:n_tgt] == _want_keys),
+          f"{_in_sec} 期望 {_want_keys}")
+    _ps = " ".join(str(b.get("text")) for b in doc_rep2.blocks
+                   if b.get("type") in ("p", "note"))
+    check("报告：写明换算边界（单车道/影响线法/不做横排组合/无第三方对拍）",
+          all(s in _ps for s in ("单车道加载", "影响线法",
+                                 "多车道各自最不利布载再组合",
+                                 "未与 Midas/ANSYS 做过该换算的第三方对拍")),
+          "")
+    # 零污染：没开影响面的模型不该凭空多出效应表。
+    check("默认：不开影响面的模型没有效应表",
+          not [k for k in (r0.tables(d0.model) or {})
+               if str(k).startswith("surface_lane_table")])
 
 
 def main() -> int:

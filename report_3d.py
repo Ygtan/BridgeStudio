@@ -1239,6 +1239,12 @@ STABILITY_FIGURE_KEY = "stability_curve"
 SURFACE_TABLE_KEY = "influence_surface_table"
 SURFACE_FIGURE_KEY = "surface_envelope"
 
+#: η → 车道荷载效应：`surface_load_3d` 的换算表也挂在「车行道面影响面」章。
+#: 与影响面表一样逐目标各一张（`surface_lane_table` / `_2` / `_3`…），表键
+#: 与 `result_3d.tables()` 同名。注意这是**另一个量**（N 或 N·m 的效应），
+#: 不是 η（N⁻¹ 量纲），两章不可互相校核。
+SURFACE_LOAD_TABLE_KEY = "surface_lane_table"
+
 #: 索长迭代章：逐轮收敛表与收敛图跟着章节走；逐索终值表（几十行）
 #: 归文末明细表。收敛图必须从通用图循环里排除，否则一图两处出现。
 LENGTH_TABLE_KEY = "cable_length_table"
@@ -1819,6 +1825,48 @@ def _surface_paragraph(res: SolveResult, model: Any) -> str:
                 "逐目标结果见以下各表，图为首个成功目标。")
         if n_ok < n_tgt:
             txt += "未取得目标的 status 记在结果里，不补零、不插值。"
+    return txt
+
+
+#: 响应 DOF → 效应单位。1/3/5 是平动（N），2/4/6 是转动（N·m）。
+#: 写成表而不是 `if`，是为了让"效应单位"这件事只有一处定义——报告表头、
+#: 正文与 CSV 都从这里取，避免同一张表在 HTML 写 N、在 CSV 写 kN。
+_DOF_UNITS = {1: "N", 2: "N·m", 3: "N", 4: "N·m", 5: "N", 6: "N·m"}
+
+
+def _surface_load_paragraph(res: SolveResult, n_tabs: int = 1) -> str:
+    """「车道荷载效应」小节引言：η 与效应差在哪一步，这里逐条说明。
+
+    这一段必须写"换算做了什么"，否则读者会把两张表（η 表 / 效应表）当成
+    同一个量的两种写法。凡是本程序**没有**做的（多车道最不利横排组合、
+    车辆轴距与车长、动力时程）都在下一段边界里点名，不靠脚注糊过去。
+    """
+    sf = res.influence_surface or {}
+    ld = dict(sf.get("load") or {})
+    if not ld:
+        return ("本次没有记录车道荷载参数（q/P/冲击/折减/车道数），"
+                "效应表不生成——不拿 η 当效应、不补 0。")
+    dof = int(ld.get("dof") or 0)
+    unit = _DOF_UNITS.get(dof, "内核单位")
+    code = str(ld.get("code") or "")
+    q = abs(float(ld.get("q") or 0.0))
+    p = abs(float(ld.get("p") or 0.0))
+    if code:
+        mode = (f"按 {code} 车道荷载（qk=10.5 kN/m，Pk 由车道首末节点距离"
+                f"内插：L≤5 m 取 270 kN、L≥50 m 取 360 kN）")
+    else:
+        mode = f"按均布 q={q:g} N/m + 集中 P={p:g} N"
+    txt = (f"上一张表是**单位荷载**的影响系数 η（1 N 引起的响应增量，柔度量纲），"
+           f"下表才是**车道荷载效应**（单位 {unit}）：{mode}，"
+           "均布沿纵向满布正影响区求最大、满布负影响区求最小（正负分开累计，"
+           "跨零按线性插值切分，不互相抵消），集中力置于 η 的极值位置；"
+           "横向把每个网格节点当作一条可能的车道中心线逐条计算、取最不利，"
+           f"再乘冲击 {float(ld.get('impact') or 1.0):g}、车道数 "
+           f"{int(ld.get('lanes') or 1)} 与横向折减 "
+           f"{float(ld.get('reduction') or 1.0):g}。")
+    if n_tabs > 1:
+        txt += (f" 本次 {n_tabs} 个响应目标各一张表（响应 DOF 不同，单位也"
+                "不同，见各表表头）。")
     return txt
 
 
@@ -2492,6 +2540,37 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                 "也不含冲击、横向折减与多车道布载的组合——那一步要乘上车道"
                 "荷载与相关系数后另行组合。η 与「活载梁内力包络」章的包络值"
                 "不是同一个量，不可直接比较。")})
+
+            # η → 车道荷载效应（`surface_load_3d`，BridgeStudio 侧后处理）：
+            # 内核只给单位荷载响应，"乘车道荷载"这一步由本程序做。表逐目标
+            # 各一张（`surface_lane_table` / `_2` / `_3`…，与影响面表同序）。
+            _lane_keys = [SURFACE_LOAD_TABLE_KEY]
+            _m = 2
+            while tabs.get(f"{SURFACE_LOAD_TABLE_KEY}_{_m}"):
+                _lane_keys.append(f"{SURFACE_LOAD_TABLE_KEY}_{_m}")
+                _m += 1
+            _lane_keys = [k for k in _lane_keys if tabs.get(k)]
+            if _lane_keys:
+                blocks.append({"type": "h2", "text": (
+                    "车道荷载效应（η 按影响线加载换算）")})
+                blocks.append({"type": "p", "text": (
+                    _surface_load_paragraph(res, len(_lane_keys)))})
+                for _k in _lane_keys:
+                    blocks.append({"type": "table", "key": _k})
+                    blocks.append({"type": "note", "text": tabs[_k].get("note", "")})
+                blocks.append({"type": "note", "text": (
+                    "换算边界（本程序做到哪一步、没做到哪一步）："
+                    "① **单车道加载**——集中力只放一个 P（规范 Pk 是单车道值），"
+                    "多车道按「车道数 × 横向折减」线性放大，"
+                    "**不做多车道各自最不利布载再组合**；"
+                    "② 均布按影响线符号分段满布，属**影响线法**（不是移动荷载"
+                    "时程），不考虑车辆轴距与车长限制——短跨时偏安全；"
+                    "③ 横向是「逐网格节点各当一条车道中心线取最不利」，"
+                    "不是连续横向最不利位置搜索，横向分辨率＝网格间距；"
+                    "④ 效应基准态 = η 的基准态（模型当前状态：成桥态或无阶段"
+                    "线性态），与「活载梁内力包络」章的基准不同则不可比；"
+                    "⑤ 未与 Midas/ANSYS 做过该换算的第三方对拍——"
+                    "已对拍的是 η 本身与主解，不是这一层换算。")})
         else:
             blocks.append({"type": "p", "text": (
                 "车行道面已定义，但本次没有可解析的影响面结果。"

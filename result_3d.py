@@ -2364,6 +2364,14 @@ class SolveResult:
         if sf.get("status") == "ok" and sf.get("values"):
             import influence_surface_3d as _surf
 
+            # 网格节点号 → 坐标（图的横轴与影响线积分的 dx 都要真实里程；
+            # 没有 model 时退化为节点号，至少量级正确）。
+            _nodes = list(getattr(model, "nodes", []) or []) if model is not None else []
+            _xc = {n.id: float(n.x) for n in _nodes}
+            _yc = {n.id: float(n.y) for n in _nodes}
+            if not _xc:
+                _xc = {x: float(x) for x, _ in sf["values"]}
+                _yc = {y: float(y) for _, y in sf["values"]}
             _tgts = [t for t in (sf.get("targets") or [])
                      if t.get("status") == "ok"]
             _multi = len(_tgts) > 1
@@ -2390,6 +2398,46 @@ class SolveResult:
                              "横向极值取自车行道面各横向节点，不是单车道结果；"
                              f"来源：{_raw['source']}。"),
                 }
+                # —— 车道荷载效应（影响线加载）------------------------------
+                # η 是**单位荷载**响应（柔度量纲）。不乘车道荷载就写进报告，
+                # 读者会当成设计效应包络——差 5~6 个数量级。这里按影响线法
+                # 换算：q 满布正/负影响区、P 置于 η 极值处，逐横向节点取最
+                # 不利，再乘冲击/车道数/横向折减。参数来自结果里的 `load`
+                # 快照（不在报告层再猜一次 q/P）。
+                _ld = dict(sf.get("load") or {})
+                if _ld:
+                    try:
+                        import surface_load_3d as _sl
+
+                        _q = abs(float(_ld.get("q") or 0.0))
+                        _p = abs(float(_ld.get("p") or 0.0))
+                        if _ld.get("code"):
+                            # JTG D60 模式：qk/Pk 由跨径定（与内核同口径）。
+                            _span = (max(_xc.values()) - min(_xc.values())
+                                     if len(_xc) > 1 else 0.0)
+                            if _span > 0.0:
+                                _q, _p = _sl.jtg_d60_peak(_span)
+                        _eff = _sl.lane_effects(
+                            _t["values"] if _t else sf["values"], _xc, _yc,
+                            q=_q, p=_p,
+                            impact=float(_ld.get("impact") or 1.0),
+                            reduction=float(_ld.get("reduction") or 1.0),
+                            lanes=int(_ld.get("lanes") or 1))
+                        _lt = _sl.table(_eff)
+                        if _lt:
+                            _lk = ("surface_lane_table" if _i == 1
+                                   else f"surface_lane_table_{_i}")
+                            out[_lk] = dict(_lt, extrema={
+                                "max": _eff["max"], "max_x": _eff["max_x"],
+                                "max_y": _eff["max_y"],
+                                "min": _eff["min"], "min_x": _eff["min_x"],
+                                "min_y": _eff["min_y"],
+                                "mode": ("JTG D60" if _ld.get("code")
+                                         else "用户给定 q/P"),
+                            })
+                    except Exception:              # noqa: BLE001
+                        # 换算失败不阻断主表：影响面本身仍然有效。
+                        pass
         # BEAM7 七自由度：φ（第 7 DOF）与双力矩 B 两张表，直接沿用
         # beam7_results.tables()（与命令行自检/CSV 导出同一份口径）。
         if (self.beam7 or {}).get("status") == "ok":

@@ -390,6 +390,19 @@ def _adapt_influence_surface(model: Any, raw: Any, res: SolveResult) -> None:
         return
     first = ok[0]
     tbl = dict(first["table"])
+    surf = getattr(model, "lane_surface", None)
+    # 把**加载参数**随结果一起带上来：`result_3d.tables()` 之后要把 η 换算成
+    # 车道荷载效应（影响线加载），它拿不到 model.lane_surface 时就得靠这份
+    # 快照，不能在报告层再猜一次 q/P。
+    load = ({
+        "code": str(getattr(surf, "code", "") or ""),
+        "q": float(getattr(surf, "q", 0.0) or 0.0),
+        "p": float(getattr(surf, "p", 0.0) or 0.0),
+        "dof": int(getattr(surf, "dof", 3) or 3),
+        "impact": float(getattr(surf, "impact", 1.0) or 1.0),
+        "reduction": float(getattr(surf, "reduction", 1.0) or 1.0),
+        "lanes": int(getattr(surf, "lane_count", 1) or 1),
+    } if surf is not None else {})
     # `values` 与 `y_nodes` 必须一起带上来：`result_3d.tables()` 要用**原始格点**
     # 重建逐纵向控制值表。只存 `table()` 的汇总（rows/max/min/count）会让
     # `sf["values"]` 恒为空 —— 表键在、行永远不出（"空架子"）。
@@ -403,6 +416,7 @@ def _adapt_influence_surface(model: Any, raw: Any, res: SolveResult) -> None:
         "n_targets": len(targets),
         "n_ok": len(ok),
         "targets": targets,
+        "load": load,
         # 单次求解 + 多目标 = 只拿到最后一个（True）；逐目标各跑一次 = False。
         # 键一直保留，读 `overwritten` 的旧读者不会 KeyError。
         "overwritten": bool(single and len(infs) > 1),
