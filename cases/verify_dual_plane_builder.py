@@ -48,6 +48,13 @@ G 横梁截面标定（第 71 条）：cross_box 真实箱形截面 / cross_spac
   根数；只改扭转不改竖向（偏载差 2.09 倍、平均挠度差 0.1%）；非法参数硬拦
 H 拱桥横向联系（第 71 条）：15 道拱肋横撑（每站一道、独立小箱）、自重写进
   激活阶段、18 阶段收敛、横向风载下两片肋同步（无横撑时 (2,2) 锁死恒 0）
+I 塔柱横撑自重（第 72 条）：A·ρ·g·B 六根 11.92 MN 写进激活阶段；沿用塔肢
+  同截面时占桥面恒载 33%（不是"可忽略"），tower_strut_box 给真实截面后
+  降到 0.12 MN；实测桥面只动 0.08 mm、塔顶 1.2 mm
+J 桥面板有效翼缘（第 72 条）：cross_deck 把板并作横梁上翼缘（A/IY/IZ/J 与
+  手算一致、IZ 放大 253×），偏载差 93.4 → 75.5 mm（旧口径 44.6 的 1.69 倍）
+K 拱肋横撑形式（第 72 条）：交叉斜撑 X（14 节间 × 2 根、斜长 39.4~44.3 m、
+  自重 5.92 MN 写进激活阶段）、18 阶段收敛、镜像 0；K 撑明确拒绝并说明理由
 
 用法::
 
@@ -329,7 +336,10 @@ def fam_b() -> None:
           w_T <= 1e-9, f"96 根中镜像对索力最大相对差 {w_T:.2e}")
 
     # ---- 总钢量守恒：单根截面减半 → 与单索面逐位等价 ----
-    d2, dm2 = _build(2, cable_area_mm2=3000.0)
+    # 这条锚点验的是「镜像不引入走样」，与塔柱横撑无关：横撑是镜像后**新加**
+    # 的结构件（单索面根本没有），自重一进来就不再逐位可比（实测差 1.2e-3 m）。
+    # 故这里显式关掉横撑自重，只留"两片梁各半截面 + 两倍索各半力"这一个变量。
+    d2, dm2 = _build(2, cable_area_mm2=3000.0, strut_self_weight=False)
     r3 = _solve("r3", d2, "dual_a3000.dat")
     ids = [n.id for n in m1.nodes]          # 左片沿用原节点号，可直接同号比
     du = max(abs(r1[-1]["u"].get((i, 3), 0.0) - r3[-1]["u"].get((i, 3), 0.0))
@@ -810,6 +820,278 @@ def fam_h() -> None:
           f"单元 {len(mb.elements)} = 2×{base_n}+{len(ib['cross_beam_ids'])}")
 
 
+# ------------------------------------------------- I 塔柱横撑自重（第 72 条）
+STRUT_BOX = (0.8, 1.2, 0.020, 0.016)      # 真实塔柱横撑：远小于塔肢（3×4.5 m）
+
+
+def _dens_of(model, etype_id: int) -> float:
+    et = next(t for t in model.etypes if t.id == etype_id)
+    mat = next((m for m in model.materials if m.id == et.mat), None)
+    return float(getattr(mat, "dens", 0.0)) if mat is not None else 0.0
+
+
+def _stage_load_diff(m1, m2) -> tuple[float, list[tuple]]:
+    """两模型逐阶段节点荷载之差：返回 (合计 N, 非竖向的键清单)。"""
+    total, bad = 0.0, []
+    for s1, s2 in zip(m1.stages, m2.stages):
+        a: dict[tuple[int, int], float] = {}
+        b: dict[tuple[int, int], float] = {}
+        for ld in s1.loads:
+            a[(ld.node, ld.dof)] = a.get((ld.node, ld.dof), 0.0) + ld.value
+        for ld in s2.loads:
+            b[(ld.node, ld.dof)] = b.get((ld.node, ld.dof), 0.0) + ld.value
+        for k in set(a) | set(b):
+            dv = a.get(k, 0.0) - b.get(k, 0.0)
+            if abs(dv) < 1e-9:
+                continue
+            total += dv
+            if k[1] != 3:
+                bad.append(k)
+    return total, bad
+
+
+def fam_i() -> None:
+    print("\n[I] 塔柱横撑自重（A·ρ·g·B）与独立截面")
+    m1, i1 = _build(2)
+    m0, i0 = _build(2, strut_self_weight=False)
+    mn, iN = _build(2, tower_struts=None)
+    ids = list(i1["tower_strut_ids"])
+    L = float(i1["tower_strut_length"])
+    A = float(i1["tower_strut_A"])
+    dens = _dens_of(m1, int(i1["tower_strut_etype_id"]) or 2)
+    w_one = A * dens * 9.81 * L
+    weights = list(i1["tower_strut_weight_N"])
+    total, bad = _stage_load_diff(m1, m0)
+    check("I1 塔柱横撑自重按 A·ρ·g·B 算、两端各一半写进激活阶段"
+          "（只有竖向分量、总量等于 n 根自重）",
+          len(ids) == 6 and abs(L - B_TOTAL) <= 1e-9
+          and all(abs(w - w_one) <= 1e-6 * w_one for w in weights)
+          and abs(total + w_one * len(ids)) <= 1e-6 * w_one * len(ids)
+          and not bad,
+          f"{len(ids)} 根 × {w_one / 1e6:.3f} MN（A={A:.3f} m²、ρ={dens:.0f}、"
+          f"L={L:.1f} m）= {w_one * len(ids) / 1e6:.3f} MN；逐阶段荷载差合计 "
+          f"{total / 1e6:+.3f} MN、非竖向差 {len(bad)} 条")
+
+    t2, bad2 = _stage_load_diff(m0, mn)
+    check("I2 关掉自重（strut_self_weight=False）只影响荷载、不改变拓扑："
+          "单元数 = 无横撑 + 6、逐阶段荷载与无横撑模型逐位相同",
+          len(m0.elements) == len(mn.elements) + 6
+          and abs(t2) <= 1e-9 and not bad2,
+          f"单元 {len(m0.elements)} = {len(mn.elements)} + 6；荷载差 {t2:+.1e} N")
+
+    ms, iS = _build(2, tower_strut_box=STRUT_BOX)
+    A_real = _box_props(*STRUT_BOX)[0]
+    ws = list(iS["tower_strut_weight_N"])
+    dens_s = _dens_of(ms, int(iS["tower_strut_etype_id"]))
+    ok_id = (iS["tower_strut_real_id"] > 0 and iS["tower_strut_etype_id"] > 0
+             and iS["tower_strut_etype_id"] != i1["tower_strut_etype_id"])
+    check("I3 tower_strut_box 给真实横撑截面：A 为箱形解析值、自重按比例下降，"
+          "并独立建实常数/单元类型（不再沿用塔肢 6.75 m² 的混凝土柱）",
+          abs(iS["tower_strut_A"] - A_real) <= 1e-12 and ok_id
+          and abs(ws[0] - A_real * dens_s * 9.81 * L) <= 1e-6
+          and iS["tower_strut_total_weight_N"] <= 0.02 * i1["tower_strut_total_weight_N"],
+          f"沿用塔肢 A={A:.3f} m² → 合计 {i1['tower_strut_total_weight_N'] / 1e6:.3f} MN"
+          f"（= 桥面恒载 {KW['q_deck'] * L_TOT / 1e6:.0f} MN 的 "
+          f"{i1['tower_strut_total_weight_N'] / (KW['q_deck'] * L_TOT):.0%}）；"
+          f"真实横撑 A={A_real:.4f} m² → 合计 "
+          f"{iS['tower_strut_total_weight_N'] / 1e6:.4f} MN")
+
+    u1 = _solve("i_w", m1, "i_w.dat")[-1]["u"]
+    u0 = _solve("i_nw", m0, "i_nw.dat")[-1]["u"]
+    nm = _node_map(m1)
+    deck = set(i1["deck_node_ids"])
+    d_deck = max(abs(u1[(i, 3)] - u0[(i, 3)]) for i in deck if (i, 3) in u1)
+    top = max((n for n in m1.nodes), key=lambda n: n.z).id
+    d_top = abs(u1.get((top, 3), 0.0) - u0.get((top, 3), 0.0))
+    d_all = max(abs(u1[k] - u0[k]) for k in u1)
+    check("I4 这 11.9 MN 自重的实际影响：桥面几乎不动（≤0.2 mm）、"
+          "塔顶被压下 1 mm 级——自重沿塔肢直接进基础，很小一部分经索传到主梁",
+          d_deck <= 0.2e-3 and 0.5e-3 <= d_top <= 10e-3 and d_all <= 6e-3,
+          f"桥面 uz 最大差 {d_deck * 1e3:.3f} mm、塔顶（z={nm[top].z:.0f} m）"
+          f"uz 下压 {d_top * 1e3:.3f} mm、全模型最大分量差 {d_all * 1e3:.3f} mm")
+
+
+# ------------------------------------------------- J 桥面板有效翼缘（第 72 条）
+def fam_j() -> None:
+    print("\n[J] 桥面板作横梁上翼缘（cross_deck）")
+    tt, bt = 0.25, 3.0
+    b, h, tf, tw = CROSS_BOX
+    # 独立手算组合截面（不调被测函数）：顶板 bt×tt、底板 b×tf、两道腹板
+    hw = h - tf - tt
+    a_top, a_bot, a_web = bt * tt, b * tf, 2.0 * hw * tw
+    A = a_top + a_bot + a_web
+    z_top, z_bot, z_web = h - tt / 2, tf / 2, (tf + h - tt) / 2
+    yc = (a_top * z_top + a_bot * z_bot + a_web * z_web) / A
+    IY = (a_top * (z_top - yc) ** 2 + bt * tt ** 3 / 12
+          + a_bot * (z_bot - yc) ** 2 + b * tf ** 3 / 12
+          + a_web * (z_web - yc) ** 2 + 2 * tw * hw ** 3 / 12)
+    IZ = (tt * bt ** 3 / 12 + tf * b ** 3 / 12 + hw * tw ** 3 / 6
+          + 0.5 * hw * tw * (b - tw) ** 2)
+    a0 = (b - tw) * hw
+    J = 4 * a0 * a0 / ((bt - tw) / tt + (b - tw) / tf + 2 * hw / tw)
+
+    d0, i0 = _build(2)
+    d1, i1 = _build(2, cross_box=CROSS_BOX)
+    d2, i2 = _build(2, cross_box=CROSS_BOX, cross_spacing=3.0,
+                    cross_deck=(tt, bt))
+    lump = float(i2["cross_lump"])
+    check("J1 cross_deck 生效：组合截面 A/IY/IZ/J 与手算一致（含板的面内 "
+          "tt·bt³/12），形心上移、按折算根数放大",
+          abs(i2["cross_A"] - A * lump) <= 1e-10
+          and abs(i2["cross_IY"] - IY * lump) <= 1e-10
+          and abs(i2["cross_IZ"] - IZ * lump) <= 1e-10
+          and abs(i2["cross_J"] - J * lump) <= 1e-10
+          and abs(i2["cross_y_c"] - yc) <= 1e-9
+          and i2["cross_IY"] / i1["cross_IY"] >= 2.0
+          and i2["cross_IZ"] / i1["cross_IZ"] >= 10.0,
+          f"裸横梁 IY {i1['cross_IY']:.5f} / IZ {i1['cross_IZ']:.5f} → "
+          f"组合 {i2['cross_IY']:.5f} / {i2['cross_IZ']:.5f}（板把它放大 "
+          f"{i2['cross_IY'] / i1['cross_IY']:.1f}×/{i2['cross_IZ'] / i1['cross_IZ']:.0f}×）、"
+          f"A {i2['cross_A']:.4f} m²（裸 {i1['cross_A']:.4f}）、"
+          f"y_c {i2['cross_y_c']:.3f} m")
+
+    def pair(model, u):
+        lo = [n.id for n in model.nodes if abs(n.x - X_MID) < 1e-6 and n.y < -1][0]
+        hi = [n.id for n in model.nodes if abs(n.x - X_MID) < 1e-6 and n.y > 1][0]
+        return u[(lo, 3)], u[(hi, 3)]
+
+    u_o = _solve("g_half", _with_ecc_stage(d0, KW["q_deck"]), "g_half.dat")[-1]["u"]
+    u_b = _solve("g_box", _with_ecc_stage(d1, KW["q_deck"]), "g_box.dat")[-1]["u"]
+    u_p = _solve("j_plate", _with_ecc_stage(d2, KW["q_deck"]), "j_plate.dat")[-1]["u"]
+    lo0, hi0 = pair(d0, u_o)
+    lo1, hi1 = pair(d1, u_b)
+    lo2, hi2 = pair(d2, u_p)
+    dif0, dif1, dif2 = lo0 - hi0, lo1 - hi1, lo2 - hi2
+    check("J2 补上桥面板翼缘后偏载差异挠度从「裸横梁」显著回落（≥15%），"
+          "但仍比旧口径「主梁半截面」软 1.5~1.9 倍；平均挠度三者差 ≤1%",
+          abs(dif2) <= 0.85 * abs(dif1)
+          and 1.5 <= abs(dif2 / dif0) <= 1.9
+          and abs((lo2 + hi2) / (lo0 + hi0) - 1.0) <= 0.01,
+          f"单侧 q=100 kN/m 偏载差：旧口径 {dif0 * 1e3:+.1f} mm、裸横梁 "
+          f"{dif1 * 1e3:+.1f}、+板翼缘 {dif2 * 1e3:+.1f} mm"
+          f"（{abs(dif2 / dif0):.2f} 倍旧口径、比裸横梁收回 "
+          f"{(1 - abs(dif2 / dif1)) * 100:.0f}%）；平均挠度 "
+          f"{(lo0 + hi0) / 2 * 1e3:.1f}/{ (lo1 + hi1) / 2 * 1e3:.1f}/"
+          f"{(lo2 + hi2) / 2 * 1e3:.1f} mm")
+
+    def err(fn) -> str:
+        try:
+            fn()
+        except ValueError as e:
+            return str(e)
+        return ""
+
+    e1 = err(lambda: _build(2, cross_deck=(0.25, 3.0)))
+    e2 = err(lambda: _build(2, cross_box=CROSS_BOX, cross_deck=(0.25, 0.4)))
+    e3 = err(lambda: _build(2, cross_box=CROSS_BOX, cross_spacing=3.0,
+                            cross_deck=(0.25, 6.25)))
+    e4 = err(lambda: _build(2, cross_box=CROSS_BOX, cross_deck=(0.25,)))
+    check("J3 非法 cross_deck 一律硬拦（中文说明，不静默退回裸横梁）",
+          "cross_box" in e1 and "小于横梁宽度" in e2
+          and "重复计入" in e3 and "两个正数" in e4,
+          f"缺 cross_box→「{e1[:22]}…」；bt<b→「{e2[:20]}…」；"
+          f"重复计入→「{e3[:20]}…」；非二元→「{e4[:20]}…」")
+
+
+# ------------------------------------------------- K 拱肋交叉斜撑（第 72 条）
+def fam_k() -> None:
+    print("\n[K] 拱肋横撑形式：一字撑 / 交叉斜撑（X）")
+    mb, ib = _arch_dual("nobr", rib_braces=False)
+    m, info = _arch_dual("brX", rib_braces=True, rib_brace_box=CROSS_BOX,
+                         rib_brace_form="X", release_deck_torsion=True)
+    nm, em = _node_map(m), _elem_map(m)
+    off = int(info["node_offset"])
+    rib_ids = list(info["arch_node_ids"])
+    br = list(info["rib_brace_ids"])
+    dg = list(info["rib_brace_diag_ids"])
+    A_brace = _box_props(*CROSS_BOX)[0]
+
+    ok_geo = all(
+        abs(nm[em[e].n1].y + nm[em[e].n2].y) < 1e-9
+        and abs(abs(nm[em[e].n1].y) - ARCH_B / 2) < 1e-9
+        and abs(nm[em[e].n1].x - nm[em[e].n2].x) > 1.0
+        and abs(nm[em[e].n1].z - nm[em[e].n2].z) > 1e-6
+        for e in dg)
+    check("K1 交叉斜撑：每相邻两站一对、跨 y=±B/2 且跨两站（x/z 均不同），"
+          "数量 = 2×(横撑数-1)，截面与横撑同规格（未给 diag_box 时）",
+          len(dg) == 2 * (len(br) - 1) and ok_geo
+          and abs(info["rib_brace_diag_A"] - A_brace) <= 1e-12,
+          f"{len(br)} 道横撑 + {len(dg)} 根斜撑（{len(br) - 1} 个节间 × 2）；"
+          f"斜撑 A {info['rib_brace_diag_A']:.5f} m²、斜长 "
+          f"{min(info['rib_brace_diag_lengths']):.2f}~"
+          f"{max(info['rib_brace_diag_lengths']):.2f} m")
+
+    seen: dict[int, int] = {}
+    first_of_node: dict[int, int] = {}
+    stage_of: dict[int, int] = {}
+    for st in m.stages:
+        for e in st.activate:
+            seen[e] = seen.get(e, 0) + 1
+            stage_of[e] = st.id
+            for nd in (em[e].n1, em[e].n2):
+                cur = first_of_node.get(nd)
+                if cur is None or st.id < cur:
+                    first_of_node[nd] = st.id
+    dup = [e for e, c in seen.items() if c > 1]
+    miss = [e.id for e in m.elements if e.id not in seen]
+    bad_st = [e for e in dg
+              if stage_of.get(e) != max(first_of_node.get(em[e].n1, 0),
+                                        first_of_node.get(em[e].n2, 0))]
+    check("K2 斜撑与横撑分表登记、互不重复激活；斜撑在其两端都就位的阶段激活",
+          not dup and not miss and not bad_st,
+          f"激活 {len(seen)}/{len(m.elements)}、重复 {len(dup)}、遗漏 {len(miss)}、"
+          f"阶段错位 {len(bad_st)}")
+
+    dens = 7850.0
+    w_sum = sum(info["rib_brace_diag_lengths"]) * info["rib_brace_diag_A"] * dens * 9.81
+    diff_total, bad_key = _stage_load_diff(m, mb)
+    w_all = (info["rib_brace_total_weight_N"]
+             + info["rib_brace_diag_total_weight_N"])
+    check("K3 斜撑自重按斜长 A·ρ·g·L 计入激活阶段（与无横撑模型逐阶段比差、"
+          "只差竖向、总量 = 横撑 + 斜撑自重）",
+          abs(info["rib_brace_diag_total_weight_N"] - w_sum) <= 1e-6 * w_sum
+          and not bad_key
+          and abs(diff_total + w_all) <= 1e-6 * w_all,
+          f"斜撑合力 {info['rib_brace_diag_total_weight_N'] / 1e6:.3f} MN"
+          f"（Σ斜长 × A·ρ·g）、横撑 {info['rib_brace_total_weight_N'] / 1e6:.3f} MN、"
+          f"合计 {w_all / 1e6:.3f} MN；实测差 {diff_total / 1e6:+.3f} MN")
+
+    def err(fn) -> str:
+        try:
+            fn()
+        except ValueError as e:
+            return str(e)
+        return ""
+
+    e1 = err(lambda: _arch_dual("kbad", rib_braces=True, rib_brace_box=CROSS_BOX,
+                                rib_brace_form="K"))
+    e2 = err(lambda: _arch_dual("kbad2", rib_braces=True, rib_brace_box=CROSS_BOX,
+                                rib_brace_form="米字"))
+    check("K4 不支持的横撑形式硬拦：K 撑说明「未实现 + 中间节点平面外无刚度」，"
+          "其它未知形式列出可选值（不静默按一字撑处理）",
+          "K" in e1 and "中间节点" in e1 and "'single'" in e2,
+          f"K→「{e1[:26]}…」；未知→「{e2[:26]}…」")
+
+    rows = _solve("k_x", m, "arch_x.dat")
+    nconv = sum(1 for r in rows if r.get("converged"))
+    u = rows[-1]["u"]
+    dmap: dict[tuple[float, float, float], int] = {}
+    for n in m.nodes:
+        dmap.setdefault((round(n.x, 6), round(n.y, 6), round(n.z, 6)), n.id)
+    n_pair, w_mir = 0, 0.0
+    for n in m.nodes:
+        if n.y > -1e-9:
+            continue
+        k = (round(n.x, 6), round(-n.y, 6), round(n.z, 6))
+        if k in dmap:
+            n_pair += 1
+            w_mir = max(w_mir, abs(u.get((n.id, 3), 0.0) - u.get((dmap[k], 3), 0.0)))
+    check("K5 带交叉斜撑的拱桥双索面（178 单元/18 阶段）全阶段收敛，"
+          "成桥态竖向位移 y 镜像逐位相等",
+          nconv == len(rows) and n_pair >= 30 and w_mir <= 1e-9,
+          f"Newton {nconv}/{len(rows)}、镜像 {n_pair} 对、最大差 {w_mir:.2e} m")
+
+
 # ------------------------------------------------------------------ 报告
 def write_report(path: Path) -> int:
     bad = [c for c in CHECKS if not c["ok"]]
@@ -852,6 +1134,21 @@ def write_report(path: Path) -> int:
         "    才真正横向相连：单侧风载下两肋跨中 uy 101.1/101.0 mm（同步），而无",
         "    横撑模型被 (2,2) 锁死恒为 0。",
         "",
+        "第 72 条再补三件（同样 opt-in，默认逐字节不变）：",
+        "  I 塔柱横撑自重：旧口径横撑沿用塔肢实常数（3×4.5 m 混凝土柱、镜像后",
+        "    A=6.75 m²），12 m 一根 1.99 MN、6 根 11.92 MN ≈ 桥面恒载 36 MN 的 33%，",
+        "    根本不是「<0.1%」。现在按 A·ρ·g·B 写进激活阶段，并给 tower_strut_box",
+        "    标定真实截面（0.8×1.2 m 小箱、A=0.069 m² → 合计 0.12 MN）。实测桥面",
+        "    uz 只差 0.08 mm、塔顶 uz 1.20 mm、全模型最大分量 3.24 mm。",
+        "  J 桥面板作横梁上翼缘：cross_deck=(板厚, 有效翼缘宽)。裸真实横梁只按",
+        "    「横梁自己一件」算（IY 0.034 m⁴），补上 0.25 m×3.0 m 板翼缘后 IY 0.176、",
+        "    IZ 1.180（253×）。偏载差 93.4 → 75.5 mm：收回 19%，但仍是旧口径 44.6 mm",
+        "    的 1.69 倍——旧口径把桥面横向刚度又放大了一档，真实横梁+板也没有那么刚。",
+        "    平均挠度三者差 ≤1%（392.1/391.7/391.9 mm），与「横梁只做横向传力」一致。",
+        "  K 拱肋横撑形式：「single」一字撑 /「X」交叉斜撑（14 节间 × 2 = 28 根、",
+        "    斜长 39.4~44.3 m、自重 5.92 MN 写进激活阶段）。K 撑**未实现**且明确报错：",
+        "    中间节点只连平面内杆件、平面外转角无刚度，无图纸不臆造拓扑。",
+        "",
         "-" * 96,
         "判据",
         "-" * 96,
@@ -882,7 +1179,8 @@ if __name__ == "__main__":
     only = {s.strip().upper() for s in args.only.split(",") if s.strip()}
     for key, fn in (("A", fam_a), ("B", fam_b), ("C", fam_c),
                     ("D", fam_d), ("E", fam_e), ("F", fam_f),
-                    ("G", fam_g), ("H", fam_h)):
+                    ("G", fam_g), ("H", fam_h), ("I", fam_i),
+                    ("J", fam_j), ("K", fam_k)):
         if not only or key in only:
             fn()
 

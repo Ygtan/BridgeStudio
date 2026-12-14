@@ -25,14 +25,23 @@
   `n = 模型横梁间距 / cross_spacing`——模型每个梁线节点只放一根横梁，
   真实桥在这个间距里往往有 n 根。**默认 `None` = 不折算**，既有归档逐
   字节不变。
+- **桥面板是横梁的上翼缘**（`cross_deck=(tt, bt)`）：真实横向分配靠的就是
+  这块板，裸横梁比旧口径的「主梁半截面」软一个量级（偏载差 44.6→93.4 mm）。
+  组合截面按 `_t_section` 算，板的面内惯性矩 `tt·bt³/12` 不能省；`bt` 是
+  每道横梁分到的板宽，折算后不得超过模型横梁间距（否则一报板被重复计入）。
+  默认 `None` = 只用裸箱形截面，既有归档逐字节不变。
 - 塔柱（斜拉/悬索）默认镜像成**两根独立柱**，不自动加横撑——凡是"两腿"
   的拓扑都靠镜像得到，横撑位置是设计参数，由 `tower_struts=(0.5,0.75,1.0)`
-  显式开启（默认 `None`，既有归档逐字节不变）。
+  显式开启（默认 `None`，既有归档逐字节不变）。横撑自重按 `A·ρ·g·B` 以
+  节点力写进它的激活阶段（`strut_self_weight=False` 才回到"横撑没重量"）。
 - 拱肋（拱桥）默认镜像成**两片互不联系的平行拱肋**，仅这一点就足以让
   单索面的 `(2,2)`/`(4,4)` 人为约束必须留着（删了早期阶段两片肋互不牵连、
   矩阵奇异）。真实拱桥两片拱肋之间必有横撑（K 撑/一字撑），由
   `rib_braces=True` 在建好的拱肋节点上逐站加横撑；有了横撑才允许删掉
   `(2,2)` 平面外定位、解除主梁 `(4,4)` 扭转定位（见 `rib_braces` 说明）。
+  形式由 `rib_brace_form` 选：`"single"`（一字撑）或 `"X"`（一字撑 +
+  相邻两站一对交叉斜撑，斜撑可另给 `rib_brace_diag_box`）；`"K"` 未实现
+  并明确报错（中间节点的平面外转角无刚度，无图纸不臆造拓扑）。
 
 单位：m / N / Pa。
 """
@@ -109,13 +118,75 @@ def _box_iz(b: float, h: float, tf: float, tw: float) -> float:
             + 0.5 * hw * tw * (b - tw) ** 2)      # 腹板移轴项（±(b-tw)/2）
 
 
+def _t_section(
+    b: float, h: float, tf: float, tw: float, bt: float, tt: float,
+) -> dict[str, float]:
+    """横梁 **+ 桥面板有效翼缘** 的组合截面（板作上翼缘、板顶与箱顶齐平）。
+
+    为什么需要它
+    ------------
+    `cross_box` 给的是**裸横梁**（0.6×2.0 m 的小箱，A≈0.066 m²）。真实桥面
+    是「横梁 + 桥面板协同」：板铺在横梁顶部、宽度远大于梁宽，作上翼缘参与
+    横向弯曲，正是它把两侧主梁之间的竖向荷载横向摊开。只用裸横梁会把桥面的
+    横向刚度算小一个量级（偏载差异挠度 44.6 → 93.4 mm，软 2.09 倍）——那
+    恰恰是旧口径「主梁半截面」一直在替桥面板承担的那份刚度。
+
+    几何：总高 ``h`` 不变，桥面板占顶部 ``tt``、横梁底板占底部 ``tf``、两道
+    腹板夹在中间（净高 ``hw = h - tf - tt``），上翼缘宽度取 ``bt``。
+    桥面板自身绕**竖轴**的惯性矩 ``tt·bt³/12`` 就是面内"横隔"作用，不能省。
+
+    ``bt == b`` 时退化为普通单箱（与 `box_section` 分支同样的力学模型）。
+
+    Returns：A / IY（竖向弯曲）/ IZ（水平弯曲）/ J（Bredt）/ WT / WB / AW，
+    另附 ``YC``（形心到下缘）、``HW``（腹板净高）。
+    """
+    hw = h - tf - tt
+    if hw <= 0.0:
+        raise ValueError(
+            f"桥面板厚度 {tt:g} m + 横梁底板厚 {tf:g} m 已占满梁高 {h:g} m"
+            f"（腹板净高 {hw:g} ≤ 0）")
+    a_top, a_bot, a_web = bt * tt, b * tf, 2.0 * hw * tw
+    a = a_top + a_bot + a_web
+    z_top = h - 0.5 * tt               # 桥面板形心
+    z_bot = 0.5 * tf                   # 横梁底板形心
+    z_web = 0.5 * (tf + h - tt)        # 腹板形心
+    yc = (a_top * z_top + a_bot * z_bot + a_web * z_web) / a
+    iy = (a_top * (z_top - yc) ** 2 + bt * tt ** 3 / 12.0
+          + a_bot * (z_bot - yc) ** 2 + b * tf ** 3 / 12.0
+          + a_web * (z_web - yc) ** 2 + 2.0 * tw * hw ** 3 / 12.0)
+    iz = (tt * bt ** 3 / 12.0                      # 桥面板（面内横向弯曲）
+          + tf * b ** 3 / 12.0                     # 横梁底板
+          + hw * tw ** 3 / 6.0                     # 腹板自身（两道）
+          + 0.5 * hw * tw * (b - tw) ** 2)         # 腹板移轴（±(b-tw)/2）
+    # 扭转：闭合框 Bredt，顶板换成桥面板（厚 tt、宽 bt）
+    a0 = (b - tw) * hw
+    perim = ((bt - tw) / tt + (b - tw) / tf + 2.0 * hw / tw)
+    j = 4.0 * a0 * a0 / perim if perim > 0.0 else 0.0
+    return {
+        "A": a, "IY": iy, "IZ": iz, "J": j,
+        "WT": iy / (h - yc), "WB": iy / yc, "AW": a_web,
+        "YC": yc, "HW": hw,
+    }
+
+
 def _cross_section(
     cross_box: tuple[float, float, float, float] | None,
     lump: float,
-) -> dict[str, float] | None:
-    """真实横梁箱形截面 → 实常数字段（None 表示用"主梁半截面"旧口径）。"""
+    cross_deck: tuple[float, float] | None = None,
+    panel: float | None = None,
+) -> tuple[dict[str, float] | None, dict[str, Any]]:
+    """真实横梁截面 → 实常数字段（``None`` = 沿用"主梁半截面"旧口径）。
+
+    返回 ``(字段, 附加说明)``。``cross_deck=(tt, bt)`` 给桥面板厚度与有效翼缘
+    宽度时，按 `_t_section` 把板并入上翼缘；否则按裸箱形截面（`box_section`，
+    弱轴由 `_box_iz` 补）。
+    """
     if cross_box is None:
-        return None
+        if cross_deck is not None:
+            raise ValueError(
+                "cross_deck 需要同时给 cross_box：桥面板是横梁的上翼缘，"
+                "没有横梁截面就无从组合（旧口径的横梁是「主梁半截面」）")
+        return None, {}
     try:
         b, h, tf, tw = (float(v) for v in cross_box)
     except (TypeError, ValueError) as exc:
@@ -132,16 +203,43 @@ def _cross_section(
             f"cross_box 宽度 {b:g} m 不足以容纳两道腹板 2×{tw:g} m（翼缘净宽 ≤0）")
     if not (lump > 0.0):
         raise ValueError(f"横梁等效根数必须为正，收到 {lump!r}")
-    sec = box_section(b, h, tf, tw)
-    return {
-        "A": sec["A"] * lump,
-        "IY": sec["IY"] * lump,               # 竖向弯曲（横梁强轴）
-        "IZ": _box_iz(b, h, tf, tw) * lump,   # 水平弯曲（横梁弱轴）
-        "J": sec["J"] * lump,
-        "WT": sec["WT"] * lump,
-        "WB": sec["WB"] * lump,
-        "AW": sec["AW"] * lump,
-    }
+
+    if cross_deck is None:
+        sec = box_section(b, h, tf, tw)
+        fields = {
+            "A": sec["A"], "IY": sec["IY"],
+            "IZ": _box_iz(b, h, tf, tw),
+            "J": sec["J"], "WT": sec["WT"], "WB": sec["WB"], "AW": sec["AW"],
+        }
+        return ({k: float(v) * lump for k, v in fields.items()},
+                {"deck": None, "y_c": h / 2.0, "hw": h - 2.0 * tf,
+                 "A_bare": sec["A"]})
+
+    try:
+        tt, bt = (float(v) for v in cross_deck)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"cross_deck 必须是 (桥面板厚度, 有效翼缘宽度) 两个正数（m），"
+            f"收到 {cross_deck!r}") from exc
+    if not (tt > 0.0 and bt > 0.0):
+        raise ValueError(
+            f"cross_deck 的板厚/有效翼缘宽度必须全为正数，收到 {cross_deck!r}")
+    if bt < b:
+        raise ValueError(
+            f"cross_deck 有效翼缘宽度 {bt:g} m 小于横梁宽度 {b:g} m——"
+            f"桥面板作上翼缘时必须比梁宽（板宽小于梁宽说明参数写反了）")
+    # 桥面板按「每道横梁一根有效翼缘」计入，折算 n 根后不能超过模型横梁间距，
+    # 否则同一块板被相邻两道横梁重复叠加（刚度虚高且看不出来）。
+    if panel is not None and bt * lump > panel * (1.0 + 1e-9):
+        raise ValueError(
+            f"桥面板被重复计入：有效翼缘 {bt:g} m × 折算 {lump:.3f} 根 = "
+            f"{bt * lump:.3f} m > 模型横梁间距 {panel:.3f} m。"
+            f"请把 bt 取小（每道横梁实际分到的板宽）或增大 cross_spacing")
+    sec = _t_section(b, h, tf, tw, bt, tt)
+    return ({k: float(sec[k]) * lump
+             for k in ("A", "IY", "IZ", "J", "WT", "WB", "AW")},
+            {"deck": (tt, bt), "y_c": sec["YC"], "hw": sec["HW"],
+             "A_bare": box_section(b, h, tf, tw)["A"]})
 
 
 def _median_panel(
@@ -171,8 +269,11 @@ def _add_tower_struts(
     deck_nodes: set[int],
     fractions: tuple[float, ...],
     first_stage_of_node: dict[int, int],
-) -> tuple[list[int], dict[int, list[int]], list[float]]:
-    """在镜像后的两肢塔柱之间加横撑（就地追加单元，返回登记信息）。
+    *,
+    self_weight: bool = True,
+    strut_box: tuple[float, float, float, float] | None = None,
+) -> dict[str, Any]:
+    """在镜像后的两肢塔柱之间加横撑（就地追加单元，返回登记信息 + 自重）。
 
     为什么必须"命中实际标高"而不是就近取
     ------------------------------------
@@ -182,6 +283,13 @@ def _add_tower_struts(
     改参数，也不静默移位置。
 
     成撑条件（同时满足）：两个节点是镜像对、都不是主梁节点、x 与 z 逐位相等。
+
+    自重（`self_weight`，默认开）
+    -----------------------------
+    按 ``A·ρ·g·L``（L = 两肢塔柱的横向间距 = 桥面全宽）算一根的总重、两端各
+    一半写成节点力，并登记到横撑自己的激活阶段。斜拉/悬索建造器的荷载全部
+    是显式节点力（`q_deck`），不补这一项就等于「横撑没有重量」——与拱肋
+    横撑同一口径（那里漏了 1.842 MN，这里是同量级的问题，只是塔柱数量少）。
     """
     by_id = {n.id: n for n in out.nodes}
     left_ids = sorted(n.id for n in out.nodes if n.id < node_off)
@@ -234,11 +342,59 @@ def _add_tower_struts(
                 continue
             elem_of_node.setdefault(nd, e.id)
     etype_of = {e.id: e.etype for e in out.elements}
+    etype_by_id = {t.id: t for t in out.etypes}
+
+    def _area_dens(etype_id: int) -> tuple[float, float]:
+        et = etype_by_id[etype_id]
+        real = next((r for r in out.reals if r.id == et.real), None)
+        mat = next((m for m in out.materials if m.id == et.mat), None)
+        return (float(getattr(real, "A", 0.0)) if real is not None else 0.0,
+                float(getattr(mat, "dens", 0.0)) if mat is not None else 0.0)
+
+    # ---- 横撑独立截面（opt-in）：沿用塔肢的 kind / 材料，只换实常数 ----
+    # 为什么不默认这样：真实横撑截面是设计参数，没有图纸时不猜；沿用塔肢
+    # 是"两腿同截面"的旧口径。但**沿用的代价很大**——塔肢是 3×4.5 m 的
+    # 混凝土柱（折半 6.75 m²），12 m 长的同截面横撑单根自重就有 1.99 MN，
+    # 6 根合计 11.9 MN ≈ 桥面恒载（36 MN）的 1/3，绝不是"可忽略"量级。
+    strut_etype_id = 0
+    strut_ereal_id = 0
+    if strut_box is not None:
+        sec, _extra = _cross_section(tuple(strut_box), 1.0)
+        if sec is None:
+            raise ValueError(f"tower_strut_box 无效：{strut_box!r}")
+        any_leg = min(elem_of_node.values())
+        leg_et = etype_by_id[etype_of[any_leg]]
+        leg_real = next((r for r in out.reals if r.id == leg_et.real), None)
+        if leg_real is None:
+            raise ValueError(
+                f"塔肢单元类型 {leg_et.id} 指向不存在的实常数 {leg_et.real}，"
+                f"无法为横撑派生截面")
+        real = copy.deepcopy(leg_real)
+        real.id = _max_id(out.reals) + 1
+        for f, v in sec.items():
+            setattr(real, f, float(v))
+        real.ISTRN = 0.0
+        real.W = 0.0
+        real.WTORS = 0.0
+        out.reals.append(real)
+        strut_ereal_id = int(real.id)
+        strut_etype_id = _max_id(out.etypes) + 1
+        new_et = ElemTypeDef3D(
+            id=strut_etype_id, kind=leg_et.kind,
+            mat=leg_et.mat, real=real.id)
+        out.etypes.append(new_et)
+        # etype_by_id 是上面建的快照，新类型必须补进去——否则下面按 id 取
+        # 单元类型会 KeyError（`_area_dens` 直接查表）。
+        etype_by_id[strut_etype_id] = new_et
 
     next_id = _max_id(out.elements) + 1
     strut_ids: list[int] = []
     by_stage: dict[int, list[int]] = {}
+    loads: dict[int, list[NodalLoad3D]] = {}
+    weights: list[float] = []
+    lengths: list[float] = []
     z_hit: list[float] = []
+    area = dens = 0.0
     for f in fractions:
         z_t = float(f) * h_max
         hit = [(x, z) for (x, z) in legs if abs(z - z_t) <= tol]
@@ -250,16 +406,66 @@ def _add_tower_struts(
             a, b = legs[key]
             if a not in elem_of_node:
                 raise ValueError(f"塔肢节点 {a} 上没有梁单元，无法确定横撑单元类型")
-            out.elements.append(Element3D(
-                id=next_id, etype=etype_of[elem_of_node[a]], n1=a, n2=b))
+            if strut_etype_id:
+                etype_id = strut_etype_id
+            else:
+                etype_id = etype_of[elem_of_node[a]]
+            out.elements.append(Element3D(id=next_id, etype=etype_id, n1=a, n2=b))
             strut_ids.append(next_id)
             st = max(first_stage_of_node.get(a, 0),
                      first_stage_of_node.get(b, 0))
             if st:
                 by_stage.setdefault(st, []).append(next_id)
+            length = abs(float(by_id[a].y) - float(by_id[b].y))
+            lengths.append(length)
+            area, dens = _area_dens(etype_id)
+            w = area * dens * G * length if self_weight else 0.0
+            if w > 0.0:
+                if not st:
+                    raise ValueError(
+                        f"塔柱横撑（x={by_id[a].x:g}、z={by_id[a].z:g}）两端不在"
+                        f"任何阶段的激活清单里，自重无处安放")
+                loads.setdefault(st, []).extend([
+                    NodalLoad3D(node=a, dof=3, value=-w / 2.0),
+                    NodalLoad3D(node=b, dof=3, value=-w / 2.0),
+                ])
+            weights.append(w)
             next_id += 1
             z_hit.append(key[1])
-    return strut_ids, by_stage, sorted(set(z_hit))
+    return {
+        "ids": strut_ids,
+        "by_stage": by_stage,
+        "z": sorted(set(z_hit)),
+        "loads": loads,
+        "weights": weights,
+        "lengths": lengths,
+        "A": area,
+        "dens": dens,
+        "real_id": (int(strut_ereal_id) if strut_etype_id else 0),
+        "etype_id": int(strut_etype_id),
+    }
+
+
+def _normalize_brace_form(form: str) -> str:
+    """横撑形式归一：``"single"``（一字撑）/ ``"X"``（一字撑 + 交叉斜撑）。
+
+    ``"K"`` 一律拒绝并说明理由（见 `_add_rib_braces` 的登记说明）。
+    """
+    key = str(form).strip().lower()
+    if key in ("k", "k撑", "k式", "k形", "k-frame", "kframe"):
+        raise ValueError(
+            "rib_brace_form='K' 未实现（如实登记，不臆造拓扑）：K 撑需要一个"
+            "只连平面内三根杆的中间节点，该节点的平面外转角没有任何刚度，"
+            "会直接把矩阵带成奇异/病态；真实 K 撑靠节点板把斜杆与相邻横撑"
+            "连成空间框架，没有设计图纸不能凭空指定杆件连法。"
+            "可用 'single'（一字撑，默认）或 'X'（一字撑 + 交叉斜撑）")
+    if key in ("single", "一字", "一字撑", "plain"):
+        return "single"
+    if key in ("x", "交叉", "交叉撑", "cross", "x撑", "x-brace"):
+        return "X"
+    raise ValueError(
+        f"rib_brace_form 只能是 'single'（一字撑）或 'X'（交叉斜撑），"
+        f"收到 {form!r}")
 
 
 def _add_rib_braces(
@@ -271,6 +477,8 @@ def _add_rib_braces(
     skip_ends: bool,
     brace_box: tuple[float, float, float, float],
     first_stage_of_node: dict[int, int],
+    form: str = "single",
+    diag_box: tuple[float, float, float, float] | None = None,
 ) -> dict[str, Any]:
     """两片拱肋之间按站加横撑（就地追加单元 + 自重节点力）。
 
@@ -289,12 +497,26 @@ def _add_rib_braces(
     横撑是独立的小箱（高 1~2.5 m、板厚 16~24 mm，A≈0.1~0.3 m²），所以截面
     必须由调用方显式给，不能"等强"猜。
 
-    自重按 `A·ρ·g·L`（L = 两片肋的横向间距，即桥面全宽）以**节点力**形式
-    写入该横撑的激活阶段：拱桥模型的荷载全部是显式节点力（`build_arch_3d`
-    不写 `*SELF_WEIGHT`），不补这一项就等于"横撑没有重量"。
+    形式（`form`）
+    --------------
+    ``single``
+        每站一道水平一字撑（默认）。
+    ``X``
+        一字撑 + **交叉斜撑**：每相邻两站之间加一对斜杆（左肋站 i → 右肋
+        站 i+1、右肋站 i → 左肋站 i+1），把两片肋连成桁架式横向联系。
+        真实的斜撑通常比横撑细（受力以轴力为主），可用 `diag_box` 单独给
+        截面；不给则与横撑同截面。
+    ``K``
+        **未实现**，理由见 `_normalize_brace_form`（中间节点的平面外转角
+        无刚度，且无图纸不能指定杆件连法）。
+
+    自重按 `A·ρ·g·L`（L = 两片肋的横向间距 = 桥面全宽；斜撑用斜长）以
+    **节点力**形式写入各自单元的激活阶段：拱桥模型的荷载全部是显式节点力
+    （`build_arch_3d` 不写 `*SELF_WEIGHT`），不补这一项就等于"横撑没有重量"。
     """
     if step < 1:
         raise ValueError(f"rib_brace_step 必须 ≥1，收到 {step!r}")
+    form = _normalize_brace_form(form)
     by_id = {n.id: n for n in out.nodes}
     missing = [i for i in rib_ids if i not in by_id or (i + node_off) not in by_id]
     if missing:
@@ -319,22 +541,27 @@ def _add_rib_braces(
     mat = next((m for m in out.materials if m.id == base_etype.mat), None)
     dens = float(getattr(mat, "dens", 0.0)) if mat is not None else 0.0
 
-    sec = _cross_section(tuple(brace_box), 1.0)
-    if sec is None:
-        raise ValueError(f"rib_brace_box 无效：{brace_box!r}")
-    brace_real = copy.deepcopy(base_real)
-    brace_real.id = _max_id(out.reals) + 1
-    for f, v in sec.items():
-        setattr(brace_real, f, float(v))
-    brace_real.ISTRN = 0.0
-    brace_real.W = 0.0
-    brace_real.WTORS = 0.0
-    out.reals.append(brace_real)
-    brace_etype_id = _max_id(out.etypes) + 1
-    out.etypes.append(ElemTypeDef3D(
-        id=brace_etype_id, kind=base_etype.kind,
-        mat=base_etype.mat, real=brace_real.id))
-    area = float(brace_real.A)
+    def _make(sec_box: tuple[float, float, float, float], what: str
+              ) -> tuple[int, int, dict[str, float]]:
+        sec, _extra = _cross_section(tuple(sec_box), 1.0)
+        if sec is None:
+            raise ValueError(f"{what} 无效：{sec_box!r}")
+        real = copy.deepcopy(base_real)
+        real.id = _max_id(out.reals) + 1
+        for f, v in sec.items():
+            setattr(real, f, float(v))
+        real.ISTRN = 0.0
+        real.W = 0.0
+        real.WTORS = 0.0
+        out.reals.append(real)
+        etype_id = _max_id(out.etypes) + 1
+        out.etypes.append(ElemTypeDef3D(
+            id=etype_id, kind=base_etype.kind,
+            mat=base_etype.mat, real=real.id))
+        return real.id, etype_id, sec
+
+    brace_real_id, brace_etype_id, brace_sec = _make(brace_box, "rib_brace_box")
+    area = float(brace_sec["A"])
 
     if not out.stages:
         raise ValueError(
@@ -352,44 +579,99 @@ def _add_rib_braces(
     stations: list[int] = []
     loads: dict[int, list[NodalLoad3D]] = {}
     weights: list[float] = []
-    for i in idx:
-        a = rib_ids[i]
-        b = a + node_off
-        na, nb = by_id[a], by_id[b]
-        length = abs(float(na.y) - float(nb.y))
-        if length <= 1e-9:
-            raise ValueError(
-                f"拱肋节点 {a} 与其镜像 {b} 的 y 坐标相同（{na.y:g}），"
-                "横撑长度 0——镜像模型的两片肋没有分开")
-        st = int(first_stage_of_node.get(a, 0))
+
+    def _emit(a: int, b: int, etype_id: int, a_area: float, length: float,
+              label: str, stage_map: dict[int, list[int]]
+              ) -> tuple[int, float, int]:
+        """加一根杆 + 它的自重；返回 (单元 id, 自重 N, 归属阶段)。
+
+        `stage_map` 由调用方给（横撑 / 斜撑各一张）：两张表混在一起会让
+        同一根斜撑在阶段里被激活两次——内核不报错，但刚度矩阵被重复装配。
+        """
+        nonlocal next_id
+        st = max(int(first_stage_of_node.get(a, 0)),
+                 int(first_stage_of_node.get(b, 0)))
         if st <= 0:
             raise ValueError(
-                f"拱肋节点 {a} 不在任何阶段的激活清单里（起重阶段未知），"
-                "横撑无法确定归属阶段")
-        out.elements.append(Element3D(
-            id=next_id, etype=brace_etype_id, n1=a, n2=b))
-        brace_ids.append(next_id)
-        by_stage.setdefault(st, []).append(next_id)
-        stations.append(a)
-        w = area * dens * G * length
+                f"{label} 的节点 {a}/{b} 不在任何阶段的激活清单里"
+                f"（起重阶段未知），无法确定归属阶段")
+        out.elements.append(Element3D(id=next_id, etype=etype_id, n1=a, n2=b))
+        stage_map.setdefault(st, []).append(next_id)
+        w = a_area * dens * G * length
         if w > 0.0:
             loads.setdefault(st, []).extend([
                 NodalLoad3D(node=a, dof=3, value=-w / 2),
                 NodalLoad3D(node=b, dof=3, value=-w / 2),
             ])
-        weights.append(w)
+        eid = next_id
         next_id += 1
+        return eid, w, st
+
+    for i in idx:
+        a = rib_ids[i]
+        b = a + node_off
+        length = abs(float(by_id[a].y) - float(by_id[b].y))
+        if length <= 1e-9:
+            raise ValueError(
+                f"拱肋节点 {a} 与其镜像 {b} 的 y 坐标相同（{by_id[a].y:g}），"
+                "横撑长度 0——镜像模型的两片肋没有分开")
+        eid, w, _st = _emit(a, b, brace_etype_id, area, length,
+                            "拱肋横撑", by_stage)
+        brace_ids.append(eid)
+        stations.append(a)
+        weights.append(w)
+
+    # ---- 交叉斜撑（form="X"）：相邻两站之间一对 ----
+    diag_ids: list[int] = []
+    diag_by_stage: dict[int, list[int]] = {}
+    diag_weights: list[float] = []
+    diag_lengths: list[float] = []
+    diag_real_id = diag_etype_id = 0
+    diag_area = diag_IY = diag_IZ = 0.0
+    if form == "X":
+        diag_real_id, diag_etype_id, diag_sec = _make(
+            diag_box if diag_box is not None else brace_box, "rib_brace_diag_box")
+        diag_area = float(diag_sec["A"])
+        diag_IY = float(diag_sec["IY"])
+        diag_IZ = float(diag_sec["IZ"])
+        for i, j in zip(idx, idx[1:]):
+            a, b = rib_ids[i], rib_ids[j]
+            na, nb = by_id[a], by_id[b]
+            dx = float(nb.x) - float(na.x)
+            dz = float(nb.z) - float(na.z)
+            dy = float(by_id[b + node_off].y) - float(na.y)
+            length = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if length <= 1e-9:
+                raise ValueError(f"拱肋节点 {a}→{b} 的斜撑长度 0，无法建模")
+            # 左肋站 i → 右肋站 j，及右肋站 i → 左肋站 j（一对交叉）
+            for a2, b2 in ((a, b + node_off), (a + node_off, b)):
+                eid, w, _st = _emit(a2, b2, diag_etype_id, diag_area, length,
+                                    "拱肋斜撑", diag_by_stage)
+                diag_ids.append(eid)
+                diag_weights.append(w)
+                diag_lengths.append(length)
+
     return {
         "ids": brace_ids,
         "by_stage": by_stage,
         "stations": stations,
         "loads": loads,
         "weights": weights,
-        "real_id": brace_real.id,
+        "real_id": brace_real_id,
         "etype_id": brace_etype_id,
         "A": area,
-        "IY": float(brace_real.IY),
-        "IZ": float(brace_real.IZ),
+        "IY": float(brace_sec["IY"]),
+        "IZ": float(brace_sec["IZ"]),
+        "form": form,
+        "diag_ids": diag_ids,
+        "diag_by_stage": diag_by_stage,
+        "diag_weights": diag_weights,
+        "diag_lengths": diag_lengths,
+        "diag_real_id": diag_real_id,
+        "diag_etype_id": diag_etype_id,
+        "diag_A": diag_area,
+        "diag_IY": diag_IY,
+        "diag_IZ": diag_IZ,
     }
 
 
@@ -401,13 +683,18 @@ def mirror_to_dual_plane(
     kind: str = "cable_stayed",
     half_real_ids: tuple[int, ...] | None = None,
     tower_struts: tuple[float, ...] | None = None,
+    strut_self_weight: bool = True,
+    tower_strut_box: tuple[float, float, float, float] | None = None,
     release_deck_torsion: bool = False,
     cross_box: tuple[float, float, float, float] | None = None,
     cross_spacing: float | None = None,
+    cross_deck: tuple[float, float] | None = None,
     rib_braces: bool = False,
     rib_brace_step: int = 1,
     rib_brace_skip_ends: bool = True,
     rib_brace_box: tuple[float, float, float, float] | None = None,
+    rib_brace_form: str = "single",
+    rib_brace_diag_box: tuple[float, float, float, float] | None = None,
 ) -> tuple[ModelSpec3D, dict[str, Any]]:
     """把单索面模型镜像为双索面模型。
 
@@ -430,11 +717,22 @@ def mirror_to_dual_plane(
         在指定标高上互联，横撑沿用塔肢的单元类型与实常数（不再分半：
         塔肢实常数已是"一条腿"的量，横撑与腿同截面是设计口径）。
         高度比必须命中实际节点标高，否则报错（见 `_add_tower_struts`）。
-        **横撑自重不计入**：模型已有荷载按节点分半，横撑是后加的单元，
-        其自重未作为分布荷载补上（量级 < 全桥 0.1%，登记在案）。
+        横撑自重按 ``A·ρ·g·B`` 以节点力写进它的激活阶段（`strut_self_weight`
+        控制，默认开）；模型本身的荷载是显式节点力，不补就等于横撑没重量。
         **目前只在斜拉桥建造器上启用并验证**：塔肢按"竖直梁单元的端点"
         识别（避免把悬索的主缆/吊索节点认成塔肢），悬索若要用需先确认
         该建造器的塔分段标高（比例值会命中不了而报错，不会静默挪位置）。
+    strut_self_weight
+        塔柱横撑是否计自重（默认 ``True``，与拱肋横撑同口径）。``False``
+        只用于复现"横撑没有重量"的旧结果，不表示推荐口径。
+    tower_strut_box
+        塔柱横撑的独立箱形截面 ``(b, h, tf, tw)``。默认 ``None`` = 沿用
+        塔肢的实常数（"两腿同截面"的旧口径）。
+
+        **沿用的代价必须知道**：斜拉塔肢是 3×4.5 m 的混凝土柱（镜像后每条腿
+        A=6.75 m²），12 m 长的同截面横撑单根自重 1.99 MN，6 根合计 **11.92 MN
+        ≈ 桥面恒载（36 MN）的 1/3**，绝不是"可忽略"。真实横撑是远小于塔肢
+        的构件，有图纸时应给 `tower_strut_box` 显式标定。
     release_deck_torsion
         是否解除主梁节点上的 `DOF4`（绕纵轴转角）定位约束。默认 ``False``
         = 原样镜像，既有归档与 NL 路径逐字节不变。
@@ -466,6 +764,18 @@ def mirror_to_dual_plane(
         默认 ``None`` = 不折算。**必须先给 `cross_box`**，否则没有截面可折算。
         模型横梁间距取梁线节点 x 间距的**中位数**（多跨桥的边跨分段会把均值
         拉偏，见 `_median_panel`）。
+    cross_deck
+        桥面板厚度与**有效翼缘宽度** ``(tt, bt)``（m）：把桥面板并作横梁的
+        上翼缘，按组合截面（`_t_section`）算 A / IY / IZ / J。默认 ``None``
+        = 横梁按裸箱形截面（即"横梁自己一件"）。
+
+        为什么必须有这一项才敢用 `cross_box`：真实横向分配靠的就是这块板。
+        裸横梁（0.6×2.0 m、A≈0.066 m²）比旧口径的「主梁半截面」软一个量级，
+        偏载差异挠度会从 44.6 mm 涨到 93.4 mm——那 2 倍差额正是被旧口径
+        借走的桥面板刚度。补上有效翼缘后两者才可比（H/I 族实测）。
+        ``bt`` 是**每道横梁实际分到的板宽**，乘折算根数后不能超过模型横梁
+        间距（否则同一块板被相邻两道横梁重复叠加，直接报错）。
+        必须与 `cross_box` 同时给。
     rib_braces
         拱桥双索面：是否在两片拱肋之间按站加横撑（真实拱桥必有，K 撑/一字
         撑）。默认 ``False`` = 不加，两片肋互不联系，此时 `(2,2)` 平面外定
@@ -489,6 +799,14 @@ def mirror_to_dual_plane(
         是独立构件，不能沿用拱肋截面（500 m 拱的拱肋箱 5×7 m/45 mm、A≈0.79 m²，
         15 道 24 m 等强横撑自重约 31 MN，与两片拱肋总重同量级，等于把拱圈压重
         一倍）。真实横撑是 1~2.5 m 高、16~24 mm 板的小箱，A≈0.1~0.3 m²。
+    rib_brace_form
+        横撑形式：``"single"``（一字撑，默认）/ ``"X"``（一字撑 + 相邻两站
+        之间一对交叉斜撑）。``"K"`` 未实现并会明确报错——K 撑需要的中间
+        节点只连平面内杆件、平面外转角没有刚度，无图纸时不能臆造拓扑
+        （理由见 `_normalize_brace_form`）。
+    rib_brace_diag_box
+        交叉斜撑的箱形截面 ``(b, h, tf, tw)``；默认 ``None`` = 与横撑同截面。
+        真实斜撑以轴力为主、通常比横撑细，可单独给。
 
     Returns
     -------
@@ -538,7 +856,11 @@ def mirror_to_dual_plane(
             raise ValueError(f"cross_spacing 必须为正数，收到 {cross_spacing!r}")
         panel = _median_panel(orig_elems, deck_etypes, node_by_id)
         lump = panel / float(cross_spacing)
-    cross_sec = _cross_section(cross_box, lump)
+    elif cross_deck is not None:
+        # 没折算也要知道模型横梁间距：它是"桥面板不重复计入"的判据上限
+        # （panel = 0 会让任何 bt 都判成重复，等于把合法用例全拦掉）。
+        panel = _median_panel(orig_elems, deck_etypes, node_by_id)
+    cross_sec, cross_extra = _cross_section(cross_box, lump, cross_deck, panel)
 
     cross_real = copy.deepcopy(base_real)
     cross_real.id = _max_id(out.reals) + 1
@@ -608,14 +930,20 @@ def mirror_to_dual_plane(
             if cur is None or st < cur:
                 first_stage_of_node[nd] = st
 
-    strut_ids: list[int] = []
-    strut_by_stage: dict[int, list[int]] = {}
-    strut_z: list[float] = []
+    strut: dict[str, Any] = {}
     if tower_struts:
-        strut_ids, strut_by_stage, strut_z = _add_tower_struts(
+        strut = _add_tower_struts(
             out, node_off,
             set(deck_nids) | {nid + node_off for nid in deck_nids},
-            tuple(tower_struts), first_stage_of_node)
+            tuple(tower_struts), first_stage_of_node,
+            self_weight=bool(strut_self_weight),
+            strut_box=(None if tower_strut_box is None
+                       else tuple(tower_strut_box)))
+    strut_ids = list(strut.get("ids") or [])
+    strut_by_stage = dict(strut.get("by_stage") or {})
+    strut_loads = dict(strut.get("loads") or {})
+    strut_weights = list(strut.get("weights") or [])
+    strut_z = list(strut.get("z") or [])
 
     # ---- 4c. 拱肋横撑（opt-in）：两片拱肋按站互联，并补横撑自重 ----
     brace_ids: list[int] = []
@@ -623,6 +951,13 @@ def mirror_to_dual_plane(
     brace_stations: list[int] = []
     brace_loads: dict[int, list[NodalLoad3D]] = {}
     brace_weights: list[float] = []
+    diag_ids: list[int] = []
+    diag_by_stage: dict[int, list[int]] = {}
+    diag_weights: list[float] = []
+    diag_lengths: list[float] = []
+    brace_form = "single"
+    diag_real_id = diag_etype_id = 0
+    diag_A = diag_IY = diag_IZ = 0.0
     if rib_braces:
         rib_ids = list(meta.get("arch_node_ids") or [])
         if len(rib_ids) < 2:
@@ -639,7 +974,10 @@ def mirror_to_dual_plane(
             step=int(rib_brace_step),
             skip_ends=bool(rib_brace_skip_ends),
             brace_box=tuple(rib_brace_box),
-            first_stage_of_node=first_stage_of_node)
+            first_stage_of_node=first_stage_of_node,
+            form=rib_brace_form,
+            diag_box=(None if rib_brace_diag_box is None
+                      else tuple(rib_brace_diag_box)))
         brace_ids = rib["ids"]
         brace_by_stage = rib["by_stage"]
         brace_stations = rib["stations"]
@@ -648,6 +986,14 @@ def mirror_to_dual_plane(
         brace_real_id = int(rib["real_id"])
         brace_etype_id = int(rib["etype_id"])
         brace_A, brace_IY, brace_IZ = rib["A"], rib["IY"], rib["IZ"]
+        brace_form = rib["form"]
+        diag_ids = rib["diag_ids"]
+        diag_by_stage = rib["diag_by_stage"]
+        diag_weights = rib["diag_weights"]
+        diag_lengths = rib["diag_lengths"]
+        diag_real_id = int(rib["diag_real_id"])
+        diag_etype_id = int(rib["diag_etype_id"])
+        diag_A, diag_IY, diag_IZ = rib["diag_A"], rib["diag_IY"], rib["diag_IZ"]
     else:
         brace_real_id = brace_etype_id = 0
         brace_A = brace_IY = brace_IZ = 0.0
@@ -748,13 +1094,15 @@ def mirror_to_dual_plane(
         s2.activate = list(s2.activate) + cross_by_stage.get(st.id, [])
         s2.activate = list(s2.activate) + strut_by_stage.get(st.id, [])
         s2.activate = list(s2.activate) + brace_by_stage.get(st.id, [])
+        s2.activate = list(s2.activate) + diag_by_stage.get(st.id, [])
         s2.loads = (
             [NodalLoad3D(node=ld.node, dof=ld.dof, value=ld.value * 0.5)
              for ld in st.loads]
             + [NodalLoad3D(node=ld.node + node_off, dof=ld.dof,
                            value=ld.value * 0.5)
                for ld in st.loads]
-            # 横撑自重：只在它的激活阶段加（累计荷载，不重复、不漏）
+            # 横撑/斜撑自重：只在它们的激活阶段加（累计荷载，不重复、不漏）
+            + list(strut_loads.get(st.id, []))
             + list(brace_loads.get(st.id, []))
         )
         s2.tensions = {
@@ -807,6 +1155,12 @@ def mirror_to_dual_plane(
         "tower_strut_ids": strut_ids,
         "tower_strut_z": strut_z,
         "tower_strut_by_stage": dict(strut_by_stage),
+        "tower_strut_weight_N": strut_weights,
+        "tower_strut_total_weight_N": float(sum(strut_weights)),
+        "tower_strut_A": float(strut.get("A") or 0.0),
+        "tower_strut_real_id": int(strut.get("real_id") or 0),
+        "tower_strut_etype_id": int(strut.get("etype_id") or 0),
+        "tower_strut_length": float((strut.get("lengths") or [0.0])[0]),
         "deck_torsion_released": released,
         "cross_real_id": cross_real.id,
         "cross_A": float(cross_real.A),
@@ -815,6 +1169,10 @@ def mirror_to_dual_plane(
         "cross_J": float(cross_real.J),
         "cross_lump": float(lump),
         "cross_med_panel": float(panel),
+        "cross_deck": (tuple(cross_extra["deck"])
+                       if cross_extra.get("deck") else None),
+        "cross_y_c": float(cross_extra.get("y_c") or 0.0),
+        "cross_A_bare": float(cross_extra.get("A_bare") or 0.0),
         "rib_brace_ids": brace_ids,
         "rib_brace_by_stage": dict(brace_by_stage),
         "rib_brace_stations": brace_stations,
@@ -825,6 +1183,17 @@ def mirror_to_dual_plane(
         "rib_brace_A": float(brace_A),
         "rib_brace_IY": float(brace_IY),
         "rib_brace_IZ": float(brace_IZ),
+        "rib_brace_form": brace_form,
+        "rib_brace_diag_ids": diag_ids,
+        "rib_brace_diag_by_stage": dict(diag_by_stage),
+        "rib_brace_diag_weight_N": diag_weights,
+        "rib_brace_diag_total_weight_N": float(sum(diag_weights)),
+        "rib_brace_diag_lengths": diag_lengths,
+        "rib_brace_diag_real_id": diag_real_id,
+        "rib_brace_diag_etype_id": diag_etype_id,
+        "rib_brace_diag_A": float(diag_A),
+        "rib_brace_diag_IY": float(diag_IY),
+        "rib_brace_diag_IZ": float(diag_IZ),
         "deck_torsion_dropped_22": len(drop_nodes),
         "deck_node_ids": [nid for nid in deck_nids]
                          + [nid + node_off for nid in deck_nids],

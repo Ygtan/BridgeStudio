@@ -1521,6 +1521,7 @@ class ModelDoc:
                 model, info, B=float(p["B"]), kind="cable_stayed",
                 half_real_ids=(1, 2), release_deck_torsion=True,
                 cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
+                cross_deck=_cross_deck_of(p),
             )
         # 派生量挂在外壳上：界面要支座 x 才能画红虚线，而 pydantic 契约里
         # 不该出现这种"只给界面用"的字段。
@@ -1581,6 +1582,7 @@ class ModelDoc:
                 model, info, B=float(p["B"]), kind="suspension",
                 half_real_ids=(1, 2), release_deck_torsion=True,
                 cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
+                cross_deck=_cross_deck_of(p),
             )
         self._info = dict(info)
         self._info["fpu"] = float(p.get("fpu", 1770.0)) * 1e6
@@ -1744,6 +1746,10 @@ class ModelDoc:
                                     or (0.5 * _ab, 0.4 * _ah, 0.020, 0.016)),
                 release_deck_torsion=bool(p.get("rib_braces", True)),
                 cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
+                cross_deck=_cross_deck_of(p),
+                rib_brace_form=str(p.get("rib_brace_form") or "single"),
+                rib_brace_diag_box=(None if p.get("rib_brace_diag_box") is None
+                                    else tuple(p["rib_brace_diag_box"])),
             )
         self._info = dict(info)
         self._info["fpu"] = float(p.get("cable_fpu", 1860.0)) * 1e6
@@ -3227,6 +3233,20 @@ def _cross_spacing_of(p: dict[str, Any]) -> float | None:
     if f <= 0.0:
         raise ValueError(f"cross_spacing 必须为正数，收到 {v!r}")
     return f
+
+
+def _cross_deck_of(p: dict[str, Any]) -> tuple[float, float] | None:
+    """参数里的桥面板 (板厚, 有效翼缘宽度) m；缺省 None = 横梁按裸箱形截面。"""
+    v = p.get("cross_deck")
+    if v is None or v == "":
+        return None
+    try:
+        tt, bt = (float(x) for x in v)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"cross_deck 必须是 (桥面板厚度, 有效翼缘宽度) 两个数，收到 {v!r}"
+        ) from None
+    return (tt, bt)
 
 
 def _note_cable_planes(text: str, p: dict[str, Any], notes: list[str]) -> None:

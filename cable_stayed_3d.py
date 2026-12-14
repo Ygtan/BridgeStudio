@@ -122,6 +122,13 @@ def build_cable_stayed_3d(
                                         # None = 旧口径（主梁半截面）。见
                                         # dual_plane_3d.mirror_to_dual_plane。
     cross_spacing: float | None = None,  # 真实横梁间距 m（折算等效根数）；需 cross_box
+    cross_deck: tuple[float, float] | None = None,
+                                        # 桥面板厚度与有效翼缘宽度 (tt, bt)；
+                                        # 并入横梁上翼缘（与 cross_box 同用）。
+    strut_self_weight: bool = True,      # 塔柱横撑是否计自重（A·ρ·g·B）
+    tower_strut_box: tuple[float, float, float, float] | None = None,
+                                        # 塔柱横撑独立截面 (b,h,tf,tw)；
+                                        # None = 沿用塔肢实常数（同截面）
     title: str = "双塔三跨斜拉桥",
 ) -> tuple[ModelSpec3D, dict]:
     """生成双塔三跨斜拉桥 ModelSpec3D（含成桥态工况）。
@@ -565,7 +572,11 @@ def build_cable_stayed_3d(
         model, model_meta = mirror_to_dual_plane(
             model, model_meta, B=B, kind="cable_stayed",
             half_real_ids=(1, 2), tower_struts=tower_struts,
+            strut_self_weight=bool(strut_self_weight),
+            tower_strut_box=(None if tower_strut_box is None
+                             else tuple(tower_strut_box)),
             cross_box=cross_box, cross_spacing=cross_spacing,
+            cross_deck=cross_deck,
             release_deck_torsion=(True if release_deck_torsion is None
                                   else bool(release_deck_torsion)))
         off, noff = model_meta["elem_offset"], model_meta["node_offset"]
