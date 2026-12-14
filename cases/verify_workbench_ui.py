@@ -98,9 +98,15 @@ def main() -> int:
                                       "types": "N,V,M"}]
     wc.apply_config(Holder(b1s), cfg_s)
     checks.append(("释放文本列解析", "*RELEASE" in b1s.to_dat()))
-    checks.append(("3D 温度不建假字段",
-                   "热膨胀系数" in wc.apply_config(
-                       Holder(_model3d()), cfg)["notes"][0]))
+    # 3D 温度已改由「专项分析」面板（optin_spec.temperature）承担：工作台这里
+    # 只许**指向**它，不许再建一份假字段，也不许悄悄改 .dat。
+    m3 = _model3d()
+    base3 = m3.to_dat()
+    rep3 = wc.apply_config(Holder(m3), cfg)
+    checks.append(("3D 温度改指专项分析面板（不建假字段）",
+                   any("专项分析" in n for n in rep3["notes"])
+                   and m3.uniform_temperature is None
+                   and m3.to_dat() == base3))
 
     # ---- 车辆 / 钢束 / 动力：只做数据位 ----
     b2 = _bridge()

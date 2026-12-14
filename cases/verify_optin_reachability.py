@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""能力可达性守卫 —— 「内核有的能力，前处理能设、后处理能看」三道闸。
+
+守的是什么
+----------
+本项目反复出现同一类不对称：**内核能算、`.dat` 能写、解析器也有，但没有
+界面入口**（`STABILITY=1` / `SHEAR3D` / `*TEMPERATURE` / `*CE` / `K0COUPLE`
+/ `OPTIMIZE=1` / `COOP_FIND=1` / `MAXLENITER`）。旧口径下这类缺口不会被
+任何守卫发现：`.dat` 逐位不变（因为没写）、结果为空（因为没算），看起来
+"一切正常"。本守卫把三段链路钉死：
+
+    前处理可达   optin_spec.SPECS 覆盖内核全部 opt-in 开关，且每条能写出 .dat
+    默认零污染   不勾任何一项 → 默认 `.dat` 逐字节不变（4 个 3D 桥型）
+    后处理可达   每条声明的结果键在 SolveResult 上真有字段；稳定路径有章有图
+
+八组检查
+--------
+[1] 注册表完整性（键唯一 / 控件合法 / `.dat` 记号非空）
+[2] 内核开关反向覆盖（一个都不许漏）
+[3] 默认零污染（4 个 3D 桥型逐字节）
+[4] 逐条生效（每条都真写进 `.dat`）
+[5] 非法组合中文拒绝（11 类）
+[6] 模型层预检复用（不复制第二套判据）
+[7] 后处理可达（结果字段 / 报告章 / 图 / 表）
+[8] 界面接线顺序（rebuild → 专项 → 求解）
+[9] 实机渲染（AppTest 真跑界面脚本：勾选框出现 / 默认真不勾 / 非法即停）
+
+不调内核、不写归档；`--live` 时才真跑一次稳定性全过程（约 10 s）。
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import model_doc as md                      # noqa: E402
+import optin_spec as O                      # noqa: E402
+import result_3d as R                       # noqa: E402
+
+RESULTS: list[tuple[bool, str, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    RESULTS.append((bool(ok), name, detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  {detail}" if detail else ""))
+
+
+def skip(name: str, why: str) -> None:
+    RESULTS.append((True, name, f"SKIP {why}"))
+    print(f"  SKIP  {name}  {why}")
+
+
+def read(p: str) -> str:
+    return (ROOT / p).read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- [1] 注册表
+
+
+def group_registry() -> None:
+    print("\n[1] 注册表完整性")
+    check("SPECS 非空", bool(O.SPECS), f"{len(O.SPECS)} 条")
+    keys = [s.key for s in O.SPECS]
+    check("条目键唯一", len(keys) == len(set(keys)), str(keys))
+    bad = [s.key for s in O.SPECS if not s.fields or not callable(s.apply)
+           or not callable(s.check)]
+    check("每条都有控件 / apply / check", not bad, str(bad))
+    no_sw = [s.key for s in O.SPECS if not s.switch]
+    check("每条都有 .dat 生效记号", not no_sw, str(no_sw))
+    dup = []
+    for s in O.SPECS:
+        fk = [f["key"] for f in s.fields]
+        if len(fk) != len(set(fk)):
+            dup.append(s.key)
+        for f in s.fields:
+            if f["type"] not in ("float", "int", "bool", "choice", "text"):
+                dup.append(f"{s.key}.{f['key']}")
+            if f["type"] in ("float", "int") and not ("min" in f and "max" in f):
+                dup.append(f"{s.key}.{f['key']}(缺 min/max)")
+            if f["type"] == "choice" and not f.get("choices"):
+                dup.append(f"{s.key}.{f['key']}(缺 choices)")
+    check("控件定义合法（类型/区间/选项）", not dup, str(dup))
+    d = O.default_config()
+    check("默认配置全关",
+          all(not v["enabled"] for v in d["items"].values()),
+          str([k for k, v in d["items"].items() if v["enabled"]]))
+    check("默认配置可归一化", O.normalize(d) == d)
+    check("未知键被丢弃", O.normalize({"items": {"不存在": {"enabled": True}}})
+          == d)
+
+
+# -------------------------------------------------------------- [2] 反向覆盖
+
+
+#: 内核 3D 侧全部 opt-in 开关（按 `input_format_3d.md` 与 `to_dat()` 的写出面
+#: 整理）。少登记一个，就意味着"内核有、程序里摸不到"的那种缺口会重新长出来。
+KERNEL_SWITCHES = {
+    "STABILITY=1": "非线性稳定全过程",
+    "*SHEAR3D": "Timoshenko 剪切变形",
+    "*TEMPERATURE": "3D 温度荷载",
+    "*ELEMENT_TEMPERATURE": "3D 逐单元温度",
+    "*CE": "约束方程",
+    "*CREEP": "徐变收缩",
+    "K0Y=": "无应力曲率",
+    "K0COUPLE=1": "κ0 与龄期徐变耦合",
+    "OPTIMIZE=1": "目标索力优化",
+    "MAXLENITER=": "索长迭代上限",
+    "SENSITIVITY=": "灵敏度口径",
+    "COOP_FIND=1": "协作体系定点迭代",
+    "MATKIND=": "材料非线性本构",
+}
+
+
+def group_coverage() -> None:
+    print("\n[2] 内核开关反向覆盖")
+    declared = set()
+    for s in O.SPECS:
+        declared.update(s.switch)
+    for tok, label in KERNEL_SWITCHES.items():
+        check(f"{label}（{tok}）已登记", tok in declared,
+              "" if tok in declared else "没有任何条目声明这个记号")
+    # 写出面确实存在：每个记号都能在 model_spec_3d / optin_spec 里找到写它的位置。
+    src = read("model_spec_3d.py") + read("optin_spec.py")
+    for tok in KERNEL_SWITCHES:
+        core = tok.strip("*=").split("=")[0]
+        check(f"{tok} 在写出面有落点", core in src, f"未找到 {core}")
+    check("条目数 ≥ 内核开关数 / 2（不是空架子）",
+          len(O.SPECS) >= len(KERNEL_SWITCHES) // 2, f"{len(O.SPECS)} 条")
+
+
+# -------------------------------------------------------------- [3] 零污染
+
+
+KINDS = ("cable_stayed", "suspension", "arch_3d", "grillage3d")
+
+
+def _doc(kind: str) -> md.ModelDoc:
+    return md.ModelDoc(kind, {}, dimension="3d")
+
+
+def group_default() -> None:
+    print("\n[3] 默认零污染（不勾任何一项 → .dat 逐字节不变）")
+    for kind in KINDS:
+        d = _doc(kind)
+        base = d.to_dat()
+        rep = O.apply_all(d, O.default_config())
+        same = d.to_dat() == base
+        check(f"{kind}：默认专项不改 .dat", same and not rep["applied"]
+              and not rep["errors"], f"applied={rep['applied']} err={rep['errors'][:1]}")
+    d = _doc("cable_stayed")
+    base = d.to_dat()
+    O.apply_all(d, None)
+    check("空配置（None）同样零污染", d.to_dat() == base)
+    # 只填不勾：必须进 notes，不能静默生效
+    cfg = O.default_config()
+    cfg["items"]["temperature"]["dT"] = 20.0
+    d2 = _doc("cable_stayed")
+    base2 = d2.to_dat()
+    rep2 = O.apply_all(d2, cfg)
+    check("填了参数但没勾选：不生效且如实点名",
+          d2.to_dat() == base2 and any("没有勾选" in n for n in rep2["notes"]),
+          str(rep2["notes"][:1]))
+
+
+# -------------------------------------------------------------- [4] 逐条生效
+
+
+def _mid_node(doc: md.ModelDoc) -> int:
+    nodes = sorted(doc.model.nodes, key=lambda n: n.x)
+    return nodes[len(nodes) // 2].id
+
+
+def _minimal(key: str, doc: md.ModelDoc) -> dict:
+    """每条专项的最小合法配置（用于证明它真能写进 .dat）。"""
+    nid = _mid_node(doc)
+    table = {
+        "temperature": {"dT": 20.0, "alpha": 1.0e-5},
+        "shear3d": {"KY": 0.85, "KZ": 0.85},
+        "stability": {"basis": "COMPLETION", "ctrl_node": nid, "ctrl_dof": 3,
+                      "loads": f"{nid} 3 -1e6"},
+        "ce": {"rows": "1 0.0 1 1 1.0 2 1 -1.0"},
+        "k0": {"k0y": 1.0e-4},
+        "creep": {"mode": "PHI", "phi": 1.5},
+        "optimize": {"objective": "MINMAXM"},
+        "matnl": {"mode": "STEEL", "fy": 3.45e8},
+        "cable_mode": {"mode": "TENSION", "max_len_iter": 10},
+    }
+    return table[key]
+
+
+def group_effect() -> None:
+    print("\n[4] 逐条生效（每条都真写进 .dat）")
+    for spec in O.SPECS:
+        kind = "cable_stayed" if spec.needs_cable else "grillage3d"
+        d = _doc(kind)
+        if spec.needs_stage_free:
+            # 这条只在**无阶段线性模型**上有效（3D 建造器一律产出阶段模型）：
+            # 清掉阶段与阶段荷载，拓扑/单元不动，模拟脚本里手工建的线性模型。
+            d.model.stages = []
+            d.model.loads = []
+        base = d.to_dat()
+        cfg = O.default_config()
+        cfg["items"][spec.key].update(
+            {"enabled": True, **_minimal(spec.key, d)})
+        rep = O.apply_all(d, cfg)
+        dat = d.to_dat()
+        hit = any(t in dat for t in spec.switch)
+        check(f"{spec.label}：写进 .dat（{spec.switch[0]}）",
+              not rep["errors"] and bool(rep["applied"]) and hit
+              and dat != base,
+              f"err={rep['errors'][:1]} applied={bool(rep['applied'])} hit={hit}")
+        # 只开这一项，不能顺手把别的段也写进来
+        others = [s for s in O.SPECS if s.key != spec.key
+                  and any(t in dat for t in s.switch if t not in spec.switch)]
+        check(f"{spec.label}：不串带其它专项段", not others,
+              str([s.key for s in others]))
+
+
+# -------------------------------------------------------------- [5] 负例
+
+
+def group_negative() -> None:
+    print("\n[5] 非法组合中文拒绝")
+    cases: list[tuple[str, str, dict, str]] = []
+
+    def add(kind: str, key: str, tag: str, vals: dict) -> None:
+        cases.append((kind, key, vals, tag))
+
+    add("grillage3d", "temperature", "温度：无温差", {})
+    add("cable_stayed", "shear3d", "Timoshenko：面积与系数全 0", {})
+    add("cable_stayed", "k0", "κ0：全 0", {})
+    add("cable_stayed", "ce", "CE：节点不存在",
+        {"rows": "1 0.0 999 1 1.0 2 1 -1.0"})
+    add("cable_stayed", "ce", "CE：项数不足", {"rows": "1 0.0 1 1 1.0"})
+    add("cable_stayed", "creep", "徐变：φ=0", {"mode": "PHI", "phi": 0.0})
+    add("cable_stayed", "optimize", "优化：体系守卫只给一条", {"deck_min": 0.2})
+    add("cable_stayed", "cable_mode", "MAXLENITER 用在 COMPLETION",
+        {"mode": "COMPLETION", "max_len_iter": 10})
+    add("suspension", "optimize", "悬索桥优化", {})
+    add("grillage3d", "stability", "3D 梁格没有 cable_bridge", {})
+
+    for kind, key, vals, tag in cases:
+        d = _doc(kind)
+        if key == "temperature":
+            # 温度只在无阶段线性模型上可用（见本组末尾三条），否则负例会被
+            # 「当前模型不适用」先拦掉、测不到真正要测的那条判据。
+            d.model.stages = []
+            d.model.loads = []
+        if key == "stability" and kind == "cable_stayed":
+            nid = _mid_node(d)
+            vals = {"basis": "COMPLETION", "ctrl_node": nid,
+                    "loads": f"{nid} 3 -1e6"}
+        cfg = O.default_config()
+        cfg["items"][key].update({"enabled": True, **vals})
+        rep = O.apply_all(d, cfg)
+        text = " ".join(rep["errors"])
+        cn = any("\u4e00" <= ch <= "\u9fff" for ch in text)
+        check(f"{tag}：中文拒绝", bool(rep["errors"]) and cn, text[:70])
+
+    # 稳定专项的三条专属负例（参考荷载消费面最容易被写错）
+    d = _doc("cable_stayed")
+    nid = _mid_node(d)
+    for tag, vals in (
+            ("稳定：REFERENCE 却填了增量荷载",
+             {"basis": "REFERENCE", "ctrl_node": nid, "loads": f"{nid} 3 -1e6"}),
+            ("稳定：COMPLETION 缺增量荷载",
+             {"basis": "COMPLETION", "ctrl_node": nid}),
+            ("稳定：缺控制点",
+             {"basis": "COMPLETION", "loads": f"{nid} 3 -1e6"}),
+            ("稳定：弧长不单调",
+             {"basis": "COMPLETION", "ctrl_node": nid, "ds0": 0.5,
+              "ds_min": 0.9, "ds_max": 1.0, "loads": f"{nid} 3 -1e6"}),
+    ):
+        d2 = _doc("cable_stayed")
+        cfg = O.default_config()
+        cfg["items"]["stability"].update({"enabled": True, **vals})
+        rep = O.apply_all(d2, cfg)
+        check(f"{tag}：中文拒绝", bool(rep["errors"]), " ".join(rep["errors"])[:70])
+
+    # 3D 温度的两个「写了也不生效」组合。判据只有一份（模块级常量），这里直接
+    # 打在写入面上：阶段模型内核 exit 3 拒绝，索承非线性内核整个忽略温度段
+    # （实测同模型开/关 20 ℃ 位移逐位相同、比值 1.0）。
+    from model_spec_3d import TEMP3D_CABLE_IGNORED, TEMP3D_STAGE_REJECT
+
+    for kind, want, tag in (("grillage3d", TEMP3D_STAGE_REJECT, "温度：3D 阶段模型"),
+                            ("cable_stayed", TEMP3D_CABLE_IGNORED, "温度：索承非线性内核")):
+        d3 = _doc(kind)
+        d3.model.uniform_temperature = 20.0
+        try:
+            d3.to_dat()
+            ok, det = False, "没有报错"
+        except ValueError as e:
+            ok, det = str(e) == want, str(e)[:50]
+        check(f"{tag}：写入前拦住（不静默当已加温度）", ok, det)
+
+    # 面板同步：这类模型上温度项干脆不出现（勾了只能拿到一条报错）
+    check("温度：阶段/索承模型的专项面板不含温度项",
+          all(s.key != "temperature" for s in O.for_doc(_doc("grillage3d")))
+          and all(s.key != "temperature" for s in O.for_doc(_doc("cable_stayed"))))
+    d4 = _doc("grillage3d")
+    d4.model.stages = []
+    d4.model.loads = []
+    check("温度：无阶段线性模型上仍可达（内核 8/8 验证过的那条路）",
+          any(s.key == "temperature" for s in O.for_doc(d4)))
+
+
+# ----------------------------------------------------- [6] 模型预检复用
+
+
+def group_model_check() -> None:
+    print("\n[6] 模型层预检复用（规则只有一份）")
+    check("ModelSpec3D.check_optins 存在",
+          hasattr(__import__("model_spec_3d").ModelSpec3D, "check_optins"))
+    src = read("optin_spec.py")
+    check("apply_all 调用 model.check_optins()", "model.check_optins()" in src)
+    check("optin_spec 不自己实现索承 opt-in 判据",
+          "def _validate_cable_optin" not in src
+          and "optRequested" not in src)
+    # 直接把 CE 改成坏节点，check_optins 必须拦住（证明预检真的跑在新字段上）
+    d = _doc("cable_stayed")
+    from model_spec_3d import ConstraintEquation3D, ConstraintEquationTerm3D
+
+    d.model.ces = [ConstraintEquation3D(
+        id=9, constant=0.0,
+        terms=[ConstraintEquationTerm3D(node=999, dof=1, coef=1.0),
+               ConstraintEquationTerm3D(node=1, dof=1, coef=-1.0)])]
+    try:
+        d.model.check_optins()
+        ok, detail = False, "没有报错"
+    except ValueError as e:
+        ok, detail = "不存在" in str(e), str(e)[:60]
+    check("check_optins 拦住坏节点 CE", ok, detail)
+    # 剪切全 0 也要拦：内核会按零剪切刚度装配
+    d2 = _doc("cable_stayed")
+    d2.model.shear3d = True
+    for r in d2.model.reals:
+        r.ASY = r.ASZ = r.KY = r.KZ = 0.0
+    try:
+        d2.model.check_optins()
+        ok2, detail2 = False, "没有报错"
+    except ValueError as e:
+        ok2, detail2 = "剪切" in str(e), str(e)[:60]
+    check("check_optins 拦住零剪切刚度", ok2, detail2)
+
+
+# -------------------------------------------------------- [7] 后处理可达
+
+
+def group_postprocess() -> None:
+    print("\n[7] 后处理可达（结果字段 / 报告章 / 图 / 表）")
+    fields = set(getattr(R.SolveResult, "__dataclass_fields__", {}))
+    for spec in O.SPECS:
+        for out in spec.outputs:
+            if not out or out == "beam":
+                continue
+            check(f"{spec.label} → SolveResult.{out}",
+                  out in fields, "" if out in fields else "没有这个字段")
+    rpt = read("report_3d.py")
+    check("报告有「极值点稳定路径」章", "极值点稳定路径" in rpt)
+    check("该章挂 λ–u 图", "STABILITY_FIGURE_KEY in figs" in rpt)
+    check("该章写 BASIS 不可比的口径", "不得跨案例比较" in rpt)
+    check("稳定性图为球面弧长路径（非空图函数存在）",
+          "def figure_stability_path" in rpt)
+    res = read("result_3d.py")
+    check("逐表：稳定性路径表", "stability_path_table" in res)
+    check("逐表：剪切参数明细", "shear3d_table" in res)
+    check("逐表：影响面控制值", "influence_surface_table" in res)
+    check("报告登记「专项分析与计算参数」章", "专项分析与计算参数" in rpt)
+    # describe() 必须能从模型反推，且默认模型为空
+    d = _doc("cable_stayed")
+    check("describe()：默认模型为空", O.describe(d.model) == [],
+          str(O.describe(d.model))[:60])
+    cfg = O.default_config()
+    nid = _mid_node(d)
+    cfg["items"]["stability"].update({"enabled": True, "basis": "COMPLETION",
+                                      "ctrl_node": nid,
+                                      "loads": f"{nid} 3 -1e6"})
+    O.apply_all(d, cfg)
+    lines = O.describe(d.model)
+    check("describe()：开后能登记到稳定全过程",
+          any("非线性稳定全过程" in x for x in lines), str(lines)[:80])
+    # 解析侧：COMPLETION 基准的段写在主结果文件里，必须能被读到
+    src = read("fem_eigen_cable.py")
+    check("COMPLETION 基准的 [STABILITY] 从主结果文件回落解析",
+          "_read_stability_in_result" in src and "result_file=result" in src)
+
+
+# -------------------------------------------------------- [8] 界面接线
+
+
+def group_ui() -> None:
+    print("\n[8] 界面接线顺序")
+    app = read("app.py")
+    i_val = app.find("_errs = doc.validate()")
+    i_apply = app.find("optin_spec.apply_all(doc, oi_cfg)")
+    i_solve = app.find("ui_3d.render(doc, wb_cfg)")
+    check("app.py：专项应用在 rebuild 之后", 0 <= i_val < i_apply,
+          f"validate@{i_val} apply@{i_apply}")
+    check("app.py：专项应用在求解之前", 0 <= i_apply < i_solve,
+          f"apply@{i_apply} solve@{i_solve}")
+    check("app.py：专项报错即停（不带着错跑）",
+          'if _oi_rep.get("errors")' in app and "st.stop()" in app[i_apply:i_apply + 900])
+    ui = read("ui_optins.py")
+    check("面板有勾选与启用计数", "已启用" in ui and "checkbox" in ui)
+    check("面板把边界写在控件旁", "spec.boundary" in ui)
+    wb = read("ui_workbench.py")
+    check("工作台对 3D 隐藏温度表（不许两处都能设）",
+          "getattr(doc, \"is_3d\", False)" in wb.replace("'", '"')
+          and "3D 温度荷载在" in wb)
+    check("工作台 3D 温度给出指向而非静默",
+          "②B-2 专项分析" in wb)
+
+
+# ------------------------------------------------------------ [9] 实机渲染
+
+
+def group_live_ui() -> None:
+    """真跑一次界面脚本（AppTest）：静态源码看着对，不代表控件真能渲染出来。
+
+    这一类缺陷在本项目出现过：面板代码写好了，但控件被放进一个条件分支里、
+    在目标桥型下整块不渲染，静态检查全绿而用户什么都看不到。所以这里断三件
+    事——勾选框真出现、默认真不勾、勾了非法配置界面真停下（而不是带着错跑）。
+    """
+    print("\n[9] 实机渲染（AppTest 真跑界面脚本）")
+    try:
+        from streamlit.testing.v1 import AppTest
+    except Exception as e:                                  # pragma: no cover
+        skip("AppTest 实机渲染", f"不可用：{type(e).__name__}: {e}")
+        return
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=300)
+    at.session_state["doc"] = md.ModelDoc("cable_stayed", {}, dimension="3d")
+    at.run()
+    check("实机：三维索承模型界面 0 异常",
+          not at.exception, str([str(e.value)[:80] for e in at.exception])[:120])
+    labels = [c.label for c in at.checkbox]
+    lack = [s.label for s in O.for_doc(at.session_state["doc"])
+            if not any(x.startswith(s.label) for x in labels)]
+    check(f"实机：{len(O.for_doc(at.session_state['doc']))} 条专项全部渲染出勾选框",
+          not lack, str(lack))
+    on = [c.key for c in at.checkbox if c.key and c.key.startswith("oi") and c.value]
+    check("实机：默认一项都不勾", not on, str(on))
+    pre = at.session_state["doc"].to_dat()
+    check("实机：默认渲染不动 .dat",
+          pre == md.ModelDoc("cable_stayed", {}, dimension="3d").to_dat())
+    # 勾一项需要参数的（约束方程没填边界条件）→ 必须当场中文报错并停住
+    key = "oicable_stayed0_ce_on"
+    at.checkbox(key=key).check().run()
+    errs = [str(e.value) for e in at.error]
+    check("实机：勾选生效（复选框回读为真）",
+          at.checkbox(key=key).value is True)
+    check("实机：非法专项配置当场中文报错并停下",
+          any("约束方程" in e or "CE" in e for e in errs), str(errs)[:100])
+    # 清空 → 回到全关，.dat 回到默认
+    at.button(key="oicable_stayed0_clear").click().run()
+    on2 = [c.key for c in at.checkbox if c.key and c.key.startswith("oi") and c.value]
+    check("实机：「清空全部专项」把配置清回全关", not on2, str(on2))
+
+
+# ---------------------------------------------------------------- main
+
+
+def main() -> int:
+    print("=" * 74)
+    print("  能力可达性守卫 — 内核有 → 前处理能设 → 后处理能看")
+    print("=" * 74)
+    group_registry()
+    group_coverage()
+    group_default()
+    group_effect()
+    group_negative()
+    group_model_check()
+    group_postprocess()
+    group_ui()
+    group_live_ui()
+
+    n_pass = sum(1 for ok, _, _ in RESULTS if ok)
+    n_all = len(RESULTS)
+    print("\n" + "-" * 74)
+    print(f"  {n_pass}/{n_all} PASS")
+    if n_pass != n_all:
+        print("  失败项：")
+        for ok, name, detail in RESULTS:
+            if not ok:
+                print(f"    - {name}  {detail}")
+    print("-" * 74)
+    return 0 if n_pass == n_all else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

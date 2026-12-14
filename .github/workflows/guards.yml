@@ -323,6 +323,9 @@ jobs:
       - name: 8ax/9 索力回读口径守卫（§61 目标回显 vs 平衡力）
         run: python cases/verify_cable_tension_readback.py
 
+      - name: 8ay/9 能力可达性守卫（§75 前处理可达 + 默认零污染 + 后处理可达 + 实机渲染）
+        run: python cases/verify_optin_reachability.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all
