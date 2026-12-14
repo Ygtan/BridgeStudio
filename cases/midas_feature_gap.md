@@ -168,7 +168,7 @@ Midas 非线性 API/GUI 通道仍不可用，不宣称 FEM≡Midas；回退荷�
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | A4 施工线形控制、预拱度真实变形 | P | FEM 有 κ0/制造线形辅助，非完整闭环 | P2 |
-| A5 调索、未知荷载系数优化 | P/Y（opt-in 目标传递 + 多目标闭环） | FEM 有目标索力优化与迭代；**§49** 已把 Midas PTNS+ULFC 的 TRUSS 等式目标转成 FEM 阶段目标索力，DB 本体 14/14 LIVE + FEM 真跑命中；**§51** 三目标一次调索闭环 8/8 LIVE，逐索残差 ≤1.39e-6。Midas 优化因子/调谐结果表不可读，不宣称 FEM≡Midas 优化结果 | 保持 P；目标函数/加权/符号、不等式约束、Midas 迭代调谐结果仍边界 |
+| A5 调索、未知荷载系数优化 | P/Y（opt-in 目标传递 + 多目标闭环） | FEM 有目标索力优化与迭代；**§49** 已把 Midas PTNS+ULFC 的 TRUSS 等式目标转成 FEM 阶段目标索力，DB 本体 14/14 LIVE + FEM 真跑命中；**§51** 三目标一次调索闭环 8/8 LIVE，逐索残差 ≤1.39e-6。**§70 已确证（2026-12-14）**：Midas API 侧**没有优化通道**——ULF/ULFG/ULC/CC/CABLECONTROL/TUNE/TUNING/CAGEOPT 端点全 404，UNKNOWNLOADFACTOR/LOADFACTOR/CABLECONTROL/TUNINGRESULT 结果表报 `error creating utbl`（表类型不存在），ANAL/ANOPT/ANCTL/NLGEOM 也全 404（开不了几何非线性）；§49 所说的「PTNS+ULFC」只有 GUI 入口。故改为「Midas 当独立目标函数求值器」验候选排序：T* 17.05 MN·m 最小、T*×1.05 17.06、T*×0.95 27.21、基线 35.50、均匀索力 78.52（比基线还差 2.21 倍）。同索力两侧绝对值差 10.4%/19.5%，**不宣称 FEM≡Midas 优化结果** | 保持 P；目标函数/加权/符号、不等式约束、Midas 迭代调谐结果仍边界（API 侧不可达，只能 GUI） |
 | A6 高级梁格法（Hambly/折面/空间网格） | P/N | FEM 有梁格/箱梁截面能力，缺 Midas 全套自动梁格建模助手 | P1/P2 |
 | A8 轨道-结构相互作用 | N | 无轨道分析模块 | 场景驱动 |
 | M5 钢束快速生成器 | P/N | 同 G07：P1-5 已有按跨/横向偏移批量生成几何；§46 只补 Midas TDNA/TDNT → `TendonDef` 数据口径 Converter（12/12 LIVE），仍无 Midas 钢束库与 PSC 向导 | 保持边界 |
