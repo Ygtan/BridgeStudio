@@ -1499,9 +1499,10 @@ class ModelDoc:
         """七自由度薄壁梁（BEAM7）：约束扭转 / 竖向纯弯的 φ、双力矩算例。
 
         为什么单独一个建造器而不是把别的桥型改成 BEAM7：
-        - BEAM7 的第 7 自由度是绕杆轴的翘曲率 φ=dθx/dx，**网格/梁格**里一个
-          节点连 >2 根梁时 FEM-Eigen 会堆损坏（`0xC0000374`，本机实测，合并
-          etype 也崩）——所以这里只造**链状**梁；
+        - 建造器只造**链状**梁：BEAM7 的第 7 自由度是绕杆轴的翘曲率
+          φ=dθx/dx，一个节点连 >2 根梁时"翘曲率相不相等"没有物理解释
+          （内核在网格上曾因 `uTotal` 越界写而堆损坏 `0xC0000374`，该 bug 已
+          修，但**梁格的 BEAM7 语义**仍不是本项目要宣称的能力）；
         - `example_3d_report` 只读顶层 `*CLOAD`，而阶段内核只读 `*STAGE_LOAD`。
           这里造单阶段模型并 `with_top_loads_from_stages()` 双写同一组荷载，
           两个入口读到的是同一份，主解与 φ/B 明细才是同一个基准。
@@ -1554,12 +1555,16 @@ class ModelDoc:
         q = float(p.get("torque") or 0.0) * 1e3
         dof = 4 if torsion else 3                       # 4=绕杆轴扭转，3=竖向
         val = q if torsion else -1.0e4
-        # **不写 ACTIVATE 列表**：BEAM7 + 显式 `ACTIVE=1,2,…,n` 会让 FEM-Eigen
-        # 堆损坏（`0xC0000374`，本机实测：同模型只把 ACTIVE 去掉就正常）。
-        # 不写即内核默认「全激活」，正是本算例要的。多阶段 + 部分激活 + BEAM7
-        # 是内核缺陷区，前处理不提供那条路径。
-        stages = [Stage3D(id=1, loads=[NodalLoad3D(node=n + 1, dof=dof,
-                                                   value=val)])]
+        # **必须显式写全覆盖 ACTIVE 列表**：内核 `solveModel3DStages` 的 active
+        # 标志初值是 0，只按 `st.activate` 置 1——不写 ACTIVE 的阶段**一个单元
+        # 都不激活**，主解是全零（没有任何报错），而 `example_3d_report` 读顶层
+        # `*CLOAD` 照旧给出 φ/B，于是"报告有数、主解是 0"能同时成立。
+        # 早期版本正是踩了这个坑：当时以为"不写 = 全激活"，还因为写 ACTIVE 会
+        # 崩溃（内核 `uTotal` 用 array<double,6> 越界写第 7 个分量，堆损坏
+        # `0xC0000374`）而选择不写。内核已修（array<double,7>），这里必须写全。
+        stages = [Stage3D(id=1,
+                          activate=[e.id for e in elements],
+                          loads=[NodalLoad3D(node=n + 1, dof=dof, value=val)])]
         kind_txt = "约束扭转" if torsion else "竖向纯弯"
         sup_txt = "悬臂" if cantilever else "简支"
         self._info = {

@@ -98,7 +98,7 @@
   INPUT FILE COPY MODE (-c)    = COPY
 
  RELEASE= Release 18.0         BUILD= 18.0      UP20161219   VERSION=WINDOWS x64 
- CURRENT JOBNAME=cb3d01_3span_b4  18:27:57  NOV 13, 2026 CP=      0.188
+ CURRENT JOBNAME=cb3d01_3span_b4  19:01:36  DEC 14, 2026 CP=      0.203
 
      1  /BATCH  
      2  /TITLE,CB3D01 three-span box beam 3D 3x30m nodalized UDL - BEAM4
@@ -108,7 +108,7 @@
      6  R,1,0.478,3.37510373333,0.414799583333,2,8,0.0  
      7  ! RMORE: ISTRN, IXX(=J torsion constant), SHEARZ, SHEARY, SPIN, ADDMAS  
      8  ! SHEARZ/SHEARY=0 -> no transverse shear, pure Euler-Bernoulli  
-     9  RMORE,0.0,1.18862715755,0.0,0.0,0.0,0.0 
+     9  RMORE,0.0,1.18862715755,0,0,0.0,0.0 
     10  REAL,1  
     11  MP,EX,1,206000000000
     12  MP,PRXY,1,0.3   
@@ -324,7 +324,7 @@
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   18:27:57  NOV 13, 2026 CP=      0.250
+ 00000000  VERSION=WINDOWS x64   19:01:36  DEC 14, 2026 CP=      0.281
 
  CB3D01 three-span box beam 3D 3x30m nodalized UDL - BEAM4                     
 
@@ -598,7 +598,7 @@
   REAL= -30000.0000       IMAG=  0.00000000    
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.250
+ ***** ROUTINE COMPLETED *****  CP =         0.281
 
 
 
@@ -612,7 +612,7 @@
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   18:27:57  NOV 13, 2026 CP=      0.250
+ 00000000  VERSION=WINDOWS x64   19:01:36  DEC 14, 2026 CP=      0.281
 
  CB3D01 three-span box beam 3D 3x30m nodalized UDL - BEAM4                     
 
@@ -625,7 +625,7 @@
    ANALYSIS TYPE . . . . . . . . . . . . . . . . .STATIC (STEADY-STATE)
    GLOBALLY ASSEMBLED MATRIX . . . . . . . . . . .SYMMETRIC  
 
- *** NOTE ***                            CP =       0.250   TIME= 18:27:57
+ *** NOTE ***                            CP =       0.281   TIME= 19:01:36
  Present time 0 is less than or equal to the previous time.  Time will   
  default to 1.                                                           
 
@@ -644,14 +644,14 @@
 
 
  Range of element maximum matrix coefficients in global coordinates
- Maximum = 9.270284921E+11 at element 30.                                
- Minimum = 9.270284921E+11 at element 30.                                
+ Maximum = 9.270284921E+11 at element 29.                                
+ Minimum = 9.270284921E+11 at element 29.                                
 
    *** ELEMENT MATRIX FORMULATION TIMES
      TYPE    NUMBER   ENAME      TOTAL CP  AVE CP
 
         1        30  BEAM4         0.000   0.000000
- Time at end of element matrix formulation CP = 0.28125.                 
+ Time at end of element matrix formulation CP = 0.3125.                  
 
  SPARSE MATRIX DIRECT SOLVER.
   Number of equations =         178,    Maximum wavefront =     12
@@ -659,7 +659,7 @@
   Memory required for in-core solution     =     0.149 MB
   Memory required for out-of-core solution =     0.125 MB
 
- *** NOTE ***                            CP =       0.328   TIME= 18:27:57
+ *** NOTE ***                            CP =       0.422   TIME= 19:01:37
  The Sparse Matrix Solver is currently running in the in-core memory     
  mode.  This memory mode uses the most amount of memory in order to      
  avoid using the hard drive as much as possible, which most often        
@@ -693,13 +693,13 @@
  FINISH SOLUTION PROCESSING
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.438
+ ***** ROUTINE COMPLETED *****  CP =         0.578
 
 
 
  *** ANSYS - ENGINEERING ANALYSIS SYSTEM  RELEASE Release 18.0     18.0     ***
  ANSYS Multiphysics                                
- 00000000  VERSION=WINDOWS x64   18:27:57  NOV 13, 2026 CP=      0.438
+ 00000000  VERSION=WINDOWS x64   19:01:37  DEC 14, 2026 CP=      0.609
 
  CB3D01 three-span box beam 3D 3x30m nodalized UDL - BEAM4                     
 
@@ -707,7 +707,7 @@
 
           ***** ANSYS RESULTS INTERPRETATION (POST1) *****
 
- *** NOTE ***                            CP =       0.438   TIME= 18:27:57
+ *** NOTE ***                            CP =       0.609   TIME= 19:01:37
  Reading results into the database (SET command) will update the current 
  displacement and force boundary conditions in the database with the     
  values from the results file for that load set.  Note that any          
@@ -882,7 +882,7 @@
  EXIT THE ANSYS POST1 DATABASE PROCESSOR
 
 
- ***** ROUTINE COMPLETED *****  CP =         0.500
+ ***** ROUTINE COMPLETED *****  CP =         0.672
 
 
 
@@ -895,7 +895,7 @@
 +--------------------- A N S Y S   S T A T I S T I C S ------------------------+
 
 Release: Release 18.0       Build: 18.0       Update: UP20161219   Platform: WINDOWS x64 
-Date Run: 11/13/2026   Time: 18:27     Process ID: 1880
+Date Run: 12/14/2026   Time: 19:01     Process ID: 25648
 Operating System: Windows 10  (Build: 19045)
 
 Processor Model:         Intel(R) Core(TM) i7-3770 CPU @ 3.40GHz
@@ -916,17 +916,17 @@ GPU Acceleration: Not Requested
 Job Name: cb3d01_3span_b4
 Working Directory: D:\AI-work\BridgeStudio\cases\CB3D01_three_span_box_beam_3d
 
-Total CPU time for main thread                    :        0.4 seconds
+Total CPU time for main thread                    :        0.6 seconds
 Total CPU time summed for all threads             :        0.8 seconds
 
 Elapsed time spent pre-processing model (/PREP7)  :        0.0 seconds
 Elapsed time spent solution - preprocessing       :        0.0 seconds
-Elapsed time spent computing solution             :        0.1 seconds
+Elapsed time spent computing solution             :        0.2 seconds
 Elapsed time spent solution - postprocessing      :        0.0 seconds
 Elapsed time spent post-processing model (/POST1) :        0.0 seconds
  
 Equation solver used                              :            Sparse (symmetric)
-Equation solver computational rate                :        4.1 Mflops
+Equation solver computational rate                :        4.0 Mflops
 
 Maximum total memory used                         :       10.0 MB
 Maximum total memory allocated                    :     2112.0 MB
@@ -950,7 +950,7 @@ Total physical memory available                   :         16 GB
  |                                                                           |
  |---------------------------------------------------------------------------|
  |                                                                           |
- |        CP Time      (sec) =          0.797       Time  =  18:27:58        |
- |        Elapsed Time (sec) =          5.000       Date  =  11/13/2026      |
+ |        CP Time      (sec) =          0.844       Time  =  19:01:37        |
+ |        Elapsed Time (sec) =          5.000       Date  =  12/14/2026      |
  |                                                                           |
  *---------------------------------------------------------------------------*

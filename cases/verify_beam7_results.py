@@ -110,9 +110,10 @@ def main() -> int:
                    {"beam7_warping_dof", "beam7_bimoment"} <= set(b7res.tables())))
 
     # 建造器（界面入口）：ModelDoc("beam7") 必须造出**链状全 BEAM7** 模型，
-    # 且**不写 ACTIVATE 列表**——BEAM7 + 显式 `ACTIVE=1,2,…,n` 会让
-    # FEM-Eigen 堆损坏（0xC0000374，实测：同模型只把 ACTIVE 去掉就正常）。
-    # 这条把「前处理能实现」钉在建造器上：界面里有这个桥型、默认参数可算。
+    # 且阶段必须写**全覆盖的 ACTIVATE 列表**——内核 `solveModel3DStages` 的
+    # active 初值是 0，只按 `st.activate` 置 1：不写 ACTIVE 的阶段一个单元都
+    # 不激活，主解全零而不报错（而 `example_3d_report` 读顶层 `*CLOAD` 仍给出
+    # φ/B，"报告有数、主解是 0"能同时成立）。这条把「真算」钉在建造器上。
     import model_doc as md
 
     bdoc = md.ModelDoc("beam7", {}, dimension="3d")
@@ -123,8 +124,10 @@ def main() -> int:
     checks.append(("建造器：导出 BEAM7 单元", "BEAM7" in bdat))
     checks.append(("建造器：IW 按截面自动 >0",
                    bool(bm.reals) and all(r.IW > 0 for r in bm.reals)))
-    checks.append(("建造器：不写 ACTIVE 列表（内核缺陷区）",
-                   "ACTIVE=" not in bdat))
+    _all_eids = {e.id for e in bm.elements}
+    checks.append(("建造器：阶段写全覆盖 ACTIVATE（缺了主解全零）",
+                   all(set(s.activate) == _all_eids for s in bm.stages)
+                   and bdat.count("ACTIVE=") == len(bm.stages)))
     checks.append(("建造器：顶层与阶段荷载双写",
                    "*CLOAD" in bdat and "*STAGE_LOAD" in bdat))
     checks.append(("建造器：自然语言分类到 beam7×3d",
@@ -168,6 +171,19 @@ def main() -> int:
                            bool(r2.beam7.get("has_bimoment")) and bool(nd)))
             checks.append(("建造器真跑：θ(L) 对闭式（rel<1e-4）",
                            abs(th - ex2) / abs(ex2) < 1e-4))
+            # 主解（阶段线性内核）必须**真算出位移**：这条守的是"只要 φ/B 那张
+            # 表有数、主解全 0 也算通过"的假支持——上一版建造器不写 ACTIVATE
+            # 时正是如此（disp 全 0，report 的 φ/B 却是对的）。
+            # `final_disp` 的键是 (节点, 自由度 1~6)，不是定长元组：用 (tip, 4)
+            # 取绕杆轴转角，别按位置下标取（0 基下会差一位，读到 Mz 方向）。
+            _fd = {(int(n), int(d)): float(v)
+                   for (n, d), v in (r2.final_disp or {}).items()}
+            _tip_id = max((n for (n, _d) in _fd), default=0)
+            _rx = _fd.get((_tip_id, 4), 0.0)
+            _mx = max((abs(v) for v in _fd.values()), default=0.0)
+            checks.append(("建造器真跑：主解真有位移（不是全 0）", _mx > 1e-9))
+            checks.append(("建造器真跑：主解 θ(L) 对闭式（rel<1e-4）",
+                           abs(_rx - ex2) / abs(ex2) < 1e-4))
             checks.append(("建造器真跑：报告出 BEAM7 章",
                            any("七自由度" in str(b.get("text", ""))
                                for b in __import__("report_3d").build_document(
