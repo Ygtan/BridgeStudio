@@ -24,6 +24,16 @@ C3 的 `plane_groups` 只解决了"索怎么配对"。当时**双索面模型本
    扭转锁死（偏载差异挠度 0.29 mm vs 解除后 44.6 mm，差 150 倍），故参数化
    建造器的双索面默认解除（`release_deck_torsion=None → True`）。
 
+第 71 条再加两件事（G/H 族，同样是 opt-in、默认逐字节不变）：
+
+5. **横梁截面必须能按真实梁高/间距标定**：旧口径把横梁写成「主梁半截面」
+   （斜拉算例里是 4.23 m² 的混凝土箱），真实横梁是 0.6×2.0 m、A≈0.066 m²
+   的独立小箱。`cross_box` 给截面、`cross_spacing` 折算等效根数；实测只改
+   扭转（偏载差 2.09 倍）、不改竖向（平均挠度差 0.1%）。
+6. **拱桥双索面必须有横向联系**：`rib_braces` 在建好的拱肋节点上每站加一道
+   横撑（独立小箱截面、自重写进激活阶段），有它才允许删 `(2,2)` 平面外定位、
+   解除主梁 `(4,4)`——F3 那条「拱桥仍保留」的登记项由此关闭。
+
 判据分族
 --------
 A 契约与几何：默认哈希不变；节点/单元/索数；y=±B/2；横梁；横撑标高与激活
@@ -33,6 +43,11 @@ B 静力等价与对称：全阶段 Newton 收敛、成桥态调索达标；180�
 C 分组：96 索 → 24 个 4 元组，0 partial；几何偏差全 0
 D 反演闭环：小双索面（32 索 → 8 组）真反演，组内 L0 逐位相同、解场对称
 E 扭转口径 tripwire：解除/不解除 (4,4) 的偏载差异挠度，差 150 倍
+F NL 路径（model_doc）三族统一：斜拉/悬索/拱双索面主梁 (4,4) 全部解除
+G 横梁截面标定（第 71 条）：cross_box 真实箱形截面 / cross_spacing 折算等效
+  根数；只改扭转不改竖向（偏载差 2.09 倍、平均挠度差 0.1%）；非法参数硬拦
+H 拱桥横向联系（第 71 条）：15 道拱肋横撑（每站一道、独立小箱）、自重写进
+  激活阶段、18 阶段收敛、横向风载下两片肋同步（无横撑时 (2,2) 锁死恒 0）
 
 用法::
 
@@ -56,6 +71,8 @@ for p in (str(ROOT), str(HERE)):
         sys.path.insert(0, p)
 
 from cable_stayed_3d import build_cable_stayed_3d               # noqa: E402
+from arch_3d import build_arch_3d                               # noqa: E402
+from dual_plane_3d import mirror_to_dual_plane                  # noqa: E402
 from env_config import ENV                                      # noqa: E402
 from fem_eigen_stage_nl import solve_stages_nonlinear           # noqa: E402
 from model_spec_3d import Boundary3D, NodalLoad3D, Stage3D      # noqa: E402
@@ -112,6 +129,47 @@ def _deck_end(m, eid: int) -> object:
     nm, em = _node_map(m), _elem_map(m)
     a, b = nm[em[eid].n1], nm[em[eid].n2]
     return a if abs(a.z) <= abs(b.z) else b
+
+
+def _box_props(b: float, h: float, tf: float, tw: float) -> tuple[float, float, float]:
+    """箱形截面 (A, IY 强轴, IZ 弱轴) 解析值，供 cross_box 核对。"""
+    hw = h - 2.0 * tf
+    A = 2.0 * b * tf + 2.0 * hw * tw
+    IY = (2.0 * (b * tf ** 3 / 12.0 + b * tf * ((h - tf) / 2.0) ** 2)
+          + 2.0 * (tw * hw ** 3 / 12.0))
+    IZ = (tf * b ** 3 / 6.0 + hw * tw ** 3 / 6.0
+          + 0.5 * hw * tw * (b - tw) ** 2)
+    return A, IY, IZ
+
+
+def _with_ecc_stage(m, q: float):
+    """复制模型并在成桥态之后追加一个单侧偏载阶段（只加 y 较小的一片）。
+
+    与 E 族同一荷载口径：节点力按所在梁段的受荷宽度（trib）分配，
+    成桥结构上一次加载。
+    """
+    mm = copy.deepcopy(m)
+    deck = [n for n in mm.nodes if abs(n.z) < 1e-9]
+    ys = sorted({round(float(n.y), 9) for n in deck})
+    y_load = ys[0]
+    xs = sorted({round(float(n.x), 9) for n in deck
+                 if abs(float(n.y) - y_load) < 1e-9})
+    st = copy.deepcopy(mm.stages[-1])
+    st.id = mm.stages[-1].id + 1
+    st.time = mm.stages[-1].time + 7.0
+    st.activate, st.tensions = [], {}
+    loads = []
+    for n in deck:
+        if abs(float(n.y) - y_load) > 1e-9:
+            continue
+        x = round(float(n.x), 9)
+        i = xs.index(x)
+        left = (x - xs[i - 1]) / 2.0 if i > 0 else 0.0
+        right = (xs[i + 1] - x) / 2.0 if i + 1 < len(xs) else 0.0
+        loads.append(NodalLoad3D(node=n.id, dof=3, value=-q * (left + right)))
+    st.loads = loads
+    mm.stages = list(mm.stages) + [st]
+    return mm
 
 
 # ------------------------------------------------------------------ A 契约
@@ -415,25 +473,8 @@ def fam_e() -> None:
     def ecc(locked: bool) -> tuple[float, float]:
         """``locked=True`` = 保留 (4,4)（旧口径）；``False`` = 建造器默认（解除）。"""
         d, _dm = _build(2, release_deck_torsion=(False if locked else None))
-        m = copy.deepcopy(d)
-        xs = sorted({round(float(n.x), 9) for n in m.nodes if abs(n.z) < 1e-9})
-
-        def trib(x: float) -> float:
-            i = xs.index(x)
-            left = (x - xs[i - 1]) / 2 if i > 0 else 0.0
-            right = (xs[i + 1] - x) / 2 if i + 1 < len(xs) else 0.0
-            return left + right
-
-        st = copy.deepcopy(m.stages[-1])
-        st.id = m.stages[-1].id + 1
-        st.time = m.stages[-1].time + 7.0
-        st.activate, st.tensions = [], {}
         # 偏载：只在 y=-B/2 一片加 q（同一座桥单侧受荷），已是成桥结构上的工况
-        st.loads = [NodalLoad3D(node=n.id, dof=3,
-                               value=-KW["q_deck"] * trib(round(float(n.x), 9)))
-                    for n in m.nodes
-                    if abs(n.y + B_TOTAL / 2) < 1e-9 and abs(n.z) < 1e-9]
-        m.stages = list(m.stages) + [st]
+        m = _with_ecc_stage(d, KW["q_deck"])
         rows = solve_stages_nonlinear(
             m, out_dir=OUT, dat_name=("ecc_locked.dat" if locked else "ecc_free.dat"),
             timeout=1800)
@@ -477,6 +518,10 @@ def fam_f() -> None:
     走 UI 建造器"和"走自然语言"出来两套扭转刚度。判据是"real=1 梁单元端点
     上不许再有 (4,4)"——不是按坐标筛（塔梁固结节点只连塔柱，坐标也在 z=0，
     按坐标筛会把固结约束当成漏解）。
+
+    第 71 条把拱桥也并进来：`_build_arch_3d` 现在带拱肋横撑（`rib_braces`），
+    两片拱肋之间有横向联系，F3 从"仍保留 (4,4) 的登记项"变成与斜拉/悬索
+    同一口径：主梁 (4,4) 与拱肋平面外 (2,2) 全部解除。
     """
     print("\n[F] NL 文本路径（model_doc）扭转口径与建造器统一")
     from collections import Counter
@@ -488,7 +533,7 @@ def fam_f() -> None:
         ("F2", "悬索", "三维空间双索面悬索桥。", "suspension_1000m.txt", False),
         ("F3", "拱", "三维空间双索面拱桥。", "arch_500m.txt", True),
     )
-    for fid, tag, prefix, name, keep in cases:
+    for fid, tag, prefix, name, braced in cases:
         m = _nl_model(prefix, name)
         nm = _node_map(m)
         c = Counter(tuple(b.dofs) for b in m.boundaries)
@@ -503,13 +548,23 @@ def fam_f() -> None:
         deck44 = [b for b in m.boundaries if tuple(b.dofs) == (4, 4)
                   and b.node in deck_nodes]
         rest44 = [b for b in m.boundaries if tuple(b.dofs) == (4, 4)]
-        if keep:
-            check(f"{fid} NL 拱双索面仍保留 (4,4)：拱肋横向联系未建模，"
-                  "删了会奇异（如实登记，未统一）",
-                  len(deck44) > 0,
-                  f"主梁 (4,4) {len(deck44)} 条、全部 (4,4) {len(rest44)} 条、"
-                  f"约束合计 {len(m.boundaries)} 条——镜像对 arch_3d 不解主梁定位，"
-                  "且两片拱肋之间没有横撑（横向联系未建模），整体保留")
+        if braced:
+            # 拱桥双索面自第 71 条起带拱肋横撑：横撑单元两端在 y=±B/2、同 x、
+            # z>0（不是主梁节点、也不是吊杆）。有了横撑，平面外 (2,2) 定位与
+            # 主梁 (4,4) 扭转定位都应该解除——这正是 F3 从"登记项"变成
+            # "已统一"的判据。
+            rib_brace = [e for e in m.elements
+                         if abs(nm[e.n1].x - nm[e.n2].x) < 1e-9
+                         and abs(nm[e.n1].y + nm[e.n2].y) < 1e-9
+                         and nm[e.n1].z > 1e-6
+                         and abs(nm[e.n1].y - nm[e.n2].y) > 1e-6]
+            check(f"{fid} NL {tag}双索面：拱肋横撑已建、平面外 (2,2) 与主梁 "
+                  "(4,4) 全部解除（口径三族统一）",
+                  bool(rib_brace) and not deck44 and not rest44
+                  and c.get((2, 2), 0) == 0,
+                  f"拱肋横撑 {len(rib_brace)} 根（两端 y=±B/2、同 x、z>0）、"
+                  f"主梁 (4,4) {len(deck44)} 条、残留 (4,4) {len(rest44)} 条、"
+                  f"(2,2) {c.get((2, 2), 0)} 条、约束合计 {len(m.boundaries)} 条")
         else:
             check(f"{fid} NL {tag}双索面：主梁 (4,4) 已随建造器统一解除",
                   not deck44,
@@ -531,6 +586,228 @@ def fam_f() -> None:
           m25.to_dat() == arc,
           f"{hashlib.sha256(m25.to_dat().encode()).hexdigest()[:16]} / "
           f"{hashlib.sha256(arc.encode()).hexdigest()[:16]}")
+
+
+# ------------------------------------------------- G 横梁截面标定（第 71 条）
+CROSS_BOX = (0.6, 2.0, 0.016, 0.012)     # 真实横梁：宽 0.6 m、高 2.0 m、板 16/12 mm
+ARCH_B = 24.0                            # 拱桥两片拱肋的横向间距（桥面全宽）
+
+
+def _arch_dual(tag: str, **kw):
+    """拱桥镜像（带缓存）：``build_arch_3d`` → ``mirror_to_dual_plane``。"""
+    key = "arch:" + tag
+    if key not in _CACHE:
+        base, binfo = build_arch_3d()
+        _CACHE[key] = mirror_to_dual_plane(
+            base, binfo, B=ARCH_B, kind="arch_3d", half_real_ids=(1,), **kw)
+    return _CACHE[key]
+
+
+def fam_g() -> None:
+    print("\n[G] 横梁截面按真实梁高/间距标定（cross_box / cross_spacing）")
+    b, h, tf, tw = CROSS_BOX
+    A, IY, IZ = _box_props(b, h, tf, tw)
+
+    d1, i1 = _build(2, cross_box=CROSS_BOX)
+    d0, i0 = _build(2)
+    check("G1 cross_box 生效：横梁实常数 = 真实箱形截面解析值（A/IY/IZ），"
+          "与旧口径「主梁半截面」差一个量级",
+          abs(i1["cross_A"] - A) <= 1e-12 and abs(i1["cross_IY"] - IY) <= 1e-12
+          and abs(i1["cross_IZ"] - IZ) <= 1e-12
+          and i1["cross_real_id"] != 1 and i1["cross_lump"] == 1.0
+          and i0["cross_A"] / i1["cross_A"] >= 10.0,
+          f"真实横梁 {b}×{h} m、板 {tf * 1e3:.0f}/{tw * 1e3:.0f} mm → "
+          f"A {i1['cross_A']:.5f} m²、IY {i1['cross_IY']:.5f}、IZ {i1['cross_IZ']:.5f}；"
+          f"旧口径 A {i0['cross_A']:.4f} m²（{i0['cross_A'] / i1['cross_A']:.1f} 倍）")
+
+    d2, i2 = _build(2, cross_box=CROSS_BOX, cross_spacing=3.0)
+    xs = sorted({round(float(n.x), 9) for n in d2.nodes
+                 if abs(n.z) < 1e-9 and n.y < -1})
+    gaps = sorted(x2 - x1 for x1, x2 in zip(xs, xs[1:]))
+    panel = gaps[len(gaps) // 2]
+    lump = panel / 3.0
+    check("G2 cross_spacing 按「模型横梁间距 / 真实间距」折算等效根数，"
+          "截面各项线性放大",
+          abs(i2["cross_med_panel"] - panel) <= 1e-9
+          and abs(i2["cross_lump"] - lump) <= 1e-9
+          and abs(i2["cross_A"] - A * lump) <= 1e-12
+          and abs(i2["cross_IY"] - IY * lump) <= 1e-12,
+          f"模型横梁间距（中位）{panel:.3f} m ÷ 真实 3.0 m = {lump:.3f} 根/道；"
+          f"A {i2['cross_A']:.5f} m² = {A:.5f}×{lump:.3f}")
+
+    def pair(model, u):
+        lo = [n.id for n in model.nodes if abs(n.x - X_MID) < 1e-6 and n.y < -1][0]
+        hi = [n.id for n in model.nodes if abs(n.x - X_MID) < 1e-6 and n.y > 1][0]
+        return u[(lo, 3)], u[(hi, 3)]
+
+    u_h = _solve("g_half", _with_ecc_stage(d0, KW["q_deck"]), "g_half.dat")[-1]["u"]
+    u_b = _solve("g_box", _with_ecc_stage(d1, KW["q_deck"]), "g_box.dat")[-1]["u"]
+    lo0, hi0 = pair(d0, u_h)
+    lo1, hi1 = pair(d1, u_b)
+    dif0, dif1 = lo0 - hi0, lo1 - hi1
+    check("G3 横梁截面只改扭转、不改竖向：偏载差异挠度放大 ≥1.5 倍，"
+          "平均挠度差 ≤1%（结构总刚度由主梁决定）",
+          abs(dif1 / dif0) >= 1.5
+          and abs((lo1 + hi1) / (lo0 + hi0) - 1.0) <= 0.01,
+          f"单侧 q=100 kN/m 偏载差：半截面 {dif0 * 1e3:+.1f} mm → 真实截面 "
+          f"{dif1 * 1e3:+.1f} mm（{abs(dif1 / dif0):.2f} 倍）；平均挠度 "
+          f"{(lo0 + hi0) / 2 * 1e3:.1f} → {(lo1 + hi1) / 2 * 1e3:.1f} mm")
+
+    def err(fn) -> str:
+        try:
+            fn()
+        except ValueError as e:
+            return str(e)
+        return ""
+
+    e1 = err(lambda: _build(2, cross_spacing=3.0))
+    e2 = err(lambda: _build(2, cross_box=(0.6, 0.2, 0.15, 0.012)))
+    e3 = err(lambda: _build(2, cross_box=(0.6, 2.0, 0.016)))
+    e4 = err(lambda: _build(2, cross_box=CROSS_BOX, cross_spacing=-1.0))
+    check("G4 非法截面/间距一律硬拦（中文说明，不静默回落旧口径）",
+          "cross_box" in e1 and "高度" in e2 and "四个" in e3 and "正数" in e4,
+          f"缺 cross_box→「{e1[:26]}…」；翼缘超厚→「{e2[:26]}…」；"
+          f"非四元→「{e3[:26]}…」；负间距→「{e4[:22]}…」")
+
+
+# ------------------------------------------------- H 拱桥横向联系（第 71 条）
+def fam_h() -> None:
+    print("\n[H] 拱桥双索面横向联系：拱肋横撑 + 平面外定位解除")
+    A_brace = _box_props(*CROSS_BOX)[0]
+
+    mb, ib = _arch_dual("nobr", rib_braces=False)
+    m, info = _arch_dual("br", rib_braces=True, rib_brace_box=CROSS_BOX,
+                         release_deck_torsion=True)
+    nm, em = _node_map(m), _elem_map(m)
+    br = list(info["rib_brace_ids"])
+    rib_ids = list(info["arch_node_ids"])
+    off = int(info["node_offset"])
+
+    ok_geo = all(
+        abs(nm[em[e].n1].x - nm[em[e].n2].x) < 1e-9
+        and abs(nm[em[e].n1].y + nm[em[e].n2].y) < 1e-9
+        and abs(abs(nm[em[e].n1].y) - ARCH_B / 2) < 1e-9
+        and nm[em[e].n1].z > 1e-6
+        for e in br)
+    st_at = {int(info["rib_brace_stations"][i]): br[i] for i in range(len(br))}
+    ok_less = set(st_at) == set(rib_ids[1:-1]) and len(br) == len(rib_ids) - 2
+    ok_type = all(em[e].etype == info["rib_brace_etype_id"] for e in br)
+    check("H1 拓扑：每个拱肋节点一道横撑（跳过两端拱脚），两端 y=±B/2、同 x、"
+          "z>0，用独立的小箱截面而不是等强拱肋截面",
+          ok_geo and ok_less and ok_type
+          and abs(info["rib_brace_A"] - A_brace) <= 1e-12
+          and info["rib_brace_A"] < 0.2 * min(r.A for r in m.reals if r.id == 2),
+          f"{len(br)} 根（拱肋节点 {len(rib_ids)} 个，跳过 2 个拱脚）、"
+          f"标高 {len({round(nm[em[e].n1].z, 6) for e in br})} 种、"
+          f"横撑 A {info['rib_brace_A']:.5f} m²（拱肋 {min(r.A for r in m.reals if r.id == 2):.4f} m²）")
+
+    # ---- 阶段归属：两端都装好才成撑；每单元恰好激活一次 ----
+    seen: dict[int, int] = {}
+    for st in m.stages:
+        for e in st.activate:
+            seen[e] = seen.get(e, 0) + 1
+    dup = [e for e, c in seen.items() if c > 1]
+    miss = [e.id for e in m.elements if e.id not in seen]
+    first_stage_of_node: dict[int, int] = {}
+    stage_of: dict[int, int] = {}
+    for st in m.stages:
+        for e in st.activate:
+            stage_of[e] = st.id
+            for nd in (em[e].n1, em[e].n2):
+                first_stage_of_node.setdefault(nd, st.id)
+    bad_st = [e for e in br
+              if stage_of.get(e) != max(first_stage_of_node.get(em[e].n1, 0),
+                                        first_stage_of_node.get(em[e].n2, 0))]
+    check("H2 阶段：横撑在其两端拱肋都就位的那一阶段激活；全模型每单元恰好"
+          "激活一次（无重复、无遗漏）",
+          not dup and not miss and not bad_st,
+          f"激活 {len(seen)}/{len(m.elements)}、重复 {len(dup)}、遗漏 {len(miss)}、"
+          f"阶段错位 {len(bad_st)}、横撑分布 "
+          f"{ {k: len(v) for k, v in sorted(info['rib_brace_by_stage'].items())} }")
+
+    # ---- 自重：按 A·ρ·g·B 写进激活阶段（与无横撑模型逐阶段比差）----
+    w_one = A_brace * 7850.0 * 9.81 * ARCH_B
+    diff_total = 0.0
+    bad_key = []
+    for s1, s2 in zip(m.stages, mb.stages):
+        a: dict[tuple[int, int], float] = {}
+        b2: dict[tuple[int, int], float] = {}
+        for ld in s1.loads:
+            a[(ld.node, ld.dof)] = a.get((ld.node, ld.dof), 0.0) + ld.value
+        for ld in s2.loads:
+            b2[(ld.node, ld.dof)] = b2.get((ld.node, ld.dof), 0.0) + ld.value
+        for k in set(a) | set(b2):
+            dv = a.get(k, 0.0) - b2.get(k, 0.0)
+            if abs(dv) < 1e-9:
+                continue
+            if k[1] != 3:
+                bad_key.append(k)
+            diff_total += dv
+    check("H3 横撑自重按 A·ρ·g·B 以竖向节点力写进各自激活阶段（与无横撑模型"
+          "逐阶段比差、只差竖向、总量等于 n 根自重）",
+          len(m.stages) == len(mb.stages) and not bad_key
+          and abs(diff_total + w_one * len(br)) <= 1e-6 * w_one * len(br),
+          f"单根 {w_one / 1e3:.1f} kN × {len(br)} 根 = "
+          f"{w_one * len(br) / 1e6:.3f} MN；实测差 {diff_total / 1e6:+.3f} MN、"
+          f"非竖向差 {len(bad_key)} 条")
+
+    # ---- 静力：全阶段收敛 + 成桥态 y 镜像逐位对称 ----
+    rows = _solve("h_sym", m, "arch_br_sym.dat")
+    nconv = sum(1 for r in rows if r.get("converged"))
+    u = rows[-1]["u"]
+    dmap: dict[tuple[float, float, float], int] = {}
+    for n in m.nodes:
+        dmap.setdefault((round(n.x, 6), round(n.y, 6), round(n.z, 6)), n.id)
+    n_pair, w_mir = 0, 0.0
+    for n in m.nodes:
+        if n.y > -1e-9:
+            continue
+        k = (round(n.x, 6), round(-n.y, 6), round(n.z, 6))
+        if k in dmap:
+            n_pair += 1
+            w_mir = max(w_mir, abs(u.get((n.id, 3), 0.0) - u.get((dmap[k], 3), 0.0)))
+    check("H4 48 m 级双索面拱（72 节点/150 单元/18 阶段）全阶段 Newton 收敛，"
+          "成桥态竖向位移 y 镜像逐位相等",
+          nconv == len(rows) and n_pair >= 30 and w_mir <= 1e-9,
+          f"Newton {nconv}/{len(rows)}、镜像 {n_pair} 对节点、最大差 {w_mir:.2e} m")
+
+    # ---- 横向风载：横撑把一侧的风载摊到两片肋（无横撑时 (2,2) 直接锁死）----
+    def lateral(model, tag: str):
+        mm = copy.deepcopy(model)
+        st = copy.deepcopy(mm.stages[-1])
+        st.id = mm.stages[-1].id + 1
+        st.activate, st.tensions = [], {}
+        st.loads = [NodalLoad3D(node=i, dof=2, value=20e3) for i in rib_ids]
+        mm.stages = list(mm.stages) + [st]
+        rr = _solve(tag, mm, tag + ".dat")
+        return rr[-1]["u"], rr[-1].get("beams", {})
+
+    ub, bb = lateral(m, "h_lat_br")
+    u0, _b0 = lateral(mb, "h_lat_nobr")
+    mid = rib_ids[len(rib_ids) // 2]
+    dl, dr = ub.get((mid, 2), 0.0), ub.get((mid + off, 2), 0.0)
+    d0l, d0r = u0.get((mid, 2), 0.0), u0.get((mid + off, 2), 0.0)
+    Ns = [abs(bb[e][1]["N"]) for e in br if e in bb]
+    check("H5 横向风载（单侧 20 kN/节点）：带横撑时两片肋跨中横向位移同步"
+          "（差 ≤5%）且非零、横撑有轴力；无横撑时 (2,2) 把两片肋都锁死（恒 0）",
+          dl > 20e-3 and abs(dl - dr) <= 0.05 * abs(dl)
+          and bool(Ns) and max(Ns) >= 1e3
+          and abs(d0l) <= 1e-12 and abs(d0r) <= 1e-12,
+          f"带横撑 uy(-y) {dl * 1e3:.1f} mm / uy(+y) {dr * 1e3:.1f} mm"
+          f"（差 {abs(dl - dr) / abs(dl) * 100:.1f}%）、横撑 |N| max "
+          f"{max(Ns) / 1e3:.1f} kN；无横撑 uy {d0l * 1e3:.1f} / {d0r * 1e3:.1f} mm")
+
+    # ---- 零污染：不给横撑时与既有口径完全一致 ----
+    from collections import Counter
+    cb = Counter(tuple(x.dofs) for x in mb.boundaries)
+    base_n = len(build_arch_3d()[0].elements)
+    check("H6 不给 rib_braces 时与既有口径逐项一致：保留 (2,2)/(4,4) 定位、"
+          "无横撑单元、单元数 = 2×单索面 + 横梁",
+          not ib["rib_brace_ids"] and cb.get((2, 2), 0) == 30
+          and cb.get((4, 4), 0) == 34
+          and len(mb.elements) == 2 * base_n + len(ib["cross_beam_ids"]),
+          f"(2,2) {cb.get((2, 2), 0)} 条、(4,4) {cb.get((4, 4), 0)} 条、"
+          f"单元 {len(mb.elements)} = 2×{base_n}+{len(ib['cross_beam_ids'])}")
 
 
 # ------------------------------------------------------------------ 报告
@@ -560,8 +837,20 @@ def write_report(path: Path) -> int:
         "  ② 主梁 (4,4) 扭转定位：单索面必须有（一条线扭转刚度为 0），双索面有横梁",
         "     成格栅后它变成把扭转锁成 ∞（E 族偏载差 150 倍）。参数化建造器与 NL",
         "     文本路径（斜拉/悬索）现已统一解除（F 族），CB3D27/28 归档已按新口径",
-        "     重刷并重跑 ANSYS 对拍（PASS）。拱双索面仍保留：两片拱肋之间没有横撑，",
-        "     删掉定位会直接矩阵奇异——如实登记，未统一。",
+        "     重刷并重跑 ANSYS 对拍（PASS）。拱双索面第 71 条起也统一：先加拱肋",
+        "     横撑（H 族），有横向联系才允许删 (2,2)/(4,4)。",
+        "",
+        "第 71 条新增两族（都是 opt-in，默认逐字节不变）：",
+        "  G 横梁截面标定：默认口径把横梁写成「主梁半截面」（CB3D27 是 4.23 m² 的",
+        "    混凝土箱），真实横梁是 0.6×2.0 m、A≈0.066 m² 的独立小箱。cross_box",
+        "    给真实截面、cross_spacing 折算等效根数（模型每站一根 vs 真实间距）。",
+        "    实测只改扭转不改竖向：偏载差异挠度 44.6 → 93.4 mm（2.09 倍），平均",
+        "    挠度 391.8 → 391.3 mm（0.1%）——与「横梁只做横向传力」一致。",
+        "  H 拱桥横向联系：15 道拱肋横撑（每站一道、跳过两端拱脚）、截面独立",
+        "    （A=0.066 m²，不是等强的 1.12 m² 拱肋箱——等强会让横撑自重与两片拱肋",
+        "    总重同量级）、自重 1.842 MN 按节点力写进各自激活阶段。有横撑后两片肋",
+        "    才真正横向相连：单侧风载下两肋跨中 uy 101.1/101.0 mm（同步），而无",
+        "    横撑模型被 (2,2) 锁死恒为 0。",
         "",
         "-" * 96,
         "判据",
@@ -592,7 +881,8 @@ if __name__ == "__main__":
 
     only = {s.strip().upper() for s in args.only.split(",") if s.strip()}
     for key, fn in (("A", fam_a), ("B", fam_b), ("C", fam_c),
-                    ("D", fam_d), ("E", fam_e), ("F", fam_f)):
+                    ("D", fam_d), ("E", fam_e), ("F", fam_f),
+                    ("G", fam_g), ("H", fam_h)):
         if not only or key in only:
             fn()
 

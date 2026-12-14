@@ -117,6 +117,11 @@ def build_cable_stayed_3d(
                                         # 双索面是否解除主梁 (4,4) 扭转定位；
                                         # None = 双索面时解除（有横梁成格栅）、
                                         # 单索面不涉及。见 dual_plane_3d 说明。
+    cross_box: tuple[float, float, float, float] | None = None,
+                                        # 双索面横梁的真实箱形截面 (b,h,tf,tw)；
+                                        # None = 旧口径（主梁半截面）。见
+                                        # dual_plane_3d.mirror_to_dual_plane。
+    cross_spacing: float | None = None,  # 真实横梁间距 m（折算等效根数）；需 cross_box
     title: str = "双塔三跨斜拉桥",
 ) -> tuple[ModelSpec3D, dict]:
     """生成双塔三跨斜拉桥 ModelSpec3D（含成桥态工况）。
@@ -560,6 +565,7 @@ def build_cable_stayed_3d(
         model, model_meta = mirror_to_dual_plane(
             model, model_meta, B=B, kind="cable_stayed",
             half_real_ids=(1, 2), tower_struts=tower_struts,
+            cross_box=cross_box, cross_spacing=cross_spacing,
             release_deck_torsion=(True if release_deck_torsion is None
                                   else bool(release_deck_torsion)))
         off, noff = model_meta["elem_offset"], model_meta["node_offset"]

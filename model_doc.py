@@ -1520,6 +1520,7 @@ class ModelDoc:
             model, info = mirror_to_dual_plane(
                 model, info, B=float(p["B"]), kind="cable_stayed",
                 half_real_ids=(1, 2), release_deck_torsion=True,
+                cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
             )
         # 派生量挂在外壳上：界面要支座 x 才能画红虚线，而 pydantic 契约里
         # 不该出现这种"只给界面用"的字段。
@@ -1579,6 +1580,7 @@ class ModelDoc:
             model, info = mirror_to_dual_plane(
                 model, info, B=float(p["B"]), kind="suspension",
                 half_real_ids=(1, 2), release_deck_torsion=True,
+                cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
             )
         self._info = dict(info)
         self._info["fpu"] = float(p.get("fpu", 1770.0)) * 1e6
@@ -1728,9 +1730,20 @@ class ModelDoc:
         if int(p.get("cable_planes") or 1) == 2 and self.is_3d:
             from dual_plane_3d import mirror_to_dual_plane
 
+            # 拱桥双索面必须带拱肋横撑（`rib_braces`）：两片拱肋之间没有
+            # 横向联系时，(2,2) 平面外定位与主梁 (4,4) 扭转定位都得留着，
+            # 那是"两片互不联系的平行拱肋"而不是拱桥——F3 曾把这条登记
+            # 在案，本条把它补上。横撑截面是构造假定（A≈0.19 m²），
+            # 真实设计须按图纸改 `rib_brace_box`（登记为未完成项）。
+            _ab, _ah = float(p["arch_b"]), float(p["arch_h"])
             model, info = mirror_to_dual_plane(
                 model, info, B=float(p["deck_b"]), kind="arch_3d",
                 half_real_ids=(1,),
+                rib_braces=bool(p.get("rib_braces", True)),
+                rib_brace_box=tuple(p.get("rib_brace_box")
+                                    or (0.5 * _ab, 0.4 * _ah, 0.020, 0.016)),
+                release_deck_torsion=bool(p.get("rib_braces", True)),
+                cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
             )
         self._info = dict(info)
         self._info["fpu"] = float(p.get("cable_fpu", 1860.0)) * 1e6
@@ -3190,6 +3203,30 @@ def _extract_stage_jack(text: str) -> list[float] | None:
     if len(vals) < 2:
         return None
     return vals
+
+
+def _cross_box_of(p: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    """参数里的真实横梁箱形截面 (b,h,tf,tw)；缺省 None = 旧口径（主梁半截面）。"""
+    v = p.get("cross_box")
+    if v is None:
+        return None
+    try:
+        b, h, tf, tw = (float(x) for x in v)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"cross_box 必须是 (b, h, tf, tw) 四个数，收到 {v!r}") from None
+    return (b, h, tf, tw)
+
+
+def _cross_spacing_of(p: dict[str, Any]) -> float | None:
+    """参数里的真实横梁间距 m；缺省 None = 不折算等效根数。"""
+    v = p.get("cross_spacing")
+    if v is None or v == "":
+        return None
+    f = float(v)
+    if f <= 0.0:
+        raise ValueError(f"cross_spacing 必须为正数，收到 {v!r}")
+    return f
 
 
 def _note_cable_planes(text: str, p: dict[str, Any], notes: list[str]) -> None:
