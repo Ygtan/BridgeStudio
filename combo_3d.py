@@ -70,6 +70,7 @@ def build_combo_3d(
     stay_tension_main: float = 2.0e6,
     stay_tension_side: float = 3.0e6,
     title: str = "",
+    release_deck_torsion: bool = True,
     **susp_kwargs,
 ) -> tuple[ModelSpec3D, dict]:
     """生成协作体系 ``ModelSpec3D`` 与派生量字典。
@@ -77,6 +78,12 @@ def build_combo_3d(
     ``susp_kwargs`` 原样透传给 :func:`build_suspension_3d`（``system`` /
     ``sag_ratio`` / ``side_span`` / ``panel`` / ``q_deck`` / ``jack_stages`` …），
     使分级顶推、双塔三跨等既有悬索能力在协作体系里继续可用。
+
+    ``release_deck_torsion``（默认 True，仅双索面生效）解除主梁节点上的
+    ``DOF4`` 扭转定位：单索面为消机构必须留，镜像成双索面后会把格栅的
+    扭转刚度锁成 ∞（同一偏载差异挠度 0.29 mm vs 44.6 mm）。对称恒载下与
+    旧口径逐位相同，故 CB3D25 单索面归档逐字节不变；CB3D27/28 已按新口径
+    重刷并重跑 ANSYS 对拍。传 False 可复现旧归档。
     """
     # ---------------------------------------------------------- 口径校验
     if not 0.05 <= susp_fraction <= 0.95:
@@ -118,6 +125,7 @@ def build_combo_3d(
         model, smeta = mirror_to_dual_plane(
             model, smeta, B=float(sk.get("B", 12.0)),
             kind="suspension", half_real_ids=(1, 2),
+            release_deck_torsion=bool(release_deck_torsion),
         )
 
     L_main = float(smeta["main_span"])

@@ -457,6 +457,82 @@ def fam_e() -> None:
           f"双索面做活载/偏载必须解除，故参数化建造器双索面默认解除")
 
 
+# ------------------------------------------------- F NL 路径口径统一（接第 3 条）
+def _nl_model(prefix: str, name: str):
+    """按自然语言入口（model_doc）构造 3D 模型，不走建造器直调。"""
+    from model_doc import ModelDoc
+
+    txt = prefix + (ROOT / "examples" / name).read_text(encoding="utf-8").strip()
+    doc, _src, diag = ModelDoc.from_text(txt)
+    if not diag.ok:
+        raise RuntimeError(f"NL 解析失败：{diag.error}")
+    return doc.model
+
+
+def fam_f() -> None:
+    """F：NL 文本路径与参数化建造器的扭转口径必须一致。
+
+    这条族的存在原因：第 69 条只统一了 `build_cable_stayed_3d`，
+    `model_doc` 的三处镜像调用仍传默认（保留 (4,4)），于是"同一座双索面桥
+    走 UI 建造器"和"走自然语言"出来两套扭转刚度。判据是"real=1 梁单元端点
+    上不许再有 (4,4)"——不是按坐标筛（塔梁固结节点只连塔柱，坐标也在 z=0，
+    按坐标筛会把固结约束当成漏解）。
+    """
+    print("\n[F] NL 文本路径（model_doc）扭转口径与建造器统一")
+    from collections import Counter
+
+    from model_doc import ModelDoc  # noqa: F401  仅用于确认入口可用
+
+    cases = (
+        ("F1", "斜拉", "三维空间双索面斜拉桥。", "cable_stayed_400m.txt", False),
+        ("F2", "悬索", "三维空间双索面悬索桥。", "suspension_1000m.txt", False),
+        ("F3", "拱", "三维空间双索面拱桥。", "arch_500m.txt", True),
+    )
+    for fid, tag, prefix, name, keep in cases:
+        m = _nl_model(prefix, name)
+        nm = _node_map(m)
+        c = Counter(tuple(b.dofs) for b in m.boundaries)
+        # "主梁节点"= real=1 的梁单元端点。**不能只看 z≈0、|y|>0**：塔梁固结
+        # 处的节点也只连塔柱（六向固结，含 (4,4)），按坐标筛会把它当成
+        # 主梁节点，误判"没解除"（实测斜拉/悬索各 4 条全落在塔梁固结点）。
+        deck_types = {t.id for t in m.etypes
+                      if int(getattr(t, "real", 0) or 0) == 1
+                      and t.kind in ("BEAM", "BEAM7")}
+        deck_nodes = {nd for e in m.elements if e.etype in deck_types
+                      for nd in (e.n1, e.n2)}
+        deck44 = [b for b in m.boundaries if tuple(b.dofs) == (4, 4)
+                  and b.node in deck_nodes]
+        rest44 = [b for b in m.boundaries if tuple(b.dofs) == (4, 4)]
+        if keep:
+            check(f"{fid} NL 拱双索面仍保留 (4,4)：拱肋横向联系未建模，"
+                  "删了会奇异（如实登记，未统一）",
+                  len(deck44) > 0,
+                  f"主梁 (4,4) {len(deck44)} 条、全部 (4,4) {len(rest44)} 条、"
+                  f"约束合计 {len(m.boundaries)} 条——镜像对 arch_3d 不解主梁定位，"
+                  "且两片拱肋之间没有横撑（横向联系未建模），整体保留")
+        else:
+            check(f"{fid} NL {tag}双索面：主梁 (4,4) 已随建造器统一解除",
+                  not deck44,
+                  f"主梁 (4,4) {len(deck44)} 条、残留 (4,4) {len(rest44)} 条"
+                  f"（塔底/锚碇六向固结）、约束合计 {len(m.boundaries)} 条、"
+                  f"(2,2) {c.get((2, 2), 0)} 条")
+
+    # F4：单索面归档必须逐字节不变（CB3D25 是已冻结的双索面对照组）
+    from combo_3d import build_combo_3d
+
+    sys.path.insert(0, str(HERE))
+    from run_cases_combo import CASE_SPECS  # noqa: E402
+
+    m25, _ = build_combo_3d(**CASE_SPECS["CB3D25"]["cfg"])
+    m25.lanes = []                     # 归档写盘前清车道（算例口径）
+    arc = (HERE / "CB3D25_combo_cooperative" / "cb3d25_combo.dat").read_text(
+        encoding="utf-8")
+    check("F4 CB3D25 单索面 .dat 与归档逐字节相同（新参数不碰 plane_count=1）",
+          m25.to_dat() == arc,
+          f"{hashlib.sha256(m25.to_dat().encode()).hexdigest()[:16]} / "
+          f"{hashlib.sha256(arc.encode()).hexdigest()[:16]}")
+
+
 # ------------------------------------------------------------------ 报告
 def write_report(path: Path) -> int:
     bad = [c for c in CHECKS if not c["ok"]]
@@ -482,8 +558,10 @@ def write_report(path: Path) -> int:
         "     一致），差额全部来自索自重翻倍（B8 索重清零后回到 1.06 倍）。要保持",
         "     总钢量不变就传 cable_area_mm2/2。",
         "  ② 主梁 (4,4) 扭转定位：单索面必须有（一条线扭转刚度为 0），双索面有横梁",
-        "     成格栅后它变成把扭转锁成 ∞（E 族偏载差 150 倍）。参数化建造器双索面",
-        "     默认解除；NL 文本路径仍保留旧口径（改了会动 CB3D27/28 归档）。",
+        "     成格栅后它变成把扭转锁成 ∞（E 族偏载差 150 倍）。参数化建造器与 NL",
+        "     文本路径（斜拉/悬索）现已统一解除（F 族），CB3D27/28 归档已按新口径",
+        "     重刷并重跑 ANSYS 对拍（PASS）。拱双索面仍保留：两片拱肋之间没有横撑，",
+        "     删掉定位会直接矩阵奇异——如实登记，未统一。",
         "",
         "-" * 96,
         "判据",
@@ -514,7 +592,7 @@ if __name__ == "__main__":
 
     only = {s.strip().upper() for s in args.only.split(",") if s.strip()}
     for key, fn in (("A", fam_a), ("B", fam_b), ("C", fam_c),
-                    ("D", fam_d), ("E", fam_e)):
+                    ("D", fam_d), ("E", fam_e), ("F", fam_f)):
         if not only or key in only:
             fn()
 

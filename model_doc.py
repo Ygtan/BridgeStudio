@@ -1513,9 +1513,13 @@ class ModelDoc:
         if int(p.get("cable_planes") or 1) == 2 and self.is_3d:
             from dual_plane_3d import mirror_to_dual_plane
 
+            # release_deck_torsion=True：单索面为消机构给每个主梁节点挂的
+            # (4,4) 扭转定位，镜像后变成"把双索面格栅的扭转锁成 ∞"
+            # （同一偏载差异挠度 0.29 mm vs 44.6 mm）。双索面有横梁提供
+            # 扭转路径，必须解除；对称恒载下与旧口径逐位相同，故不留旧口径。
             model, info = mirror_to_dual_plane(
                 model, info, B=float(p["B"]), kind="cable_stayed",
-                half_real_ids=(1, 2),
+                half_real_ids=(1, 2), release_deck_torsion=True,
             )
         # 派生量挂在外壳上：界面要支座 x 才能画红虚线，而 pydantic 契约里
         # 不该出现这种"只给界面用"的字段。
@@ -1571,9 +1575,10 @@ class ModelDoc:
         if int(p.get("cable_planes") or 1) == 2 and self.is_3d:
             from dual_plane_3d import mirror_to_dual_plane
 
+            # 与斜拉桥同一口径：双索面解除主梁 (4,4) 扭转定位（见上）。
             model, info = mirror_to_dual_plane(
                 model, info, B=float(p["B"]), kind="suspension",
-                half_real_ids=(1, 2),
+                half_real_ids=(1, 2), release_deck_torsion=True,
             )
         self._info = dict(info)
         self._info["fpu"] = float(p.get("fpu", 1770.0)) * 1e6
