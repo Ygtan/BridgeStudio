@@ -25,8 +25,10 @@
 [7] 后处理可达（结果字段 / 报告章 / 图 / 表）
 [8] 界面接线顺序（rebuild → 专项 → 求解）
 [9] 实机渲染（AppTest 真跑界面脚本：勾选框出现 / 默认真不勾 / 非法即停）
+[10] 影响面端到端（真跑内核：表真出行 / 报告章真出现 / 主解不被改动）
 
-不调内核、不写归档；`--live` 时才真跑一次稳定性全过程（约 10 s）。
+不调内核、不写归档；第 [10] 组是唯一真跑内核的（约 15 s），内核未编译时
+SKIP 而不是 FAIL——它守的是"表真出行"，源码级断言看不出这一类假支持。
 """
 from __future__ import annotations
 
@@ -111,6 +113,8 @@ KERNEL_SWITCHES = {
     "SENSITIVITY=": "灵敏度口径",
     "COOP_FIND=1": "协作体系定点迭代",
     "MATKIND=": "材料非线性本构",
+    "*LANE_SURFACE_3D": "车行道面影响面网格",
+    "*INFLUENCE_3D": "影响面响应目标",
 }
 
 
@@ -173,6 +177,26 @@ def _mid_node(doc: md.ModelDoc) -> int:
     return nodes[len(nodes) // 2].id
 
 
+def _grid(doc: md.ModelDoc) -> tuple[list[int], list[int]]:
+    """从模型里取一个**真实存在的规则网格**（纵向一行 × 横向一列）。
+
+    不写死节点号：梁格建造器改了划分这里自动跟着变。取「节点最多的那一行
+    同 y」做纵向、取该行最小 x 的那一列做横向，交点坐标必然存在（内核按
+    坐标定位节点，不插值）。
+    """
+    from collections import Counter
+
+    nodes = list(doc.model.nodes)
+    cy = Counter(round(n.y, 9) for n in nodes)
+    y0 = cy.most_common(1)[0][0]
+    row = sorted((n for n in nodes if abs(n.y - y0) < 1e-9), key=lambda n: n.x)
+    xs = [n.id for n in row]
+    x0 = round(row[0].x, 9)
+    ys = [n.id for n in sorted((n for n in nodes if abs(n.x - x0) < 1e-9),
+                               key=lambda n: n.y)]
+    return xs, ys
+
+
 def _minimal(key: str, doc: md.ModelDoc) -> dict:
     """每条专项的最小合法配置（用于证明它真能写进 .dat）。"""
     nid = _mid_node(doc)
@@ -188,6 +212,11 @@ def _minimal(key: str, doc: md.ModelDoc) -> dict:
         "matnl": {"mode": "STEEL", "fy": 3.45e8},
         "cable_mode": {"mode": "TENSION", "max_len_iter": 10},
     }
+    if key == "lane_surface":
+        xs, ys = _grid(doc)
+        table[key] = {"x_nodes": f"{xs[0]}-{xs[-1]}",
+                      "y_nodes": ",".join(str(i) for i in ys),
+                      "target": f"{xs[len(xs) // 2]}:3", "code": "JTG_D60"}
     return table[key]
 
 
@@ -212,9 +241,13 @@ def group_effect() -> None:
               not rep["errors"] and bool(rep["applied"]) and hit
               and dat != base,
               f"err={rep['errors'][:1]} applied={bool(rep['applied'])} hit={hit}")
-        # 只开这一项，不能顺手把别的段也写进来
+        # 只开这一项，不能顺手把别的段也写进来。
+        # 判据是「**新增**了别人的记号」而不是「dat 里有别人的记号」：
+        # `*INFLUENCE_3D` 这类记号梁格建造器**基线自带**（活载影响线目标），
+        # 任何条目跑完都会出现在 dat 里，按"存在即串带"判会把所有条目都判红。
         others = [s for s in O.SPECS if s.key != spec.key
-                  and any(t in dat for t in s.switch if t not in spec.switch)]
+                  and any(t in dat and t not in base
+                          for t in s.switch if t not in spec.switch)]
         check(f"{spec.label}：不串带其它专项段", not others,
               str([s.key for s in others]))
 
@@ -241,6 +274,19 @@ def group_negative() -> None:
         {"mode": "COMPLETION", "max_len_iter": 10})
     add("suspension", "optimize", "悬索桥优化", {})
     add("grillage3d", "stability", "3D 梁格没有 cable_bridge", {})
+    # 车行道面：网格与目标是最容易被写错、而内核只会抛「需要规则的节点网格」
+    # 的两处。纵向节点给一个不存在的号，横向给全 0（没有荷载）。
+    _gx, _gy = _grid(_doc("grillage3d"))
+    add("grillage3d", "lane_surface", "影响面：纵向节点不存在",
+        {"x_nodes": "99999-100000", "y_nodes": ",".join(str(i) for i in _gy),
+         "target": f"{_gx[0]}:3", "code": "JTG_D60"})
+    add("grillage3d", "lane_surface", "影响面：没有响应目标",
+        {"x_nodes": f"{_gx[0]}-{_gx[-1]}",
+         "y_nodes": ",".join(str(i) for i in _gy), "code": "JTG_D60"})
+    add("grillage3d", "lane_surface", "影响面：既无规范也无 q/p",
+        {"x_nodes": f"{_gx[0]}-{_gx[-1]}",
+         "y_nodes": ",".join(str(i) for i in _gy),
+         "target": f"{_gx[len(_gx) // 2]}:3"})
 
     for kind, key, vals, tag in cases:
         d = _doc(kind)
@@ -253,6 +299,11 @@ def group_negative() -> None:
             nid = _mid_node(d)
             vals = {"basis": "COMPLETION", "ctrl_node": nid,
                     "loads": f"{nid} 3 -1e6"}
+        if key == "lane_surface" and "没有响应目标" in tag:
+            # 梁格建造器**基线自带**一条 `*INFLUENCE_3D`（活载影响线目标），
+            # 所以"不填目标"在真模型上是可以沿用的、不算错。这条负例要测的是
+            # "模型里也没有可沿用的目标"，得先把基线那条清掉。
+            d.model.influences = []
         cfg = O.default_config()
         cfg["items"][key].update({"enabled": True, **vals})
         rep = O.apply_all(d, cfg)
@@ -386,6 +437,33 @@ def group_postprocess() -> None:
     src = read("fem_eigen_cable.py")
     check("COMPLETION 基准的 [STABILITY] 从主结果文件回落解析",
           "_read_stability_in_result" in src and "result_file=result" in src)
+    # 影响面：表键存在还不够，`tables()` 要用**原始格点**重建，适配层必须
+    # 把 `values` / `y_nodes` 带上来。此前只存了 table() 的汇总，导致
+    # `sf["values"]` 恒空 —— 表键在、行永远不出（"空架子"）。
+    s3 = read("solver_3d.py")
+    check("影响面适配带上原始格点 values",
+          '"values": dict(raw.get("values")' in s3,
+          "适配层丢 values → influence_surface_table 永不出行")
+    check("影响面适配带上 y_nodes（横向包络口径）",
+          '"y_nodes": list(getattr(getattr(model, "lane_surface"' in s3)
+    check("报告有「车行道面影响面」章", "车行道面影响面" in rpt)
+    check("该章挂纵向包络图", "SURFACE_FIGURE_KEY in figs" in rpt)
+    check("影响面图存在（非空图函数）", "def figure_surface_envelope" in rpt)
+    check("该章写明 η 是单位荷载响应、不是设计包络",
+          "单位移动荷载" in rpt and "不是设计荷载效应包络" in rpt)
+    # 自动补跑：有 lane_surface 就真去调影响面 exe（否则表永远没有数据源）
+    check("lane_surface 触发伴随产物自动补跑",
+          'getattr(model, "lane_surface", None) is not None' in s3
+          and "solve_influence_surface_3d(model, out, _sub)" in s3)
+    # describe() 也能登记影响面
+    d2 = _doc("grillage3d")
+    cfg2 = O.default_config()
+    cfg2["items"]["lane_surface"].update({"enabled": True,
+                                          **_minimal("lane_surface", d2)})
+    O.apply_all(d2, cfg2)
+    lines2 = O.describe(d2.model)
+    check("describe()：开后能登记到车行道面影响面",
+          any("车行道面影响面" in x for x in lines2), str(lines2)[:80])
 
 
 # -------------------------------------------------------- [8] 界面接线
@@ -462,6 +540,65 @@ def group_live_ui() -> None:
 # ---------------------------------------------------------------- main
 
 
+def group_live_surface() -> None:
+    """[10] 影响面端到端：**真跑内核**，证明表真出行、报告章真出现。
+
+    为什么必须真跑：这一项的"假支持"正是上一版的样子——表键在、报告有登记、
+    适配层却把 `values` 丢了，于是永远不出行，而所有源码级断言全绿。
+    """
+    print("\n[10] 影响面端到端（真跑内核：表真出行、报告章真出现）")
+    try:
+        import tempfile
+
+        import report_3d
+        import solver_3d
+
+        cap = solver_3d.capabilities()
+    except Exception as e:                             # noqa: BLE001
+        skip("影响面端到端", f"求解器不可导入（{type(e).__name__}）")
+        return
+    if not (cap.get("grillage3d") and cap.get("influence_surface")):
+        skip("影响面端到端", "内核未编译 example_3d_influence_surface")
+        return
+
+    d = _doc("grillage3d")
+    m = d.model
+    cfg = O.default_config()
+    cfg["items"]["lane_surface"].update(
+        {"enabled": True, **_minimal("lane_surface", d)})
+    rep = O.apply_all(d, cfg)
+    check("端到端：专项配置应用无错", not rep["errors"], str(rep["errors"])[:80])
+    n_exp = len(m.lane_surface.x_nodes) * len(m.lane_surface.y_nodes)
+    out = Path(tempfile.mkdtemp(prefix="oi_surf_"))
+    res = solver_3d.solve(m, None, out, "surf_main.dat")
+    sf = res.influence_surface or {}
+    check("端到端：内核产出影响面（status=ok）", sf.get("status") == "ok",
+          f"status={sf.get('status')} notes={res.meta.get('notes')!s:.80}")
+    check("端到端：格点数 = 纵向×横向", int(sf.get("count") or 0) == n_exp,
+          f"count={sf.get('count')} 期望 {n_exp}")
+    tab = (res.tables(m) or {}).get("influence_surface_table") or {}
+    n_rows = len(tab.get("rows") or [])
+    check("端到端：控制值表真出行（不是空架子）", n_rows >= 2, f"{n_rows} 行")
+    doc_rep = report_3d.build_document(res, m, project="影响面端到端",
+                                       out_dir=out)
+    heads = [b.get("text") for b in doc_rep.blocks if b.get("type") == "h1"]
+    check("端到端：报告出现「车行道面影响面」章", "车行道面影响面" in heads)
+    fkeys = [b.get("key") for b in doc_rep.blocks
+             if b.get("type") == "figure"]
+    check("端到端：报告挂上纵向包络图", "surface_envelope" in fkeys,
+          str(fkeys))
+    # 零污染：勾了影响面，主解必须与不勾时**逐位相同**。`*INFLUENCE_3D` 是
+    # 影响线与影响面共用的响应目标表，梁格基线自带一条；追加一条若改动了
+    # 主解（位移 / 梁内力 / 活载包络），那就是"开新功能把老结果算坏"。
+    d0 = _doc("grillage3d")
+    r0 = solver_3d.solve(d0.model, None, Path(tempfile.mkdtemp(prefix="oi_base_")),
+                         "base.dat")
+    same = (r0.disp == res.disp and r0.beam == res.beam
+            and (r0.live or {}) == (res.live or {})
+            and r0.girder_ends == res.girder_ends)
+    check("端到端：勾影响面不改变主解（位移/内力/活载包络逐位相同）", same)
+
+
 def main() -> int:
     print("=" * 74)
     print("  能力可达性守卫 — 内核有 → 前处理能设 → 后处理能看")
@@ -475,6 +612,7 @@ def main() -> int:
     group_postprocess()
     group_ui()
     group_live_ui()
+    group_live_surface()
 
     n_pass = sum(1 for ok, _, _ in RESULTS if ok)
     n_all = len(RESULTS)
