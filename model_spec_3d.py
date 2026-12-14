@@ -1311,6 +1311,84 @@ class ModelSpec3D(BaseModel):
             raise ValueError(
                 "shear3d=True 但所有实常数的 ASY/ASZ/KY/KZ 全为 0：内核会按零"
                 "剪切刚度装配，位移会明显偏大。至少给一个有效剪切面积或修正系数")
+        if self.lane_surface is not None:
+            _ls_err, _ls_warn = self._lane_surface_check()
+            if _ls_err:
+                raise ValueError(_ls_err[0])
+            # 「有车行道面、没有目标」在建模校验里只是 warning（模型能算，
+            # 只是不出影响面）；但这里是**用户刚勾了这一项**的时刻，一声不响
+            # 地算完却没有影响面，等价于骗人。
+            if not self.influences:
+                raise ValueError(
+                    "车行道面已定义但没有 *INFLUENCE_3D 响应目标：内核不会产出"
+                    "任何影响面结果。请在「响应目标」里给 node:dof（dof 3=竖向）")
+
+    def _lane_surface_check(self) -> tuple[list[str], list[str]]:
+        """车行道面 `*LANE_SURFACE_3D` 预检 —— **判据只有这一份**。
+
+        `validate_model_3d()`（建模校验，errors+warnings）与 `check_optins()`
+        （"先 build 再改字段"的界面时序，只用 errors 阻断）都调它，不各自
+        抄一遍。内核 `surfaceGridNode` 用「交点坐标」找节点，找不到就报
+        「需要规则的节点网格」；这里用**同一容差**（1e-6·max(1,坐标跨度)）
+        逐交点预检，免得用户面对一个指不清哪个交点的内核错误。
+        """
+        errors: list[str] = []
+        warnings: list[str] = []
+        surf = self.lane_surface
+        if surf is None:
+            return errors, warnings
+        node_ids = {n.id for n in self.nodes}
+        node_xyz = {n.id: n for n in self.nodes}
+        _miss = [n for n in list(surf.x_nodes) + list(surf.y_nodes)
+                 if n not in node_ids]
+        if _miss:
+            errors.append(f"车行道面 *LANE_SURFACE_3D 引用了不存在的节点 {_miss}")
+        if not (1 <= surf.dof <= 6):
+            errors.append(f"车行道面 DOF={surf.dof} 越界（1~6）")
+        if surf.reduction <= 0.0:
+            errors.append(
+                f"车行道面 REDUCTION={surf.reduction:g} 必须大于 0"
+                "（为 0 会把整条车道荷载静默清零）")
+        if surf.lane_count < 1:
+            errors.append(f"车行道面 LANE_COUNT={surf.lane_count} 必须 ≥1")
+        if surf.impact <= 0.0:
+            errors.append(f"车行道面 IMPACT={surf.impact:g} 必须大于 0")
+        if not surf.code and not surf.q and not surf.p:
+            warnings.append(
+                "车行道面既没有 CODE 也没有 Q/P：荷载恒为 0，影响面全为零")
+
+        if not _miss:
+            span = 1.0
+            for n in self.nodes:
+                span = max(span, abs(n.x), abs(n.y))
+            tol = 1e-6 * max(1.0, span)
+            bad: list[tuple[int, int, float]] = []
+            for xn in surf.x_nodes:
+                for yn in surf.y_nodes:
+                    tx, ty = node_xyz[xn].x, node_xyz[yn].y
+                    d2 = min((n.x - tx) ** 2 + (n.y - ty) ** 2
+                             for n in self.nodes)
+                    if math.sqrt(d2) > tol:
+                        bad.append((xn, yn, math.sqrt(d2)))
+            if bad:
+                errors.append(
+                    "车行道面需要规则节点网格："
+                    f"{len(bad)} 个交点处没有节点（纵向 {surf.x_nodes} × 横向 "
+                    f"{surf.y_nodes}），首个缺口 x_node={bad[0][0]} "
+                    f"y_node={bad[0][1]} 处最近节点相距 {bad[0][2]:.4g} m")
+
+        # 内核 `example_3d_influence_surface` 对每个 *INFLUENCE_3D 都写同一个
+        # `<stem>_surface.csv` —— 多个目标会互相覆盖，只留最后一个。
+        if len(self.influences) > 1:
+            warnings.append(
+                f"车行道面配了 {len(self.influences)} 个 *INFLUENCE_3D，"
+                "但内核每算一个都写同一个 _surface.csv，前几个会被覆盖；"
+                "需要全部影响面时请分模型各跑一次")
+        elif not self.influences:
+            warnings.append(
+                "定义了车行道面但没有 *INFLUENCE_3D：影响面没有响应目标，"
+                "内核不会产出任何影响面结果")
+        return errors, warnings
 
     def _etype(self, etype_id: int) -> ElemTypeDef3D:
         for t in self.etypes:
@@ -1983,60 +2061,12 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                     f"请确认是否有意")
 
     # ---------------------------------------------------------- 车行道面
-    # 内核 `surfaceGridNode` 用「交点坐标」找节点，找不到就报「需要规则的
-    # 节点网格」。这里按**同一容差**（1e-6·max(1,坐标跨度)）逐交点预检，
-    # 免得用户拿到一个内核抛出的、指不清哪个交点的错误。
-    if model.lane_surface is not None:
-        surf = model.lane_surface
-        _miss = [n for n in list(surf.x_nodes) + list(surf.y_nodes)
-                 if n not in node_ids]
-        if _miss:
-            errors.append(f"车行道面 *LANE_SURFACE_3D 引用了不存在的节点 {_miss}")
-        if not (1 <= surf.dof <= 6):
-            errors.append(f"车行道面 DOF={surf.dof} 越界（1~6）")
-        if surf.reduction <= 0.0:
-            errors.append(
-                f"车行道面 REDUCTION={surf.reduction:g} 必须大于 0"
-                "（为 0 会把整条车道荷载静默清零）")
-        if surf.lane_count < 1:
-            errors.append(f"车行道面 LANE_COUNT={surf.lane_count} 必须 ≥1")
-        if surf.impact <= 0.0:
-            errors.append(f"车行道面 IMPACT={surf.impact:g} 必须大于 0")
-        if not surf.code and not surf.q and not surf.p:
-            warnings.append(
-                "车行道面既没有 CODE 也没有 Q/P：荷载恒为 0，影响面全为零")
-
-        if not _miss:
-            span = 1.0
-            for n in model.nodes:
-                span = max(span, abs(n.x), abs(n.y))
-            tol = 1e-6 * max(1.0, span)
-            bad: list[tuple[int, int, float]] = []
-            for xn in surf.x_nodes:
-                for yn in surf.y_nodes:
-                    tx, ty = node_xyz[xn].x, node_xyz[yn].y
-                    d2 = min((n.x - tx) ** 2 + (n.y - ty) ** 2
-                             for n in model.nodes)
-                    if math.sqrt(d2) > tol:
-                        bad.append((xn, yn, math.sqrt(d2)))
-            if bad:
-                errors.append(
-                    "车行道面需要规则节点网格："
-                    f"{len(bad)} 个交点处没有节点（纵向 {surf.x_nodes} × 横向 "
-                    f"{surf.y_nodes}），首个缺口 x_node={bad[0][0]} "
-                    f"y_node={bad[0][1]} 处最近节点相距 {bad[0][2]:.4g} m")
-
-        # 内核 `example_3d_influence_surface` 对每个 *INFLUENCE_3D 都写同一个
-        # `<stem>_surface.csv` —— 多个目标会互相覆盖，只留最后一个。
-        if len(model.influences) > 1:
-            warnings.append(
-                f"车行道面配了 {len(model.influences)} 个 *INFLUENCE_3D，"
-                "但内核每算一个都写同一个 _surface.csv，前几个会被覆盖；"
-                "需要全部影响面时请分模型各跑一次")
-        elif not model.influences:
-            warnings.append(
-                "定义了车行道面但没有 *INFLUENCE_3D：影响面没有响应目标，"
-                "内核不会产出任何影响面结果")
+    # 判据只有一份：明细与理由见 `ModelSpec3D._lane_surface_check`
+    # （`check_optins()` 共用同一段——界面在 build 之后才设 `lane_surface`，
+    # 那时建模校验已经跑过，不共用就会放过非法网格）。
+    _ls_err, _ls_warn = model._lane_surface_check()
+    errors.extend(_ls_err)
+    warnings.extend(_ls_warn)
 
     # ---------------------------------------------------------- 材料非线性
     # 内核 fem_3d_nl 只对 BEAM（12 自由度）构造纤维截面，且只在非线性路径

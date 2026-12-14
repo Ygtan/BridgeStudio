@@ -310,6 +310,55 @@ def figure_stability_path(res: SolveResult, model: Any, path: Path) -> Path:
     return _save(fig, path)
 
 
+def figure_surface_envelope(res: SolveResult, model: Any, path: Path) -> Path:
+    """车行道面影响面：逐纵向位置的**横向最不利包络**（max / min 两条线）。
+
+    画包络而不是 45×3 个格点的曲面：这张图要回答的是"哪个纵向位置最不利"，
+    横向细节由控制值表逐行给出。横轴优先用纵向**里程 x**（从模型节点坐标
+    取）——内核 `_surface.csv` 里只有节点号，而节点号顺序并不等于里程顺序
+    （建造器按行/列编号），直接用节点号当横轴会画出一条来回折的线。
+
+    η 是**单位荷载**引起的响应增量（柔度量纲），不是设计值：乘上实际车道
+    荷载才是内力/位移，图注必须写明，否则会被读成"荷载效应包络"。
+    """
+    plt = _plt()
+    sf = res.influence_surface or {}
+    vals = dict(sf.get("values") or {})
+    allow = set(sf.get("y_nodes") or []) or None
+    per: dict[int, list[float]] = {}
+    for (xn, yn), v in vals.items():
+        if allow is not None and yn not in allow:
+            continue
+        per.setdefault(int(xn), []).append(float(v))
+    fig, ax = plt.subplots(figsize=(7.4, 3.2))
+    if per:
+        xcoord = {n.id: float(n.x) for n in getattr(model, "nodes", [])}
+        xs = sorted(per)
+        X = [xcoord.get(x, float(x)) for x in xs]
+        hi = [max(per[x]) for x in xs]
+        lo = [min(per[x]) for x in xs]
+        ax.plot(X, hi, "-", color=C_RED, lw=1.6, label="横向最大 η")
+        ax.plot(X, lo, "-", color=C_BLUE, lw=1.6, label="横向最小 η")
+        ax.fill_between(X, lo, hi, color=C_BLUE, alpha=0.10, lw=0)
+        k = max(range(len(hi)), key=lambda i: hi[i])
+        ax.plot([X[k]], [hi[k]], "o", color=C_RED, ms=6,
+                label=f"最大 η={hi[k]:.4g}（x={X[k]:g} m）")
+        ax.axhline(0.0, color="0.6", lw=0.8)
+        ax.set_xlabel("纵向里程 x (m)")
+        ax.set_ylabel("影响系数 η（单位荷载响应）")
+        ax.grid(alpha=0.25, lw=0.5)
+        ax.legend(frameon=False, fontsize=8, loc="best")
+    else:
+        ax.text(0.5, 0.5, "本次未解析出影响面格点\n（见正文说明）",
+                ha="center", va="center", transform=ax.transAxes,
+                fontsize=10, color="0.35")
+        ax.set_axis_off()
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout()
+    return _save(fig, path)
+
+
 def figure_cable_length(res: SolveResult, model: Any, path: Path) -> Path:
     """索长迭代 / 几何闭合的逐轮收敛曲线。
 
@@ -1141,7 +1190,7 @@ def figure_envelope_axon(res: SolveResult, model: Any, path: Path) -> Path:
 _FIGURE_ORDER = ("layout", "axon", "deflection", "moment", "axial", "shear",
                  "girder", "girder_live", "live", "stage_tension", "tension",
                  "safety", "camber", "envelope_axon", "live_envelope_band",
-                 "stability_curve")
+                 "stability_curve", "surface_envelope")
 
 #: 「3D 包络视图」章的峰值表跟着章节走；逐单元 · 逐端明细表仍归文末。
 ENVELOPE_PEAK_KEY = "live_envelope_peak"
@@ -1183,6 +1232,12 @@ BUCKLING_FIGURE_KEY = "buckling_factors"
 #: `stability_curve`——旧代码里表与图共用过同名键，取错一个就以为图没出。
 STABILITY_TABLE_KEY = "stability_path"
 STABILITY_FIGURE_KEY = "stability_curve"
+
+#: 车行道面影响面（`*LANE_SURFACE_3D` + `*INFLUENCE_3D`）：表与图都跟着
+#: 「车行道面影响面」章走。表键与 `result_3d.tables()` 的产物同名（同一份
+#: 数据，两种入口），图键单独取 `surface_envelope`。
+SURFACE_TABLE_KEY = "influence_surface_table"
+SURFACE_FIGURE_KEY = "surface_envelope"
 
 #: 索长迭代章：逐轮收敛表与收敛图跟着章节走；逐索终值表（几十行）
 #: 归文末明细表。收敛图必须从通用图循环里排除，否则一图两处出现。
@@ -1278,6 +1333,16 @@ def figures(res: SolveResult, model: Any, out_dir: str | Path,
             out["shear"] = Figure(
                 "shear", "梁单元剪力包络（Vz）", sp,
                 note="实线为 min、虚线为 max。" + snote)
+    if res.influence_surface:
+        # 有 `res.influence_surface` 就说明用户开了车行道面（内核产出了 CSV）。
+        # 状态非 ok 时也画一张"未解析"的空骨架？不——宁可不出图，由正文写
+        # 中文原因；空坐标轴会被读成"影响面全为零"。
+        if (res.influence_surface or {}).get("status") == "ok":
+            out[SURFACE_FIGURE_KEY] = Figure(
+                SURFACE_FIGURE_KEY, "车行道面影响面（逐纵向横向最不利包络）",
+                figure_surface_envelope(res, model, d / "surface.png"),
+                note="纵向每个位置取横向所有格点的最大/最小 η，填充带为两者之间；"
+                     "横向逐格点明细见控制值表。")
     if res.girder_ends:
         # 索承体系的梁内力：与上面 `res.beam`（梁格包络）是**两条不同的链**，
         # 各自数据源不同，不能合并成一张图——一个是 min/max 两条线（有活载
@@ -1698,6 +1763,33 @@ def _stability_paragraph(res: SolveResult) -> str:
     return txt
 
 
+def _surface_paragraph(res: SolveResult, model: Any) -> str:
+    """车行道面影响面章节引言：先说清网格与荷载口径，再给极值位置。
+
+    横向与纵向的语义完全由 `*LANE_SURFACE_3D` 的 `X_NODES`/`Y_NODES` 决定，
+    表里的 `x_node`/`y_node` 是**网格节点号**而不是坐标——这一点必须写在
+    正文，否则读者会把节点号当里程。
+    """
+    sf = res.influence_surface or {}
+    surf = getattr(model, "lane_surface", None)
+    rows = sf.get("rows") or []
+    if surf is None or not rows:
+        return ("本次没有可解析的车行道面定义或影响面格点；不补 0、不插值。")
+    load = ("JTG D60 车道荷载（按车道首末节点距离取 qk/Pk）" if surf.code
+            else f"均布 q={surf.q:g} N/m + 集中 P={surf.p:g} N")
+    n_inf = int(sf.get("influences") or 0)
+    txt = (f"车行道面按纵向 {len(surf.x_nodes)} × 横向 {len(surf.y_nodes)} = "
+           f"{len(surf.x_nodes) * len(surf.y_nodes)} 个网格交点定义，加载方向 "
+           f"DOF{surf.dof}，荷载为{load}；共解析 {int(sf.get('count') or 0)} "
+           f"个格点的影响系数 η。横向包络（每个纵向位置取横向最大/最小）"
+           f"已列于下表，`x_node` 是横向最不利所在的**纵向网格节点号**"
+           f"（对应里程见结构计算简图节点编号）。")
+    if n_inf > 1:
+        txt += (f" 本次声明了 {n_inf} 个响应目标，但内核每个目标都写同一个 "
+                "`_surface.csv`，只保留最后一个——其余目标的影响面未取得。")
+    return txt
+
+
 def _stage_paragraph(res: SolveResult) -> str:
     """施工阶段章节的引言：说清"这是什么量"，再给三处必须注意的地方。"""
     rows = res.stage_cable_summary()
@@ -1971,6 +2063,9 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     # 图循环里重复一次。`res.stability` 空 = 没请求，也就不出图。
     if res.stability:
         skip_fig.add(STABILITY_FIGURE_KEY)
+    # 车行道面影响面包络图跟着「车行道面影响面」章走，通用循环里不重复。
+    if res.influence_surface:
+        skip_fig.add(SURFACE_FIGURE_KEY)
     # 索长迭代章只要内核给了段就出：连 ERROR 段（STATIC / 悬索桥找形）
     # 也要写明"本路径本来就没有外层迭代"，不能整章消失让人以为没算过。
     length_chapter = bool(res.cable_length)
@@ -2323,6 +2418,32 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             "λ 是**参考荷载放大倍数**，不是规范稳定安全系数；JTG 3362-2018 "
             "§5.3 的构件稳定系数 φ 仍在「工程校核」章单独验算。"
             "三种 BASIS 的 λ 与 CTRL 基准不同，不得跨案例比较。")})
+
+    # 车行道面影响面（opt-in）：只有模型声明了 `lane_surface`（`*LANE_SURFACE_3D`）
+    # 且内核真产出 `_surface.csv`，`res.influence_surface` 才非空。空 = 没请求，
+    # 不出章、不补格点、不拿单车道 `*LANE_3D` 影响线冒充横向影响面。
+    if res.influence_surface:
+        blocks.append({"type": "h1", "text": "车行道面影响面"})
+        _sf_tab = tabs.get(SURFACE_TABLE_KEY)
+        if _sf_tab:
+            blocks.append({"type": "p", "text": _surface_paragraph(res, model)})
+            blocks.append({"type": "table", "key": SURFACE_TABLE_KEY})
+            blocks.append({"type": "note", "text": _sf_tab.get("note", "")})
+            if SURFACE_FIGURE_KEY in figs:
+                blocks.append({"type": "figure", "key": SURFACE_FIGURE_KEY})
+            blocks.append({"type": "note", "text": (
+                "本章是**单位移动荷载**在车行道面网格交点处的影响系数 η"
+                "（柔度量纲，1 N 引起的响应增量），不是设计荷载效应包络，"
+                "也不含冲击、横向折减与多车道布载的组合——那一步要乘上车道"
+                "荷载与相关系数后另行组合。η 与「活载梁内力包络」章的包络值"
+                "不是同一个量，不可直接比较。")})
+        else:
+            blocks.append({"type": "p", "text": (
+                "车行道面已定义，但本次没有可解析的影响面结果。"
+                "这不表示 η 全为零 —— 常见原因是网格交点处缺节点（内核按"
+                "坐标定位、不插值）或影响面求解器未编译（"
+                "`example_3d_influence_surface`）。错误原因见上一节说明，"
+                "不补 0、不插值。")})
 
     if opt:
         from cable_opt import opt_table

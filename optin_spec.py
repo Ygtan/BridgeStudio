@@ -793,6 +793,127 @@ def _check_matnl(model: Any, v: dict[str, Any]) -> list[str]:
     return errs
 
 
+# ---- 10. 车行道面影响面（*LANE_SURFACE_3D + *INFLUENCE_3D） ---------------
+
+_SURF_FIELDS = (
+    {"key": "x_nodes", "label": "纵向节点（行车方向，可连号 1-45）", "type": "text",
+     "default": "", "help": "按行车方向排列；与横向节点组成的每个交点处必须"
+                           "真实存在节点（内核按坐标定位）"},
+    {"key": "y_nodes", "label": "横向节点（定义车道宽向）", "type": "text",
+     "default": "", "help": "至少 1 个。横向取最不利 = 影响面横向包络"},
+    {"key": "target", "label": "响应目标 node:dof（dof 3=竖向）", "type": "text",
+     "default": "", "help": "如 23:3；多个目标内核写同一个 CSV，只保留最后一个"},
+    {"key": "code", "label": "荷载规范（选规范则忽略 q/p）", "type": "choice",
+     "choices": ("", "JTG_D60"), "default": "",
+     "fmt": {"JTG_D60": "JTG D60 车道荷载（按跨径自动取 qk/Pk）"}},
+    {"key": "q", "label": "均布荷载 q (N/m)", "type": "float",
+     "min": 0.0, "max": 1.0e7, "step": 500.0, "default": 0.0, "format": "%.6g"},
+    {"key": "p", "label": "集中荷载 P (N)", "type": "float",
+     "min": 0.0, "max": 1.0e9, "step": 1.0e4, "default": 0.0, "format": "%.6g"},
+    {"key": "dof", "label": "加载自由度", "type": "int",
+     "min": 1, "max": 6, "step": 1, "default": 3},
+    {"key": "reduction", "label": "多车道横向折减系数", "type": "float",
+     "min": 0.05, "max": 1.0, "step": 0.01, "default": 1.0},
+    {"key": "lane_count", "label": "横向设计车道数", "type": "int",
+     "min": 1, "max": 12, "step": 1, "default": 1},
+    {"key": "impact", "label": "冲击放大倍数 1+μ（1=内核按基频自动取）", "type": "float",
+     "min": 0.5, "max": 3.0, "step": 0.01, "default": 1.0},
+)
+
+
+def _parse_targets(text: Any) -> list[Any]:
+    """`23:3,45:3` → `[Influence3D(23,3), ...]`（顺序保留，目标数不合并）。"""
+    from model_spec_3d import Influence3D
+
+    out: list[Any] = []
+    for chunk in str(text or "").replace("，", ",").split(","):
+        s = chunk.strip()
+        if not s:
+            continue
+        a, sep, b = s.partition(":")
+        if not sep:
+            raise ValueError(f"响应目标「{s}」要写成 node:dof（如 23:3）")
+        try:
+            node, dof = int(a), int(b)
+        except ValueError:
+            raise ValueError(
+                f"响应目标「{s}」不是 node:dof 形式的整数") from None
+        if node <= 0:
+            raise ValueError(f"响应目标「{s}」的节点号必须为正整数")
+        if not 1 <= dof <= 6:
+            raise ValueError(f"响应目标「{s}」的 dof={dof} 越界（1~6）")
+        out.append(Influence3D(node=node, dof=dof))
+    return out
+
+
+def _build_surface(v: dict[str, Any]) -> Any:
+    """按字段拼一个 `LaneSurface3D`（不挂模型；`apply` 与 `check` 共用）。"""
+    from model_spec_3d import LaneSurface3D
+
+    return LaneSurface3D(
+        x_nodes=expand_ids(v.get("x_nodes"), "车行道面纵向节点"),
+        y_nodes=expand_ids(v.get("y_nodes"), "车行道面横向节点"),
+        q=_num(v.get("q")),
+        p=_num(v.get("p")),
+        dof=int(_num(v.get("dof"), 3)),
+        reduction=_num(v.get("reduction"), 1.0),
+        lane_count=int(_num(v.get("lane_count"), 1)),
+        impact=_num(v.get("impact"), 1.0),
+        code=str(v.get("code") or "").strip().upper(),
+    )
+
+
+def _apply_surface(model: Any, v: dict[str, Any]) -> str:
+    surf = _build_surface(v)
+    tgts = _parse_targets(v.get("target"))
+    model.lane_surface = surf
+    # `*INFLUENCE_3D` 是**影响线与影响面共用的响应目标表**：梁格建造器默认
+    # 就带一条（给活载包络用）。直接 `model.influences = tgts` 会把它顶掉，
+    # 勾了影响面就把活载包络算坏——所以**保留原有目标、把新目标追加在后**
+    # （内核每个目标写同一个 `_surface.csv`，只保留最后一个，追加在后才轮到
+    # 我们这次要看的目标）。
+    old = list(getattr(model, "influences", []) or [])
+    seen = {(t.node, t.dof) for t in old}
+    added = [t for t in tgts if (t.node, t.dof) not in seen]
+    model.influences = old + added
+    load = ("JTG D60 车道荷载" if surf.code
+            else f"q={surf.q:g} N/m、P={surf.p:g} N")
+    return (f"网格 {len(surf.x_nodes)} 纵向 × {len(surf.y_nodes)} 横向 = "
+            f"{len(surf.x_nodes) * len(surf.y_nodes)} 个格点；{load}；"
+            f"加载 DOF{surf.dof}；响应目标 原 {len(old)} 个"
+            + (f" + 追加 {len(added)} 个" if added else "（未填新目标，沿用原有）")
+            + (f"；内核只保留最后一个目标的影响面" if len(old) + len(added) > 1 else ""))
+
+
+def _check_surface(model: Any, v: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    try:
+        surf = _build_surface(v)
+        tgts = _parse_targets(v.get("target"))
+    except ValueError as e:
+        return [f"车行道面：{e}"]
+    if len(surf.x_nodes) < 2:
+        errs.append("车行道面：纵向节点至少 2 个（只有一个纵向位置的"
+                    "「影响面」没有纵向维度）")
+    if not tgts and not list(getattr(model, "influences", []) or []):
+        errs.append("车行道面：必须给至少一个响应目标（node:dof，dof 3=竖向）；"
+                    "模型里也没有可沿用的 *INFLUENCE_3D")
+    if not surf.code and not surf.q and not surf.p:
+        errs.append("车行道面：既没选规范也没给 q/p，荷载恒为 0、影响面全为零")
+    # 网格完整性交给模型层的同一段判据（临时挂上、查完就还原——面板每帧都
+    # 调 check()，不能留下模型状态）。
+    _old = getattr(model, "lane_surface", None)
+    try:
+        model.lane_surface = surf
+        _e, _w = model._lane_surface_check()
+        errs.extend(_e)
+    except Exception:                                  # noqa: BLE001
+        pass
+    finally:
+        model.lane_surface = _old
+    return errs
+
+
 SPECS: tuple[OptIn, ...] = (
     OptIn(key="temperature", label="温度荷载", group="荷载",
           summary="均匀温差 + 逐单元温度组（UNIFORM/GRADIENT），走 `*TEMPERATURE` / "
@@ -864,6 +985,16 @@ SPECS: tuple[OptIn, ...] = (
           report="索长迭代与成桥态几何闭合", needs_cable=True, kinds=KINDS_CABLE,
           boundary="COMPLETION 的目标索力由最小能量定、TENSION 用给定 T*；"
                    "两种模式的迭代控制量与判据不同，不能混读"),
+    OptIn(key="lane_surface", label="车行道面影响面", group="荷载",
+          summary="`*LANE_SURFACE_3D` 纵向×横向规则网格 + `*INFLUENCE_3D` 响应"
+                  "目标：每个纵向位置取横向最不利，出影响面控制值表",
+          fields=_SURF_FIELDS, apply=_apply_surface, check=_check_surface,
+          switch=("*LANE_SURFACE_3D", "*INFLUENCE_3D"),
+          outputs=("influence_surface",), report="车行道面影响面",
+          boundary="影响面是**单位荷载**在网格交点处引起的响应增量（柔度量纲，"
+                   "要乘实际车道荷载才是内力/位移），不是设计包络；多目标内核写"
+                   "同一个 `_surface.csv`，只保留最后一个；网格交点必须真实存在"
+                   "节点（内核按坐标定位，不会插值）"),
 )
 
 BY_KEY: dict[str, OptIn] = {s.key: s for s in SPECS}
@@ -1027,6 +1158,19 @@ def describe(model: Any) -> list[str]:
                    + (f"，干燥龄期 ts={model.shrinkage_ts:g} d"
                       if getattr(model, "shrinkage_ts", 0.0) else ""))
 
+    surf = getattr(model, "lane_surface", None)
+    if surf is not None:
+        n_inf = len(getattr(model, "influences", []) or [])
+        load = ("JTG D60 车道荷载" if surf.code
+                else f"q={surf.q:g} N/m、P={surf.p:g} N")
+        out.append(
+            f"车行道面影响面：网格 {len(surf.x_nodes)} 纵向 × {len(surf.y_nodes)} "
+            f"横向 = {len(surf.x_nodes) * len(surf.y_nodes)} 个格点，{load}，"
+            f"加载 DOF{surf.dof}，响应目标 {n_inf} 个"
+            + ("；内核对所有目标写同一个 _surface.csv，只保留最后一个"
+               if n_inf > 1 else "")
+            + "；η 是单位荷载引起的响应增量（柔度量纲）")
+
     if cb is not None:
         if getattr(cb, "stability", False):
             extra = []
@@ -1074,17 +1218,26 @@ def apply_all(doc: Any, cfg: dict[str, Any] | None) -> dict[str, Any]:
             nonzero = []
             for f in spec.fields:
                 v = item.get(f["key"])
+                d = f.get("default")
                 if f["type"] == "text":
                     if str(v or "").strip():
                         nonzero.append(f["label"])
                 elif f["type"] == "bool":
                     if v:
                         nonzero.append(f["label"])
-                elif f["type"] == "choice":
-                    if v not in (f.get("default"), "", None):
+                elif d in (None, ""):
+                    if _num(v):
                         nonzero.append(f["label"])
-                elif _num(v):
-                    nonzero.append(f["label"])
+                else:
+                    # 与**字段默认值**比，不是与 0 比：`alpha`(1e-5)、`chi`(0.8)、
+                    # `ctrl_dof`(2) 这些默认值本身不为 0，拿 0 当基线会让"什么都
+                    # 没填"也报"已填写…但没有勾选"，把真提示淹掉。
+                    try:
+                        changed = abs(float(v) - float(d)) > 0.0
+                    except (TypeError, ValueError):
+                        changed = str(v) != str(d)
+                    if changed:
+                        nonzero.append(f["label"])
             if nonzero:
                 rep["notes"].append(
                     f"{spec.label}：已填写 {('、'.join(nonzero[:4]))}"

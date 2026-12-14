@@ -103,8 +103,8 @@ def render_inputs(doc: Any) -> dict[str, Any]:
         st.caption(
             "这里只放**求解器已经有、但几何参数里表达不出来**的开关：温度、"
             "Timoshenko 剪切、非线性稳定全过程、约束方程、无应力曲率、徐变收缩、"
-            "目标索力优化、成桥态模式。全部默认关闭；不勾任何一项时 `.dat` 与"
-            "不装这个面板时逐字节相同。")
+            "目标索力优化、成桥态模式、车行道面影响面。全部默认关闭；不勾任何"
+            "一项时 `.dat` 与不装这个面板时逐字节相同。")
         prefix = f"oi{doc.kind}{st.session_state.get('doc_version', 0)}"
         for group in O.GROUPS:
             items = [s for s in usable if s.group == group]

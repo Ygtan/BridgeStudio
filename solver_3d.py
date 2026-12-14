@@ -335,10 +335,16 @@ def _adapt_influence_surface(model: Any, raw: dict, res: SolveResult) -> None:
     if not tbl:
         res.influence_surface = {"status": "empty"}
         return
+    # `values` 与 `y_nodes` 必须一起带上来：`result_3d.tables()` 要用**原始格点**
+    # 重建逐纵向控制值表。上一版只存了 `table()` 的汇总（rows/max/min/count），
+    # 于是 `sf["values"]` 恒为空 —— 表键在、行永远不出（"空架子"）。
     res.influence_surface = {
         "status": "ok",
         "source": "example_3d_influence_surface.exe → _surface.csv",
         **tbl,
+        "values": dict(raw.get("values") or {}),
+        "y_nodes": list(getattr(getattr(model, "lane_surface", None),
+                                "y_nodes", []) or []),
         "influences": int(raw.get("influences") or 1),
         "overwritten": bool(raw.get("overwritten")),
         "path": str(raw.get("csv") or ""),
@@ -753,6 +759,19 @@ def solve(
             res.meta.setdefault("notes", []).append(
                 f"无应力曲率明细未生成（{type(e).__name__}: {e}）；"
                 "主结果不受影响")
+    # 车行道面影响面同理：模型声明了 `lane_surface` 才跑（独立 exe，
+    # `example_3d_influence_surface.exe`）。不跑它，界面里那张「影响面纵向
+    # 控制值」表就永远没有数据来源——表键存在但永不出行，是最难发现的一类
+    # "看起来支持"。默认模型（lane_surface=None）不多跑一次 exe。
+    if getattr(model, "lane_surface", None) is not None and _surface_available():
+        try:
+            _sub = dat.with_name(dat.stem + "_surface.dat").name
+            _adapt_influence_surface(
+                model, solve_influence_surface_3d(model, out, _sub), res)
+        except Exception as e:                     # noqa: BLE001
+            res.meta.setdefault("notes", []).append(
+                f"影响面未生成（{type(e).__name__}: {e}）；主结果不受影响，"
+                "影响面表本次为空")
     # opt-in 动力后处理：只在模型声明了反应谱/时程工况时动，既不改 .dat
     # 也不改静力/模态/屈曲结果。无工况时这一句直接返回，既有算例逐位不变。
     apply_dynamic_cases(model, res)
