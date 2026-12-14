@@ -684,6 +684,190 @@ def _export_block(doc: ModelDoc, res: SolveResult, *, out_dir: str,
                               "可在第三方软件里独立建算复核。")
 
 
+def _inverse_rows(variables: list[Any], x: dict[str, float],
+                  base_l0: dict[int, float]) -> list[dict[str, Any]]:
+    """把反演解组装成下料表（纯函数：不碰 st，便于离线验证）。
+
+    三种变量写法在这里收口，别在界面里各算一遍：
+
+    - 分组 ``L0`` 相对量：``x`` 是相对改动 → ``L0 = L0⁰·(1+x)``；
+    - 分组 ``L0`` 绝对量（``relative=False``）：``L0 = L0⁰ + x``；
+    - 逐根 ``L0``：``x`` 本身就是 L0（米）。
+    """
+    rows: list[dict[str, Any]] = []
+    for i, v in enumerate(variables):
+        name = getattr(v, "name", "") or f"v{i}"
+        if name not in x:
+            continue
+        if getattr(v, "kind", "L0") != "L0":
+            continue                     # 本块只出 L0 下料表
+        xv = float(x[name])
+        is_group = hasattr(v, "elems")
+        elems = list(getattr(v, "elems", [])) if is_group else [int(v.elem)]
+        elems = [e for e in elems if e > 0]
+        if not elems:
+            continue
+        b0 = base_l0.get(elems[0])
+        if is_group:
+            rel = bool(getattr(v, "relative", True))
+            if rel:
+                l0s = [base_l0[e] * (1.0 + xv) for e in elems]
+                pct = 100.0 * xv
+            else:
+                l0s = [base_l0[e] + xv for e in elems]
+                pct = 100.0 * xv / b0 if b0 else 0.0
+        else:
+            l0s = [xv]
+            pct = 100.0 * (xv / b0 - 1.0) if b0 else 0.0
+        rows.append(dict(
+            组名=name, 索数=len(elems),
+            相对改动_pct=round(pct, 6),
+            L0_min_m=round(min(l0s), 6), L0_max_m=round(max(l0s), 6),
+            索号=",".join(str(e) for e in elems)))
+    return rows
+
+
+def _inverse_block(doc: ModelDoc, res: SolveResult) -> None:
+    """无应力状态法反演（opt-in）：以成桥线形目标反算各索下料长度 L0。
+
+    为什么放在求解之后而不是建模层：反演把内核当黑箱，一轮要跑"变量数 + 1"
+    次完整施工阶段正演，属于一次性分析、不是建模步骤；结果也不回写模型
+    （施工控制要的是一张下料表，不是自动改掉用户填的 L0）。
+
+    只在"斜拉桥 + 施工阶段"上出现：没有 `stages` 就没有 L0 可调，线性求解
+    结果里也没有成桥态这个概念。**不宣称**这是规范意义上的成桥优化——
+    这里只解"给定目标线形下的无应力索长"这一个反问题。
+    """
+    model = doc.model
+    stages = list(getattr(model, "stages", None) or [])
+    kinds = {t.id: t.kind for t in getattr(model, "etypes", [])}
+    cables = sorted(int(e.id) for e in model.elements
+                    if kinds.get(e.etype) == "CABLE")
+    if not stages or len(cables) < 2:
+        return
+
+    st.markdown("**无应力状态法反演（opt-in，内核当黑箱）**")
+    st.caption(
+        "给成桥线形目标，反算各索下料长度 L0。变量按几何自动配对成"
+        "对称张拉组（同组索下料长度相同），不逐根猜。"
+        "每轮 = 变量数 + 1 次完整施工阶段正演，组数越多越慢；"
+        "结果只出下料表，不改模型里的 L0。")
+
+    nm = {int(n.id): n for n in model.nodes}
+    em = {int(e.id): e for e in model.elements}
+
+    def _deck_end(e: int) -> int:
+        a, b = nm[em[e].n1], nm[em[e].n2]
+        return int(a.id) if abs(a.z) <= abs(b.z) else int(b.id)
+
+    ends = {e: _deck_end(e) for e in cables}
+    ys = {round(float(n.y), 3) for n in model.nodes if abs(n.z) < 1e-6}
+    is_dual = len(ys) > 1
+
+    mode_labels = ["按索面分层（对称张拉组）"] if is_dual else []
+    mode_labels += ["按 x 镜像（对称张拉组）", "逐根（不分组）"]
+
+    c1, c2, c3, c4 = st.columns([1.3, 1.3, 1.0, 1.0])
+    target_mm = c1.number_input(
+        "目标竖向位移 (mm)", value=0.0, step=1.0, format="%.2f",
+        key="inv3d_target_mm",
+        help="设计线形 = 0；要留预拱就填负值。控制点取每根索的梁端节点。")
+    mode = c2.selectbox("变量分组", mode_labels, key="inv3d_mode")
+    reg = c3.selectbox("正则 reg", [0.0, 0.01, 0.05, 0.1], index=0,
+                       key="inv3d_reg",
+                       help="越大越保守：下料改动量更小、残差更大。")
+    max_iter = c4.number_input("迭代上限", value=8, min_value=1, max_value=30,
+                               step=1, key="inv3d_iter")
+
+    if st.button("反算无应力索长", key="inv3d_run"):
+        from unstressed_inverse_3d import (
+            Target, Variable, mirror_groups, plane_groups, solve_inverse,
+        )
+
+        try:
+            if mode.startswith("按索面分层"):
+                variables, ginfo = plane_groups(model, cables, tol=0.05)
+            elif mode.startswith("按 x 镜像"):
+                variables, ginfo = mirror_groups(model, cables, tol=0.05)
+            else:
+                variables, ginfo = ([Variable(kind="L0", elem=e)
+                                     for e in cables], {})
+            nodes = sorted({ends[e] for e in cables})
+            tg = float(target_mm) * 1e-3
+            targets = [Target(kind="DISP", node=n, dof=3, value=tg)
+                       for n in nodes]
+            with st.spinner(
+                    f"反演中：{len(variables)} 个变量 / {len(targets)} 个控制点，"
+                    f"上限 {int(max_iter)} 轮 …"):
+                r = solve_inverse(
+                    model, variables, targets, max_iter=int(max_iter),
+                    tol=1e-4, reg=float(reg),
+                    out_dir=f"out/{doc.kind}/inverse", dat_name="inv3d.dat")
+            st.session_state["inv3d_state"] = dict(
+                r=r, variables=variables, ginfo=ginfo, fp=res.fingerprint,
+                target_mm=float(target_mm), mode=mode,
+                n_control=len(nodes))
+        except Exception as e:                      # noqa: BLE001
+            st.session_state.pop("inv3d_state", None)
+            st.error(f"反演失败：{e}")
+
+    state = st.session_state.get("inv3d_state")
+    if not state:
+        st.caption("点按钮开始；不点不会跑任何迭代。")
+        return
+    if state.get("fp") != res.fingerprint:
+        st.warning("模型或求解结果已变，反演结果来自上一次，已隐藏。请重新反算。")
+        return
+
+    # Variable 必须在这里再导入一次：按钮块里的 import 只在该次 rerun 的
+    # if 体内绑定，下一次 rerun（button 为 False）执行到这里会 NameError。
+    from unstressed_inverse_3d import Variable, read_variable, trace_text
+
+    r = state["r"]
+    m1, m2, m3, m4 = st.columns(4)
+    # residual_phys 是**逐目标**的原量纲残差列表（位移 m / 索力 N），
+    # 不是标量；本块只给位移目标，所以最大值直接读成 mm。
+    _rp = [abs(float(v)) for v in (r.get("residual_phys") or [])]
+    _rp_max = max(_rp) if _rp else None
+    m1.metric("状态", "收敛" if r["converged"] else "未收敛",
+              help=r.get("status") or None)
+    m2.metric("残差 max", f"{_rp_max * 1e3:.3f} mm" if _rp_max is not None else "—")
+    m3.metric("轮数 / 正演", f"{r['iterations']} / {r['n_solve']}")
+    m4.metric("秩 / 类型", f"{r['rank']}/{len(r['x'])}", help=r["do_type"])
+    st.caption(
+        f"变量 {len(state['variables'])} 个、控制点 {state.get('n_control', 0)} 个；"
+        f"目标位移 {state.get('target_mm', 0.0):+.2f} mm。"
+        "变量多于控制点时给最小范数解（`underdetermined`），"
+        "不代表下料长度唯一。")
+
+    if not r["converged"]:
+        st.warning(
+            "未收敛：下料表不可直接采用。可加大迭代上限、减小 reg，"
+            "或把目标位移改成更接近当前成桥态的值。")
+
+    base_l0 = {e: read_variable(model, Variable(kind="L0", elem=e))
+               for e in cables}
+    rows = _inverse_rows(list(state["variables"]), r["x"], base_l0)
+    if not rows:
+        st.warning("反演解里没有可成表的 L0 变量（本块只出索的下料表）。")
+        return
+    st.dataframe(rows, use_container_width=True, hide_index=True)
+    csv = _csv_bytes(list(rows[0].keys()), [list(r0.values()) for r0 in rows])
+    st.download_button("下载下料表 (.csv)", data=csv,
+                       file_name="unstressed_L0.csv", mime="text/csv",
+                       key="inv3d_csv")
+
+    gin = state.get("ginfo") or {}
+    partial = gin.get("partial") or []
+    unmatched = gin.get("unmatched") or []
+    if partial or unmatched:
+        st.caption(f"几何配对不完整：{len(partial)} 条退化、"
+                   f"{len(unmatched)} 根无镜像——这些组按实际成员求解，"
+                   f"不强行凑成对称组。")
+    with st.expander("反演轨迹（派生记录，不冒充第二套数据源）"):
+        st.text(trace_text(r))
+
+
 def _cable_extras(doc: ModelDoc, res: SolveResult) -> None:
     """斜拉桥：计算书 + 三方导出。数据全部取自 SolveResult。"""
     st.markdown("**详细计算书（7 章，含公式推导）与第三方复核**")
@@ -911,6 +1095,7 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
     # ---- 一轮优化（只对斜拉桥成桥态；力学仍由 cable_solver 做）----
     if res.kind == "cable_stayed":
         _opt_block(doc, res)
+        _inverse_block(doc, res)
 
     # ---- 报告导出 ----
     _report_block(doc, res)
