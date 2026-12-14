@@ -442,19 +442,21 @@ def group_postprocess() -> None:
     # `sf["values"]` 恒空 —— 表键在、行永远不出（"空架子"）。
     s3 = read("solver_3d.py")
     check("影响面适配带上原始格点 values",
-          '"values": dict(raw.get("values")' in s3,
+          '"values": dict(first["values"])' in s3,
           "适配层丢 values → influence_surface_table 永不出行")
     check("影响面适配带上 y_nodes（横向包络口径）",
-          '"y_nodes": list(getattr(getattr(model, "lane_surface"' in s3)
+          'y_nodes = list(getattr(getattr(model, "lane_surface"' in s3)
     check("报告有「车行道面影响面」章", "车行道面影响面" in rpt)
     check("该章挂纵向包络图", "SURFACE_FIGURE_KEY in figs" in rpt)
     check("影响面图存在（非空图函数）", "def figure_surface_envelope" in rpt)
     check("该章写明 η 是单位荷载响应、不是设计包络",
           "单位移动荷载" in rpt and "不是设计荷载效应包络" in rpt)
-    # 自动补跑：有 lane_surface 就真去调影响面 exe（否则表永远没有数据源）
-    check("lane_surface 触发伴随产物自动补跑",
+    # 自动补跑：有 lane_surface 就真去调影响面 exe（否则表永远没有数据源）。
+    # 多目标走"逐个各跑一次"的入口（内核每目标写同一个 CSV）。
+    check("lane_surface 触发伴随产物自动补跑（含多目标逐个跑）",
           'getattr(model, "lane_surface", None) is not None' in s3
-          and "solve_influence_surface_3d(model, out, _sub)" in s3)
+          and "solve_influence_surfaces_3d(model, out, _sub)" in s3
+          and "def solve_influence_surfaces_3d" in s3)
     # describe() 也能登记影响面
     d2 = _doc("grillage3d")
     cfg2 = O.default_config()
@@ -597,6 +599,40 @@ def group_live_surface() -> None:
             and (r0.live or {}) == (res.live or {})
             and r0.girder_ends == res.girder_ends)
     check("端到端：勾影响面不改变主解（位移/内力/活载包络逐位相同）", same)
+
+    # 多目标：内核每个目标写同一个 `_surface.csv`（只留最后一个）。求解侧
+    # 改为**逐个目标各跑一次**，所以这里必须真跑才能证明"两个目标都取到、
+    # 各自成表"——单次求解时 `overwritten=True` 且 targets 只有一个。
+    d2 = _doc("grillage3d")
+    m2 = d2.model
+    xs2, ys2 = _grid(d2)
+    tgt = f"{xs2[len(xs2) // 2]}:3,{xs2[len(xs2) // 4]}:3"
+    cfg2 = O.default_config()
+    cfg2["items"]["lane_surface"].update(
+        {"enabled": True, **_minimal("lane_surface", d2),
+         "x_nodes": f"{xs2[0]}-{xs2[-1]}",
+         "y_nodes": ",".join(map(str, ys2)), "target": tgt})
+    rep2 = O.apply_all(d2, cfg2)
+    check("多目标：配置应用无错", not rep2["errors"], str(rep2["errors"])[:80])
+    n_tgt = len(m2.influences)
+    res2 = solver_3d.solve(m2, None, Path(tempfile.mkdtemp(prefix="oi_multi_")),
+                           "multi.dat")
+    sf2 = res2.influence_surface or {}
+    check("多目标：逐个各跑一次全部取得（n_ok == n_targets）",
+          sf2.get("n_targets") == n_tgt == sf2.get("n_ok")
+          and sf2.get("overwritten") is False,
+          f"n_targets={sf2.get('n_targets')} n_ok={sf2.get('n_ok')} "
+          f"overwritten={sf2.get('overwritten')} 期望 {n_tgt} 个")
+    _tabs2 = res2.tables(m2) or {}
+    _keys2 = [k for k in _tabs2 if str(k).startswith("influence_surface_table")]
+    check("多目标：每个目标一张表且都真出行",
+          len(_keys2) == n_tgt
+          and all(len(_tabs2[k].get("rows") or []) >= 2 for k in _keys2),
+          f"{_keys2} rows={[len(_tabs2[k].get('rows') or []) for k in _keys2]}")
+    _vs = [t["values"] for t in (sf2.get("targets") or [])]
+    check("多目标：各目标影响面不是同一份数据（没有串用）",
+          len(_vs) >= 2 and _vs[0] != _vs[1],
+          f"{len(_vs)} 份 values")
 
 
 def main() -> int:

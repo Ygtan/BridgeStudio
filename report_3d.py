@@ -1338,11 +1338,19 @@ def figures(res: SolveResult, model: Any, out_dir: str | Path,
         # 状态非 ok 时也画一张"未解析"的空骨架？不——宁可不出图，由正文写
         # 中文原因；空坐标轴会被读成"影响面全为零"。
         if (res.influence_surface or {}).get("status") == "ok":
+            _sf = res.influence_surface
+            _first = next((t for t in (_sf.get("targets") or [])
+                           if t.get("status") == "ok"), None)
+            _tag = (f"图为响应目标 {_first['label']}（节点 {_first['node']}、"
+                    f"DOF{_first['dof']}）；其余目标见表。"
+                    if _first and int(_sf.get("n_targets") or 0) > 1 else "")
             out[SURFACE_FIGURE_KEY] = Figure(
-                SURFACE_FIGURE_KEY, "车行道面影响面（逐纵向横向最不利包络）",
+                SURFACE_FIGURE_KEY,
+                ("车行道面影响面（逐纵向横向最不利包络）" if not _tag
+                 else f"车行道面影响面（目标 {_first['label']}，逐纵向横向最不利包络）"),
                 figure_surface_envelope(res, model, d / "surface.png"),
                 note="纵向每个位置取横向所有格点的最大/最小 η，填充带为两者之间；"
-                     "横向逐格点明细见控制值表。")
+                     "横向逐格点明细见控制值表。" + _tag)
     if res.girder_ends:
         # 索承体系的梁内力：与上面 `res.beam`（梁格包络）是**两条不同的链**，
         # 各自数据源不同，不能合并成一张图——一个是 min/max 两条线（有活载
@@ -1777,16 +1785,22 @@ def _surface_paragraph(res: SolveResult, model: Any) -> str:
         return ("本次没有可解析的车行道面定义或影响面格点；不补 0、不插值。")
     load = ("JTG D60 车道荷载（按车道首末节点距离取 qk/Pk）" if surf.code
             else f"均布 q={surf.q:g} N/m + 集中 P={surf.p:g} N")
-    n_inf = int(sf.get("influences") or 0)
+    n_tgt = int(sf.get("n_targets") or 0)
     txt = (f"车行道面按纵向 {len(surf.x_nodes)} × 横向 {len(surf.y_nodes)} = "
            f"{len(surf.x_nodes) * len(surf.y_nodes)} 个网格交点定义，加载方向 "
            f"DOF{surf.dof}，荷载为{load}；共解析 {int(sf.get('count') or 0)} "
            f"个格点的影响系数 η。横向包络（每个纵向位置取横向最大/最小）"
            f"已列于下表，`x_node` 是横向最不利所在的**纵向网格节点号**"
            f"（对应里程见结构计算简图节点编号）。")
-    if n_inf > 1:
-        txt += (f" 本次声明了 {n_inf} 个响应目标，但内核每个目标都写同一个 "
-                "`_surface.csv`，只保留最后一个——其余目标的影响面未取得。")
+    n_tgt = int(sf.get("n_targets") or 0)
+    n_ok = int(sf.get("n_ok") or 0)
+    if n_tgt > 1:
+        txt += (f" 本次声明了 {n_tgt} 个响应目标：内核每个目标都写同一个 "
+                f"`_surface.csv`，所以求解时**逐个目标各跑一次**"
+                f"（单目标模型不多起进程），{n_ok}/{n_tgt} 个取得；"
+                "逐目标结果见以下各表，图为首个成功目标。")
+        if n_ok < n_tgt:
+            txt += "未取得目标的 status 记在结果里，不补零、不插值。"
     return txt
 
 
@@ -2429,6 +2443,14 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             blocks.append({"type": "p", "text": _surface_paragraph(res, model)})
             blocks.append({"type": "table", "key": SURFACE_TABLE_KEY})
             blocks.append({"type": "note", "text": _sf_tab.get("note", "")})
+            # 多目标：`result_3d.tables()` 给每个成功目标一张表（第一个沿用
+            # 主键，后续 _2/_3…）。这里按顺序全部挂上，不丢目标。
+            _n = 2
+            while tabs.get(f"{SURFACE_TABLE_KEY}_{_n}"):
+                _k = f"{SURFACE_TABLE_KEY}_{_n}"
+                blocks.append({"type": "table", "key": _k})
+                blocks.append({"type": "note", "text": tabs[_k].get("note", "")})
+                _n += 1
             if SURFACE_FIGURE_KEY in figs:
                 blocks.append({"type": "figure", "key": SURFACE_FIGURE_KEY})
             blocks.append({"type": "note", "text": (

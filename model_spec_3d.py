@@ -1378,12 +1378,14 @@ class ModelSpec3D(BaseModel):
                     f"y_node={bad[0][1]} 处最近节点相距 {bad[0][2]:.4g} m")
 
         # 内核 `example_3d_influence_surface` 对每个 *INFLUENCE_3D 都写同一个
-        # `<stem>_surface.csv` —— 多个目标会互相覆盖，只留最后一个。
+        # `<stem>_surface.csv`（多个目标互相覆盖）。求解侧会**逐个目标各跑
+        # 一次**（solver_3d.solve_influence_surfaces_3d），这里只提示代价：
+        # 目标数线性增加进程数，不隐藏、也不默默只留一个。
         if len(self.influences) > 1:
             warnings.append(
-                f"车行道面配了 {len(self.influences)} 个 *INFLUENCE_3D，"
-                "但内核每算一个都写同一个 _surface.csv，前几个会被覆盖；"
-                "需要全部影响面时请分模型各跑一次")
+                f"车行道面配了 {len(self.influences)} 个 *INFLUENCE_3D："
+                "内核每个目标写同一个 _surface.csv，程序会逐个目标各跑一次"
+                f"（共 {len(self.influences)} 次影响面求解），结果各自成表")
         elif not self.influences:
             warnings.append(
                 "定义了车行道面但没有 *INFLUENCE_3D：影响面没有响应目标，"

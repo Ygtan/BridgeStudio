@@ -324,39 +324,101 @@ def solve_influence_surface_3d(model: Any, out_dir: Path,
     return solve_influence_surface(model, out_dir, dat_name)
 
 
-def _adapt_influence_surface(model: Any, raw: dict, res: SolveResult) -> None:
+def solve_influence_surfaces_3d(model: Any, out_dir: Path,
+                               dat_name: str) -> list[dict]:
+    """**逐个响应目标各跑一次**，返回每个目标自己的影响面。
+
+    内核 `example_3d_influence_surface` 对每个 `*INFLUENCE_3D` 都写同一个
+    `<stem>_surface.csv`：多目标时前面的被覆盖、只剩最后一个。要全部取得只能
+    一个目标一个进程——每次只放一个目标、stem 加 `_t<i>` 后缀，输出互不覆盖。
+
+    单目标（绝大多数模型）就是原来那一次调用，**不多起进程**；多目标才按目标
+    数线性增加（每个目标一次，与用户声明的目标数成正比，不做隐藏重算）。
+    """
+    infs = list(getattr(model, "influences", []) or [])
+    if len(infs) <= 1:
+        return [solve_influence_surface_3d(model, out_dir, dat_name)]
+    import copy
+
+    stem = dat_name[:-4] if dat_name.lower().endswith(".dat") else dat_name
+    out: list[dict] = []
+    for i, inf in enumerate(infs, 1):
+        sub = copy.deepcopy(model)
+        sub.influences = [inf]
+        out.append(solve_influence_surface_3d(
+            sub, Path(out_dir), f"{stem}_t{i}.dat"))
+    return out
+
+
+def _adapt_influence_surface(model: Any, raw: Any, res: SolveResult) -> None:
     """影响面结果并进统一结果容器：不留任何"假装算过"的空表。
 
-    注意 `overwritten`：内核每个 `*INFLUENCE_3D` 都写同一个 `_surface.csv`，
-    多目标时只保留最后一个。这里把数量与标记带上来，由报告层如实说明，
-    不冒充"全部目标都拿到了"。
+    `raw` 可以是单次求解的 dict，也可以是**逐目标各跑一次**后的 list。两种
+    形态都归到同一个 `targets` 列表：每项记 `node/dof/label/status/values/
+    table/csv`，顶层字段取**第一个成功目标**，让只读顶层的老读者（图、正文
+    引言）行为不变。
+
+    `overwritten` 保留但恒为 False：逐目标各跑一次之后不存在覆盖；保留键是
+    为了让"读 `overwritten` 判断是否残缺"的旧代码拿到 False 而不是 KeyError。
     """
-    tbl = dict(raw.get("surface") or {})
-    if not tbl:
-        res.influence_surface = {"status": "empty"}
+    raws = raw if isinstance(raw, list) else [raw]
+    infs = list(getattr(model, "influences", []) or [])
+    y_nodes = list(getattr(getattr(model, "lane_surface", None),
+                          "y_nodes", []) or [])
+    # 单次求解（`SolverSpec.adapt` 直调）时内核把每个目标写到同一个 CSV、
+    # 产物是**最后一个**目标；逐个各跑一次的 list 路径才与 infs 一一对应。
+    single = not isinstance(raw, list)
+    idx = ([len(infs) - 1] if single and infs else list(range(len(raws))))
+    targets: list[dict] = []
+    for i, r in enumerate(raws):
+        r = dict(r or {})
+        tbl = dict(r.get("surface") or {})
+        inf = infs[idx[i]] if idx[i] < len(infs) else None
+        node, dof = getattr(inf, "node", None), getattr(inf, "dof", None)
+        targets.append({
+            "node": node, "dof": dof,
+            "label": f"{node}:{dof}" if node is not None else f"#{i + 1}",
+            "status": "ok" if tbl.get("rows") else "empty",
+            "values": dict(r.get("values") or {}),
+            "table": tbl,
+            "csv": str(r.get("csv") or ""),
+        })
+    ok = [t for t in targets if t["status"] == "ok"]
+    if not ok:
+        res.influence_surface = {"status": "empty", "targets": targets,
+                                 "n_targets": len(targets), "n_ok": 0}
         return
+    first = ok[0]
+    tbl = dict(first["table"])
     # `values` 与 `y_nodes` 必须一起带上来：`result_3d.tables()` 要用**原始格点**
-    # 重建逐纵向控制值表。上一版只存了 `table()` 的汇总（rows/max/min/count），
-    # 于是 `sf["values"]` 恒为空 —— 表键在、行永远不出（"空架子"）。
+    # 重建逐纵向控制值表。只存 `table()` 的汇总（rows/max/min/count）会让
+    # `sf["values"]` 恒为空 —— 表键在、行永远不出（"空架子"）。
     res.influence_surface = {
         "status": "ok",
         "source": "example_3d_influence_surface.exe → _surface.csv",
         **tbl,
-        "values": dict(raw.get("values") or {}),
-        "y_nodes": list(getattr(getattr(model, "lane_surface", None),
-                                "y_nodes", []) or []),
-        "influences": int(raw.get("influences") or 1),
-        "overwritten": bool(raw.get("overwritten")),
-        "path": str(raw.get("csv") or ""),
+        "values": dict(first["values"]),
+        "y_nodes": y_nodes,
+        "influences": len(infs) or len(targets),
+        "n_targets": len(targets),
+        "n_ok": len(ok),
+        "targets": targets,
+        # 单次求解 + 多目标 = 只拿到最后一个（True）；逐目标各跑一次 = False。
+        # 键一直保留，读 `overwritten` 的旧读者不会 KeyError。
+        "overwritten": bool(single and len(infs) > 1),
+        "path": first["csv"],
     }
     # 影响面本身不是位移/内力，不进 disp/beam；只补一条统计与说明。
     res.stats["surface_cells"] = int(tbl.get("count") or 0)
-    res.meta.setdefault("notes", []).append(
-        f"影响面 {tbl.get('count')} 个格点，纵向最大 {tbl.get('max'):.6g}"
-        f"（x_node={tbl.get('max_x')}）。"
-        + ("模型声明了多个 *INFLUENCE_3D，但内核只保留最后一个目标的 "
-           "_surface.csv，其余被覆盖。" if res.influence_surface["overwritten"]
-           else ""))
+    note = (f"影响面 {tbl.get('count')} 个格点，纵向最大 {tbl.get('max'):.6g}"
+            f"（x_node={tbl.get('max_x')}）")
+    if len(targets) > 1:
+        note += (f"；{len(targets)} 个响应目标**逐个各跑一次**"
+                 f"（单目标不受影响），{len(ok)}/{len(targets)} 个取得")
+    elif single and len(infs) > 1:
+        note += (f"；单次求解只取得最后一个目标 {targets[0]['label']}，"
+                 f"其余 {len(infs) - 1} 个被同一个 surface CSV 覆盖")
+    res.meta.setdefault("notes", []).append(note + "。")
 
 
 def _report_available() -> bool:
@@ -767,7 +829,7 @@ def solve(
         try:
             _sub = dat.with_name(dat.stem + "_surface.dat").name
             _adapt_influence_surface(
-                model, solve_influence_surface_3d(model, out, _sub), res)
+                model, solve_influence_surfaces_3d(model, out, _sub), res)
         except Exception as e:                     # noqa: BLE001
             res.meta.setdefault("notes", []).append(
                 f"影响面未生成（{type(e).__name__}: {e}）；主结果不受影响，"

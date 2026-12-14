@@ -41,7 +41,7 @@ PASS  K3 报错指明缺口交点与距离    [车行道面需要规则节点网
 PASS  K4 REDUCTION=0 被拦（会静默清零荷载）    [['车行道面 REDUCTION=0 必须大于 0（为 0 会把整条车道荷载静默清零）']]
 PASS  K4 DOF=7 越界被拦    [['车行道面 DOF=7 越界（1~6）']]
 PASS  K4 引用不存在节点被拦    [['车行道面 *LANE_SURFACE_3D 引用了不存在的节点 [99]']]
-PASS  K4 多目标覆盖 _surface.csv 必须有告警    [['车行道面既没有 CODE 也没有 Q/P：荷载恒为 0，影响面全为零', '车行道面配了 2 个 *INFLUENCE_3D，但内核每算一个都写同一个 _surface.csv，前几个会被覆盖；需]
+PASS  K4 多目标必须告警（内核同写一个 _surface.csv）    [['车行道面既没有 CODE 也没有 Q/P：荷载恒为 0，影响面全为零', '车行道面配了 2 个 *INFLUENCE_3D：内核每个目标写同一个 _surface.csv，程序会逐个目标各跑一次]
 PASS  K4 有车行道面无 *INFLUENCE_3D 必须有告警    [['车行道面既没有 CODE 也没有 Q/P：荷载恒为 0，影响面全为零', '定义了车行道面但没有 *INFLUENCE_3D：影响面没有响应目标，内核不会产出任何影响面结果']]
 PASS  K5 MATKIND 写进 *R 且位置在既有键之后    [1 A=0.16 IY=0.002133333333 IZ=0.002133333333 J=0.001 G=1.153846154e+10 MATKIND=STEEL MATFY]
 PASS  K5 默认不写 MATKIND（零污染）
@@ -61,7 +61,7 @@ PASS  K6 每个纵向位置一行（7 行）    [7]
 PASS  K6 表内极值 = 逐纵向最大中的最大    [2.650210e-08]
 PASS  K6 极值出现在中跨（x_node=14，对称）    [max_x=14 期望=14]
 PASS  K6 单线时表内极值 = L³/48EI（rel<1e-5）    [7.031250e-08 vs 7.031250e-08]
-PASS  K6 多目标时 overwritten=True（不冒充拿到了全部）    [overwritten=True n=2]
+PASS  K6 多目标逐个各跑一次：2/2 取得（不再被覆盖）    [overwritten=False n=2 targets=2 ok=2]
 PASS  K6 解析器跳过 inf/nan（不当 0）    [{(1, 1): 0.5, (2, 2): -0.25}]
 PASS  K6 全是 inf 时抛错而不是返回空表
 PASS  K7 注册键 shear3d_detail 可用且返回 ok    [ok]

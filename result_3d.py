@@ -2349,18 +2349,34 @@ class SolveResult:
                             + "。" + "".join(_sh.NOTES),
                 }
         # 影响面（车行道面）：只有真解析出网格才出表，不补 0 行。
+        # 多目标时`solver_3d` 已**逐个各跑一次**（内核每目标写同一个 CSV），
+        # 这里每目标一张表：第一个沿用 `influence_surface_table` 这个对外键，
+        # 后续 `_2`/`_3`…；单目标完全不变。
         sf = self.influence_surface or {}
         if sf.get("status") == "ok" and sf.get("values"):
             import influence_surface_3d as _surf
 
-            _raw = _surf.table(sf["values"], sf.get("y_nodes"))
-            if _raw.get("rows"):
-                out["influence_surface_table"] = {
-                    "title": "影响面纵向控制值（横向取最不利）",
+            _tgts = [t for t in (sf.get("targets") or [])
+                     if t.get("status") == "ok"]
+            _multi = len(_tgts) > 1
+            for _i, _t in enumerate(_tgts or [None], 1):
+                _raw = _surf.table(_t["values"] if _t else sf["values"],
+                                   sf.get("y_nodes"))
+                if not _raw.get("rows"):
+                    continue
+                _key = ("influence_surface_table" if _i == 1
+                        else f"influence_surface_table_{_i}")
+                _tag = (f"本表是响应目标 {_t['label']}"
+                        f"（节点 {_t['node']}、DOF{_t['dof']}）的结果，"
+                        if _multi and _t else "")
+                out[_key] = {
+                    "title": ("影响面纵向控制值（横向取最不利）" if not _multi
+                              else "影响面纵向控制值（目标 "
+                                   f"{_t['label']}，横向取最不利）"),
                     "headers": ["纵向节点", "横向最大", "横向最小"],
                     "rows": [[r["x_node"], f"{r['max']:.6g}", f"{r['min']:.6g}"]
                              for r in _raw["rows"]],
-                    "note": (f"共 {_raw['count']} 个（纵向×横向）采样点；"
+                    "note": (f"{_tag}共 {_raw['count']} 个（纵向×横向）采样点；"
                              f"最大值出现在纵向节点 {_raw['max_x']}、"
                              f"最小值在纵向节点 {_raw['min_x']}。"
                              "横向极值取自车行道面各横向节点，不是单车道结果；"

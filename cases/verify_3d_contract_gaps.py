@@ -248,8 +248,12 @@ def k4() -> None:
         x_nodes=[nid(1, i) for i in range(NX + 1)],
         y_nodes=[nid(1, 3)], dof=3)
     _, warns = validate_model_3d(m)
-    check("K4 多目标覆盖 _surface.csv 必须有告警",
-          any("覆盖" in w for w in warns), str(warns)[:100])
+    # 判据从"覆盖"改成"逐个各跑一次"：内核仍然每目标写同一个 _surface.csv，
+    # 但求解侧现在**逐目标各跑一次**把全部目标取回（不再只留最后一个）。
+    # 这条要守的是"多目标不静默"——必须告诉用户会多起 N 次进程。
+    check("K4 多目标必须告警（内核同写一个 _surface.csv）",
+          any("_surface.csv" in w and "逐个目标各跑一次" in w for w in warns),
+          str(warns)[:100])
 
     m = grid(lines=3)
     m.influences = []
@@ -445,9 +449,14 @@ def k6() -> None:
         y_nodes=[nid(0, 3)], q=-1.0, dof=3)
     s2 = solver_3d.solve(m2, kind="influence_surface", out_dir=OUT
                          ).influence_surface
-    check("K6 多目标时 overwritten=True（不冒充拿到了全部）",
-          s2.get("overwritten") is True and s2.get("influences") == 2,
-          f"overwritten={s2.get('overwritten')} n={s2.get('influences')}")
+    # 多目标：内核每个目标写同一个 `_surface.csv`，所以求解侧**逐个目标各跑
+    # 一次**把全部取回（`overwritten=False`、`n_ok == n_targets`）。单次求解
+    # （`SolverSpec.adapt` 直调）仍只剩最后一个，那时 `overwritten=True`。
+    check("K6 多目标逐个各跑一次：2/2 取得（不再被覆盖）",
+          s2.get("overwritten") is False and s2.get("influences") == 2
+          and s2.get("n_targets") == 2 and s2.get("n_ok") == 2,
+          f"overwritten={s2.get('overwritten')} n={s2.get('influences')} "
+          f"targets={s2.get('n_targets')} ok={s2.get('n_ok')}")
 
     # 解析器本身：inf/nan 必须跳过，不能当 0 混进结果
     with tempfile.TemporaryDirectory() as td:

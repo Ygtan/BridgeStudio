@@ -882,7 +882,8 @@ def _apply_surface(model: Any, v: dict[str, Any]) -> str:
             f"{len(surf.x_nodes) * len(surf.y_nodes)} 个格点；{load}；"
             f"加载 DOF{surf.dof}；响应目标 原 {len(old)} 个"
             + (f" + 追加 {len(added)} 个" if added else "（未填新目标，沿用原有）")
-            + (f"；内核只保留最后一个目标的影响面" if len(old) + len(added) > 1 else ""))
+            + (f"；共 {len(old) + len(added)} 个目标逐个各跑一次、全部取得"
+               if len(old) + len(added) > 1 else ""))
 
 
 def _check_surface(model: Any, v: dict[str, Any]) -> list[str]:
@@ -992,8 +993,9 @@ SPECS: tuple[OptIn, ...] = (
           switch=("*LANE_SURFACE_3D", "*INFLUENCE_3D"),
           outputs=("influence_surface",), report="车行道面影响面",
           boundary="影响面是**单位荷载**在网格交点处引起的响应增量（柔度量纲，"
-                   "要乘实际车道荷载才是内力/位移），不是设计包络；多目标内核写"
-                   "同一个 `_surface.csv`，只保留最后一个；网格交点必须真实存在"
+                   "要乘实际车道荷载才是内力/位移），不是设计包络；多目标时"
+                   "逐个目标各跑一次（内核每目标写同一个 surface CSV），结果"
+                   "各自成表、模板与单目标相同；网格交点必须真实存在"
                    "节点（内核按坐标定位，不会插值）"),
 )
 
@@ -1167,8 +1169,8 @@ def describe(model: Any) -> list[str]:
             f"车行道面影响面：网格 {len(surf.x_nodes)} 纵向 × {len(surf.y_nodes)} "
             f"横向 = {len(surf.x_nodes) * len(surf.y_nodes)} 个格点，{load}，"
             f"加载 DOF{surf.dof}，响应目标 {n_inf} 个"
-            + ("；内核对所有目标写同一个 _surface.csv，只保留最后一个"
-               if n_inf > 1 else "")
+            + ("；多目标逐个各跑一次（内核每目标写同一个 surface CSV），"
+               "每个目标各自成表" if n_inf > 1 else "")
             + "；η 是单位荷载引起的响应增量（柔度量纲）")
 
     if cb is not None:
