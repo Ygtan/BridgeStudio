@@ -111,8 +111,13 @@ def build_cable_stayed_3d(
     q2_deck: float = 0.0,               # 二期恒载 N/m（铺装+护栏）；0 = 二期为 0
     retune: bool = True,                # 合拢后二次调索到成桥目标（施工闭环）
     cable_planes: int = 1,              # 1=单索面（默认，既有口径）；2=双索面
-    tower_struts: tuple[float, ...] | None = (0.5, 0.75, 1.0),
-                                        # 双索面时两肢塔柱横撑的高度比；None=不加
+    tower_struts: tuple[float, ...] | None = None,
+                                        # 双索面时两肢塔柱横撑的**高度比**（精确
+                                        # 控制，必须命中实际节点标高）；None=不按
+                                        # 比例取。与 tower_strut_count 二选一。
+    tower_strut_count: int | None = 3,   # 双索面塔柱横梁道数：按塔的实际节点标高
+                                        # 等分取 n 道（含塔顶），永远命中，不依赖
+                                        # 塔分段数。0/None = 不加。
     release_deck_torsion: bool | None = None,
                                         # 双索面是否解除主梁 (4,4) 扭转定位；
                                         # None = 双索面时解除（有横梁成格栅）、
@@ -572,6 +577,7 @@ def build_cable_stayed_3d(
         model, model_meta = mirror_to_dual_plane(
             model, model_meta, B=B, kind="cable_stayed",
             half_real_ids=(1, 2), tower_struts=tower_struts,
+            tower_strut_count=tower_strut_count,
             strut_self_weight=bool(strut_self_weight),
             tower_strut_box=(None if tower_strut_box is None
                              else tuple(tower_strut_box)),

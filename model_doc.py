@@ -679,6 +679,77 @@ FIELDS: dict[str, list[list[Field]]] = {
              "min": 0.0, "max": 0.2, "step": 0.005, "default": 0.02,
              "when": lambda p: not p.get("staged")},
         ],
+        # ---- 双索面（第 73 条）：索面数、塔柱横梁、横梁/桥面板截面 ----
+        # 这些参数以前只在 API / 自然语言里可用，界面完全看不见——用户点
+        # 「双索面」只能靠描述文本，横梁截面口径更是只能改代码。全部 opt-in：
+        # 单索面（默认）时整行隐藏，既有 .dat 逐字节不变。
+        [
+            {"key": "cable_planes", "label": "索面", "type": "choice",
+             "choices": [1, 2], "fmt": {1: "单索面（一条梁线）",
+                                        2: "双索面（双梁线+横梁）"},
+             "help": "双索面把单索面模型按 y=±B/2 镜像：两片梁线、两肢塔柱、"
+                     "逐站横梁、索数翻倍，并解除主梁 (4,4) 扭转定位"
+                     "（留着会把双索面格栅的扭转锁成无穷大）。"},
+            {"key": "tower_strut_count", "label": "塔柱横梁道数",
+             "type": "int", "min": 0, "max": 12, "step": 1, "default": 3,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2,
+             "help": "按塔柱实际节点标高**等分**取 n 道（含塔顶），0=不加。"
+                     "镜像把塔柱变成两根独立柱，不互联就不是真实的 A 形/门形塔。"},
+            {"key": "strut_self_weight", "label": "塔柱横梁计自重",
+             "type": "bool", "default": True,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "tower_strut_b", "label": "塔柱横梁宽 (m)",
+             "type": "float", "min": 0.0, "max": 6.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2,
+             "help": "四项全 0 = 沿用塔肢截面（同截面）。真实横梁远小于塔肢，"
+                     "沿用 3×4.5 m 塔肢时 6 根横梁自重 11.9 MN ≈ 桥面恒载 1/3。"},
+        ],
+        [
+            {"key": "tower_strut_h", "label": "塔柱横梁高 (m)",
+             "type": "float", "min": 0.0, "max": 6.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "tower_strut_tf", "label": "塔柱横梁翼缘 (m)",
+             "type": "float", "min": 0.0, "max": 0.2, "step": 0.002, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "tower_strut_tw", "label": "塔柱横梁腹板 (m)",
+             "type": "float", "min": 0.0, "max": 0.2, "step": 0.002, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+        ],
+        [
+            {"key": "cross_box_b", "label": "横梁宽 (m)",
+             "type": "float", "min": 0.0, "max": 6.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2,
+             "help": "横梁真实箱形截面（四项全 0 = 沿用旧口径「主梁半截面」）。"
+                     "旧口径把横梁写成半个主梁箱，质量大一到两个量级、直接压低"
+                     "基频——横梁只做横向传力。"},
+            {"key": "cross_box_h", "label": "横梁高 (m)",
+             "type": "float", "min": 0.0, "max": 6.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "cross_box_tf", "label": "横梁翼缘 (m)",
+             "type": "float", "min": 0.0, "max": 0.2, "step": 0.002, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "cross_box_tw", "label": "横梁腹板 (m)",
+             "type": "float", "min": 0.0, "max": 0.2, "step": 0.002, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+        ],
+        [
+            {"key": "cross_spacing", "label": "真实横梁间距 (m)",
+             "type": "float", "min": 0.0, "max": 20.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2,
+             "help": "0 = 不折算。模型每个梁线节点只放一根横梁，真实桥在这个"
+                     "间距里往往有 n 根：按「模型间距中位数 ÷ 本值」把截面放大"
+                     "n 倍（等效集中）。需同时给横梁截面。"},
+            {"key": "cross_deck_tt", "label": "桥面板厚 (m)",
+             "type": "float", "min": 0.0, "max": 0.6, "step": 0.01, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2,
+             "help": "把桥面板并作横梁上翼缘（两项全 0 = 裸横梁）。没有板单元时，"
+                     "横向传力全靠板，裸横梁会把桥面扭转算软约 2 倍。"},
+            {"key": "cross_deck_bt", "label": "板有效翼缘宽 (m)",
+             "type": "float", "min": 0.0, "max": 12.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2,
+             "help": "**每道横梁分到的板宽**（有效宽度需按规范另行确定，这里不"
+                     "替你取）；乘折算根数后不得超过模型横梁间距，否则报错。"},
+        ],
     ],
     "cable_stayed_2d": [
         [
@@ -822,6 +893,59 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "float", "min": 100.0, "max": 20000.0, "step": 100.0,
              "when": lambda p: p.get("combo_kind") == "STAY_SUSP"},
         ],
+        # 双索面口径与斜拉桥完全一致（第 73 条）：索面数、塔柱横梁、
+        # 横梁/桥面板截面。悬索的塔分段由 `tp` 决定，横梁用**道数**取，
+        # 不用高度比（tp=7 时 0.75 落在没有节点的标高上）。
+        [
+            {"key": "cable_planes", "label": "索面", "type": "choice",
+             "choices": [1, 2], "fmt": {1: "单索面（一条梁线）",
+                                        2: "双索面（双梁线+横梁）"}},
+            {"key": "tower_strut_count", "label": "塔柱横梁道数",
+             "type": "int", "min": 0, "max": 12, "step": 1, "default": 3,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "strut_self_weight", "label": "塔柱横梁计自重",
+             "type": "bool", "default": True,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "tower_strut_b", "label": "塔柱横梁宽 (m)",
+             "type": "float", "min": 0.0, "max": 6.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+        ],
+        [
+            {"key": "tower_strut_h", "label": "塔柱横梁高 (m)",
+             "type": "float", "min": 0.0, "max": 6.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "tower_strut_tf", "label": "塔柱横梁翼缘 (m)",
+             "type": "float", "min": 0.0, "max": 0.2, "step": 0.002, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "tower_strut_tw", "label": "塔柱横梁腹板 (m)",
+             "type": "float", "min": 0.0, "max": 0.2, "step": 0.002, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+        ],
+        [
+            {"key": "cross_box_b", "label": "横梁宽 (m)",
+             "type": "float", "min": 0.0, "max": 6.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "cross_box_h", "label": "横梁高 (m)",
+             "type": "float", "min": 0.0, "max": 6.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "cross_box_tf", "label": "横梁翼缘 (m)",
+             "type": "float", "min": 0.0, "max": 0.2, "step": 0.002, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "cross_box_tw", "label": "横梁腹板 (m)",
+             "type": "float", "min": 0.0, "max": 0.2, "step": 0.002, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+        ],
+        [
+            {"key": "cross_spacing", "label": "真实横梁间距 (m)",
+             "type": "float", "min": 0.0, "max": 20.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "cross_deck_tt", "label": "桥面板厚 (m)",
+             "type": "float", "min": 0.0, "max": 0.6, "step": 0.01, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+            {"key": "cross_deck_bt", "label": "板有效翼缘宽 (m)",
+             "type": "float", "min": 0.0, "max": 12.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2},
+        ],
     ],
     "suspension_2d": [
         [
@@ -917,6 +1041,50 @@ FIELDS: dict[str, list[list[Field]]] = {
         [
             {"key": "lane", "label": "JTG D60 车道活载", "type": "bool",
              "default": False},
+        ],
+        # 双索面拱桥的拱肋横向联系（第 72 条）：两片拱肋之间没有横撑时，
+        # (2,2) 平面外定位与主梁 (4,4) 扭转定位都只能留着——那是"两片互不
+        # 联系的平行拱肋"，不是拱桥。横撑截面是构造假定，有图纸应按实际改。
+        [
+            {"key": "cable_planes", "label": "索面", "type": "choice",
+             "choices": [1, 2], "fmt": {1: "单索面（一片拱肋）",
+                                        2: "双索面（两片拱肋）"}},
+            {"key": "rib_braces", "label": "拱肋横撑", "type": "bool",
+             "default": True,
+             "when": lambda p: int(p.get("cable_planes") or 1) == 2,
+             "help": "取消勾选 = 两片拱肋互不联系（早期阶段要靠 (2,2)/(4,4) "
+                     "人为定位才不奇异，只能算自振/恒载，不能算偏载）。"},
+            {"key": "rib_brace_form", "label": "横撑形式", "type": "choice",
+             "choices": ["single", "X"],
+             "fmt": {"single": "一字撑", "X": "一字撑 + 交叉斜撑"},
+             "when": lambda p: (int(p.get("cable_planes") or 1) == 2
+                                and bool(p.get("rib_braces", True))),
+             "help": "K 撑明确不支持：中间节点只连平面内杆件、平面外转角无"
+                     "刚度，会把矩阵带成奇异；真实 K 撑靠节点板，没有图纸不臆造。"},
+            {"key": "rib_brace_step", "label": "每几站一道",
+             "type": "int", "min": 1, "max": 6, "step": 1, "default": 1,
+             "when": lambda p: (int(p.get("cable_planes") or 1) == 2
+                                and bool(p.get("rib_braces", True)))},
+        ],
+        [
+            {"key": "rib_brace_b", "label": "拱肋横撑宽 (m)",
+             "type": "float", "min": 0.0, "max": 4.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: (int(p.get("cable_planes") or 1) == 2
+                                and bool(p.get("rib_braces", True))),
+             "help": "四项全 0 = 按构造假定 (0.5×拱肋宽, 0.4×拱肋高, 20mm, 16mm)。"
+                     "不能沿用拱肋截面：等强横撑自重会与两片拱肋总重同量级。"},
+            {"key": "rib_brace_h", "label": "拱肋横撑高 (m)",
+             "type": "float", "min": 0.0, "max": 4.0, "step": 0.1, "default": 0.0,
+             "when": lambda p: (int(p.get("cable_planes") or 1) == 2
+                                and bool(p.get("rib_braces", True)))},
+            {"key": "rib_brace_tf", "label": "拱肋横撑翼缘 (m)",
+             "type": "float", "min": 0.0, "max": 0.1, "step": 0.002, "default": 0.0,
+             "when": lambda p: (int(p.get("cable_planes") or 1) == 2
+                                and bool(p.get("rib_braces", True)))},
+            {"key": "rib_brace_tw", "label": "拱肋横撑腹板 (m)",
+             "type": "float", "min": 0.0, "max": 0.1, "step": 0.002, "default": 0.0,
+             "when": lambda p: (int(p.get("cable_planes") or 1) == 2
+                                and bool(p.get("rib_braces", True)))},
         ],
     ],
     # 离散机构：参数即机构声明（质量/弹簧/阻尼/惯容/变速器），无几何展开。
@@ -1520,6 +1688,14 @@ class ModelDoc:
             model, info = mirror_to_dual_plane(
                 model, info, B=float(p["B"]), kind="cable_stayed",
                 half_real_ids=(1, 2), release_deck_torsion=True,
+                # 塔柱横撑：双索面把塔柱镜像成**两根独立柱**，若不互联，
+                # 这两根柱在横向只靠索面牵连，与真实 A 形/门形塔差一个构件。
+                # `tower_strut_count` 按塔的实际节点标高**等分**取 n 道
+                # （含塔顶），不依赖建造器的塔分段数（写死高度比会命中不了）。
+                tower_strut_count=_tower_strut_count_of(p),
+                strut_self_weight=bool(p.get("strut_self_weight", True)),
+                tower_strut_box=_box_parts_of(p, "tower_strut",
+                                              ("b", "h", "tf", "tw")),
                 cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
                 cross_deck=_cross_deck_of(p),
             )
@@ -1581,6 +1757,11 @@ class ModelDoc:
             model, info = mirror_to_dual_plane(
                 model, info, B=float(p["B"]), kind="suspension",
                 half_real_ids=(1, 2), release_deck_torsion=True,
+                # 与斜拉同一口径（见上）：双索面的两肢塔柱必须互联。
+                tower_strut_count=_tower_strut_count_of(p),
+                strut_self_weight=bool(p.get("strut_self_weight", True)),
+                tower_strut_box=_box_parts_of(p, "tower_strut",
+                                              ("b", "h", "tf", "tw")),
                 cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
                 cross_deck=_cross_deck_of(p),
             )
@@ -1742,8 +1923,9 @@ class ModelDoc:
                 model, info, B=float(p["deck_b"]), kind="arch_3d",
                 half_real_ids=(1,),
                 rib_braces=bool(p.get("rib_braces", True)),
-                rib_brace_box=tuple(p.get("rib_brace_box")
-                                    or (0.5 * _ab, 0.4 * _ah, 0.020, 0.016)),
+                rib_brace_step=int(p.get("rib_brace_step", 1) or 1),
+                rib_brace_box=(_rib_brace_box_of(p)
+                               or (0.5 * _ab, 0.4 * _ah, 0.020, 0.016)),
                 release_deck_torsion=bool(p.get("rib_braces", True)),
                 cross_box=_cross_box_of(p), cross_spacing=_cross_spacing_of(p),
                 cross_deck=_cross_deck_of(p),
@@ -3211,11 +3393,46 @@ def _extract_stage_jack(text: str) -> list[float] | None:
     return vals
 
 
+def _box_parts_of(p: dict[str, Any], key: str,
+                  parts: tuple[str, ...]) -> tuple[float, ...] | None:
+    """界面的分项截面输入 → 元组（`key` 本身没给时才看分项）。
+
+    为什么要有分项：参数面板只支持 float/int/choice/bool/text 五种控件
+    （`_render_field`），四元组截面没有对应控件。把 `cross_box` 拆成
+    `cross_box_b / _h / _tf / _tw` 四个 number_input 是唯一能做到"可见、
+    可校验、不靠手写 JSON"的方式。
+
+    约定：**全空或全 0 = 不启用**（返回 None，既有口径逐位不变）；
+    给了但没给全、或给了 ≤0 的数，一律报错——不能让"只填了半截"静默
+    变成"没启用"，那是用户看不见的口径变化。
+    """
+    n = len(parts)
+    vals = [p.get(f"{key}_{s}") for s in parts]
+    given = [v for v in vals if v is not None and v != ""]
+    if not given:
+        return None
+    if len(given) != n:
+        raise ValueError(
+            f"{key} 的 {n} 项（{'、'.join(f'{key}_{s}' for s in parts)}）"
+            f"要么全给，要么全留空/全 0；实得 {vals!r}")
+    nums = [float(v) for v in vals]
+    if all(x == 0.0 for x in nums):
+        return None
+    if any(x <= 0.0 for x in nums):
+        raise ValueError(
+            f"{key} 的 {n} 项必须全为正数（全 0 = 不启用），收到 {nums!r}")
+    return tuple(nums)
+
+
 def _cross_box_of(p: dict[str, Any]) -> tuple[float, float, float, float] | None:
-    """参数里的真实横梁箱形截面 (b,h,tf,tw)；缺省 None = 旧口径（主梁半截面）。"""
+    """参数里的真实横梁箱形截面 (b,h,tf,tw)；缺省 None = 旧口径（主梁半截面）。
+
+    两种来源：`cross_box` 直接给四元组（自然语言/脚本），或界面的四个
+    分项（`cross_box_b` 等）。
+    """
     v = p.get("cross_box")
     if v is None:
-        return None
+        return _box_parts_of(p, "cross_box", ("b", "h", "tf", "tw"))
     try:
         b, h, tf, tw = (float(x) for x in v)
     except (TypeError, ValueError):
@@ -3225,12 +3442,18 @@ def _cross_box_of(p: dict[str, Any]) -> tuple[float, float, float, float] | None
 
 
 def _cross_spacing_of(p: dict[str, Any]) -> float | None:
-    """参数里的真实横梁间距 m；缺省 None = 不折算等效根数。"""
+    """参数里的真实横梁间距 m；缺省 None = 不折算等效根数。
+
+    ``0`` 与缺省同义（界面控件的"不启用"值），负数报错——不能把
+    "没填"和"填错"混成一个静默分支。
+    """
     v = p.get("cross_spacing")
     if v is None or v == "":
         return None
     f = float(v)
-    if f <= 0.0:
+    if f == 0.0:
+        return None
+    if f < 0.0:
         raise ValueError(f"cross_spacing 必须为正数，收到 {v!r}")
     return f
 
@@ -3239,7 +3462,7 @@ def _cross_deck_of(p: dict[str, Any]) -> tuple[float, float] | None:
     """参数里的桥面板 (板厚, 有效翼缘宽度) m；缺省 None = 横梁按裸箱形截面。"""
     v = p.get("cross_deck")
     if v is None or v == "":
-        return None
+        return _box_parts_of(p, "cross_deck", ("tt", "bt"))
     try:
         tt, bt = (float(x) for x in v)
     except (TypeError, ValueError):
@@ -3247,6 +3470,35 @@ def _cross_deck_of(p: dict[str, Any]) -> tuple[float, float] | None:
             f"cross_deck 必须是 (桥面板厚度, 有效翼缘宽度) 两个数，收到 {v!r}"
         ) from None
     return (tt, bt)
+
+
+def _rib_brace_box_of(p: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    """拱肋横撑截面：`rib_brace_box` 四元组或界面分项；缺省 None。"""
+    v = p.get("rib_brace_box")
+    if v is None or v == "":
+        return _box_parts_of(p, "rib_brace", ("b", "h", "tf", "tw"))
+    try:
+        b, h, tf, tw = (float(x) for x in v)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"rib_brace_box 必须是 (b, h, tf, tw) 四个数，收到 {v!r}") from None
+    return (b, h, tf, tw)
+
+
+def _tower_strut_count_of(p: dict[str, Any]) -> int:
+    """塔柱横梁道数（双索面生效）。默认 3 道，0 = 不加。
+
+    默认 3 而不是沿用建造器的高度比 `(0.5, 0.75, 1.0)`：NL 路径的塔分段数
+    由建造器决定（斜拉 12 层），写死高度比会落到**没有节点**的标高上而
+    报错；`tower_strut_count` 由镜像函数按实际节点等分取，永远命中。
+    """
+    v = p.get("tower_strut_count")
+    if v is None or v == "":
+        return 3
+    n = int(v)
+    if n < 0:
+        raise ValueError(f"tower_strut_count 不能为负，收到 {v!r}")
+    return n
 
 
 def _note_cable_planes(text: str, p: dict[str, Any], notes: list[str]) -> None:

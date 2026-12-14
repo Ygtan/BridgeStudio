@@ -270,6 +270,7 @@ def _add_tower_struts(
     fractions: tuple[float, ...],
     first_stage_of_node: dict[int, int],
     *,
+    count: int | None = None,
     self_weight: bool = True,
     strut_box: tuple[float, float, float, float] | None = None,
 ) -> dict[str, Any]:
@@ -391,50 +392,98 @@ def _add_tower_struts(
     strut_ids: list[int] = []
     by_stage: dict[int, list[int]] = {}
     loads: dict[int, list[NodalLoad3D]] = {}
+    plain: list[NodalLoad3D] = []
     weights: list[float] = []
     lengths: list[float] = []
     z_hit: list[float] = []
     area = dens = 0.0
-    for f in fractions:
-        z_t = float(f) * h_max
-        hit = [(x, z) for (x, z) in legs if abs(z - z_t) <= tol]
-        if not hit:
-            raise ValueError(
-                f"横撑高度比 {f:g}（= {z_t:.3f} m）在该模型上无对应节点标高；"
-                f"可用标高：{sorted({z for _, z in legs})}")
-        for key in sorted(hit):
-            a, b = legs[key]
-            if a not in elem_of_node:
-                raise ValueError(f"塔肢节点 {a} 上没有梁单元，无法确定横撑单元类型")
-            if strut_etype_id:
-                etype_id = strut_etype_id
-            else:
-                etype_id = etype_of[elem_of_node[a]]
-            out.elements.append(Element3D(id=next_id, etype=etype_id, n1=a, n2=b))
-            strut_ids.append(next_id)
-            st = max(first_stage_of_node.get(a, 0),
-                     first_stage_of_node.get(b, 0))
+
+    # 两种定位方式，产出同一份 ``targets``（(x, z) 列表，顺序即建撑顺序）：
+    # ① fractions：按高度比命中（参数化建造器在用，比例是设计参数）；
+    # ② count：按该塔**实际节点标高等分**取 n 道（含塔顶）。
+    # 为什么需要 ②：NL 路径的塔分段数由建造器决定（斜拉 12 层 / 悬索 `tp`
+    # 若干层），写死 (0.5, 0.75, 1.0) 时 0.75 可能落在**没有节点**的位置，
+    # 只能报错；而"就近吸附"是明确禁止的（见上）。按道数等分既不用知道
+    # 段数、也永远命中真实标高，"塔柱横梁 3 道"本来也是设计语言。
+    if fractions and count is not None:
+        raise ValueError(
+            "tower_struts 与 tower_strut_count 只能给一个：前者按高度比逐道"
+            "指定，后者按塔节点等分自动取")
+    if count is not None:
+        n = int(count)
+        if n < 0:
+            raise ValueError(f"tower_strut_count 不能为负，收到 {count!r}")
+        by_tower: dict[float, list[float]] = {}
+        for (x, z) in legs:
+            by_tower.setdefault(x, []).append(z)
+        targets = []
+        for x in (sorted(by_tower) if n else []):
+            zs = sorted(z for z in by_tower[x] if z > 1e-9)
+            if n > len(zs):
+                raise ValueError(
+                    f"tower_strut_count={n} 超过该塔的可用节点层数 "
+                    f"{len(zs)}（标高 {zs}）")
+            # 等分取 n 道、**含塔顶**：k 道的位置 = 第 (k+1)/n 处的节点
+            idx = {max(0, round((k + 1) * len(zs) / n) - 1) for k in range(n)}
+            if len(idx) != n:
+                raise ValueError(
+                    f"tower_strut_count={n} 在 {len(zs)} 层上取不出 {n} 道互不"
+                    f"相同的标高，请减少道数或先加密塔分段")
+            targets.extend((x, zs[i]) for i in sorted(idx))
+    else:
+        targets = []
+        for f in fractions:
+            z_t = float(f) * h_max
+            hit = sorted((x, z) for (x, z) in legs if abs(z - z_t) <= tol)
+            if not hit:
+                raise ValueError(
+                    f"横撑高度比 {f:g}（= {z_t:.3f} m）在该模型上无对应节点标高；"
+                    f"可用标高：{sorted({z for _, z in legs})}")
+            targets.extend(hit)
+
+    for key in targets:
+        a, b = legs[key]
+        if a not in elem_of_node:
+            raise ValueError(f"塔肢节点 {a} 上没有梁单元，无法确定横撑单元类型")
+        if strut_etype_id:
+            etype_id = strut_etype_id
+        else:
+            etype_id = etype_of[elem_of_node[a]]
+        out.elements.append(Element3D(id=next_id, etype=etype_id, n1=a, n2=b))
+        strut_ids.append(next_id)
+        st = max(first_stage_of_node.get(a, 0),
+                 first_stage_of_node.get(b, 0))
+        if st:
+            by_stage.setdefault(st, []).append(next_id)
+        length = abs(float(by_id[a].y) - float(by_id[b].y))
+        lengths.append(length)
+        area, dens = _area_dens(etype_id)
+        w = area * dens * G * length if self_weight else 0.0
+        if w > 0.0:
+            pair = [
+                NodalLoad3D(node=a, dof=3, value=-w / 2.0),
+                NodalLoad3D(node=b, dof=3, value=-w / 2.0),
+            ]
             if st:
-                by_stage.setdefault(st, []).append(next_id)
-            length = abs(float(by_id[a].y) - float(by_id[b].y))
-            lengths.append(length)
-            area, dens = _area_dens(etype_id)
-            w = area * dens * G * length if self_weight else 0.0
-            if w > 0.0:
-                if not st:
-                    raise ValueError(
-                        f"塔柱横撑（x={by_id[a].x:g}、z={by_id[a].z:g}）两端不在"
-                        f"任何阶段的激活清单里，自重无处安放")
-                loads.setdefault(st, []).extend([
-                    NodalLoad3D(node=a, dof=3, value=-w / 2.0),
-                    NodalLoad3D(node=b, dof=3, value=-w / 2.0),
-                ])
-            weights.append(w)
-            next_id += 1
-            z_hit.append(key[1])
+                loads.setdefault(st, []).extend(pair)
+            elif out.stages:
+                # 有阶段表却查不到激活阶段 = 节点真不在任何阶段的激活清单里，
+                # 这是建造器与镜像的不一致，不能静默把自重丢掉。
+                raise ValueError(
+                    f"塔柱横撑（x={by_id[a].x:g}、z={by_id[a].z:g}）两端不在"
+                    f"任何阶段的激活清单里，自重无处安放")
+            else:
+                # 无阶段的成桥态模型（`staged=False`）：荷载就是顶层 `loads`，
+                # 横撑自重直接按成桥恒载加进去。**不能分半**——两端节点都已是
+                # 镜像后的节点，两端各半已经是"一根横撑"的全部重量。
+                plain.extend(pair)
+        weights.append(w)
+        next_id += 1
+        z_hit.append(key[1])
     return {
         "ids": strut_ids,
         "by_stage": by_stage,
+        "plain": plain,
         "z": sorted(set(z_hit)),
         "loads": loads,
         "weights": weights,
@@ -683,6 +732,7 @@ def mirror_to_dual_plane(
     kind: str = "cable_stayed",
     half_real_ids: tuple[int, ...] | None = None,
     tower_struts: tuple[float, ...] | None = None,
+    tower_strut_count: int | None = None,
     strut_self_weight: bool = True,
     tower_strut_box: tuple[float, float, float, float] | None = None,
     release_deck_torsion: bool = False,
@@ -722,6 +772,16 @@ def mirror_to_dual_plane(
         **目前只在斜拉桥建造器上启用并验证**：塔肢按"竖直梁单元的端点"
         识别（避免把悬索的主缆/吊索节点认成塔肢），悬索若要用需先确认
         该建造器的塔分段标高（比例值会命中不了而报错，不会静默挪位置）。
+    tower_strut_count
+        按塔肢**实际节点标高等分**加 n 道横撑（含塔顶），如 3 道。
+        与 `tower_struts` 二选一（同时给直接报错）。
+
+        为什么需要它：`tower_struts` 的高度比是设计参数，但 NL 路径的塔
+        分段数由 `tp` 决定（默认 6 段 → 标高 0, 1/6, …, 1），写死
+        ``(0.5, 0.75, 1.0)`` 时 0.75 落在 4.5/6 处**根本没有节点**，
+        只能报错；而"就近吸附"是明确禁止的。按节点等距取既不用知道段数，
+        也永远命中真实标高——NL 路径与参数化建造器因此能给出同样"有横撑"
+        的双索面（此前 NL 干脆不加，是两套结构，见第 73 条）。
     strut_self_weight
         塔柱横撑是否计自重（默认 ``True``，与拱肋横撑同口径）。``False``
         只用于复现"横撑没有重量"的旧结果，不表示推荐口径。
@@ -931,11 +991,12 @@ def mirror_to_dual_plane(
                 first_stage_of_node[nd] = st
 
     strut: dict[str, Any] = {}
-    if tower_struts:
+    if tower_struts or tower_strut_count is not None:
         strut = _add_tower_struts(
             out, node_off,
             set(deck_nids) | {nid + node_off for nid in deck_nids},
-            tuple(tower_struts), first_stage_of_node,
+            tuple(tower_struts or ()), first_stage_of_node,
+            count=(None if tower_strut_count is None else int(tower_strut_count)),
             self_weight=bool(strut_self_weight),
             strut_box=(None if tower_strut_box is None
                        else tuple(tower_strut_box)))
@@ -1004,6 +1065,9 @@ def mirror_to_dual_plane(
          for ld in model.loads]
         + [NodalLoad3D(node=ld.node + node_off, dof=ld.dof, value=ld.value * 0.5)
            for ld in model.loads]
+        # 无阶段模型的横撑自重（见 `_add_tower_struts` 的 plain 分支）：
+        # 两端节点已镜像，各半即一根的全部重量，不再乘/除 2。
+        + list(strut.get("plain") or [])
     )
 
     # ---- 6. 边界：镜像；取消纯横向人为约束 ----

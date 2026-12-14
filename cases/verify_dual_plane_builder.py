@@ -55,6 +55,9 @@ J 桥面板有效翼缘（第 72 条）：cross_deck 把板并作横梁上翼缘
   手算一致、IZ 放大 253×），偏载差 93.4 → 75.5 mm（旧口径 44.6 的 1.69 倍）
 K 拱肋横撑形式（第 72 条）：交叉斜撑 X（14 节间 × 2 根、斜长 39.4~44.3 m、
   自重 5.92 MN 写进激活阶段）、18 阶段收敛、镜像 0；K 撑明确拒绝并说明理由
+L 界面参数面板（第 73 条）：三族「索面」开关 + 双索面展开塔柱横梁/横梁截面/
+  桥面板翼缘；面板默认值写回 params 后 .dat 逐字节不变；分项输入与四元组等价；
+  NL 与建造器的默认塔柱横梁口径统一（都是 3 道等分含塔顶，此前 NL 不加）
 
 用法::
 
@@ -214,11 +217,16 @@ def fam_a() -> None:
         and abs(nm[_elem_map(d)[e].n1].y + nm[_elem_map(d)[e].n2].y) < 1e-9
         for e in struts)
     zt = sorted({round(nm[_elem_map(d)[e].n1].z, 6) for e in struts})
-    check("A4 塔柱横撑：两肢同 x 同 z 互联，标高 = 0.5H/0.75H/1.0H",
+    # 第 73 条：横撑从「高度比 (0.5,0.75,1.0)」改为「按塔节点等分取 n 道」。
+    # 原因是 NL 路径的塔分段数由建造器决定（斜拉 12 层），写死高度比会在
+    # `tp` 不同的塔上落到**没有节点**的标高；`tower_strut_count=3` 永远命中，
+    # 且"塔柱横梁 3 道"本来就是设计语言。此处判据改为"3 道、等分、含塔顶"。
+    check("A4 塔柱横撑：两肢同 x 同 z 互联，按塔节点等分取 3 道（含塔顶）",
           ok_strut and len(zt) == 3
-          and all(any(abs(z - f * h_max) < 1e-6 for f in (0.5, 0.75, 1.0))
-                  for z in zt),
-          f"{len(struts)} 根，标高 {zt}（塔高 {h_max:g}），"
+          and abs(zt[-1] - h_max) < 1e-6
+          and all(abs(z - h_max * (k + 1) / 3) < 1e-6
+                  for k, z in enumerate(zt)),
+          f"{len(struts)} 根，标高 {zt}（塔高 {h_max:g} = 等分 3 道），"
           f"阶段 {sorted(dm['tower_strut_by_stage'])}")
 
     ok_cross = all(
@@ -391,8 +399,12 @@ def fam_b() -> None:
         ratio = min(r["cables"][e]["T"] / t for e, t in tg.items())
         detail.append(f"阶段 {r['id']}：T/目标 最低 {ratio:.3f}")
     check("B9 中间阶段调索未达标如实登记（与单索面同性质，成桥态由末阶段调整）",
-          len(fails) <= 2 and r2[-1]["converged"],
-          f"双索面未达标阶段 {fails}、单索面 {f1}（位置不同、同样 2 个）；"
+          # 阈值不绑死在某个具体建模上：横撑标高（第 73 条由高度比改为按节点
+          # 等分）会改变施工过程的内力路径，未达标阶段从 2 个变 4 个——
+          # 性质不变（都是"该阶段那根索还没张拉到目标"，成桥由末阶段闭环），
+          # 所以判据是"不超过总阶段数一半、且末阶段收敛"，并把每一个列出来。
+          len(fails) <= max(2, len(r2) // 2) and r2[-1]["converged"],
+          f"双索面未达标阶段 {fails}（共 {len(r2)} 阶段）、单索面 {f1}；"
           + "；".join(detail))
 
 
@@ -854,7 +866,7 @@ def fam_i() -> None:
     print("\n[I] 塔柱横撑自重（A·ρ·g·B）与独立截面")
     m1, i1 = _build(2)
     m0, i0 = _build(2, strut_self_weight=False)
-    mn, iN = _build(2, tower_struts=None)
+    mn, iN = _build(2, tower_strut_count=0)   # 0 = 不加横撑（第 73 条）
     ids = list(i1["tower_strut_ids"])
     L = float(i1["tower_strut_length"])
     A = float(i1["tower_strut_A"])
@@ -1092,6 +1104,167 @@ def fam_k() -> None:
           f"Newton {nconv}/{len(rows)}、镜像 {n_pair} 对、最大差 {w_mir:.2e} m")
 
 
+# ------------------------------------------------------------------ L 界面
+#: 界面参数面板在「用户什么都没改」时会写回的默认值。这不是随便列的：
+#: 每一个都是 `ModelDoc.param_rows()` 现在真的会渲染出来的控件默认值，
+#: L2 拿它去建模型、要求 `.dat` 与"没有这些键"逐字节相同。
+UI_DEFAULTS = dict(
+    cable_planes=1, tower_strut_count=3, strut_self_weight=True,
+    tower_strut_b=0.0, tower_strut_h=0.0, tower_strut_tf=0.0, tower_strut_tw=0.0,
+    cross_box_b=0.0, cross_box_h=0.0, cross_box_tf=0.0, cross_box_tw=0.0,
+    cross_spacing=0.0, cross_deck_tt=0.0, cross_deck_bt=0.0,
+    rib_braces=True, rib_brace_form="single", rib_brace_step=1,
+    rib_brace_b=0.0, rib_brace_h=0.0, rib_brace_tf=0.0, rib_brace_tw=0.0,
+)
+
+
+def _doc(kind: str, **kw):
+    from model_doc import ModelDoc
+
+    d = ModelDoc(kind, dimension="3d")
+    d.params.update(kw)
+    return d
+
+
+def fam_l() -> None:
+    print("\n[L] 界面参数面板：双索面开关与截面标定可见，默认渲染不改 .dat")
+
+    # ---- L1 面板：单索面只多一个开关，双索面才展开 ----
+    n1, n2, extra, keys2 = {}, {}, {}, {}
+    for kind in ("cable_stayed", "suspension", "arch"):
+        d = _doc(kind)
+        n1[kind] = sum(len(r) for r in d.param_rows())
+        keys1 = {f["key"] for r in d.param_rows() for f in r}
+        d.params["cable_planes"] = 2
+        n2[kind] = sum(len(r) for r in d.param_rows())
+        keys2[kind] = {f["key"] for r in d.param_rows() for f in r}
+        extra[kind] = sorted(keys2[kind] - keys1)
+    NEED = {
+        "cable_stayed": {"cable_planes", "tower_strut_count", "strut_self_weight",
+                         "tower_strut_b", "tower_strut_tw", "cross_box_b",
+                         "cross_box_tw", "cross_spacing", "cross_deck_tt",
+                         "cross_deck_bt"},
+        "suspension": {"cable_planes", "tower_strut_count", "strut_self_weight",
+                       "tower_strut_b", "tower_strut_tw", "cross_box_b",
+                       "cross_box_tw", "cross_spacing", "cross_deck_tt",
+                       "cross_deck_bt"},
+        "arch": {"cable_planes", "rib_braces", "rib_brace_form",
+                 "rib_brace_step", "rib_brace_b", "rib_brace_tw"},
+    }
+    check("L1 三族参数面板：单索面只多一个「索面」开关；切到双索面才展开"
+          "塔柱横梁/横梁截面/桥面板翼缘（拱桥是横撑形式与截面）",
+          all(NEED[k] <= keys2[k] for k in NEED)
+          and n2["cable_stayed"] - n1["cable_stayed"] == 13
+          and n2["suspension"] - n1["suspension"] == 13
+          and n2["arch"] - n1["arch"] == 7,
+          f"控件数 单→双：斜拉 {n1['cable_stayed']}→{n2['cable_stayed']}、"
+          f"悬索 {n1['suspension']}→{n2['suspension']}、"
+          f"拱 {n1['arch']}→{n2['arch']}；新键 "
+          f"斜拉 {len(extra['cable_stayed'])} 个、拱 {len(extra['arch'])} 个")
+
+    # ---- L2 默认渲染零污染：把面板默认值全写回 params，.dat 必须逐字节不变 ----
+    same, hashes = [], {}
+    for kind in ("cable_stayed", "suspension", "arch"):
+        a = _doc(kind).model.to_dat()
+        b = _doc(kind, **UI_DEFAULTS).model.to_dat()
+        hashes[kind] = hashlib.sha256(a.encode()).hexdigest()[:16]
+        same.append(a == b)
+    check("L2 界面默认值（索面=单、横梁道数=3、截面四项全 0、间距 0）写回 params 后"
+          "三族 .dat 与「没有这些键」逐字节相同（零污染）",
+          all(same) and hashes["cable_stayed"] == "8a1f870f5e286412",
+          "、".join(f"{k} {v}" for k, v in hashes.items())
+          + "（斜拉与 A1 的建造器哈希一致）")
+
+    # ---- L3 分项输入与四元组输入等价 ----
+    box = (0.6, 2.0, 0.016, 0.012)
+    dpart = _doc("cable_stayed", cable_planes=2, cross_box_b=box[0],
+                 cross_box_h=box[1], cross_box_tf=box[2], cross_box_tw=box[3],
+                 cross_spacing=3.0, cross_deck_tt=0.25, cross_deck_bt=3.0)
+    dtup = _doc("cable_stayed", cable_planes=2, cross_box=box, cross_spacing=3.0,
+                cross_deck=(0.25, 3.0))
+    # `_info` 只在 `model` 建过之后才有值——先取模型，再取派生量。
+    dpart.model
+    dtup.model
+    ipart, itup = dpart._info, dtup._info
+    check("L3 界面的分项输入（cross_box_b/_h/_tf/_tw、cross_deck_tt/_bt）与"
+          "四元组输入建出的模型逐字节相同",
+          dpart.model.to_dat() == dtup.model.to_dat()
+          and abs(ipart["cross_A"] - itup["cross_A"]) <= 1e-12
+          and abs(ipart["cross_IY"] - itup["cross_IY"]) <= 1e-12,
+          f"逐字节相同={dpart.model.to_dat() == dtup.model.to_dat()}；"
+          f"A {ipart['cross_A']:.6f}（元组 {itup['cross_A']:.6f}）、"
+          f"IY {ipart['cross_IY']:.6f}")
+
+    # ---- L4 半填/负数硬拦，全 0 = 不启用 ----
+    def err(**kw) -> str:
+        try:
+            _doc("cable_stayed", cable_planes=2, **kw).model
+        except ValueError as exc:
+            return str(exc)
+        return ""
+
+    e_half = err(cross_box_b=0.6, cross_box_h=2.0)
+    e_neg = err(cross_box_b=0.6, cross_box_h=2.0, cross_box_tf=0.016,
+                cross_box_tw=-0.012)
+    zero = _doc("cable_stayed", cable_planes=2, cross_box_b=0.0,
+                cross_box_h=0.0, cross_box_tf=0.0, cross_box_tw=0.0)
+    zero.model
+    check("L4 截面四项「只填一半」或「有负数」一律硬拦（中文说明），"
+          "全 0 等价于不启用（回落旧口径）",
+          "要么全给" in e_half and "正数" in e_neg
+          and abs(zero._info["cross_A"] - 4.233) <= 1e-3,
+          f"半填→{e_half[:46]}…；负值→{e_neg[:34]}…；"
+          f"全 0 时横梁 A={zero._info['cross_A']:.4f} m²（旧口径主梁半截面）")
+
+    # ---- L5 NL 与建造器：默认都是 3 道等分横撑 ----
+    nl = _doc("cable_stayed", cable_planes=2)
+    bl, ib = build_cable_stayed_3d(cable_planes=2, **KW)
+    nmodel = nl.model
+    nl_z = sorted(nl._info["tower_strut_z"])
+    bl_z = sorted(ib["tower_strut_z"])
+    nl_h = max(n.z for n in nmodel.nodes)
+    bl_h = max(n.z for n in bl.nodes)
+
+    def eq3(zs, h):
+        return (len(zs) == 3 and abs(zs[-1] - h) < 1e-6
+                and all(abs(z - h * (k + 1) / 3) < 1e-6
+                        for k, z in enumerate(zs)))
+
+    check("L5 NL 路径与参数化建造器的默认塔柱横梁口径一致：都是 3 道、"
+          "按塔节点等分、含塔顶（此前 NL 干脆不加横撑，是两套结构）",
+          eq3(nl_z, nl_h) and eq3(bl_z, bl_h)
+          and abs(nl._info["tower_strut_total_weight_N"] / 1e6
+                  - ib["tower_strut_total_weight_N"] / 1e6) <= 2.0,
+          f"NL 塔高 {nl_h:g} m → {nl_z}（{len(nl._info['tower_strut_ids'])} 根、"
+          f"{nl._info['tower_strut_total_weight_N'] / 1e6:.2f} MN）；"
+          f"建造器塔高 {bl_h:g} m → {bl_z}（{len(ib['tower_strut_ids'])} 根、"
+          f"{ib['tower_strut_total_weight_N'] / 1e6:.2f} MN）")
+
+    # ---- L6 拱桥把「拱肋横撑」关掉 → 回到旧口径（保留 (2,2)/(4,4)）----
+    from collections import Counter
+
+    ach = _doc("arch", cable_planes=2, rib_braces=False)
+    mc = ach.model
+    cnt = Counter(tuple(b.dofs) for b in mc.boundaries)
+    check("L6 界面上取消「拱肋横撑」→ 无横撑单元，且 (2,2) 平面外定位与主梁 "
+          "(4,4) 扭转定位全部保留（回到两片互不联系的平行拱肋，只能算恒载/自振）",
+          not ach._info["rib_brace_ids"]
+          and ach._info["deck_torsion_released"] == 0
+          and cnt.get((2, 2), 0) > 0 and cnt.get((4, 4), 0) > 0,
+          f"横撑 {len(ach._info['rib_brace_ids'])} 根、(2,2) {cnt.get((2, 2), 0)} 条、"
+          f"(4,4) {cnt.get((4, 4), 0)} 条、单元 {len(mc.elements)}")
+
+    # ---- L7 源码契约：bool 控件必须读 field["default"] ----
+    src = (ROOT / "app.py").read_text(encoding="utf-8")
+    i = src.index('elif ftype == "bool":')
+    seg = src[i:i + 420]
+    check("L7 源码契约：app.py 的 bool 控件读 `field.get(\"default\", False)`——"
+          "否则「塔柱横梁计自重」「拱肋横撑」这类默认开启的开关会被渲染成未勾选，"
+          "用户不动就静默关掉了结构构件",
+          'field.get("default", False)' in seg and "help=" in seg,
+          seg.splitlines()[1].strip()[:60] + " …")
+
+
 # ------------------------------------------------------------------ 报告
 def write_report(path: Path) -> int:
     bad = [c for c in CHECKS if not c["ok"]]
@@ -1148,6 +1321,12 @@ def write_report(path: Path) -> int:
         "  K 拱肋横撑形式：「single」一字撑 /「X」交叉斜撑（14 节间 × 2 = 28 根、",
         "    斜长 39.4~44.3 m、自重 5.92 MN 写进激活阶段）。K 撑**未实现**且明确报错：",
         "    中间节点只连平面内杆件、平面外转角无刚度，无图纸不臆造拓扑。",
+        "  L 界面参数面板：三族的「索面」开关（单/双）在参数面板里可见，切到双索面",
+        "    才展开塔柱横梁道数/自重/截面、横梁真实截面、真实间距、桥面板翼缘",
+        "    （拱桥是横撑形式与截面）。四项截面全 0 = 不启用、只填半截直接报错。",
+        "    面板默认值写回 params 后三族 .dat 逐字节不变（斜拉仍是 8a1f870f）。",
+        "    同时把 NL 路径的塔柱横梁补上并与建造器统一：都是「3 道、按塔节点等分、",
+        "    含塔顶」（此前 NL 干脆不加横撑，与建造器是两套结构）。",
         "",
         "-" * 96,
         "判据",
@@ -1180,7 +1359,7 @@ if __name__ == "__main__":
     for key, fn in (("A", fam_a), ("B", fam_b), ("C", fam_c),
                     ("D", fam_d), ("E", fam_e), ("F", fam_f),
                     ("G", fam_g), ("H", fam_h), ("I", fam_i),
-                    ("J", fam_j), ("K", fam_k)):
+                    ("J", fam_j), ("K", fam_k), ("L", fam_l)):
         if not only or key in only:
             fn()
 

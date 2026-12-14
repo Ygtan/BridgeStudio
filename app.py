@@ -350,8 +350,14 @@ def _render_field(col, field: dict, params: dict, prefix: str) -> None:
             format_func=lambda v, _f=fmt: _f.get(v, v),
         )
     elif ftype == "bool":
-        params[key] = col.checkbox(field["label"], value=bool(params.get(key, False)),
-                                   key=wkey)
+        # `default` 从这里读：新加的开关（塔柱横梁计自重、拱肋横撑）默认是
+        # **开**的，若沿用 `bool(params.get(key, False))` 会被渲染成未勾选，
+        # 用户不动就静默关掉了结构构件。没有写 default 的既有布尔字段仍然
+        # 得到 False，逐位不变。
+        params[key] = col.checkbox(
+            field["label"],
+            value=bool(params.get(key, field.get("default", False))),
+            key=wkey, help=field.get("help", ""))
     elif ftype == "text":
         # 一整组规范参数（分项预应力损失表）用一行 JSON 表达，比铺 22 个
         # number_input 更可读；空串 = 不启用，既有 .dat 口径逐位不变。
