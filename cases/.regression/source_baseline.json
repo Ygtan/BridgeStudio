@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-14 22:27:44",
+  "created_at": "2026-12-14 22:31:12",
   "fem_head": "84c4715",
-  "studio_head": "fc991e9",
+  "studio_head": "505c961",
   "n_files": 452,
-  "aggregate": "b245628649708b48627529edb89c97c0846040a72cc0623025a07728d70ad096",
+  "aggregate": "fa2a0b5ad6a7c292efbe1fe3576de9d882ae62460abbb48ea91f89d4f15ad678",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -94,7 +94,7 @@
     "studio_py/ansys_bridge_susp.py": "3d4f724dcebfb87655a81903c748c4d6ba1050b2e0b3f32a451e134754c43859",
     "studio_py/ansys_bridge_tower.py": "d694e30684dd3d3fb9db58c26a930e2723715150f3d9e28331eb544b1cabc843",
     "studio_py/ansys_bridge_truss.py": "d280a84d0fdf03fbfee170a061982d642f621d19612eab02d9c030ce5a56897b",
-    "studio_py/ansys_compare_matnl.py": "93fb89bd54136305744a6aa3d0d2a22cfdeb356521540155bef4d13f079cf62c",
+    "studio_py/ansys_compare_matnl.py": "2e63faa5e1dfb6ef8249d444f6791688a8a6c2a6bc79d9157b869d6d7cf15c68",
     "studio_py/ansys_stage_stability.py": "1c99788ff0b37e4d18ed44c51aa8cb34a33adf63ee7fbc51f34ab4ce20a731df",
     "studio_py/apdl_io.py": "a3718a22e2adb5c02925643b6be481af37f7b0e18ff978b5dbf649a4a7859083",
     "studio_py/app.py": "e9830c79d5f9d17bd6f77fa537b3c0a9ec22b151f4639a09b860190b55080fc1",
