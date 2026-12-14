@@ -361,6 +361,16 @@ def _report_available() -> bool:
         return False
 
 
+def _has_k0(model: Any) -> bool:
+    """模型里是否有单元带无应力曲率（K0Y/K0Z）。
+
+    曲率明细只在有曲率单元时才有内容：没有就去跑 `--curvature-detail`
+    纯属多起一次进程，且产物是 `no_section`。
+    """
+    return any(getattr(e, "k0y", 0.0) or getattr(e, "k0z", 0.0)
+               for e in getattr(model, "elements", []))
+
+
 def _find_report_exe() -> Path:
     from fem_eigen_3d import _find_exe_report
     return _find_exe_report()
@@ -710,6 +720,39 @@ def solve(
         dat_path=str(dat),
     )
     spec.adapt(model, raw, res)
+    # 伴随产物：模型开了 SHEAR3D 时，把「剪切参数明细」顺带跑一次。
+    # 为什么要在这里做：`shear3d_detail` 是独立内核键（同一支 exe、不同开关），
+    # 光把表渲染好没有意义 —— 没有人产出 `.shear3d.txt`，那张表永远是空的。
+    # 只对 `shear3d=True` 的模型多跑一次，默认模型（shear3d=False）命令行与
+    # 产物逐字节不变。失败了也不影响主结果，只在 notes 里写明原因。
+    if getattr(model, "shear3d", False) and _report_available():
+        try:
+            _sub = dat.with_name(dat.stem + "_shear3d.dat").name
+            _adapt_shear3d_detail(
+                model, solve_shear3d_detail_3d(model, out, _sub), res)
+        except Exception as e:                     # noqa: BLE001
+            res.meta.setdefault("notes", []).append(
+                f"剪切参数明细未生成（{type(e).__name__}: {e}）；"
+                "主结果不受影响，剪切明细表本次为空")
+    # 无应力曲率明细同理：模型里真有单元带 K0Y/K0Z 才跑，产物原文挂到
+    # `res.curvature_txt`，报告「成桥态无应力曲率」章与界面共用同一个解析
+    # 口径层。没有曲率单元时一次 exe 都不多跑（默认模型逐字节不变）。
+    if _has_k0(model) and _report_available():
+        try:
+            from fem_eigen_3d import solve_curvature_detail
+
+            _sub = dat.with_name(dat.stem + "_curv.dat").name
+            _cv = solve_curvature_detail(model, out, _sub)
+            if _cv.get("text"):
+                res.curvature_txt = _cv["text"]
+            else:
+                res.meta.setdefault("notes", []).append(
+                    f"无应力曲率明细未产出（{_cv.get('status')}）；"
+                    "报告不出该章，不补零、不当 κ0=0")
+        except Exception as e:                     # noqa: BLE001
+            res.meta.setdefault("notes", []).append(
+                f"无应力曲率明细未生成（{type(e).__name__}: {e}）；"
+                "主结果不受影响")
     # opt-in 动力后处理：只在模型声明了反应谱/时程工况时动，既不改 .dat
     # 也不改静力/模态/屈曲结果。无工况时这一句直接返回，既有算例逐位不变。
     apply_dynamic_cases(model, res)

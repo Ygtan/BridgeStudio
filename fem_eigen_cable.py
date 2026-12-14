@@ -318,24 +318,46 @@ def solve_cable_bridge(model, out_dir: str | Path,
     res["stdout"] = proc.stdout
     res["returncode"] = proc.returncode
     res["converged"] = bool(res["meta"].get("converged", 0))
-    # 极值点稳定路径：`*CABLE_BRIDGE STABILITY=1` 时内核另写一份独立文件，
-    # 不在这份 `_cable.txt` 里。三种 BASIS 的落点不同，这里按存在性取，
-    # 取不到就给空 dict —— 报告层据此不出章，不补 λ、不冒充有结论。
-    #   REFERENCE / COMPLETION → `<stem>_stability.txt`
-    #   STAGE                  → `<stem>_stage_stability.txt`（另含 [STAGES] 段）
+    # 极值点稳定路径：三种 BASIS 的**落点不同**：
+    #   REFERENCE / STAGE → 独立文件 `<stem>_stability.txt` / `_stage_stability.txt`
+    #   COMPLETION        → 不提前 return，段挂在**主结果文件** `<stem>_cable.txt`
+    #                       的 [END] 之前（内核 formatCompletionStabilitySection）
+    # 早期这里只找独立文件，COMPLETION 基准的结果因此永远是空 dict —— 内核
+    # 算了、段也写了，界面/报告却当"没请求"。现在先找独立文件，再回落到主
+    # 结果文件，两条来源都带 source_file，不混口径。
     res["stability"] = _read_stability(
         out, dat.stem,
-        basis=getattr(getattr(model, "cable_bridge", None), "stab_basis", "") or "")
+        basis=getattr(getattr(model, "cable_bridge", None), "stab_basis", "") or "",
+        result_file=result)
     return res
 
 
-def _read_stability(out: Path, stem: str, basis: str = "") -> dict:
+def _read_stability_in_result(path: Path) -> dict:
+    """从主结果文件里截出 ``[STABILITY]`` 段（COMPLETION 基准的唯一落点）。"""
+    import stability_3d
+    try:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {}
+    if "[STABILITY]" not in txt:
+        return {}
+    got = stability_3d.parse_stability_text(txt)
+    got["source_file"] = path.name
+    return got
+
+
+def _read_stability(out: Path, stem: str, basis: str = "",
+                    result_file: Path | None = None) -> dict:
     """读稳定产物原文并解析。没有产物时返回空 dict（不是 ERROR 段）。
 
     文件名按 BASIS 定优先级，不按"谁先存在"：STAGE 基底写
     `<stem>_stage_stability.txt`，另两种写 `<stem>_stability.txt`。
     两种文件可能同时留在同一次求解目录里（先跑 REFERENCE 再跑 STAGE），
     先到先得会把上一次的量当成这一次的 —— 那是静默串数据。
+
+    ``result_file`` 是 COMPLETION 基准的回落来源：该基准把段写在主结果文件
+    里，不另立文件。只有独立文件都不存在时才读它，避免同一目录里两份产物
+    互相覆盖口径。
     """
     import stability_3d
     if (basis or "").upper() == "STAGE":
@@ -349,6 +371,8 @@ def _read_stability(out: Path, stem: str, basis: str = "") -> dict:
                 p.read_text(encoding="utf-8", errors="replace"))
             got["source_file"] = name
             return got
+    if result_file is not None:
+        return _read_stability_in_result(Path(result_file))
     return {}
 
 

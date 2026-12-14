@@ -321,6 +321,44 @@ def solve_shear3d_detail(model, out_dir: str | Path,
     }
 
 
+def solve_curvature_detail(model, out_dir: str | Path,
+                           dat_name: str = "curvature.dat") -> dict:
+    """导出 .dat → 调 `example_3d_report.exe --curvature-detail` → 读曲率明细。
+
+    与 `solve_shear3d_detail` 同一支 exe、不同开关，产物互不覆盖。
+    只在模型里真有单元带 ``K0Y/K0Z`` 时才有意义：`readModel3D` 读到无曲率
+    单元就写 ``no_section``，此时返回 ``status="no_section"``，不补零、不猜 κ0。
+
+    返回值里的 ``text`` 是产物**原文**——报告与界面都交给
+    ``curvature_3d.parse_curvature_txt`` 解析，避免先算一遍再各读一份。
+    """
+    import curvature_3d
+
+    exe = _find_exe_report()
+    out = Path(out_dir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    dat = (out / dat_name).resolve()
+    dat.write_text(model.to_dat(), encoding="utf-8")
+    txt_path = dat.with_name(dat.stem + ".curvature.txt")
+    if txt_path.exists():
+        txt_path.unlink()   # 不读上一次的残留
+    proc = subprocess.run([str(exe), str(dat), "--curvature-detail"],
+                          capture_output=True, text=True, cwd=str(out),
+                          timeout=900)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"FEM-Eigen 3D 无应力曲率求解失败 (code={proc.returncode}):\n"
+            f"{proc.stdout}\n{proc.stderr}")
+    if not txt_path.is_file():
+        return {"status": "no_output", "source": curvature_3d.SOURCE,
+                "stdout": proc.stdout, "dat": dat, "txt": txt_path, "text": ""}
+    text = txt_path.read_text(encoding="utf-8", errors="replace")
+    parsed = curvature_3d.parse_curvature_txt(text)
+    return {"status": "ok" if parsed.get("status") == "ok" else parsed.get("status"),
+            "text": text, "source": curvature_3d.SOURCE,
+            "dat": dat, "txt": txt_path, "stdout": proc.stdout}
+
+
 def _find_exe_report() -> Path:
     for name in ("example_3d_report.exe", "example_3d_report"):
         for p in (Path(FEM_EIGEN_DIR) / "build" / name,

@@ -574,7 +574,11 @@ def _report_block(doc: ModelDoc, res: SolveResult) -> None:
                 rep = build_document(res, doc.model, project=res.title,
                                      out_dir=Path("out") / doc.kind / "report",
                                      kind_label=KIND_LABELS.get(doc.kind),
-                                     opt=_opt_payload)
+                                     opt=_opt_payload,
+                                     # 无应力曲率明细：求解期已把内核原文挂在
+                                     # 结果上（只有带 K0Y/K0Z 的模型才有）。
+                                     # 空串传 None，报告层据此不出该章。
+                                     curvature_txt=(res.curvature_txt or None))
                 _out = Path("out") / doc.kind / "report"
                 _stem = f"{doc.kind}_report"
                 # 三件套先落盘，PDF 单独打印：一次浏览器失败只降级这一个
@@ -1056,6 +1060,13 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
             _export_block(doc, res,
                           out_dir=f"out/{doc.kind}/export",
                           stem=doc.kind, key=f"{doc.kind}")
+
+    # ---- 本次生效的专项分析（温度 / 剪切 / 稳定 / CE / κ0 / 徐变 / 优化）----
+    # 按 `.dat` 指纹匹配：模型一改这块就不再显示，不会把上一次的说明挂在
+    # 这一次的结果上。放在指标卡之前——它解释的是"这次算的是哪个口径"。
+    import ui_optins
+
+    ui_optins.render_result_block(doc, res)
 
     # ---- 指标卡 ----
     # 超过 5 张就换行：梁格现在有 7 张（含组合控制弯矩），一线排 7 列时

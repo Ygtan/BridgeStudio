@@ -405,6 +405,14 @@ class SolveResult:
     shear3d: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested"})
 
+    # ---- 成桥态无应力曲率明细（`.curvature.txt`）------------------------
+    # 由 example_3d_report.exe --curvature-detail 产出，解析在 curvature_3d。
+    # 只有模型里真有单元带 K0Y/K0Z 时才去跑（见 solver_3d.solve），默认空串：
+    # 报告层收到空串就**不出章**，与"传了但状态不 ok"分开处理。
+    # 存原文而不是解析结果，是为了让报告与界面共用同一个唯一口径层
+    # （curvature_3d.parse_curvature_txt），不在求解期先算一遍再各读一份。
+    curvature_txt: str = ""
+
     # ---- 线性屈曲荷载因子 ----------------------------------------------
     # (K + λ·Kg)φ = 0 由 FEM-Eigen 线性内核求解；形状见
     # buckling_3d.parse_buckling_section：
@@ -2307,6 +2315,65 @@ class SolveResult:
         bk = self.buckling or {}
         if bk.get("status") == "ok" and bk.get("modes") and not bk.get("error"):
             out["buckling_table"] = buckling_3d.buckling_table(bk)
+        # 非线性稳定全过程（STABILITY=1）：只在真有平衡点时给表。ERROR 段
+        # （zero_reference_load / invalid_control_dof / stage_id_missing）
+        # 不给只有表头的空表，由报告章与诊断写中文原因。
+        stb = self.stability or {}
+        if stb.get("points"):
+            import stability_3d as _stab
+
+            _t = _stab.stability_report_table(stb)
+            if _t:
+                out["stability_path_table"] = _t
+        # Timoshenko 剪切参数明细（.shear3d.txt）：只有内核真给了表才出。
+        # 口径三条（φ 不是规范 κ、PHIY 配 ASZ、E 含徐变折减）必须原样带进表注，
+        # 否则读者会把 φ 当成应力或把交叉配对当笔误。
+        sh = self.shear3d or {}
+        if sh.get("status") == "ok" and sh.get("rows"):
+            import shear3d_detail_3d as _sh
+
+            _rows = sh["rows"]
+            if isinstance(_rows, dict):        # 原始解析字典（rows 为 elem→kv）
+                _rows = (_sh.shear_table(sh) or {}).get("rows") or []
+            if _rows:
+                out["shear3d_table"] = {
+                    "title": "Timoshenko 剪切参数明细（逐单元）",
+                    "headers": ["单元", "ASY (m²)", "ASZ (m²)",
+                                "φy（配 ASZ）", "φz（配 ASY）"],
+                    "rows": [[r["elem"], f"{r['asy']:.6g}", f"{r['asz']:.6g}",
+                              f"{r['phiy']:.6g}", f"{r['phiz']:.6g}"]
+                             for r in _rows],
+                    "note": f"最大 φ = {float(sh.get('max_phi') or 0):.4g}"
+                            + ("（>1：剪切柔度与弯曲同量级或更大，属深梁/短单元，"
+                               "不是错误）" if sh.get("shear_dominated") else "")
+                            + "。" + "".join(_sh.NOTES),
+                }
+        # 影响面（车行道面）：只有真解析出网格才出表，不补 0 行。
+        sf = self.influence_surface or {}
+        if sf.get("status") == "ok" and sf.get("values"):
+            import influence_surface_3d as _surf
+
+            _raw = _surf.table(sf["values"], sf.get("y_nodes"))
+            if _raw.get("rows"):
+                out["influence_surface_table"] = {
+                    "title": "影响面纵向控制值（横向取最不利）",
+                    "headers": ["纵向节点", "横向最大", "横向最小"],
+                    "rows": [[r["x_node"], f"{r['max']:.6g}", f"{r['min']:.6g}"]
+                             for r in _raw["rows"]],
+                    "note": (f"共 {_raw['count']} 个（纵向×横向）采样点；"
+                             f"最大值出现在纵向节点 {_raw['max_x']}、"
+                             f"最小值在纵向节点 {_raw['min_x']}。"
+                             "横向极值取自车行道面各横向节点，不是单车道结果；"
+                             f"来源：{_raw['source']}。"),
+                }
+        # 成桥态无应力曲率明细：只在内核真给了 ok 段时出表。没有曲率单元 /
+        # 未启用 --curvature-detail → 空串 → 不出表，也不把 κ0 当 0。
+        if self.curvature_txt:
+            import curvature_3d as _cv
+
+            _ct = _cv.curvature_report_table(_cv.parse_curvature_txt(self.curvature_txt))
+            if _ct:
+                out["curvature_table"] = _ct
         # 索长迭代 / 几何闭合：只在内核确实记录了逐轮过程时给表。
         # STATIC / 悬索桥找形走 ERROR 段，不给一张只有表头的空表。
         cl = self.cable_length or {}

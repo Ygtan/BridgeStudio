@@ -269,6 +269,47 @@ def figure_buckling(res: SolveResult, model: Any, path: Path) -> Path:
     return _save(fig, path)
 
 
+def figure_stability_path(res: SolveResult, model: Any, path: Path) -> Path:
+    """非线性稳定全过程的 λ–控制位移曲线（球面弧长法平衡路径）。
+
+    三条信息画在一张图上：**加载路径**（λ 随控制位移的走向）、**极限点**
+    （λ 的极大值，标出步号）、**pivot 量级比**（同一横轴上的第二根轴，对数）。
+    极值点之后允许下降段——那正是"越过极值点"的物理现象，不是算坏了；
+    若把下降段当成错误裁掉，稳定性结论会凭空变乐观。
+
+    横轴用 CTRL 的绝对值：三种 BASIS 的 CTRL 基准不同（REFERENCE 是绝对位移，
+    COMPLETION/STAGE 是相对起点的增量），纵轴 λ 的含义也不同，图注必须写明。
+    """
+    plt = _plt()
+    st = res.stability or {}
+    pts = st.get("points") or []
+    fig, ax = plt.subplots(figsize=(7.4, 3.2))
+    if pts:
+        x = [abs(float(p["ctrl"])) for p in pts]
+        y = [float(p["lambda"]) for p in pts]
+        ax.plot(x, y, "o-", color=C_BLUE, lw=1.6, ms=3.5, label="平衡路径")
+        k = max(range(len(y)), key=lambda i: y[i])
+        ax.plot([x[k]], [y[k]], "o", color=C_RED, ms=7,
+                label=f"极值点 λ={y[k]:.4g}（第 {pts[k]['step']} 步）")
+        ax.annotate(f"λ_max={y[k]:.4g}", (x[k], y[k]),
+                    textcoords="offset points", xytext=(8, 6),
+                    fontsize=8, color=C_RED)
+        ax.axhline(0.0, color="0.6", lw=0.8)
+        ax.set_xlabel("|控制位移| (m)")
+        ax.set_ylabel("荷载因子 λ")
+        ax.grid(alpha=0.25, lw=0.5)
+        ax.legend(frameon=False, fontsize=9, loc="best")
+    else:
+        ax.text(0.5, 0.5, "本次未产出平衡路径\n（见正文说明）",
+                ha="center", va="center", transform=ax.transAxes,
+                fontsize=10, color="0.35")
+        ax.set_axis_off()
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout()
+    return _save(fig, path)
+
+
 def figure_cable_length(res: SolveResult, model: Any, path: Path) -> Path:
     """索长迭代 / 几何闭合的逐轮收敛曲线。
 
@@ -1099,7 +1140,8 @@ def figure_envelope_axon(res: SolveResult, model: Any, path: Path) -> Path:
 #: 叙事顺序（先简图、再变形、再内力、再索），而生成顺序由判据决定。
 _FIGURE_ORDER = ("layout", "axon", "deflection", "moment", "axial", "shear",
                  "girder", "girder_live", "live", "stage_tension", "tension",
-                 "safety", "camber", "envelope_axon", "live_envelope_band")
+                 "safety", "camber", "envelope_axon", "live_envelope_band",
+                 "stability_curve")
 
 #: 「3D 包络视图」章的峰值表跟着章节走；逐单元 · 逐端明细表仍归文末。
 ENVELOPE_PEAK_KEY = "live_envelope_peak"
@@ -1136,6 +1178,11 @@ DYNAMIC_MODE_TABLE_KEY = "spectrum_mode_table"
 #: 屈曲章：λ 表与 λ 柱状图跟着章节走，不塞进通用图循环或文末明细表。
 BUCKLING_TABLE_KEY = "buckling_table"
 BUCKLING_FIGURE_KEY = "buckling_factors"
+#: 非线性稳定全过程（STABILITY=1）：**表键沿用既有的 `stability_path`**
+#: （对外的报告契约，改动会让下游按老键取表拿到空表）；图键另起
+#: `stability_curve`——旧代码里表与图共用过同名键，取错一个就以为图没出。
+STABILITY_TABLE_KEY = "stability_path"
+STABILITY_FIGURE_KEY = "stability_curve"
 
 #: 索长迭代章：逐轮收敛表与收敛图跟着章节走；逐索终值表（几十行）
 #: 归文末明细表。收敛图必须从通用图循环里排除，否则一图两处出现。
@@ -1361,6 +1408,20 @@ def figures(res: SolveResult, model: Any, out_dir: str | Path,
             figure_buckling(res, model, d / "buckling_factors.png"),
             note="纵轴为对数刻度；红色虚线 λ=1 表示参考荷载本身，即"
                  "「荷载放大 1 倍就失稳」的数学分界，不是规范限值。")
+    # 非线性稳定全过程：只在 STABILITY=1 且内核真的给出平衡点时画。
+    # ERROR 段（zero_reference_load / invalid_control_dof / stage_id_missing）
+    # 不画空坐标轴——那会被读成"λ 全为零"，而实际是"这次没算"。
+    stt = res.stability or {}
+    if stt.get("points"):
+        out[STABILITY_FIGURE_KEY] = Figure(
+            STABILITY_FIGURE_KEY, "非线性稳定全过程（λ–控制位移）",
+            figure_stability_path(res, model, d / "stability_path.png"),
+            note=("横轴为控制位移绝对值，纵轴 λ 是**参考荷载放大倍数**。"
+                  f"本图 BASIS={stt.get('basis') or '—'}："
+                  "REFERENCE 的 CTRL 是绝对位移、λ 放大总参考荷载；"
+                  "COMPLETION / STAGE 的 CTRL 是相对起点的增量、λ 只放大增量荷载，"
+                  "三者的 λ 与 CTRL 都不可互相比较。下降段是越过极值点后的真实"
+                  "路径，不是发散；λ 不是规范稳定安全系数。"))
     # 索长迭代 / 几何闭合收敛图：只在内核确实记录了逐轮过程时画。
     # STATIC / 悬索桥找形走 ERROR 段，不摆一张空坐标轴。
     cl = res.cable_length or {}
@@ -1612,6 +1673,31 @@ def _buckling_paragraph(res: SolveResult) -> str:
         "JTG 3362-2018 §5.3 验算，整体稳定需做非线性全过程分析。")
 
 
+def _stability_paragraph(res: SolveResult) -> str:
+    """非线性稳定全过程章节引言：只说内核段里有的东西，不做二次解读。
+
+    与「线性屈曲」章的分工写在最前面——这两章在读者眼里最容易混成一个
+    "稳定验算"，而它们的量纲、判据与边界完全不同。
+    """
+    import stability_3d
+
+    st = res.stability or {}
+    if not st:
+        return ("本次结果没有稳定路径段（未请求 STABILITY=1，或内核未返回"
+                "该段）。内核没算就不补一条估计的 λ–u 曲线。")
+    txt = stability_3d.stability_report_text(st)
+    pts = st.get("points") or []
+    if pts:
+        lam = [float(p["lambda"]) for p in pts]
+        k = max(range(len(lam)), key=lambda i: lam[i])
+        txt += (f" 共 {len(pts)} 个平衡点，λ 峰值 {lam[k]:.4g} 出现在第 "
+                f"{pts[k]['step']} 步（控制位移 {abs(float(pts[k]['ctrl'])):.4g} m）；"
+                + ("路径已越过极值点并进入下降段，这属于全过程分析要捕捉的现象，"
+                   "不是求解发散。" if k < len(lam) - 1 else
+                   "路径在极值点处终止，未进入下降段。"))
+    return txt
+
+
 def _stage_paragraph(res: SolveResult) -> str:
     """施工阶段章节的引言：说清"这是什么量"，再给三处必须注意的地方。"""
     rows = res.stage_cable_summary()
@@ -1830,6 +1916,26 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     blocks.append({"type": "p", "text": _overview_paragraph(res, model)})
     blocks.append({"type": "metrics", "items": metrics})
 
+    # 专项分析与计算参数：从**已建模型**反推本次开着的求解器专项（温度 /
+    # 剪切 / 稳定 / 约束方程 / κ0 / 徐变 / 索力优化 / 成桥态模式）。默认模型
+    # 一项都不开 → 本章不出现，既有报告逐字节不变。
+    try:
+        import optin_spec as _oi
+
+        _spec_lines = _oi.describe(model)
+    except Exception:                                   # noqa: BLE001
+        _spec_lines = []
+    if _spec_lines:
+        blocks.append({"type": "h1", "text": "专项分析与计算参数"})
+        blocks.append({"type": "p", "text": (
+            "下列专项由前处理的「专项分析」面板显式开启，并逐条写进了求解器"
+            "读到的 `.dat`；未列出的项即为内核默认口径（全部关闭）。"
+            "每条的后处理口径与边界见各自章节，本节只登记「开了什么」。")})
+        blocks.append({"type": "bullets", "items": _spec_lines})
+        blocks.append({"type": "note", "text": (
+            "登记来源是模型字段本身（不是界面会话状态），因此本报告与 `.dat` "
+            "可以脱离界面互相核对。专项开关不改变结构几何，只改变求解口径。")})
+
     blocks.append({"type": "h1", "text": "工程校核"})
     nbad = sum(1 for c in checks if not c.passed)
     blocks.append({"type": "p", "text": (
@@ -1861,6 +1967,10 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     buckling_chapter = bool(res.buckling)
     if buckling_chapter:
         skip_fig.add(BUCKLING_FIGURE_KEY)
+    # 非线性稳定全过程的 λ–u 曲线：图跟着「极值点稳定路径」章走，不在通用
+    # 图循环里重复一次。`res.stability` 空 = 没请求，也就不出图。
+    if res.stability:
+        skip_fig.add(STABILITY_FIGURE_KEY)
     # 索长迭代章只要内核给了段就出：连 ERROR 段（STATIC / 悬索桥找形）
     # 也要写明"本路径本来就没有外层迭代"，不能整章消失让人以为没算过。
     length_chapter = bool(res.cable_length)
@@ -2188,20 +2298,31 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
 
     # 极值点稳定路径（opt-in）：只有模型给了 `STABILITY=1` 且内核真写了产物，
     # `res.stability` 才非空。空 dict = 没请求，不出章、不补 λ、不拿线性屈曲 λ 冒充。
+    # 三种 BASIS 的落点不同（COMPLETION 写在主结果文件的 [END] 前，
+    # REFERENCE/STAGE 另立文件），解析层已在 fem_eigen_cable 统一收口。
     if res.stability:
-        from stability_3d import stability_report_table, stability_report_text
+        from stability_3d import stability_report_table
         st_tab = stability_report_table(res.stability)
         blocks.append({"type": "h1", "text": "极值点稳定路径"})
-        blocks.append({"type": "p", "text": stability_report_text(res.stability)})
+        blocks.append({"type": "p", "text": _stability_paragraph(res)})
         if st_tab:
-            tabs["stability_path"] = st_tab
-            blocks.append({"type": "table", "key": "stability_path"})
+            tabs[STABILITY_TABLE_KEY] = st_tab
+            blocks.append({"type": "table", "key": STABILITY_TABLE_KEY})
             blocks.append({"type": "note", "text": st_tab["note"]})
         else:
             blocks.append({"type": "note", "text": (
                 "本次不出平衡路径表：内核产物里没有平衡点。"
                 "这不表示结构稳定，只表示没有可解析的路径点 —— "
                 "错误码见上一段，不补 0、不插值。")})
+        if STABILITY_FIGURE_KEY in figs:
+            blocks.append({"type": "figure", "key": STABILITY_FIGURE_KEY})
+        blocks.append({"type": "note", "text": (
+            "本章是**整体几何非线性全过程**（球面弧长法），与「线性屈曲与稳定」"
+            "章的线弹性特征值问题不是同一个量：线性屈曲给 λ 上限、没有下降段；"
+            "全过程给含几何大位移的平衡路径与极值点，二者不可互相校核。"
+            "λ 是**参考荷载放大倍数**，不是规范稳定安全系数；JTG 3362-2018 "
+            "§5.3 的构件稳定系数 φ 仍在「工程校核」章单独验算。"
+            "三种 BASIS 的 λ 与 CTRL 基准不同，不得跨案例比较。")})
 
     if opt:
         from cable_opt import opt_table
@@ -2252,6 +2373,7 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     rest.pop(DYNAMIC_SUMMARY_TABLE_KEY, None)  # 已跟着「动力工况」章走
     rest.pop(DYNAMIC_MODE_TABLE_KEY, None)     # 同上
     rest.pop(BUCKLING_TABLE_KEY, None)   # 已跟着「线性屈曲与稳定」章走
+    rest.pop(STABILITY_TABLE_KEY, None)  # 已跟着「非线性稳定全过程」章走
     rest.pop(LENGTH_TABLE_KEY, None)     # 逐轮表已跟着「索长迭代」章走
     # LENGTH_CABLES_TABLE_KEY（逐索终值，几十行）故意留在文末明细表。
     rest.pop(NEWTON_STEP_TABLE_KEY, None)    # 已跟着「内层 Newton」章走
