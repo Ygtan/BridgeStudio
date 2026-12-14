@@ -301,6 +301,33 @@ def main() -> int:
                        e.get("checks") == 300 and e.get("n_positions") == 50
                        and e.get("worst_rel", 1.0) < 1e-5))
 
+    # 索力优化：Midas 当**独立的目标函数求值器**。两侧的优化问题不同
+    # （FEM = min max|M|，Midas ULFC = 约束满足 + 系数平方和，且 ULFC/调索
+    # 的求解端点与结果表在本机 API 全不可用），所以比的是"同一组索力下
+    # 主梁 max|My| 谁更小"，而不是"两侧优化解相同"。
+    copt = ROOT / "out" / "midas_cable_opt_result.json"
+    if copt.exists():
+        o = json.loads(copt.read_text(encoding="utf-8"))
+        cands = [c for c in (o.get("candidates") or []) if "peak_my" in c]
+        best = min(cands, key=lambda c: c["peak_my"]) if cands else {}
+        checks.append(("索力优化：Midas 侧最优就是 T*（不是基线/均匀/扰动）",
+                       str(best.get("label", "")).startswith("T*（")))
+        checks.append(("索力优化：候选齐全（T0/T*/±扰动/均匀）",
+                       len(cands) == 5
+                       and {c["label"][:2] for c in cands} >= {"T0", "T*", "均匀"}))
+        checks.append(("索力优化：PTNS 校准到目标索力（resid<1e-6）",
+                       all(c.get("resid", 1.0) < 1e-6 for c in cands)))
+        base = next((c for c in cands if c["label"].startswith("T0")), None)
+        opt = next((c for c in cands if c["label"].startswith("T*（")), None)
+        checks.append(("索力优化：Midas 侧降幅 >40%（优化真有效）",
+                       bool(base and opt)
+                       and opt["peak_my"] / base["peak_my"] < 0.6))
+        uni = next((c for c in cands if c["label"].startswith("均匀")), None)
+        checks.append(("索力优化：均匀索力明显更差（不是「平均一下就好」）",
+                       bool(uni and opt) and uni["peak_my"] > 2.0 * opt["peak_my"]))
+        checks.append(("索力优化：FEM 侧最大弯矩真下降",
+                       o.get("fem_opt_peak", 1.0) < 0.7 * o.get("fem_base_peak", 0.0)))
+
     # out/ 忽略目录：本地有官方 GUI 算例复现结果时，锁定 7 工况逐行 PASS 与
     # 报告声明的 4.08e-05 m 最差误差一致，避免"写了全绿但明细残留旧值"。
     wagle_result = (ROOT / "out" / "midas_reference" / "wagle_fem"

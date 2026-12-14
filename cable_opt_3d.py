@@ -48,6 +48,10 @@ _RE_BOUNDS = re.compile(r"^TMIN=(\S+) TMAX=(\S+) TMAXSRC=(\S+)$")
 _RE_MPEAK_KIND = re.compile(r"^MPEAK_KIND=(\S+)$")
 _RE_MPEAK = re.compile(
     r"^MPEAK0=(\S+) MPEAK=(\S+) BAL0=(\S+) BAL=(\S+)$")
+# 采纳的是第几轮 IRLS 的解（0 = 起点本身最好，没有轮次改善）。
+# p 递增不保证 max|M| 单调下降，内核保留各轮峰值最小的**真实**解；
+# 这一行让 MPEAK 与迭代表对得上，MINENERGY 不写该行。
+_RE_IRLSBEST = re.compile(r"^IRLSBEST=(\d+)$")
 _RE_FINAL_KIND = re.compile(r"^MPEAK_FINAL_KIND=(\S+)$")
 _RE_FINAL = re.compile(r"^MPEAK_FINAL=(\S+)$")
 _RE_I = re.compile(r"^I (\d+) (\d+) (\S+) (\S+) (\S+) (\S+)$")
@@ -128,7 +132,7 @@ def empty_cable_opt(error: str = "") -> dict[str, Any]:
     return {
         "kind": "none", "status": "", "objective": "", "start": "",
         "objective_kind": "", "ncables": 0, "nmoments": 0,
-        "nbalance": 0, "irls": 0,
+        "nbalance": 0, "irls": 0, "irls_best": 0,
         "niter": 0, "converged": False, "converged_by": "",
         "applied": False,
         "tmin": 0.0, "tmax": 0.0, "tmax_source": "",
@@ -151,7 +155,7 @@ def parse_cable_opt_section(lines: Iterable[str]) -> dict[str, Any]:
     返回统一结构::
 
         {"kind", "status", "objective", "start", "objective_kind",
-         "ncables", "nmoments", "nbalance", "irls", "niter",
+         "ncables", "nmoments", "nbalance", "irls", "irls_best", "niter",
          "converged", "converged_by", "applied",
          "tmin", "tmax", "tmax_source",
          "mpeak_kind", "mpeak0", "mpeak", "bal0", "bal",
@@ -213,6 +217,10 @@ def parse_cable_opt_section(lines: Iterable[str]) -> dict[str, Any]:
             out["mpeak"] = _f(m.group(2))
             out["bal0"] = _f(m.group(3))
             out["bal"] = _f(m.group(4))
+            continue
+        m = _RE_IRLSBEST.match(line)
+        if m:
+            out["irls_best"] = int(m.group(1))
             continue
         m = _RE_FINAL_KIND.match(line)
         if m:
@@ -306,12 +314,18 @@ def objective_note(opt: dict[str, Any]) -> str:
     start = (opt or {}).get("start", "")
     st = {"GIVEN": "*CABLE 段用户给定的目标索力",
           "RIGID": "刚性支承连续梁法解析解"}.get(start, start or "未记录")
+    best = int((opt or {}).get("irls_best", 0) or 0)
+    pick = (f" 采纳的是**第 {best} 轮**的解：IRLS 的 p 递增只保证加权二次"
+            "目标单调，不保证真实 max|M| 单调（实测第 1 轮 35.5→17.1 MN，"
+            "p=4/8/16 反而回到 19.2/40.0/120.8 MN）。逐轮表里后几轮更大的"
+            "那些是被丢弃的中间解，不是本次结果。" if best > 0 else
+            " 采纳的是起点解（各轮没有更优解）。")
     return (f"目标：{label}；起点：{st}；约束：索力上下界 "
             f"[{opt.get('tmin', 0):.4g}, {opt.get('tmax', 0):.4g}] N"
             + (f"（上界来源 {opt.get('tmax_source', '')}，属程序口径不是规范限值）。"
                if opt.get("tmax_source") else "。")
             + f" 塔顶水平力平衡约束 {opt.get('nbalance', 0)} 条，以软约束罚项"
-              "并入目标，与弯矩目标存在权衡。")
+              "并入目标，与弯矩目标存在权衡。" + pick)
 
 
 def scale_note(opt: dict[str, Any]) -> str:
