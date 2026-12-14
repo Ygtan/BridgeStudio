@@ -797,6 +797,23 @@ class ConstraintEquation3D(BaseModel):
     terms: list[ConstraintEquationTerm3D] = Field(default_factory=list)
 
 
+#: 3D 顶层温度段在**阶段模型**上不可用（内核 `solveModel3DStages` 直接拒绝，实测
+#: exit 3 并抛 `std::runtime_error`），而 `Stage3D` 没有温度增量字段、前处理也
+#: 无法用"阶段增量"表达同一件事——所以这不是写法问题，是当前 3D 温度只支持
+#: **无阶段线性模型**。消息放在模块级：`to_dat()` 与界面预检引用同一份文本。
+TEMP3D_STAGE_REJECT = (
+    "3D 阶段模型不支持顶层 *TEMPERATURE / *ELEMENT_TEMPERATURE："
+    "内核阶段求解直接拒绝（exit 3），而 Stage3D 没有温度增量字段，"
+    "前处理无法改用「阶段增量」表达。3D 温度目前只在**无阶段线性模型**上有效。")
+
+#: 索承非线性内核（cable_solver）**不消费** `*TEMPERATURE`：实测同一悬索模型
+#: 开/关 20 ℃，位移逐位相同（比值 1.0），即段写进去了但没有效应。静默当成
+#: "已加温度"比报错更危险（结果看着正常、其实少了一个工况），所以显式拒绝。
+TEMP3D_CABLE_IGNORED = (
+    "3D 索承模型（cable_solver 非线性找形）不消费 *TEMPERATURE："
+    "实测同模型开/关 20 ℃ 位移逐位相同，写了也没有温度效应，故显式拒绝而不是静默忽略。")
+
+
 class ModelSpec3D(BaseModel):
     """三维模型完整规范。to_dat() 输出 fem_3d.hpp 可直接读取的 .dat。"""
     title: str = "untitled_3d"
@@ -1259,6 +1276,41 @@ class ModelSpec3D(BaseModel):
             if not (1 <= _nl.dof <= 6):
                 raise ValueError(
                     f"*STABILITY_LOAD 节点 {_nl.node} 的 dof={_nl.dof} 越界（1~6）")
+
+    def check_optins(self) -> None:
+        """构建后改 opt-in 字段时的**重新预检**（前处理层专用）。
+
+        `_check_refs` 是 pydantic 的构建期校验，只在 `ModelSpec3D(...)` 时跑一次。
+        `optin_spec.apply_all()` 走的是"先 build、再在已建模型上设字段"的时序
+        （与 `workbench_config.apply_config` 相同），改完必须再走一遍同一套规则
+        ——否则会出现"界面放过了、内核报错"的两套判据，或者更糟：界面放过、
+        内核静默降级（`OPTIMIZE=1` 写进悬索桥、`MAXLENITER` 写进 COMPLETION）。
+
+        这里只跑 opt-in 相关子集，不重跑引用完整性（引用是 build 的产物，
+        `apply_all` 不改拓扑）。
+        """
+        node_ids = {n.id for n in self.nodes}
+        if self.cable_bridge is not None:
+            self._validate_cable_optin(self.cable_bridge, node_ids)
+        for ce in self.ces:
+            if len(ce.terms) < 2:
+                raise ValueError(f"约束方程 {ce.id} 少于两项（罚函数约束至少两项）")
+            for t in ce.terms:
+                if t.node not in node_ids:
+                    raise ValueError(f"约束方程 {ce.id} 引用了不存在的节点 {t.node}")
+                if not 1 <= t.dof <= 6:
+                    raise ValueError(f"约束方程 {ce.id} 的自由度 {t.dof} 越界（1~6）")
+        if self.k0_creep_couple and not any(
+                e.k0y != 0.0 or e.k0z != 0.0 for e in self.elements):
+            raise ValueError("k0_creep_couple=True 至少需要一条单元给出 k0y/k0z")
+        for t in self.element_temperatures:
+            if str(t.elements).strip().upper() == "ALL":
+                raise ValueError("3D 单元温度不支持 ALL，请给出单元号/区间/逗号列表")
+        if self.shear3d and not any(
+                r.ASY or r.ASZ or r.KY or r.KZ for r in self.reals):
+            raise ValueError(
+                "shear3d=True 但所有实常数的 ASY/ASZ/KY/KZ 全为 0：内核会按零"
+                "剪切刚度装配，位移会明显偏大。至少给一个有效剪切面积或修正系数")
 
     def _etype(self, etype_id: int) -> ElemTypeDef3D:
         for t in self.etypes:
@@ -1739,6 +1791,15 @@ class ModelSpec3D(BaseModel):
                 L.append(body)
 
         # 3D 温度荷载（opt-in）：默认 None / 空表时一个字节都不写，逐位不变。
+        # 但两个组合写出来也**不可能生效**（实测）：阶段模型内核对温度段直接
+        # 报错退出，索承非线性内核则整个忽略它。写之前就拦住，不让用户拿到一份
+        # 「看着在算温度、其实没有」的结果。
+        has_temp = (self.uniform_temperature is not None
+                    or bool(self.element_temperatures))
+        if has_temp and self.stages:
+            raise ValueError(TEMP3D_STAGE_REJECT)
+        if has_temp and self.cable_bridge is not None:
+            raise ValueError(TEMP3D_CABLE_IGNORED)
         if self.uniform_temperature is not None:
             L.append("*TEMPERATURE")
             L.append(f"{self.uniform_temperature:.6g}")

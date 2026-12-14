@@ -410,8 +410,9 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
             report["applied"].append("温度荷载（写 FEM .dat 已有段）")
         else:
             report["notes"].append(
-                "3D 模型没有热膨胀系数 α 与温度入口，温度荷载未启用；"
-                "不建假字段、不写内核。")
+                "3D 温度荷载请用「②B-2 专项分析」面板（optin_spec.temperature）："
+                "那里同时给线膨胀系数 α、截面高 H 与逐单元温度组，写的是同一组"
+                "内核段。本工作台的温度表是 2D 口径，对 3D 不启用。")
 
     # ---- 梁端释放：FEM 同构 ----
     rel = cfg["boundary"]["releases"]

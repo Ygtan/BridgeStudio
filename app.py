@@ -468,6 +468,17 @@ if doc.kind == "discrete":
 else:
     wb_cfg, wb_report = ui_workbench.render_inputs(doc)
 
+# --- ②B-2 专项分析（求解器 opt-in）：温度 / 剪切 / 稳定 / CE / κ0 / 徐变 /
+# 索力优化 / 成桥态模式。这些是「内核有、几何参数表达不出来」的开关，
+# 面板只摆控件、不碰模型；应用统一在 validate() 重建之后（同 workbench）。
+if doc.is_3d and doc.kind != "discrete":
+    import optin_spec
+    import ui_optins
+
+    oi_cfg = ui_optins.render_inputs(doc)
+else:
+    oi_cfg = None
+
 # --- 校验：参数问题必须在求解前以中文说清楚 ---
 # validate() 内部自行 build 并把 pydantic/几何异常转成中文错误；不要在这里
 # 裸调 doc.build()，否则非法参数（如 弹簧刚度 0）会直接把 traceback 甩到界面。
@@ -491,6 +502,24 @@ if wb_report.get("errors"):
     for _e in wb_report["errors"]:
         st.error(_e)
     st.stop()
+
+# 专项分析必须在 rebuild 之后、求解之前应用：它改的是 `doc.model` 上的求解
+# 口径字段（STABILITY / SHEAR3D / *TEMPERATURE / *CE / K0 / *CREEP /
+# OPTIMIZE / MODE），而 validate() 会重建模型。应用失败一律禁止求解——
+# 不能"带病跑一遍"再让人去结果里猜哪项没生效。
+if oi_cfg is not None:
+    try:
+        _oi_rep = optin_spec.apply_all(doc, oi_cfg)
+    except Exception as _e:                            # noqa: BLE001
+        st.error(f"专项分析应用失败：{_e}")
+        st.stop()
+    if _oi_rep.get("errors"):
+        for _e in _oi_rep["errors"]:
+            st.error(_e)
+        st.stop()
+    ui_optins.stash(_oi_rep, doc.to_dat())
+else:
+    _oi_rep = {"applied": [], "notes": [], "errors": []}
 
 _cap = doc.capability()
 

@@ -685,7 +685,7 @@ FIELDS: dict[str, list[list[Field]]] = {
         # 单索面（默认）时整行隐藏，既有 .dat 逐字节不变。
         [
             {"key": "cable_planes", "label": "索面", "type": "choice",
-             "choices": [1, 2], "fmt": {1: "单索面（一条梁线）",
+             "choices": [1, 2], "default": 1, "fmt": {1: "单索面（一条梁线）",
                                         2: "双索面（双梁线+横梁）"},
              "help": "双索面把单索面模型按 y=±B/2 镜像：两片梁线、两肢塔柱、"
                      "逐站横梁、索数翻倍，并解除主梁 (4,4) 扭转定位"
@@ -898,7 +898,7 @@ FIELDS: dict[str, list[list[Field]]] = {
         # 不用高度比（tp=7 时 0.75 落在没有节点的标高上）。
         [
             {"key": "cable_planes", "label": "索面", "type": "choice",
-             "choices": [1, 2], "fmt": {1: "单索面（一条梁线）",
+             "choices": [1, 2], "default": 1, "fmt": {1: "单索面（一条梁线）",
                                         2: "双索面（双梁线+横梁）"}},
             {"key": "tower_strut_count", "label": "塔柱横梁道数",
              "type": "int", "min": 0, "max": 12, "step": 1, "default": 3,
@@ -1047,7 +1047,7 @@ FIELDS: dict[str, list[list[Field]]] = {
         # 联系的平行拱肋"，不是拱桥。横撑截面是构造假定，有图纸应按实际改。
         [
             {"key": "cable_planes", "label": "索面", "type": "choice",
-             "choices": [1, 2], "fmt": {1: "单索面（一片拱肋）",
+             "choices": [1, 2], "default": 1, "fmt": {1: "单索面（一片拱肋）",
                                         2: "双索面（两片拱肋）"}},
             {"key": "rib_braces", "label": "拱肋横撑", "type": "bool",
              "default": True,
@@ -1055,7 +1055,7 @@ FIELDS: dict[str, list[list[Field]]] = {
              "help": "取消勾选 = 两片拱肋互不联系（早期阶段要靠 (2,2)/(4,4) "
                      "人为定位才不奇异，只能算自振/恒载，不能算偏载）。"},
             {"key": "rib_brace_form", "label": "横撑形式", "type": "choice",
-             "choices": ["single", "X"],
+             "choices": ["single", "X"], "default": "single",
              "fmt": {"single": "一字撑", "X": "一字撑 + 交叉斜撑"},
              "when": lambda p: (int(p.get("cable_planes") or 1) == 2
                                 and bool(p.get("rib_braces", True))),

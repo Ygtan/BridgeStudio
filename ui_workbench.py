@@ -91,25 +91,37 @@ def _download_template(name: str, section: str) -> None:
 
 def _tab_boundary(cfg: dict[str, Any], doc: Any) -> None:
     temp = cfg["temperature"]
-    temp["enabled"] = st.checkbox(
-        "启用温度荷载（仅 2D，已有 FEM 输入段）",
-        value=bool(temp.get("enabled")), key="wb_temp_enable",
-        help="全桥均匀 ΔT 与单元温度写 *TEMPERATURE / *ELEMENT_TEMPERATURE。"
-             "3D 没有热膨胀系数入口，勾选也只会给出中文说明，不建假字段。")
-    temp["uniform_dT"] = st.number_input(
-        "全桥均匀温差 ΔT（℃，正=升温）",
-        value=float(temp.get("uniform_dT") or 0.0), step=1.0,
-        key="wb_temp_uniform", format="%.2f")
-    temp["elements"] = _editor(
-        temp.get("elements") or [],
-        {
-            "elements": st.column_config.TextColumn(
-                "单元号 / 区间 / ALL", help="如 1-10、ALL"),
-            "kind": st.column_config.SelectboxColumn(
-                "类型", options=["UNIFORM", "GRADIENT"]),
-            "dT": st.column_config.NumberColumn("温差 ℃", format="%.2f"),
-        },
-        "单元温度表（空表=不启用）")
+    if bool(getattr(doc, "is_3d", False)):
+        # 3D 温度走「②B-2 专项分析」面板（optin_spec.temperature）：那里能同时
+        # 给线膨胀系数 α、截面高 H 与逐单元温度组，写的是同一组内核段
+        # （*TEMPERATURE / *ELEMENT_TEMPERATURE / *R ALPHA,H）。工作台不再保留
+        # 第二份入口——两处都能设、实际只生效一处是最坏的一种"看起来支持"。
+        st.caption("3D 温度荷载在「②B-2 专项分析」面板设置（均匀温差 + 逐单元"
+                   "温度组 + 线膨胀系数 α / 截面高 H）。本页的温度表只对 2D "
+                   "桥型生效，避免两处入口抢同一个字段。")
+        temp["enabled"] = False
+        temp["elements"] = []
+        temp["uniform_dT"] = 0.0
+    else:
+        temp["enabled"] = st.checkbox(
+            "启用温度荷载（2D 桥型；3D 请用专项分析面板）",
+            value=bool(temp.get("enabled")), key="wb_temp_enable",
+            help="全桥均匀 ΔT 与单元温度写 *TEMPERATURE / *ELEMENT_TEMPERATURE。"
+                 "3D 模型的 α/H 与逐单元组在「②B-2 专项分析」里设，此处只对 2D 生效。")
+        temp["uniform_dT"] = st.number_input(
+            "全桥均匀温差 ΔT（℃，正=升温）",
+            value=float(temp.get("uniform_dT") or 0.0), step=1.0,
+            key="wb_temp_uniform", format="%.2f")
+        temp["elements"] = _editor(
+            temp.get("elements") or [],
+            {
+                "elements": st.column_config.TextColumn(
+                    "单元号 / 区间 / ALL", help="如 1-10、ALL"),
+                "kind": st.column_config.SelectboxColumn(
+                    "类型", options=["UNIFORM", "GRADIENT"]),
+                "dT": st.column_config.NumberColumn("温差 ℃", format="%.2f"),
+            },
+            "单元温度表（空表=不启用）")
 
     st.divider()
     b = cfg["boundary"]
