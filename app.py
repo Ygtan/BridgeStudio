@@ -125,7 +125,8 @@ DIM_OPTIONS = ["自动", "二维", "三维"]
 st.set_page_config(page_title="NL-FE 前处理原型", layout="wide")
 st.title("自然语言驱动有限元前处理 · 原型")
 st.caption(
-    "一条输入 → 自动识别 桥型（单梁 / 拱桥 / 桁架 / 梁桥 / 斜拉桥 / 悬索桥）"
+    "一条输入 → 自动识别 桥型（单梁 / 拱桥 / 桁架 / 梁桥 / 斜拉桥 / 悬索桥 /"
+    " 七自由度薄壁梁）"
     "× 维度（二维 / 三维）→ 统一 ModelDoc → .dat → FEM-Eigen（2D / 3D 双链路）"
     "求解与出图"
 )

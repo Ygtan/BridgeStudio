@@ -413,6 +413,14 @@ class SolveResult:
     # （curvature_3d.parse_curvature_txt），不在求解期先算一遍再各读一份。
     curvature_txt: str = ""
 
+    # ---- BEAM7 七自由度梁（翘曲率 φ / 双力矩 B）-------------------------
+    # 主解内核只给位移/内力，φ 与 B 只有 example_3d_report 输出；模型里真有
+    # BEAM7 单元类型时才补跑（solver_3d._has_beam7），默认 not_requested。
+    # 形状与 beam7_results.parse_report 一致：{node_dof: {node: [d1..d7]},
+    # element: {elem: {N/Vy/.../B}}, n_dof, has_bimoment}。
+    beam7: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
+
     # ---- 线性屈曲荷载因子 ----------------------------------------------
     # (K + λ·Kg)φ = 0 由 FEM-Eigen 线性内核求解；形状见
     # buckling_3d.parse_buckling_section：
@@ -2382,6 +2390,12 @@ class SolveResult:
                              "横向极值取自车行道面各横向节点，不是单车道结果；"
                              f"来源：{_raw['source']}。"),
                 }
+        # BEAM7 七自由度：φ（第 7 DOF）与双力矩 B 两张表，直接沿用
+        # beam7_results.tables()（与命令行自检/CSV 导出同一份口径）。
+        if (self.beam7 or {}).get("status") == "ok":
+            import beam7_results as _b7
+
+            out.update(_b7.tables(self.beam7))
         # 成桥态无应力曲率明细：只在内核真给了 ok 段时出表。没有曲率单元 /
         # 未启用 --curvature-detail → 空串 → 不出表，也不把 κ0 当 0。
         if self.curvature_txt:

@@ -1771,6 +1771,24 @@ def _stability_paragraph(res: SolveResult) -> str:
     return txt
 
 
+def _beam7_paragraph(res: SolveResult) -> str:
+    """BEAM7 章节引言：先说清 φ 与 B 各是什么量，再给极值位置。"""
+    b = res.beam7 or {}
+    nodes = dict(b.get("node_dof") or {})
+    elems = dict(b.get("element") or {})
+    phis = [v[6] for v in nodes.values() if len(v) > 6]
+    txt = (f"本模型用 BEAM7 七自由度薄壁梁：{len(elems)} 个单元、"
+           f"{len(nodes)} 个节点，节点自由度 {int(b.get('n_dof') or 0)}"
+           f"（第 7 个是翘曲率 φ=dθx/dx，unit rad/m）。")
+    if phis:
+        k = max(range(len(phis)), key=lambda i: abs(phis[i]))
+        txt += (f" φ 绝对值最大 {abs(phis[k]):.4g} rad/m"
+                f"（节点 {list(nodes)[k]}）。")
+    if not b.get("has_bimoment"):
+        txt += " 本次内核没有输出双力矩 B，不补 0。"
+    return txt
+
+
 def _surface_paragraph(res: SolveResult, model: Any) -> str:
     """车行道面影响面章节引言：先说清网格与荷载口径，再给极值位置。
 
@@ -2432,6 +2450,21 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             "λ 是**参考荷载放大倍数**，不是规范稳定安全系数；JTG 3362-2018 "
             "§5.3 的构件稳定系数 φ 仍在「工程校核」章单独验算。"
             "三种 BASIS 的 λ 与 CTRL 基准不同，不得跨案例比较。")})
+
+    # BEAM7 七自由度（opt-in）：模型里真有 BEAM7 单元类型时，solver_3d 会用
+    # example_3d_report 补跑取 φ/B。空 = 没请求，不出章、不补 0。
+    if (res.beam7 or {}).get("status") == "ok":
+        blocks.append({"type": "h1", "text": "七自由度梁（BEAM7 翘曲）"})
+        blocks.append({"type": "p", "text": _beam7_paragraph(res)})
+        for _k in ("beam7_warping_dof", "beam7_bimoment"):
+            if tabs.get(_k):
+                blocks.append({"type": "table", "key": _k})
+                blocks.append({"type": "note", "text": tabs[_k].get("note", "")})
+        blocks.append({"type": "note", "text": (
+            "φ=dθx/dx 是**翘曲率**、B 是**双力矩**，不是翘曲正应力/剪应力"
+            "（内核不输出这两个量，本程序不补、也不拆分约束扭矩）。"
+            "Midas 普通 BEAM 是 6DOF：只有 N/Vy/Vz/T/My/Mz 的 6DOF 共有子集"
+            "可比，φ 与 B 是 FEM 独有结果，不是 Midas 已对拍项。")})
 
     # 车行道面影响面（opt-in）：只有模型声明了 `lane_surface`（`*LANE_SURFACE_3D`）
     # 且内核真产出 `_surface.csv`，`res.influence_surface` 才非空。空 = 没请求，

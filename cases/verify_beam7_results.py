@@ -109,6 +109,33 @@ def main() -> int:
     checks.append(("BEAM7 表接入 SolveResult",
                    {"beam7_warping_dof", "beam7_bimoment"} <= set(b7res.tables())))
 
+    # 建造器（界面入口）：ModelDoc("beam7") 必须造出**链状全 BEAM7** 模型，
+    # 且**不写 ACTIVATE 列表**——BEAM7 + 显式 `ACTIVE=1,2,…,n` 会让
+    # FEM-Eigen 堆损坏（0xC0000374，实测：同模型只把 ACTIVE 去掉就正常）。
+    # 这条把「前处理能实现」钉在建造器上：界面里有这个桥型、默认参数可算。
+    import model_doc as md
+
+    bdoc = md.ModelDoc("beam7", {}, dimension="3d")
+    bm = bdoc.model
+    bdat = bdoc.to_dat()
+    checks.append(("建造器：界面可选（KIND_LABELS）",
+                   bool(md.KIND_LABELS.get("beam7"))))
+    checks.append(("建造器：导出 BEAM7 单元", "BEAM7" in bdat))
+    checks.append(("建造器：IW 按截面自动 >0",
+                   bool(bm.reals) and all(r.IW > 0 for r in bm.reals)))
+    checks.append(("建造器：不写 ACTIVE 列表（内核缺陷区）",
+                   "ACTIVE=" not in bdat))
+    checks.append(("建造器：顶层与阶段荷载双写",
+                   "*CLOAD" in bdat and "*STAGE_LOAD" in bdat))
+    checks.append(("建造器：自然语言分类到 beam7×3d",
+                   md.classify_text("七自由度薄壁梁约束扭转")
+                   == ("beam7", "3d")))
+    _deg: dict[int, int] = {}
+    for _e in bm.elements:
+        for _n in (_e.n1, _e.n2):
+            _deg[_n] = _deg.get(_n, 0) + 1
+    checks.append(("建造器：链状（节点度 ≤2）", max(_deg.values()) <= 2))
+
     if B7.available():
         try:
             out = ROOT / "out" / "beam7_guard"
@@ -127,6 +154,25 @@ def main() -> int:
             checks.append(("统一入口带 beam7", bool(unified.beam7)))
             checks.append(("统一入口出 BEAM7 表",
                            "beam7_bimoment" in unified.tables(torsion)))
+
+            # 建造器真跑：θ(L) 对约束扭转闭式（σ 型截面参数由建造器算）
+            bp = bdoc.params
+            ex2 = B7.constrained_twist_exact(
+                g=float(bp["G"]), j=bm.reals[0].J, iw=bm.reals[0].IW,
+                length=float(bp["length"]),
+                torque=float(bp["torque"]) * 1e3, e=float(bp["E"]))
+            r2 = solve(bm, out_dir=out, dat_name="guard_builder.dat")
+            nd = (r2.beam7 or {}).get("node_dof") or {}
+            th = nd[max(nd)][3] if nd else 0.0
+            checks.append(("建造器真跑：φ/B 有值",
+                           bool(r2.beam7.get("has_bimoment")) and bool(nd)))
+            checks.append(("建造器真跑：θ(L) 对闭式（rel<1e-4）",
+                           abs(th - ex2) / abs(ex2) < 1e-4))
+            checks.append(("建造器真跑：报告出 BEAM7 章",
+                           any("七自由度" in str(b.get("text", ""))
+                               for b in __import__("report_3d").build_document(
+                                   r2, bm, project="beam7", out_dir=out
+                               ).blocks if b.get("type") == "h1")))
         except Exception as exc:  # 真跑环境异常不掩盖离线段结论
             checks.append((f"FEM 真跑跳过（{type(exc).__name__}）", True))
     else:

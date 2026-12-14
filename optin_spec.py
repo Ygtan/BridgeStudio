@@ -1111,6 +1111,21 @@ def describe(model: Any) -> list[str]:
                    + "、".join(f"{k} {v} 组" for k, v in sorted(kinds.items()))
                    + "（*ELEMENT_TEMPERATURE；GRADIENT 按截面高 H 线性）")
 
+    b7_ids = {t.id for t in getattr(model, "etypes", []) or []
+              if str(getattr(t, "kind", "")).upper() == "BEAM7"}
+    if b7_ids:
+        n_b7 = sum(1 for e in getattr(model, "elements", []) or []
+                   if getattr(e, "etype", None) in b7_ids)
+        iws = sorted({round(float(r.IW), 12)
+                      for r in getattr(model, "reals", []) or []})
+        warp = sorted({b.node for b in getattr(model, "boundaries", []) or []
+                       if b.dofs[0] <= 7 <= b.dofs[1]})
+        out.append(f"七自由度梁：BEAM7 {n_b7} 个单元，IW="
+                   + "、".join(f"{v:g}" for v in iws[:4]) + " m⁶；"
+                   + (f"支座 φ=0 约束 {len(warp)} 个（固端不翘曲）" if warp
+                      else "支座不加 φ 约束（自由翘曲）")
+                   + "；φ 与双力矩 B 由 example_3d_report 输出")
+
     if getattr(model, "shear3d", False):
         reals = _beam_reals(model)
         got = [f"ASY={r.ASY:g}" for r in reals if r.ASY]

@@ -429,6 +429,12 @@ def _report_available() -> bool:
         return False
 
 
+def _has_beam7(model: Any) -> bool:
+    """模型里是否有 BEAM7 单元类型（七自由度、翘曲 φ）。"""
+    return any(str(getattr(t, "kind", "")).upper() == "BEAM7"
+               for t in getattr(model, "etypes", []) or [])
+
+
 def _has_k0(model: Any) -> bool:
     """模型里是否有单元带无应力曲率（K0Y/K0Z）。
 
@@ -821,6 +827,29 @@ def solve(
             res.meta.setdefault("notes", []).append(
                 f"无应力曲率明细未生成（{type(e).__name__}: {e}）；"
                 "主结果不受影响")
+    # BEAM7 七自由度：主解（grillage3d）只给位移/内力，**φ 与双力矩 B 只有
+    # example_3d_report 输出**。模型里真有 BEAM7 单元类型才补跑一次，把
+    # 7DOF/B 挂到 `res.beam7`；默认模型（全 BEAM）一次 exe 都不多跑。
+    if _has_beam7(model) and _report_available():
+        try:
+            from beam7_results import solve_beam7 as _solve_b7
+
+            _sub = dat.with_name(dat.stem + "_beam7.dat").name
+            _b7 = _solve_b7(model, out, _sub)
+            res.beam7 = {
+                "status": "ok",
+                "n_dof": int(_b7.get("n_dof") or 0),
+                "has_bimoment": bool(_b7.get("has_bimoment")),
+                "node_dof": dict(_b7.get("node_dof") or {}),
+                "element": dict(_b7.get("element") or {}),
+                "source": "example_3d_report.exe → .report.txt",
+                "path": str(_b7.get("report") or ""),
+            }
+            res.stats["beam7_elems"] = len(res.beam7["element"])
+        except Exception as e:                     # noqa: BLE001
+            res.meta.setdefault("notes", []).append(
+                f"BEAM7 翘曲结果未取得（{type(e).__name__}: {e}）；"
+                "主解不受影响，φ/B 表本次为空，不补零、不当 φ≡0")
     # 车行道面影响面同理：模型声明了 `lane_surface` 才跑（独立 exe，
     # `example_3d_influence_surface.exe`）。不跑它，界面里那张「影响面纵向
     # 控制值」表就永远没有数据来源——表键存在但永不出行，是最难发现的一类

@@ -2002,20 +2002,37 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                 f"离散单元 {e.id} 两端节点不能相同（接地请连至全约束的接地节点）")
 
     # ---------------------------------------------------------- 边界与荷载
+    # BEAM7 节点有第 7 自由度（翘曲率 φ），所以边界/荷载的合法上限是 7 而不是 6。
+    # 这里与 `ModelSpec3D.check()` 同一判据：先按单元类型算出 BEAM7 节点集，
+    # 再定每个节点自己的上限。此前这里硬写 1~6，于是**任何**挂 BEAM7 的模型
+    # 都过不了建模校验（`*BOUNDARY 1 7` 被判越界）——第 43 条放开的是内核，
+    # 前处理这一侧直到现在才补上。
+    beam7_nodes: set[int] = set()
+    for e in model.elements:
+        _t = et_by_id.get(e.etype)
+        if _t is not None and str(_t.kind).upper() == "BEAM7":
+            beam7_nodes.update((e.n1, e.n2))
+
     for b in model.boundaries:
         if b.node not in node_ids:
             errors.append(f"边界条件引用了不存在的节点 {b.node}")
         lo, hi = b.dofs
-        if not (1 <= lo <= hi <= 6):
-            errors.append(f"节点 {b.node} 的自由度区间 {lo}-{hi} 越界（应为 1~6）")
+        _max = 7 if b.node in beam7_nodes else 6
+        if not (1 <= lo <= hi <= _max):
+            errors.append(
+                f"节点 {b.node} 的自由度区间 {lo}-{hi} 越界（应为 1~{_max}）"
+                + ("；第 7 自由度只给 BEAM7 节点" if b.node not in beam7_nodes
+                   else ""))
         if b.k < 0:
             errors.append(f"节点 {b.node} 的弹性支承刚度不能为负（k={b.k:g}）")
 
     for ld in model.loads:
         if ld.node not in node_ids:
             errors.append(f"节点荷载引用了不存在的节点 {ld.node}")
-        if not (1 <= ld.dof <= 6):
-            errors.append(f"节点 {ld.node} 的荷载自由度 {ld.dof} 越界（应为 1~6）")
+        _max = 7 if ld.node in beam7_nodes else 6
+        if not (1 <= ld.dof <= _max):
+            errors.append(
+                f"节点 {ld.node} 的荷载自由度 {ld.dof} 越界（应为 1~{_max}）")
 
     # 约束方程（索鞍顶推等）：引用节点必须存在；自由度须该节点实际拥有
     # （内核 buildDofMap3D：梁节点 1~6，纯桁架/索节点只有 1~3）；每条至少一项。

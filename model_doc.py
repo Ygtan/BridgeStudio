@@ -40,7 +40,7 @@ from typing import Any, Callable, Literal
 from model_spec import Load, ModelSpec, Section, Support
 
 Kind = Literal["beam", "arch", "truss", "beam_bridge",
-               "cable_stayed", "suspension", "discrete"]
+               "cable_stayed", "suspension", "discrete", "beam7"]
 Dimension = Literal["2d", "3d"]
 
 #: (kind, dimension) -> 建造器键（DEFAULTS / FIELDS 的键）。
@@ -61,6 +61,9 @@ BUILDERS: dict[tuple[str, str], str] = {
     ("suspension", "2d"): "suspension_2d",
     ("suspension", "3d"): "suspension",
     ("discrete", "3d"): "discrete",
+    # 七自由度薄壁梁（BEAM7，翘曲 φ / 双力矩 B）：只有三维——第 7 自由度是
+    # 绕杆轴的翘曲率，2D 平面模型里没有这个量。
+    ("beam7", "3d"): "beam7",
 }
 
 #: (kind, dimension) -> 标称内核键。只给报告/能力自述用；真正求解走
@@ -79,6 +82,7 @@ SOLVER_OF: dict[tuple[str, str], str] = {
     ("suspension", "2d"): "2d",
     ("suspension", "3d"): "suspension",
     ("discrete", "3d"): "discrete",
+    ("beam7", "3d"): "grillage3d",
 }
 
 #: 旧 8 值 kind -> (新 kind, dimension)。向后兼容 `ModelDoc("grillage3d")` 这类调用。
@@ -95,6 +99,7 @@ KIND_LABELS: dict[str, str] = {
     "cable_stayed": "斜拉桥",
     "suspension": "悬索桥",
     "discrete": "离散机构",
+    "beam7": "七自由度梁",
 }
 
 DIM_LABELS: dict[str, str] = {"2d": "二维", "3d": "三维"}
@@ -115,6 +120,9 @@ KIND_HINTS: dict[str, str] = {
     "离散机构": "discrete",
     "弹簧阻尼机构": "discrete",
     "惯容减振": "discrete",
+    "七自由度梁": "beam7",
+    "薄壁梁": "beam7",
+    "约束扭转": "beam7",
 }
 
 # 材料名 → (E, ρ)
@@ -167,6 +175,21 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "lane_q_kNpm": 0.0,
         "lane_code": "",
         "lane_impact": 1.0,
+    },
+    # 七自由度薄壁梁（BEAM7）：约束扭转悬臂 / 竖向纯弯，φ 与双力矩 B 的算例。
+    # 只有三维：第 7 自由度是翘曲率，平面模型里没有这个量。
+    "beam7": {
+        "length": 5.0,
+        "n_seg": 50,
+        "support": "cantilever",     # cantilever / simple
+        "case": "torsion",           # torsion / bending
+        # 双轴对称工字形（开口薄壁，约束扭转效应明显）：
+        # 翼缘 b×tf、腹板高 (h-2tf)×tw。IW 由建造器按 tf·b³·h₀²/24 算，
+        # 填非 0 就覆盖（便于与闭式/试验值对齐）。
+        "b": 0.30, "h": 0.50, "tf": 0.02, "tw": 0.012,
+        "E": 2.06e11, "G": 7.9e10,
+        "IW": 0.0,
+        "torque": 100.0,             # kN·m，作用在自由端（绕杆轴）
     },
     "beam": {
         "name": "未命名模型",
@@ -1087,6 +1110,43 @@ FIELDS: dict[str, list[list[Field]]] = {
                                 and bool(p.get("rib_braces", True)))},
         ],
     ],
+    # 七自由度薄壁梁（BEAM7）：约束扭转 / 竖向纯弯算例。φ 与双力矩 B 由
+    # example_3d_report 输出（solver_3d 自动补跑），这里只给几何与荷载。
+    "beam7": [
+        [
+            {"key": "length", "label": "跨度 (m)", "type": "float",
+             "min": 1.0, "max": 50.0, "step": 0.5},
+            {"key": "n_seg", "label": "梁段数", "type": "int",
+             "min": 2, "max": 200, "step": 1},
+            {"key": "support", "label": "支承", "type": "choice",
+             "choices": ["cantilever", "simple"],
+             "fmt": {"cantilever": "悬臂（固端不翘曲）", "simple": "简支"}},
+            {"key": "case", "label": "荷载工况", "type": "choice",
+             "choices": ["torsion", "bending"],
+             "fmt": {"torsion": "约束扭转（绕杆轴扭矩）",
+                     "bending": "竖向纯弯（BEAM7 退化为 6DOF）"}},
+        ],
+        [
+            {"key": "b", "label": "翼缘宽 b (m)", "type": "float",
+             "min": 0.05, "max": 2.0, "step": 0.01},
+            {"key": "h", "label": "截面高 h (m)", "type": "float",
+             "min": 0.05, "max": 3.0, "step": 0.01},
+            {"key": "tf", "label": "翼缘厚 tf (m)", "type": "float",
+             "min": 0.004, "max": 0.10, "step": 0.002},
+            {"key": "tw", "label": "腹板厚 tw (m)", "type": "float",
+             "min": 0.004, "max": 0.10, "step": 0.002},
+        ],
+        [
+            {"key": "torque", "label": "端部扭矩 T (kN·m)", "type": "float",
+             "min": 0.0, "max": 5000.0, "step": 10.0},
+            {"key": "IW", "label": "翘曲常数 IW (m⁶，0=按截面自动)", "type": "float",
+             "min": 0.0, "max": 100.0, "step": 1e-6, "format": "%.4g"},
+            {"key": "E", "label": "弹性模量 E (Pa)", "type": "float",
+             "min": 1.0e10, "max": 4.0e11, "step": 1.0e9, "format": "%.6g"},
+            {"key": "G", "label": "剪切模量 G (Pa)", "type": "float",
+             "min": 3.0e9, "max": 2.0e11, "step": 1.0e9, "format": "%.6g"},
+        ],
+    ],
     # 离散机构：参数即机构声明（质量/弹簧/阻尼/惯容/变速器），无几何展开。
     # var_points 是折线（位移相关变速比），界面不直接编辑，由自然语言解析填充。
     "discrete": [
@@ -1227,6 +1287,11 @@ def _classify_kind(text: str, hint: str | None = None) -> str:
     # 质量点等词不会出现在桥梁语境，命中即独立建模，不走桥型分类。
     if _DISCRETE_KIND_RE.search(t):
         return "discrete"
+    # 七自由度薄壁梁（BEAM7）：翘曲/约束扭转/双力矩是它独有的量，必须先于
+    # 「预应力梁」判断——"薄壁梁约束扭转"里既没有「桥」也没有「预应力」，
+    # 落到后面会被判成普通单梁（2D/3D 都算不了 φ）。
+    if re.search(r"七自由度|薄壁梁|约束扭转|翘曲|双力矩|BEAM7", t, re.I):
+        return "beam7"
     # 组合体系（斜拉-悬索协作）按悬索主体建模：kind 仍复用 suspension，
     # 由 combo_kind=STAY_SUSP 触发 combo_3d.py，不新增第 7 格。梁拱组合
     # 不能伪装成悬索——它走 arch 分类（arch_3d 建造键），由 combo_kind=
@@ -1267,6 +1332,9 @@ def classify_dimension(text: str, kind: str) -> str:
     """由描述判定维度：默认 2d（大多数桥可简化二维），显式三维词转 3d。"""
     # 离散机构走 3D readModel3D（节点 id x y z、dof 1~6），无二维简化。
     if kind == "discrete":
+        return "3d"
+    # 七自由度梁只有三维：第 7 自由度是绕杆轴的翘曲率，平面模型里不存在。
+    if kind == "beam7":
         return "3d"
     if _DIM_3D_RE.search(text):
         return "3d"
@@ -1375,6 +1443,8 @@ class ModelDoc:
             self._model = self._build_suspension_2d()
         elif bk == "ps_beam":
             self._model = self._build_ps_beam()
+        elif bk == "beam7":
+            self._model = self._build_beam7()
         elif bk == "discrete":
             self._model = self._build_discrete()
         else:
@@ -1424,6 +1494,93 @@ class ModelDoc:
         from discrete_nl import build_discrete_model
 
         return build_discrete_model(self.params)
+
+    def _build_beam7(self):
+        """七自由度薄壁梁（BEAM7）：约束扭转 / 竖向纯弯的 φ、双力矩算例。
+
+        为什么单独一个建造器而不是把别的桥型改成 BEAM7：
+        - BEAM7 的第 7 自由度是绕杆轴的翘曲率 φ=dθx/dx，**网格/梁格**里一个
+          节点连 >2 根梁时 FEM-Eigen 会堆损坏（`0xC0000374`，本机实测，合并
+          etype 也崩）——所以这里只造**链状**梁；
+        - `example_3d_report` 只读顶层 `*CLOAD`，而阶段内核只读 `*STAGE_LOAD`。
+          这里造单阶段模型并 `with_top_loads_from_stages()` 双写同一组荷载，
+          两个入口读到的是同一份，主解与 φ/B 明细才是同一个基准。
+
+        截面是双轴对称工字形（开口薄壁，约束扭转效应明显）：矩形实心截面
+        IW≈0、φ 恒为 0，勾 BEAM7 等于没勾，所以默认不提供那个选择。
+        """
+        from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D,
+                                   Material3D, ModelSpec3D, NodalLoad3D,
+                                   Node3D, RealConst3D, Stage3D)
+
+        p = self.params
+        L = float(p["length"])
+        n = max(2, int(p["n_seg"]))
+        b = float(p["b"])
+        h = float(p["h"])
+        tf = float(p["tf"])
+        tw = float(p["tw"])
+        E = float(p["E"])
+        G = float(p["G"])
+        if min(b, h, tf, tw) <= 0 or 2 * tf >= h or tw >= b:
+            raise ValueError(
+                f"BEAM7 工字形尺寸不成立：b={b:g}、h={h:g}、tf={tf:g}、tw={tw:g}"
+                "（要求 2·tf < h、tw < b，且都 > 0）")
+        h0 = h - tf                      # 翼缘中线距
+        A = 2 * b * tf + (h - 2 * tf) * tw
+        Iy = (b * h ** 3 - (b - tw) * (h - 2 * tf) ** 3) / 12
+        Iz = (2 * tf * b ** 3 + (h - 2 * tf) * tw ** 3) / 12
+        J = (2 * b * tf ** 3 + (h - 2 * tf) * tw ** 3) / 3
+        # 开口薄壁（双轴对称工字）：Iw = tf·b³·h₀²/24。这是约束扭转的来源。
+        iw_auto = tf * b ** 3 * h0 ** 2 / 24.0
+        iw = float(p.get("IW") or 0.0) or iw_auto
+
+        nodes = [Node3D(id=i + 1, x=L * i / n, y=0.0, z=0.0)
+                 for i in range(n + 1)]
+        elements = [Element3D(id=i + 1, etype=1, n1=i + 1, n2=i + 2)
+                    for i in range(n)]
+        cantilever = p.get("support") != "simple"
+        if cantilever:
+            # 固端：6 个平动/转动 + 第 7 自由度（φ=0，固端不翘曲）。
+            bounds = [Boundary3D(node=1, dofs=(1, 7))]
+        else:
+            # 简支：两端锁竖向/横向平动与绕杆轴转动，翘曲自由（纯 Saint-Venant
+            # 扭转 + 自由翘曲），B 会趋于 0——这是简支梁的物理，不是没算。
+            bounds = [
+                Boundary3D(node=1, dofs=(1, 4)),
+                Boundary3D(node=n + 1, dofs=(2, 4)),
+            ]
+        torsion = p.get("case") != "bending"
+        q = float(p.get("torque") or 0.0) * 1e3
+        dof = 4 if torsion else 3                       # 4=绕杆轴扭转，3=竖向
+        val = q if torsion else -1.0e4
+        # **不写 ACTIVATE 列表**：BEAM7 + 显式 `ACTIVE=1,2,…,n` 会让 FEM-Eigen
+        # 堆损坏（`0xC0000374`，本机实测：同模型只把 ACTIVE 去掉就正常）。
+        # 不写即内核默认「全激活」，正是本算例要的。多阶段 + 部分激活 + BEAM7
+        # 是内核缺陷区，前处理不提供那条路径。
+        stages = [Stage3D(id=1, loads=[NodalLoad3D(node=n + 1, dof=dof,
+                                                   value=val)])]
+        kind_txt = "约束扭转" if torsion else "竖向纯弯"
+        sup_txt = "悬臂" if cantilever else "简支"
+        self._info = {
+            "beam7": {
+                "A": A, "Iy": Iy, "Iz": Iz, "J": J,
+                "IW": iw, "IW_auto": iw_auto,
+                "torque": q, "case": kind_txt, "support": sup_txt,
+                "n_dof": 7, "chain": True,
+            },
+        }
+        return ModelSpec3D(
+            title=f"BEAM7 {kind_txt}{sup_txt}梁 L={L:g} m",
+            nodes=nodes,
+            # dens=0：不自动计自重，保证「主解」与「φ/B 明细」是同一组荷载。
+            materials=[Material3D(id=1, E=E, dens=0.0)],
+            reals=[RealConst3D(id=1, A=A, IY=Iy, IZ=Iz, J=J, G=G, IW=iw)],
+            etypes=[ElemTypeDef3D(id=1, kind="BEAM7", mat=1, real=1)],
+            elements=elements,
+            boundaries=bounds,
+            stages=stages,
+        ).with_top_loads_from_stages()
 
     def _build_ps_beam(self):
         """一跨梁加一束预应力。简支曲线束的跨中上拱、悬臂直线束的自由端挠度各对得上闭式解。"""
