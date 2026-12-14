@@ -31,6 +31,7 @@
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field as dc_field
 from typing import Any, Callable
 
@@ -781,15 +782,17 @@ def _check_matnl(model: Any, v: dict[str, Any]) -> list[str]:
         errs.append("材料非线性：CONCRETE 本构必须给抗拉强度 ft（受拉开裂阈值）")
     if not _beam_reals(model):
         errs.append("材料非线性：模型里没有被梁单元引用的实常数")
-    # MATKIND 只在 3D **非线性**路径（fem_3d_nl 的纤维截面）被消费：
-    # 线性梁格 / 线性阶段内核读到也不装配，属"填了静默不生效"。
-    nonlinear = (_cable(model) is not None
-                 or bool(getattr(model, "stages", None)))
-    if not nonlinear:
+    # MATKIND 只在**共转列式非线性**链路（`fem_3d_nl` 的纤维截面）被消费：
+    # 索承体系成桥态（`*CABLE_BRIDGE`）与悬臂施工斜拉桥的非线性阶段
+    # （`stage_nl`）。**普通梁桥/单梁即使有 `*STAGE` 也走线性阶段内核**
+    # （grillage3d），那里读到 MATKIND 也不装配——"有阶段 = 会生效"是错的
+    # 判据，会放过整整一类静默不生效。
+    if _cable(model) is None:
         errs.append(
-            "材料非线性：当前是线性静力链路（无 `*CABLE_BRIDGE`、无施工阶段），"
-            "内核不会构造纤维截面，MATKIND 写了也不生效。请改用索承体系成桥态"
-            "或带施工阶段非线性的模型")
+            "材料非线性：只有索承体系成桥态（`*CABLE_BRIDGE`，共转列式）会消费 "
+            "MATKIND；普通梁桥/单梁即使有 `*STAGE` 也走线性阶段内核，纤维截面"
+            "根本不会构造（MATKIND 写了静默不生效）。悬臂施工斜拉桥请同时打开"
+            "几何参数里的「非线性阶段」（走 stage_nl）")
     return errs
 
 
@@ -973,11 +976,15 @@ SPECS: tuple[OptIn, ...] = (
                    "守卫拒绝时内核保留原索力，逐索表只是过程量"),
     OptIn(key="matnl", label="材料非线性本构", group="材料",
           summary="逐实常数 `MATKIND=STEEL|CONCRETE` + 屈服/抗拉强度与纤维网格，"
-                  "内核按矩形等效纤维截面装配",
+                  "内核按**等效矩形**纤维截面装配（h=√(12Iz/A)、b=√(12Iy/A)）",
           fields=_MATNL_FIELDS, apply=_apply_matnl, check=_check_matnl,
-          switch=("MATKIND=",), report="材料非线性",
-          boundary="只覆盖 BEAM 的矩形等效纤维截面（STEEL 理想弹塑性 / CONCRETE "
-                   "受拉开裂退出）；不是通用弹塑性壳/实体本构，也不做压碎软化"),
+          switch=("MATKIND=",), report="材料非线性", needs_cable=True,
+          kinds=KINDS_CABLE,
+          boundary="只覆盖 BEAM 的**矩形等效**纤维截面（STEEL 理想弹塑性 / "
+                   "CONCRETE 受拉开裂退出）：非矩形截面也能算，但内核把 A/Iy/Iz "
+                   "反推成等面积矩形、截面真实轮廓被丢弃（翼缘集中面积摊到全高），"
+                   "塑性铰弯矩与屈服顺序有偏差；报告里给出等效矩形尺寸供核对。"
+                   "不是通用弹塑性壳/实体本构，也不做压碎软化"),
     OptIn(key="cable_mode", label="成桥态模式与迭代", group="索承体系",
           summary="`MODE=COMPLETION|TENSION`、索长迭代上限 `MAXLENITER`、"
                   "灵敏度口径 `SENSITIVITY`、协作定点迭代 `COOP_FIND`",
@@ -1125,6 +1132,22 @@ def describe(model: Any) -> list[str]:
                    + (f"支座 φ=0 约束 {len(warp)} 个（固端不翘曲）" if warp
                       else "支座不加 φ 约束（自由翘曲）")
                    + "；φ 与双力矩 B 由 example_3d_report 输出")
+
+    mats = [r for r in getattr(model, "reals", []) or []
+            if str(getattr(r, "MATKIND", "") or "").upper() in ("STEEL", "CONCRETE")]
+    if mats:
+        parts = []
+        for r in mats[:4]:
+            if r.A > 0 and r.IY > 0 and r.IZ > 0:
+                h_eq = math.sqrt(12.0 * r.IZ / r.A)
+                b_eq = math.sqrt(12.0 * r.IY / r.A)
+                parts.append(f"R{r.id} 按 {b_eq:.3f}×{h_eq:.3f} m")
+        kinds = sorted({str(r.MATKIND).upper() for r in mats})
+        out.append(f"材料非线性：{len(mats)} 个实常数（{'/'.join(kinds)}）"
+                   "按**等效矩形纤维**离散（内核 h=√(12Iz/A)、b=√(12Iy/A)）"
+                   + ("：" + "、".join(parts) if parts else "")
+                   + "；真实工字/箱形的翼缘集中面积被摊到全高，塑性铰弯矩与"
+                     "屈服顺序与真实轮廓有偏差，截面形状信息在这一层被丢弃")
 
     if getattr(model, "shear3d", False):
         reals = _beam_reals(model)

@@ -357,6 +357,13 @@ def group_negative() -> None:
     check("温度：无阶段线性模型上仍可达（内核 8/8 验证过的那条路）",
           any(s.key == "temperature" for s in O.for_doc(d4)))
 
+    # 材料非线性同理：只有索承成桥态（共转列式）与非线性阶段消费 MATKIND，
+    # **普通梁桥即使有 `*STAGE` 也走线性阶段内核**（grillage3d），纤维截面
+    # 根本不会构造。所以非索承模型的面板不给这一项（"有阶段=生效"是错的）。
+    check("材料非线性：非索承模型的面板不含该项",
+          all(s.key != "matnl" for s in O.for_doc(_doc("grillage3d")))
+          and any(s.key == "matnl" for s in O.for_doc(_doc("cable_stayed"))))
+
 
 # ----------------------------------------------------- [6] 模型预检复用
 
@@ -466,6 +473,18 @@ def group_postprocess() -> None:
     lines2 = O.describe(d2.model)
     check("describe()：开后能登记到车行道面影响面",
           any("车行道面影响面" in x for x in lines2), str(lines2)[:80])
+
+    # 材料非线性：报告必须给出**等效矩形纤维的尺寸**。内核按
+    # h=√(12Iz/A)、b=√(12Iy/A) 离散，真实截面轮廓在这一层被丢弃——
+    # 不给尺寸，用户无法判断"塑性铰弯矩偏多少"。
+    d5 = _doc("cable_stayed")
+    cfg5 = O.default_config()
+    cfg5["items"]["matnl"].update({"enabled": True, **_minimal("matnl", d5)})
+    O.apply_all(d5, cfg5)
+    lines5 = [x for x in O.describe(d5.model) if "等效矩形纤维" in x]
+    check("describe()：材料非线性给出等效矩形纤维尺寸",
+          bool(lines5) and "按" in lines5[0] and "√(12Iz/A)" in lines5[0],
+          str(lines5)[:90])
 
 
 # -------------------------------------------------------- [8] 界面接线

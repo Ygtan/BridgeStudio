@@ -82,7 +82,10 @@ def doc_structure() -> None:
 def main_matrix() -> dict[str, tuple[str, str]]:
     hdr, rows = table(MARKS[0])
     check("§1 表头 9 列", len(hdr) == 9, str(len(hdr)))
-    check("§1 主矩阵 13 行", len(rows) == 13, str(len(rows)))
+    # 行数 = BUILDERS 格数（beam7 加入后 14 格）：写死数字会在每次加
+    # 建造器时假红，判据应是"矩阵覆盖全部格"而不是"恰好 13"。
+    check(f"§1 主矩阵 {len(md.BUILDERS)} 行",
+          len(rows) == len(md.BUILDERS), str(len(rows)))
     out: dict[str, tuple[str, str]] = {}
     seen: set[tuple[str, str]] = set()
     for r in rows:
@@ -105,7 +108,7 @@ def main_matrix() -> dict[str, tuple[str, str]]:
             check(f"§1 {builder} {label}参数 {cell} 真在 DEFAULTS",
                   builder in md.DEFAULTS and cell in md.DEFAULTS[builder])
         check(f"§1 {builder} 参数覆盖标 Y", cover == "Y", cover)
-    check("§1 13 格恰好覆盖 BUILDERS 全部键", seen == set(md.BUILDERS),
+    check("§1 恰好覆盖 BUILDERS 全部键", seen == set(md.BUILDERS),
           f"{len(seen)}/{len(md.BUILDERS)}")
     return out
 
