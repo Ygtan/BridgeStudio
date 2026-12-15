@@ -293,6 +293,40 @@ def parse_cable_result(path: str | Path) -> dict:
             "erection_force": erection_force}
 
 
+def _stability_standalone(model) -> bool:
+    """`STABILITY=1` 且基准非 COMPLETION → 内核提前 return、只写独立稳定文件。
+
+    `cable_solver.cpp`：STABASIS=REFERENCE（默认）→ `runStabilityMode` 直接
+    return；STABASIS=STAGE → `runStageStabilityMode` 直接 return；只有
+    COMPLETION 落到主链路、把 [STABILITY] 段挂在主结果文件 [END] 前。
+    故 REFERENCE / STAGE 没有 `<stem>_cable.txt`，不能按「未产出结果文件」抛。
+    """
+    cb = getattr(model, "cable_bridge", None)
+    if cb is None or not getattr(cb, "stability", False):
+        return False
+    basis = str(getattr(cb, "stab_basis", "") or "").upper() or "REFERENCE"
+    return basis != "COMPLETION"
+
+
+def _empty_cable_result(model) -> dict:
+    """独立稳定模式（REFERENCE / STAGE）的最小 raw 形状（与 parse_cable_result 同键）。"""
+    nodes = getattr(model, "nodes", []) or []
+    elems = getattr(model, "elements", []) or []
+    kinds = {t.id: str(getattr(t, "kind", "")).upper()
+             for t in (getattr(model, "etypes", []) or [])}
+    return {
+        "meta": {"nodes": len(nodes), "elements": len(elems),
+                 "cables": sum(1 for e in elems
+                               if kinds.get(e.etype) == "CABLE")},
+        "cables": [], "camber": {}, "modal": {}, "buckling": {},
+        "cable_length": {}, "newton": None, "cable_opt": None,
+        "erected": {}, "u": {}, "main_cable": [], "hangers": [],
+        "girder": [], "girder_ends": [], "girder_live": [], "reaction": {},
+        "cable_shape": {}, "erection": [], "erection_shape": {},
+        "erection_chain": [], "erection_load": {}, "erection_force": {},
+    }
+
+
 def solve_cable_bridge(model, out_dir: str | Path,
                        dat_name: str = "cable.dat", timeout: int = 600) -> dict:
     """导出 .dat → 跑 cable_solver → 解析 <stem>_cable.txt。"""
@@ -310,7 +344,23 @@ def solve_cable_bridge(model, out_dir: str | Path,
             f"cable_solver 失败 (code={proc.returncode}):\n"
             f"{proc.stdout}\n{proc.stderr}")
     if not result.is_file():
-        raise RuntimeError(f"cable_solver 未产出结果文件: {result}\n{proc.stdout}")
+        # REFERENCE / STAGE 基准：内核提前 return，只有独立稳定文件，没有
+        # 成桥态主结果文件。原先按「未产出结果文件」抛异常会把界面 stability
+        # 条的默认基准（REFERENCE）整条堵死——现象是「求解失败」，实则内核
+        # 算完了、`<stem>_stability.txt` 已落盘。
+        if not _stability_standalone(model):
+            raise RuntimeError(f"cable_solver 未产出结果文件: {result}\n{proc.stdout}")
+        res = _empty_cable_result(model)
+        res["dat"] = dat
+        res["result"] = None
+        res["stdout"] = proc.stdout
+        res["returncode"] = proc.returncode
+        res["stability"] = _read_stability(
+            out, dat.stem,
+            basis=(str(getattr(getattr(model, "cable_bridge", None),
+                               "stab_basis", "") or "") or "REFERENCE"))
+        res["converged"] = str((res["stability"] or {}).get("status", "")) == "ok"
+        return res
 
     res = parse_cable_result(result)
     res["dat"] = dat

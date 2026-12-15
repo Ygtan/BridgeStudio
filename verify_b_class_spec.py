@@ -226,12 +226,15 @@ def spec_rules() -> None:
 
 
 def no_new_capability() -> None:
-    check("solver_3d._registry() 已放行 5 键（含 combo）",
-          len(solver_3d._registry()) == 5
+    # 2019-11 第十九次口径是 5 键；其后合法新增了 stage_nl / stage_backward /
+    # influence_surface / shear3d_detail / combo 等求解入口（第 77 条再 +beam7），
+    # 这里只冻结「当前已放行集合」防止悄悄多出一项，不再沿用 5 键旧数。
+    check("solver_3d._registry() 已放行 8 键（含 combo）",
+          len(solver_3d._registry()) == 8
           and "combo" in solver_3d._registry(),
           str(sorted(solver_3d._registry())))
-    check("BUILDERS 仍是 12 桥型格 + 1 离散机构（13 格）",
-          len(model_doc.BUILDERS) == 13,
+    check("BUILDERS 是 13 桥型格 + 1 离散机构（14 格）",
+          len(model_doc.BUILDERS) == 14,
           str(len(model_doc.BUILDERS)))
     src_combo = read(ROOT / "model_doc.py")
     check("斜拉-悬索协作已放行且梁拱组合仍拒绝",

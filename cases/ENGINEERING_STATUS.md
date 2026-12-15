@@ -3737,3 +3737,111 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     - 不宣称：稳定全过程仍无第三方对拍；不宣称弹塑性**框架/索承体系**
       整体行为已对拍（本轮只对拍了单一构件的 M–κ）；不宣称 ANSYS 侧做了
       硬化/开裂本构（只有 STEEL 的理想弹塑性）。
+
+81. **【稳定全过程有了第三方对拍：面板 opt-in 稳定路径 vs ANSYS 弧长法（2026-12-15）】**
+
+    第 80 条 (f) 里「稳定全过程仍无第三方对拍」这一项本轮做掉。补的不是从零
+    开始——内核层已有 CB3D21 成桥态两段对标、CB3D22 越过极值点/下降段、
+    CB3D23 施工阶段中间态（`ansys_bridge_completion.py` / `ansys_bridge_limit_point.py` /
+    `ansys_stage_stability.py`）；缺的是**面板真正会走的那条路**：
+    `optin_spec.apply_all` → `solver_3d.solve` → `cable_solver.exe` 的
+    `STABASIS=REFERENCE`（面板默认基准，参考荷载取模型自身顶层 `*CLOAD`）。
+
+    **(a) 顺带修掉面板默认基准整条堵死的真 bug**
+
+    `cable_solver.cpp` 的三种基准分流：`STABASIS=REFERENCE` → `runStabilityMode`
+    **提前 return**、只写独立文件 `<stem>_stability.txt`、不产 `<stem>_cable.txt`；
+    `STAGE` → `runStageStabilityMode` 提前 return、写 `<stem>_stage_stability.txt`；
+    只有 `COMPLETION` 落到主链路、把 `[STABILITY]` 挂在主结果文件 `[END]` 前。
+    而 `fem_eigen_cable.solve_cable_bridge` 在 `cable_solver` 返回 0/3 但
+    `<stem>_cable.txt` 不存在时一律 `raise RuntimeError("cable_solver 未产出结果文件")`
+    ——面板默认基准一开就「求解失败」，其实内核算完了、独立稳定文件已落盘。
+    修法（只动包装层、零默认影响）：`_stability_standalone(model)` 判
+    `STABILITY=1` 且基准非 `COMPLETION` → 用 `_empty_cable_result(model)` 建
+    最小 raw 形状（与 `parse_cable_result` 同键）+ `_read_stability()` 读独立文件，
+    `converged` 按 `status=="ok"` 置位；非独立模式仍照旧抛错。已加回归断言到
+    `cases/verify_optin_reachability.py`（154 → **155/155**）。
+
+    **(b) 命题与模型：两侧同一物理模型**
+
+    BridgeStudio 默认双塔三跨斜拉桥：**91 节点 / 136 单元 / 48 索 / 113 条竖向
+    节点荷载**，`ΣFz = −7.57305e7 N`，控制点为 x 居中的跨中节点 33、DOF=3。
+    FEM 侧只填面板必填项（基准 REFERENCE、控制点、控制自由度），其余保持面板默认
+    （0 = 内核默认：ds0=0.02、ψ=1、CTRLTARGET=1.0、maxSteps=400）。
+
+    关键的口径处理：默认模型的索实常数带自重 `W=462.051 N/m`，FEM 的 `CABLE`
+    在 `W>0` 时走**浅垂度悬链线**关系 `cableTensionFromChord`（`L0=弦长` 时
+    参考位形自带自应力），而 ANSYS `LINK180` 是直杆只受拉单元、没有一维垂度
+    单元。为让两侧是同一个物理模型，本算例把研究构型的索 `W` 置 0（两侧都是
+    **直索 / 只受拉 / 零初应变 / 零自重**）：几何、材料、约束、节点荷载一字不改，
+    只动这一个研究参数。
+
+    顺带记录：带索自重的默认构型在 REFERENCE 基准下的路径在 `λ≈0.1667` 折返
+    （STATIC 全荷载 `uz33=−0.3821 m`），这是**浅垂度自应力**造成的折返、不是
+    数值失稳；且 `u=0` 处 `Fint(0)≠0`，行内起点 `RES=0` 仍按「参考构形」约定
+    记录。本轮不改这两处内核约定（会动既有冻结输出），只登记为解读边界。
+
+    **(c) FEM 路径（面板 opt-in 默认路线）**
+
+    `res.stability["points"]`：**53 个平衡点**，`status=ok`、全程 converged；
+    `λ` 从 0 严格递增到 **2.640912**，跨中 `UZ` 从 0 单调降到 **−1.002511 m**；
+    每步残差最大 0.20 N（相对参考荷载 2.6e−9）、迭代数最多 2。
+
+    **(d) ANSYS 路径（独立实现、`λ=TIME`）**
+
+    同一份模型由 `ansys_bridge_nl.spec_nl_to_apdl` 落成 APDL：BEAM4 + LINK180
+    （`KEYOPT,3,3,1` 只受拉）+ `NLGEOM,ON` + `ARCLEN,ON,0.02,1e-8` +
+    `NSUBST,2000,5000,20` + `NEQIT,60`。单荷载步把 `*CLOAD` 放大 `LAMMAX=3.0`
+    倍、`TIME=3.0`：任意子步施加荷载为 `(t/3)·3F = t·F`，故 **`λ = TIME`**
+    （用逐点重合验证了这条，不靠反力求和换算 λ）。实测 **90 个子步**，
+    `TIME` 0.0015 → 3.0、`UZ` 0 → −1.1416 m，`NUMBER OF ERROR MESSAGES = 0`。
+
+    **(e) 逐点结果：两侧同一条曲线**
+
+    | 控制位移 u=−UZ (m) | λ_FEM | λ_ANSYS | 差 |
+    | --- | --- | --- | --- |
+    | 0.10 | 0.263339 | 0.263283 | 5.7e−5 |
+    | 0.30 | 0.790125 | 0.789616 | 5.1e−4 |
+    | 0.50 | 1.317008 | 1.315600 | 1.4e−3 |
+    | 0.80 | 2.107402 | 2.103810 | 3.6e−3 |
+    | 1.0025 | 2.640912 | 2.635286 | 5.6e−3 |
+
+    52 个重叠控制位移上：**worst|Δλ| = 5.626e−3**（相对 2.135e−3）、
+    **mean|Δλ| = 1.055e−3**；反向插值 `λ=1` 处两侧控制位移
+    `u_FEM=0.37967 m` / `u_ANSYS=0.37998 m`（差 3.1e−4 m）。
+    误差随 λ 单调增大、量级 0.2%，来源是 BEAM4 应力刚化 vs FEM 共转列式梁
+    在同一（研究构型）模型上的单元差异；容差按实测 + 约 2~4 倍余量定标
+    （逐点 ≤1e−2、平均 ≤2.5e−3、相对 ≤5e−3），不是编造的合格限值。
+
+    **(f) 产物、守卫与口径**
+
+    - `ansys_compare_stability.py`：建桥 → opt-in → FEM → APDL → 跑 ANSYS →
+      逐点比较 → 写 `out/ansys_stability_result.json`；`--offline` 只跑 FEM 并
+      **另写** `out/ansys_stability_result_offline.json`（不覆盖完整产物）。
+    - `cases/verify_stability_ansys.py` **28/28**：锁模型/入口口径、索 W=0
+      研究构型、FEM/ANSYS 路径单调与端点、`λ=TIME`、以及**独立复算**——守卫
+      不信 JSON 汇总，自己从原始点列重新插值算最差/平均/相对偏差并与汇总比对；
+      含反例断言（终点 λ≥2.5、u≥0.99 m、λ=1 处 u∈[0.30,0.45] m）；
+      产物缺失时整段 SKIP 并明说。
+    - 边界三条：①索 W=0 研究构型（默认 W=462.051 的带垂度路径不能与 LINK180
+      同构，不在本算例）；②`λ=TIME`；③本算例是**单调大变形**路径（λ 0→2.64、
+      u 0→1.0 m），**不覆盖越过极值点/下降段**——那部分仍由既有 CB3D22
+      （COMPLETION 基准，ANSYS ARCLEN 两段）证明。顺带试过把塔刚度缩放
+      0.02（CB3D22 思路）让 REFERENCE 路径出现折返：FEM 在 λ≈0.433 折返，
+      ANSYS 侧却先在 λ≈0.032 出横向失稳（MAX DISPLACEMENT −24.9 m）并终止
+      ——两侧不是同一失稳模式，未纳入本算例。
+    - 顺带修两处既有守卫陈旧项（与稳定力学无关、但让本轮全绿能真跑）：
+      `verify_stage_tension_3d.DEFAULT_DAT_SHA` 补第 8 个桥型 `beam7` 的默认
+      `.dat` 哈希 `f0007ecf68616dbf`（第 77 条加桥型时漏登记，`verify_stage_tension_3d`
+      与 `verify_b_class_spec` 跑到该键即 `KeyError`）；`verify_b_class_spec` 里两处
+      第 77 条前的旧计数断言更新为当前值（`solver_3d._registry()` 5→8、
+      `model_doc.BUILDERS` 13→14），不新增任何力学。
+    - 顺带修两处既有守卫陈旧项（与稳定力学无关、但让本轮全绿能真跑）：
+      `verify_stage_tension_3d.DEFAULT_DAT_SHA` 补第 8 个桥型 `beam7` 的默认
+      `.dat` 哈希 `f0007ecf68616dbf`（第 77 条加桥型时漏登记，`verify_stage_tension_3d`
+      与 `verify_b_class_spec` 跑到该键即 `KeyError`）；`verify_b_class_spec` 里两处
+      第 77 条前的旧计数断言更新为当前值（`solver_3d._registry()` 5→8、
+      `model_doc.BUILDERS` 13→14），不新增任何力学。
+    - 不宣称：影响面仍无第三方对拍；不宣称带索垂度/自重的 REFERENCE 路径已
+      第三方对拍；不宣称面板 opt-in 的 COMPLETION/STAGE 基准由本脚本覆盖
+      （由 CB3D21/CB3D22/CB3D23 覆盖）；不宣称 λ 是规范稳定安全系数。

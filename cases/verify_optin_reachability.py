@@ -444,6 +444,15 @@ def group_postprocess() -> None:
     src = read("fem_eigen_cable.py")
     check("COMPLETION 基准的 [STABILITY] 从主结果文件回落解析",
           "_read_stability_in_result" in src and "result_file=result" in src)
+    # 面板默认基准 REFERENCE（及 STAGE）内核**提前 return**、只写独立
+    # `<stem>_stability.txt`、不产主结果文件。旧代码在这里无条件抛
+    # 「cable_solver 未产出结果文件」，面板默认一开就炸。锁住回落分支。
+    check("REFERENCE/STAGE 独立稳定模式不按「未产出主结果」抛错",
+          "def _stability_standalone(model)" in src
+          and "if not _stability_standalone(model):" in src
+          and "def _empty_cable_result(model)" in src
+          and "res[\"stability\"] = _read_stability(" in src,
+          "面板默认 REFERENCE 只写独立稳定文件")
     # 影响面：表键存在还不够，`tables()` 要用**原始格点**重建，适配层必须
     # 把 `values` / `y_nodes` 带上来。此前只存了 table() 的汇总，导致
     # `sf["values"]` 恒空 —— 表键在、行永远不出（"空架子"）。

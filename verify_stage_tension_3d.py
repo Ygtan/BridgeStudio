@@ -372,6 +372,8 @@ DEFAULT_DAT_SHA = {
     "cable_stayed": "8a1f870f5e286412",
     "suspension_2d": "bab979987f61d4ee",
     "suspension": "97c755c84c75d155",
+    # 第 8 个桥型 beam7（七自由度薄壁梁）默认 .dat（第 77 条补）
+    "beam7": "f0007ecf68616dbf",
 }
 
 
