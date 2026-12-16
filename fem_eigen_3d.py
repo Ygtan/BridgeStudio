@@ -244,7 +244,8 @@ def solve_influence_surface(model, out_dir: str | Path,
     dat = (out / dat_name).resolve()
     dat.write_text(model.to_dat(), encoding="utf-8")
     proc = subprocess.run([str(exe), str(dat)], capture_output=True,
-                          text=True, cwd=str(out), timeout=900)
+                          text=True, encoding="utf-8", errors="replace",
+                          cwd=str(out), timeout=900)
     if proc.returncode != 0:
         raise RuntimeError(
             f"FEM-Eigen 3D 影响面求解失败 (code={proc.returncode}):\n"
@@ -300,7 +301,8 @@ def solve_shear3d_detail(model, out_dir: str | Path,
     if txt_path.exists():
         txt_path.unlink()   # 不读上一次的残留
     proc = subprocess.run([str(exe), str(dat), "--shear3d-detail"],
-                          capture_output=True, text=True, cwd=str(out),
+                          capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", cwd=str(out),
                           timeout=900)
     if proc.returncode != 0:
         raise RuntimeError(
@@ -343,7 +345,8 @@ def solve_curvature_detail(model, out_dir: str | Path,
     if txt_path.exists():
         txt_path.unlink()   # 不读上一次的残留
     proc = subprocess.run([str(exe), str(dat), "--curvature-detail"],
-                          capture_output=True, text=True, cwd=str(out),
+                          capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", cwd=str(out),
                           timeout=900)
     if proc.returncode != 0:
         raise RuntimeError(
@@ -386,6 +389,7 @@ def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict
     # exe 以 dat 路径为基准写 <stem>_summary.txt；传绝对路径保证落位
     proc = subprocess.run(
         [str(exe), str(dat)], capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
         cwd=str(out), timeout=120)
     if proc.returncode != 0:
         raise RuntimeError(
@@ -405,6 +409,7 @@ def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict
         exe7 = report_exe()
         proc7 = subprocess.run(
             [str(exe7), str(dat)], capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
             cwd=str(out), timeout=120)
         if proc7.returncode != 0:
             raise RuntimeError(

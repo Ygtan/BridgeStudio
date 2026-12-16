@@ -15,12 +15,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import requests
-import urllib3
-
-urllib3.disable_warnings()
 
 HERE = Path(__file__).resolve().parent
 CFG = HERE / "midas_api_config.json"
@@ -28,13 +26,37 @@ CFG = HERE / "midas_api_config.json"
 
 class MidasAPI:
     def __init__(self, cfg_path: str | Path | None = None, timeout: int = 60):
-        cfg = json.loads(Path(cfg_path or CFG).read_text(encoding="utf-8"))
-        self.base = cfg["base_url"].rstrip("/")
-        self.key = cfg["mapi_key"]
+        path = Path(cfg_path) if cfg_path else CFG
+        cfg = (json.loads(path.read_text(encoding="utf-8"))
+               if path.is_file() else {})
+        if cfg_path is not None:
+            # 显式参数优先：测试和批处理可固定使用指定配置。
+            base = cfg.get("base_url", "")
+            key = cfg.get("mapi_key", "")
+        else:
+            # 默认推荐通过环境变量/系统凭据注入；本地 JSON 仅兼容旧用法。
+            base = (os.getenv("BRIDGESTUDIO_MIDAS_BASE_URL")
+                    or os.getenv("MIDAS_MAPI_BASE_URL")
+                    or cfg.get("base_url", ""))
+            key = (os.getenv("BRIDGESTUDIO_MIDAS_API_KEY")
+                   or os.getenv("MIDAS_MAPI_KEY")
+                   or cfg.get("mapi_key", ""))
+        self.base = base.rstrip("/")
+        self.key = key
+        if not self.base or not self.key:
+            raise RuntimeError(
+                "Midas API 凭据未配置：设置 BRIDGESTUDIO_MIDAS_BASE_URL / "
+                "BRIDGESTUDIO_MIDAS_API_KEY，或提供含 base_url / mapi_key 的配置文件")
+        if not self.base.lower().startswith("https://"):
+            raise RuntimeError("Midas API 含密钥请求只允许 https:// 端点")
         self.timeout = timeout
         self.session = requests.Session()
         self.session.headers.update({"MAPI-Key": self.key})
-        self.session.verify = False
+        # 始终校验服务器证书。企业环境需要自定义 CA 时，由 requests 的
+        # REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE 机制提供；不能为图省事把携带
+        # API Key 的连接降级为 verify=False。
+        ca_bundle = os.getenv("BRIDGESTUDIO_MIDAS_CA_BUNDLE") or None
+        self.session.verify = ca_bundle if ca_bundle else True
 
     def _req(self, method: str, path: str, body=None, timeout=None):
         url = self.base + path

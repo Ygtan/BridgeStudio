@@ -30,10 +30,10 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: 安装最小依赖（pydantic 供自然语言/车道守卫）
+      - name: 安装最小依赖（pydantic / requests / python-docx）
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "pydantic>=2.5"
+          python -m pip install "pydantic>=2.5" "requests>=2.31" "python-docx>=1.1"
 
       - name: 1/9 编译全部 Python 模块与守卫
         run: |
@@ -325,6 +325,12 @@ jobs:
 
       - name: 8ay/9 能力可达性守卫（§75 前处理可达 + 默认零污染 + 后处理可达 + 实机渲染）
         run: python cases/verify_optin_reachability.py
+
+      - name: 8az/9 可信发布守卫（失败隔离 / 活载轴力 / TLS / Word 路径）
+        run: python verify_reliability_hardening.py
+
+      - name: 阶段 1 契约守卫（工程模式 v2 / 结果模式 / 运行清单回验）
+        run: python verify_phase1_contracts.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

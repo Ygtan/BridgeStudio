@@ -11,10 +11,9 @@
   与强度设计值之比，不是承载力利用率。承载力 Mu / Vu 由第十二次新增的
   **独立 opt-in 口径层** `capacity_2d.py` 单独出章（需 `ElemTypeDef.rebar`
   的 `RebarSpec2D` 配筋契约）；未请求或模型无配筋时该章整章拒绝，
-  不编一个配筋出来。`BeamCombo.rows` 的轴力 N 按历史口径只有恒载单值，
-  本应力表不改它；压弯 / 轴压由独立 opt-in 章 `capacity_axial_2d.py`
-  直接消费内核已算出的活载轴力包络。两章边界措辞由 `capacity_note_for()`
-  按实际状态
+  不编一个配筋出来。`BeamCombo.rows` 已包含轴力 N 的组合包络，本应力表与
+  独立 opt-in 章 `capacity_axial_2d.py` 均消费同一来源。两章边界措辞由
+  `capacity_note_for()` 按实际状态
   选择，不得新旧章自相矛盾；能力矩阵这一格仍标 P，不标 Y。
 
 三条铁律
@@ -32,12 +31,11 @@
 3. **结论与计算书同源**。表字典由 `section_strength.result_table` 构造，
    `Solve2DResult.strength_tables()` 是界面与 `write_2d_html` 的唯一取数口。
 
-2D 组合的口径差异（不能照抄 3D）
---------------------------------
-`BeamCombo.rows` 的轴力只有单值 `N` 且仅含恒载（活载包络不给轴力），
-不能像 `result_3d._combo_stress` 那样去读 `NMin/NMax`（那样会把 2D 的
-轴力悄悄丢成 0）。这里按「N 单值 × My min/max × Vz min/max × 三种组合」
-共 12 个角点枚举，取利用率最大者，并在表注写明「N 不含活载」。
+2D 组合的包络口径
+------------------
+`BeamCombo.rows` 含 NMin/NMax、MyMin/MyMax、VzMin/VzMax。无活载轴力时
+N 两侧相同；有活载轴力时按两侧与 My/Vz 包络组合成保守角点上界。各分量
+极值不一定来自同一车辆位置，表注必须保留这个边界，不能把它说成并发设计值。
 """
 
 from __future__ import annotations
@@ -58,8 +56,8 @@ CAPACITY_REFUSED_NOTE = (
     "不是正截面 / 斜截面承载力利用率，不得拿它冒充配筋设计的验算结论；"
     "本应力表不出 Mu / Vu 表、不补零（此处「本次未做」指 Mu / Vu 章；"
     "压弯 / 轴压另见独立 opt-in 章 `capacity_axial_2d.py`）。"
-    "本章组合轴力 N 按历史口径只有恒载单值，内核另有活载轴力包络，"
-    "由该独立章消费，不改 12 角点应力口径。"
+    "本章组合轴力 N 已有活载 Min/Max 包络，并与 My、Vz 组成保守角点上界；"
+    "压弯 / 轴压的专门验算仍由独立 opt-in 章承担。"
     "能力矩阵这一格只能标 P，不标 Y。"
 )
 
@@ -91,9 +89,9 @@ def capacity_note_for(cap: dict[str, Any] | None) -> str:
 STRESS_NOTE_EXTRA = (
     "效应侧只取成桥态内力经 JTG D60 三种组合后的设计值，不解析内核"
     "「单元应力 (Pa)」段（那是同一批内力经 WT/WB 换算的第二套 σ，"
-    "且施工阶段结果文件没有该段）。轴力 N 只有单值、仅含恒载（活载包络"
-    "不给轴力）；My / Vz 按 min/max 两侧与三种组合共 12 个角点枚举，"
-    "取利用率最大者并保留原符号，不按绝对值叠加。只列利用率最大的前 "
+    "且施工阶段结果文件没有该段）。N / My / Vz 均按组合包络的 Min/Max"
+    "枚举；无活载轴力时为 12 个角点，有活载轴力时增加 N 两侧。角点给出"
+    "保守上界，各分量极值不保证来自同一车辆位置。只列利用率最大的前 "
     "{limit} 个控制截面。γ₀={gamma0:g}（JTG D60-2015 §4.1.5，"
     "二级 1.0 / 一级 1.1 / 三级 0.9，乘在效应侧）。混凝土按 "
     "JTG 3362-2018 §7.1.5 的 0.5·fck 只是量级判据，不构成「验算通过」。"
@@ -267,13 +265,16 @@ def evaluate(res: Any, spec: Any, gamma0: float = 1.0,
             sec = sections.get(key)
             if sec is None:
                 continue
-            N = float(row.get("N", 0.0))
-            for mk in ("MyMin", "MyMax"):
-                for vk in ("VzMin", "VzMax"):
-                    r = section_strength.check(
-                        sec, N, float(row.get(mk, 0.0)),
-                        float(row.get(vk, 0.0)), out["gamma0"])
-                    cases.append((r.util, key, cname, mk, vk, r))
+            n_lo = float(row.get("NMin", row.get("N", 0.0)))
+            n_hi = float(row.get("NMax", row.get("N", 0.0)))
+            n_values = (n_lo, n_hi) if n_lo != n_hi else (n_lo,)
+            for N in n_values:
+                for mk in ("MyMin", "MyMax"):
+                    for vk in ("VzMin", "VzMax"):
+                        r = section_strength.check(
+                            sec, N, float(row.get(mk, 0.0)),
+                            float(row.get(vk, 0.0)), out["gamma0"])
+                        cases.append((r.util, key, cname, mk, vk, r))
     if not cases:
         out["note"] = status_text(out)
         return out

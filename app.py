@@ -28,11 +28,13 @@ import base64
 import hashlib
 import json
 import os
+import uuid
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import streamlit as st
 
+from artifact_lineage import verify_run_manifest
 from llm_parser import LLMConfig, probe
 from model_doc import DIM_LABELS, KIND_LABELS, ModelDoc
 import ui_workbench
@@ -121,6 +123,11 @@ EXAMPLES: list[tuple[str, str]] = [
 
 KIND_OPTIONS = ["自动识别", "单梁", "拱桥", "桁架桥", "梁桥", "斜拉桥", "悬索桥"]
 DIM_OPTIONS = ["自动", "二维", "三维"]
+
+
+def _run_storage_root() -> Path:
+    """作业根目录；部署时可由环境变量隔离到服务专属数据盘。"""
+    return Path(os.environ.get("BRIDGESTUDIO_RUN_ROOT", "out"))
 
 st.set_page_config(page_title="NL-FE 前处理原型", layout="wide")
 st.title("自然语言驱动有限元前处理 · 原型")
@@ -215,6 +222,33 @@ def _short_err(e: Exception) -> str:
     """pydantic ValidationError 很长，只取首行给用户看。"""
     msg = str(e).splitlines()[0] if str(e) else type(e).__name__
     return msg[:200]
+
+
+# ---------------------------------------------------------------- 工程文件
+with st.sidebar.expander("工程文件（版本 2）", expanded=False):
+    _project_bytes = (json.dumps(st.session_state.doc.to_dict(), ensure_ascii=False,
+                                 indent=2, allow_nan=False) + "\n").encode("utf-8")
+    st.download_button(
+        "保存当前工程 (.json)", data=_project_bytes,
+        file_name=f"{st.session_state.doc.kind}_{st.session_state.doc.content_sha256[:8]}.json",
+        mime="application/json", key="project_save_v2")
+    _project_up = st.file_uploader(
+        "打开工程文件", type=["json"], key="project_open_v2",
+        help="读取 BridgeStudio 工程模式 v1/v2；内容哈希不一致或单位声明不同会拒绝。")
+    if _project_up is not None and st.button("打开并替换当前模型", key="project_apply_v2"):
+        try:
+            _raw_project = _project_up.getvalue()
+            _obj = json.loads(_raw_project.decode("utf-8"))
+            _opened = ModelDoc.from_dict(_obj)
+            st.session_state.doc = _opened
+            st.session_state.source = "project"
+            st.session_state.diag = None
+            for _sk in ("fe_result", "solve2d", "r3d_result", "r3d_figures", "r3d_report"):
+                st.session_state.pop(_sk, None)
+            st.session_state.doc_version += 1
+            st.rerun()
+        except Exception as _pe:                   # noqa: BLE001
+            st.error(f"工程文件读取失败：{_short_err(_pe)}")
 
 
 # ---------------------------------------------------------------- ① 输入
@@ -562,10 +596,12 @@ _btn_label = ("导出 ANSYS APDL (.ans) / Abaqus / MIDAS" if _is_bridge2d
               else "导出 ANSYS APDL (.ans)")
 if _e2a.button(_btn_label, key="e2d_export_btn"):
     try:
+        _export_dir = _run_storage_root() / "exports" / uuid.uuid4().hex
+        _export_dir.mkdir(parents=True, exist_ok=False)
         if _is_bridge2d:
             from export_2d_formats import export_2d_all as _export_2d_all
             _r2 = _export_2d_all(
-                doc.model, out_dir=f"out/{doc.kind}/export", stem=doc.kind)
+                doc.model, out_dir=str(_export_dir), stem=doc.kind)
             _r2["kind"] = doc.kind
             _r2["fp"] = hashlib.sha256(
                 doc.to_dat().encode("ascii", errors="replace")).hexdigest()
@@ -573,7 +609,7 @@ if _e2a.button(_btn_label, key="e2d_export_btn"):
         else:
             from export_beam_apdl import export_beam_apdl as _export_beam_apdl
             _apdl = _export_beam_apdl(
-                doc.model, Path(f"out/{doc.kind}/export/{doc.kind}.ans"))
+                doc.model, _export_dir / f"{doc.kind}.ans")
             st.session_state["e2d_export"] = {
                 "kind": doc.kind,
                 "fp": hashlib.sha256(
@@ -666,8 +702,10 @@ else:
     _viz_fp = f"{int(_show_node_no)}{int(_show_elem_no)}"
 
     if st.button("导出 .dat 并调用 FEM-Eigen 求解", type="primary"):
-        _outdir = Path("out/gui_run")
-        _outdir.mkdir(parents=True, exist_ok=True)
+        # 每次点击使用独立作业目录；Streamlit 会话共享进程和工作目录，
+        # 固定文件名会让并发求解互相覆盖。
+        _outdir = _run_storage_root() / "gui_runs" / uuid.uuid4().hex
+        _outdir.mkdir(parents=True, exist_ok=False)
         _dat_path = _outdir / "gui_model.dat"
         _dat_path.write_text(_dat_now, encoding="utf-8")
         with st.spinner("FEM-Eigen 求解中…"):
@@ -683,21 +721,31 @@ else:
                     "svgs": [str(x) for x in _info["svgs"]],
                     "stdout": _info["stdout"],
                     "ok": _info["ok"],
+                    "status": _info.get("status", "unknown"),
+                    "solve_status": _info.get("solve_status", "unknown"),
+                    "workdir": str(_info.get("workdir", _outdir)),
+                    "manifest": str(_info["manifest"]) if _info.get("manifest") else None,
                 }
             except Exception as _e:
                 st.session_state.fe_result = None
                 st.error(f"FEM-Eigen 求解失败：{_e}")
 
     _fr = st.session_state.get("fe_result")
+    _lineage_bad = False
+    if _fr and _fr.get("ok") and _fr.get("manifest"):
+        _lineage_bad = not verify_run_manifest(_fr["manifest"])[0]
     # 旧缓存没有 viz_fp，按默认「显示节点号、不显示单元号」(10) 处理。
     _stale = bool(_fr) and (_fr.get("dat_text") != _dat_now
-                           or _fr.get("viz_fp", "10") != _viz_fp)
+                           or _fr.get("viz_fp", "10") != _viz_fp
+                           or _lineage_bad)
 
     if _fr and _stale:
-        st.warning("模型参数或编号显示选项已修改，下方结果来自上一次求解，已隐藏。请重新点上方按钮。")
+        st.warning("模型参数、编号显示选项或求解器/产物已变化，下方结果来自上一次求解，"
+                   "已隐藏。请重新点上方按钮。")
 
     if _fr and not _stale and not _fr["ok"]:
-        st.error("FEM-Eigen 未产出任何结果，请查看下方日志。")
+        st.error(f"FEM-Eigen 求解未完成（{_fr.get('solve_status', 'unknown')}），"
+                 "本次没有采用任何结果，请查看下方日志。")
         st.code(_fr["stdout"][-2000:] or "（无输出）", language="text")
 
     if _fr and not _stale and _fr["ok"]:
@@ -1046,8 +1094,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
             st.warning(f"2D 索力优化契约无效：{_oe}")
     _dat_now_2d = doc.to_dat()
     if st.button("运行施工阶段 + 规范组合求解", type="primary"):
-        _outdir = Path("out/gui_2d")
-        _outdir.mkdir(parents=True, exist_ok=True)
+        _outdir = _run_storage_root() / "gui_2d_runs" / uuid.uuid4().hex
+        _outdir.mkdir(parents=True, exist_ok=False)
         with st.spinner("二维施工阶段 + 车道活载求解中…"):
             try:
                 _res2d = doc.solve(out_dir=_outdir, dat_name="gui_2d.dat",
@@ -1064,6 +1112,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                    diagram_tables=wc.solve_options(wb_cfg)["diagram_tables"])
                 st.session_state.solve2d = {"dat_text": _dat_now_2d,
                                             "workbench_cfg": wc.dump_config(wb_cfg),
+                                            "workdir": str(_outdir),
                                             "modal2d": _modal2d_on,
                                             "modal2ddetail": _modal2d_detail_on,
                                             "strength2d": _strength2d_on,
@@ -1084,7 +1133,12 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 st.error(f"二维求解失败：{_e}")
 
     _s2d = st.session_state.get("solve2d")
+    _s2d_lineage_bad = False
+    if _s2d:
+        _l2 = _s2d["res"].lineage_status()
+        _s2d_lineage_bad = bool(_l2 and not _l2.get("verified"))
     if _s2d and (_s2d.get("dat_text") != _dat_now_2d
+                 or _s2d_lineage_bad
                  or str(_s2d.get("workbench_cfg", "")) != wc.dump_config(wb_cfg)
                  or bool(_s2d.get("modal2d", False)) != _modal2d_on
                  or bool(_s2d.get("modal2ddetail", False)) != _modal2d_detail_on
@@ -1100,7 +1154,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  or bool(_s2d.get("opt2ddetail", False)) != _opt2d_on
                  or str(_s2d.get("opt2dcfg", "")) != _opt2d_cfg
                  or bool(_s2d.get("compact2ddat", False)) != _compact2d_on):
-        st.warning("模型参数或求解开关已修改，下方结果来自上一次求解，已隐藏。请重新点上方按钮。")
+        st.warning("模型参数、求解开关或求解器/产物已变化，下方结果来自上一次求解，"
+                   "已隐藏。请重新点上方按钮。")
         _s2d = None
     if _s2d:
         _r2d = _s2d["res"]
@@ -1293,7 +1348,9 @@ if doc.kind != "beam" and _cap.get("solve2d"):
             from report_2d import build_and_write
             from report_3d import PDFExportError, write_pdf
 
-            _rdir2 = Path("out/gui_2d/report2d")
+            _raw2 = str(getattr(_r2d, "dat_path", "") or "")
+            _rdir2 = ((Path(_raw2).resolve().parent / "report2d") if _raw2 else
+                      (_run_storage_root() / "gui_2d_reports" / uuid.uuid4().hex))
             try:
                 _rep2, _paths2 = build_and_write(
                     _r2d, doc.model, _rdir2, stem="report2d", pdf=False)

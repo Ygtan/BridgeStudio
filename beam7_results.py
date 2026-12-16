@@ -168,6 +168,7 @@ def solve_beam7(model: ModelSpec3D, out_dir: str | Path,
     dat = (out / dat_name).resolve()
     dat.write_text(model.to_dat(), encoding="utf-8")
     proc = subprocess.run([str(exe), str(dat)], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace",
                           cwd=str(out), timeout=120)
     if proc.returncode != 0:
         raise RuntimeError(

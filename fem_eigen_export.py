@@ -61,6 +61,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from artifact_lineage import build_run_manifest, file_meta, new_run_id, write_run_manifest
 from model_spec import ModelSpec, Support
 from section_lib import section_properties
 
@@ -133,6 +134,48 @@ def _find_exe(candidates, user_exe: str | None, what: str) -> Path | None:
         if c is not None and c.is_file():
             return c
     return None
+
+
+def _validate_result_file(path: Path) -> tuple[bool, str]:
+    """验证数值结果文件非空、可解析，且确有有限的位移和内力。
+
+    不能把“同名文件存在”当成求解成功：求解器可能在崩溃前创建了空文件，
+    共享目录里也可能残留上一次的结果。本函数只判断当前隔离作业中的输出。
+    """
+    try:
+        if not path.is_file() or path.stat().st_size == 0:
+            return False, "结果文件不存在或为空"
+        text = path.read_text(encoding="utf-8", errors="replace")
+        missing = [h for h in ("节点位移", "单元内力", "支座反力") if h not in text]
+        if missing:
+            return False, "结果文件缺少必要段：" + "、".join(missing)
+        parsed = parse_result(path)
+        if not parsed.get("nodes") or not parsed.get("elements"):
+            return False, "结果文件缺少节点位移或单元内力"
+        values: list[float] = []
+        for row in parsed["nodes"].values():
+            values.extend(float(row[k]) for k in ("u", "v", "theta"))
+        for row in parsed["elements"].values():
+            values.extend(float(row[k]) for k in
+                          ("N1", "N2", "V1", "M1", "V2", "M2"))
+        for row in parsed["reactions"].values():
+            values.append(float(row["value"]))
+        if not values or not all(math.isfinite(v) for v in values):
+            return False, "结果文件含缺失或非有限数值"
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
+        return False, f"结果文件解析失败：{type(exc).__name__}: {exc}"
+    return True, "ok"
+
+
+def _validate_svg_file(path: Path) -> bool:
+    """轻量校验当前作业生成的 SVG，不把空文件交给界面。"""
+    try:
+        if not path.is_file() or path.stat().st_size < 32:
+            return False
+        head = path.read_text(encoding="utf-8", errors="replace")[:1024]
+        return "<svg" in head.lower()
+    except OSError:
+        return False
 
 
 def fem_eigen_available() -> bool:
@@ -402,7 +445,8 @@ def run_fem_eigen(
     把 .dat 交给 FEM-Eigen：跑数值求解（.result）+ 可选出图（.svg）。
 
     返回 {'result': Path|None, 'svgs': [Path,...], 'stdout': str, 'ok': bool,
-          'timed_out': bool}
+          'timed_out': bool, 'status': str, 'solve_status': str,
+          'viz_status': str, 'workdir': Path, 'run_id': str}
 
     **超时**：两个子进程都带 `timeout`（默认 120 s，与 fem_eigen_3d 的
     `solve_3d` 取同一个值）。没有超时的时候，内核一旦挂起——大规模模型、
@@ -417,19 +461,24 @@ def run_fem_eigen(
     不改 `.dat`、`.result` 或任何冻结证据；旧 exe 忽略未知参数仍可出图。
     """
     dat_path = Path(dat_path)
-    tmp = None
+    run_id = new_run_id()
     if workdir is None:
-        tmp = tempfile.mkdtemp(prefix="fem_eigen_")
-        workdir = tmp
-    workdir = Path(workdir)
-    workdir.mkdir(parents=True, exist_ok=True)
+        workdir = Path(tempfile.mkdtemp(prefix="fem_eigen_"))
+    else:
+        # 即便调用者传入公共父目录，每次作业也写入自己的子目录。旧版直接
+        # 写 workdir，多个 Streamlit 会话会互相覆盖 .dat/.result/SVG。
+        workdir = Path(workdir) / f"run_{run_id}"
+        workdir.mkdir(parents=True, exist_ok=False)
 
     work_dat = workdir / dat_path.name
     if work_dat.resolve() != dat_path.resolve():
         shutil.copy2(dat_path, work_dat)
 
-    info: dict = {"result": None, "svgs": [], "stdout": "", "ok": False,
-                  "timed_out": False}
+    info: dict = {
+        "result": None, "svgs": [], "stdout": "", "ok": False,
+        "timed_out": False, "status": "no_solver", "solve_status": "no_solver",
+        "viz_status": "not_requested", "workdir": workdir, "run_id": run_id,
+    }
     logs = []
 
     def _run(exe: Path, label: str, extra: tuple[str, ...] = ()):
@@ -452,18 +501,37 @@ def run_fem_eigen(
                 f"  可调大 timeout 后重试（界面默认 120 s）。\n"
                 + (tail[-400:] if tail else ""))
             return None
+        except OSError as e:
+            logs.append(f"[启动失败] {label}无法启动：{type(e).__name__}: {e}")
+            return None
 
     # ① 数值求解 → .result
     exe_r = _find_exe(EXE_RESULT_CANDIDATES, exe_result, "result")
+    exe_v: Path | None = None
     if exe_r:
         p = _run(exe_r, "数值求解")
-        if p is not None:
+        if p is None:
+            info["solve_status"] = "timeout" if info["timed_out"] else "launch_failed"
+        else:
             logs.append(p.stdout or "")
-            if (workdir / f"{dat_path.stem}.result").is_file():
-                info["result"] = workdir / f"{dat_path.stem}.result"
+            if p.stderr:
+                logs.append("[stderr] " + p.stderr)
+            result_path = workdir / f"{dat_path.stem}.result"
+            if p.returncode != 0:
+                info["solve_status"] = "solver_failed"
+                logs.append(f"[求解失败] 退出码 {p.returncode}，结果不会被采纳。")
+            else:
+                valid, reason = _validate_result_file(result_path)
+                if valid:
+                    info["result"] = result_path
+                    info["solve_status"] = "success"
+                else:
+                    info["solve_status"] = "invalid_output"
+                    logs.append(f"[结果无效] {reason}，结果不会被采纳。")
 
-    # ② 可视化 → .svg（求解超时就不必再等一遍出图）
-    if make_svg and not info["timed_out"]:
+    # ② 可视化 → .svg。只有数值求解完整成功后才出图；出图失败不回滚已经
+    # 验证通过的数值结果，但 viz_status 会明确区分。
+    if make_svg and info["solve_status"] == "success":
         exe_v = _find_exe(EXE_VIZ_CANDIDATES, exe_viz, "viz")
         if exe_v:
             viz_flags = (
@@ -471,13 +539,60 @@ def run_fem_eigen(
                 f"--elem-labels={1 if show_elem_labels else 0}",
             )
             p = _run(exe_v, "出图", extra=viz_flags)
-            if p is not None:
+            if p is None:
+                info["viz_status"] = "timeout" if info["timed_out"] else "launch_failed"
+            else:
                 logs.append(p.stdout or "")
-                info["svgs"] = sorted(workdir.glob(f"{dat_path.stem}_*.svg"))
+                if p.stderr:
+                    logs.append("[stderr] " + p.stderr)
+                if p.returncode != 0:
+                    info["viz_status"] = "viz_failed"
+                    logs.append(f"[出图失败] 退出码 {p.returncode}。")
+                else:
+                    info["svgs"] = sorted(
+                        f for f in workdir.glob(f"{dat_path.stem}_*.svg")
+                        if _validate_svg_file(f))
+                    info["viz_status"] = "success" if info["svgs"] else "invalid_output"
+        else:
+            info["viz_status"] = "not_found"
+    elif make_svg and info["solve_status"] in ("solver_failed", "invalid_output"):
+        info["viz_status"] = "blocked_by_solver_failure"
 
     info["stdout"] = "\n".join(logs)
-    info["ok"] = info["result"] is not None or bool(info["svgs"])
-    info["workdir"] = workdir
+    # 对数值计算链路而言，ok 只表示已验证的数值求解。SVG 是附属可视化，
+    # 不能把失败的求解“补成成功”。
+    info["ok"] = info["solve_status"] == "success" and info["result"] is not None
+    if info["solve_status"] == "success":
+        info["status"] = "success" if info["viz_status"] in (
+            "success", "not_requested", "not_found") else "partial"
+    elif info["solve_status"] == "timeout":
+        info["status"] = "timeout"
+    else:
+        info["status"] = info["solve_status"]
+
+    # 不可变运行清单：输入、求解器二进制、输出与状态一起留痕。指纹不再只
+    # 依赖 dat 文本；换可执行文件或分析程序时可从清单复核本次实际用了什么。
+    manifest = build_run_manifest(
+        run_id=run_id,
+        status=info["status"],
+        input_path=work_dat,
+        solver_path=exe_r,
+        result_path=info["result"],
+        artifacts=info["svgs"],
+        fields={
+            "solve_status": info["solve_status"],
+            "viz_status": info["viz_status"],
+            "timed_out": info["timed_out"],
+            "visualizer": file_meta(exe_v) if make_svg else None,
+            "svgs": [file_meta(p) for p in info["svgs"]],
+        },
+    )
+    try:
+        manifest_path = write_run_manifest(workdir, manifest)
+        info["manifest"] = manifest_path
+    except OSError as exc:
+        logs.append(f"[血缘清单失败] {type(exc).__name__}: {exc}")
+        info["stdout"] = "\n".join(logs)
     return info
 
 

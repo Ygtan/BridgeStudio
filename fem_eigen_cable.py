@@ -337,6 +337,7 @@ def solve_cable_bridge(model, out_dir: str | Path,
     dat.write_text(model.to_dat(), encoding="utf-8")
 
     proc = subprocess.run([str(exe), str(dat)], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace",
                           cwd=str(out), timeout=timeout)
     result = dat.with_name(dat.stem + "_cable.txt")
     if proc.returncode not in (RC_CONVERGED, RC_NOT_CONVERGED):

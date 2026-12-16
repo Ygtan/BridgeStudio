@@ -120,7 +120,7 @@ def offline_concrete_oracle() -> None:
           s["cases"] == 12, str(s["cases"]))
     check("has_live=False 如实写明",
           s["has_live"] is False and "只有恒载项" in s["note"])
-    for kw in ("不解析内核", "轴力 N 只有单值、仅含恒载", "γ₀=1",
+    for kw in ("不解析内核", "N / My / Vz 均按组合包络的 Min/Max", "γ₀=1",
                "JTG 3362-2018 §7.1.5", "量级判据"):
         check(f"表注写明边界：{kw}", kw in t["note"])
     check("表注写明承载力本次未做（P 口径）",

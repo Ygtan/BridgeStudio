@@ -40,6 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from artifact_lineage import (RESULT_SCHEMA, RESULT_SCHEMA_VERSION,
+                              result_lineage_summary)
 import buckling_3d
 import cable_length_3d
 import cable_opt_3d
@@ -183,14 +185,33 @@ class Check:
 
     @property
     def passed(self) -> bool:
-        """只有 error/warn 级才参与"通过/不通过"。"""
+        """兼容旧调用方的不阻断标志；新代码应优先读取 :attr:`status`。"""
         return self.ok or self.level == "info"
+
+    @property
+    def status(self) -> str:
+        """稳定的结论语义：pass / warning / fail / info。
+
+        ``info`` 是说明或口径提示，永远不等于“已验算通过”。保留 ``passed``
+        只为兼容旧调用方，不能再用它把 info 计作通过项。
+        """
+        if self.level == "info":
+            return "info"
+        if self.ok:
+            return "pass"
+        return "warning" if self.level == "warn" else "fail"
+
+    @property
+    def label(self) -> str:
+        """报告和界面共用的中文结论标签，禁止各渲染器自行解释。"""
+        return {"pass": "通过", "warning": "提示", "fail": "不通过",
+                "info": "说明"}[self.status]
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name, "ok": self.ok, "detail": self.detail,
             "value": self.value, "limit": self.limit, "unit": self.unit,
-            "level": self.level, "passed": self.passed,
+            "level": self.level, "status": self.status, "passed": self.passed,
         }
 
 
@@ -478,6 +499,13 @@ class SolveResult:
         if not self.dat_text:
             return False
         return hashlib.sha1(dat_text.encode("utf-8")).hexdigest()[:12] != self.fingerprint
+
+    def lineage_status(self, *, expected_analysis_options: dict[str, Any] | None = None
+                       ) -> dict[str, Any] | None:
+        """回验本次输入/求解器/产物；界面或报告刷新时调用，不信任缓存标志。"""
+        return result_lineage_summary(
+            self.dat_path,
+            expected_analysis_options=expected_analysis_options)
 
     @property
     def kind_label(self) -> str:
@@ -1559,14 +1587,21 @@ class SolveResult:
             for (eid, end), v in ult.rows.items():
                 if eid not in eids:
                     continue
-                n = float(v.get("N", 0.0))
-                # 包络配对：MyMin 配 VzMin、MyMax 配 VzMax。两者不一定同时
-                # 达到，但同号侧通常同现——包络法固有的近似，写在这里而不是
-                # 藏起来。
-                for my, vz in ((v.get("MyMin", 0.0), v.get("VzMin", 0.0)),
-                               (v.get("MyMax", 0.0), v.get("VzMax", 0.0))):
-                    cases.append((eid, end, section_strength.check(
-                        sec, n, float(my), float(vz))))
+                n_lo = float(v.get("NMin", v.get("N", 0.0)))
+                n_hi = float(v.get("NMax", v.get("N", 0.0)))
+                n_values = sorted({n_lo, n_hi})
+                my_values = (float(v.get("MyMin", 0.0)),
+                             float(v.get("MyMax", 0.0)))
+                vz_values = (float(v.get("VzMin", 0.0)),
+                             float(v.get("VzMax", 0.0)))
+                # N、My、Vz 分别取移动荷载包络极值，不能预设同号侧必然同现。
+                # 对线性应力及随 |N|/|My|/|Vz| 单调的利用率，枚举三者的笛卡尔
+                # 角点给出保守上界；它不宣称对应同一个真实车辆位置。
+                for n in n_values:
+                    for my in my_values:
+                        for vz in vz_values:
+                            cases.append((eid, end, section_strength.check(
+                                sec, n, my, vz)))
             if not cases:
                 continue
             top = max(t[2].util for t in cases)
@@ -2920,7 +2955,10 @@ class SolveResult:
 
     def to_dict(self) -> dict[str, Any]:
         """只序列化能被 JSON 吃下的部分（键统一成字符串）。"""
+        lineage = self.lineage_status()
         return {
+            "schema": RESULT_SCHEMA,
+            "schema_version": RESULT_SCHEMA_VERSION,
             "kind": self.kind, "title": self.title, "solver": self.solver,
             "dat_path": self.dat_path, "result_path": self.result_path,
             "fingerprint": self.fingerprint, "ok": self.ok,
@@ -2961,6 +2999,7 @@ class SolveResult:
             "diagnostics": list(self.diagnostics),
             "metrics": [m.to_dict() for m in self.metrics()],
             "checks": [c.to_dict() for c in self.checks()],
+            "lineage": lineage,
         }
 
 
@@ -3212,21 +3251,21 @@ def _impact_note(meta: dict) -> str:
 def _combo_stress(sec: Any, row: dict[str, float]) -> section_strength.StressResult:
     """组合内力包络 `row` 下的最不利截面应力。
 
-    正应力 σ = N/A ± My/W 是 N、My 的线性函数，极值只出现在 N∈{NMin,NMax} ×
-    My∈{MyMin,MyMax} 的 4 个角点；剪应力 τ = |Vz/AW| 只依赖 |Vz|，取绝对值
-    大的一侧。枚举 4 个角点、取 util 最大者。这是包络法固有近似——N、My 的
-    极值来自不同加载位置，角点组合偏保守，由调用方在口径条目里写明，不藏。
+    正应力 σ = N/A ± My/W 是 N、My 的线性函数；剪应力 τ=|Vz/AW| 只依赖
+    |Vz|。枚举 N、My、Vz 各自的 Min/Max 角点并取利用率最大者，得到相对同一
+    加载状态的保守包络上界。角点不一定来自同一车辆位置，调用方必须保留这
+    个口径说明，不能把它描述为精细并发设计值。
     """
     nmin, nmax = row.get("NMin", 0.0), row.get("NMax", 0.0)
     mymin, mymax = row.get("MyMin", 0.0), row.get("MyMax", 0.0)
     vmin, vmax = row.get("VzMin", 0.0), row.get("VzMax", 0.0)
-    vz = vmin if abs(vmin) >= abs(vmax) else vmax
     best: section_strength.StressResult | None = None
     for n in (nmin, nmax):
         for my in (mymin, mymax):
-            r = section_strength.check(sec, n, my, vz)
-            if best is None or r.util > best.util:
-                best = r
+            for vz in (vmin, vmax):
+                r = section_strength.check(sec, n, my, vz)
+                if best is None or r.util > best.util:
+                    best = r
     assert best is not None
     return best
 

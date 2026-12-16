@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
+from artifact_lineage import build_run_manifest, write_run_manifest
 from cable_opt_3d import empty_cable_opt
 from dynamic_3d import apply_dynamic_cases
 import diagram_tables as dg_tables
@@ -808,6 +809,22 @@ def solve(
         dat_path=str(dat),
     )
     spec.adapt(model, raw, res)
+    # 本次求解的不可变血缘：模型文本和求解器二进制一起定位结果版本。
+    # 另存清单，不改 SolveResult 数值字段或既有报告哈希。
+    try:
+        exe_path = spec.find()
+        manifest = build_run_manifest(
+            status="success", input_path=dat, solver_path=exe_path,
+            result_path=res.result_path or None,
+            fields={"solver_key": k, "raw_result_path": res.result_path,
+                    "analysis_options": {
+                        "diagram_tables": bool(diagram_tables),
+                    }},
+        )
+        write_run_manifest(out, manifest)
+    except OSError as exc:
+        res.meta.setdefault("notes", []).append(
+            f"运行血缘清单未写出（{type(exc).__name__}: {exc}）；本次数值结果不受影响")
     # 伴随产物：模型开了 SHEAR3D 时，把「剪切参数明细」顺带跑一次。
     # 为什么要在这里做：`shear3d_detail` 是独立内核键（同一支 exe、不同开关），
     # 光把表渲染好没有意义 —— 没有人产出 `.shear3d.txt`，那张表永远是空的。

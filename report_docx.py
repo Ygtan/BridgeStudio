@@ -882,12 +882,15 @@ def update_fields_with_word(path: str | Path, timeout: int = 120) -> bool:
     if os.name != "nt":
         return False
     p = Path(path).resolve()
+    # 路径只通过环境变量传递，绝不拼进 PowerShell 源码。文件名可能含单引号
+    # 等 PowerShell 元字符；旧版 Documents.Open('{path}') 会破坏命令。
     script = (
         "$ErrorActionPreference='Stop';"
         "$w=New-Object -ComObject Word.Application;"
         "$w.Visible=$false;$w.DisplayAlerts=0;"
         "try{"
-        f"$d=$w.Documents.Open('{p.as_posix()}',$false,$false);"
+        "$docPath=$env:BRIDGESTUDIO_WORD_OUTPUT;"
+        "$d=$w.Documents.Open($docPath,$false,$false);"
         "$d.Fields.Update()|Out-Null;"
         "if($d.TablesOfContents.Count -gt 0){"
         "$t=$d.TablesOfContents.Item(1);"
@@ -903,10 +906,13 @@ def update_fields_with_word(path: str | Path, timeout: int = 120) -> bool:
         "$d.Save();$d.Close(0)"
         "}finally{$w.Quit()}"
     )
+    proc_env = os.environ.copy()
+    proc_env["BRIDGESTUDIO_WORD_OUTPUT"] = str(p)
     try:
         r = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, text=True, timeout=timeout)
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, env=proc_env)
         return r.returncode == 0
     except Exception:                                    # noqa: BLE001
         return False
@@ -2417,12 +2423,13 @@ def _susp_sec_5(w: _Writer, d: dict) -> None:
     w.h2("5.1　校核汇总")
     rows = []
     for c in d["checks"]:
-        rows.append(["√" if c.passed else "×", c.name, c.detail or "—"])
+        mark = {"pass": "√", "warning": "!", "fail": "×", "info": "—"}[c.status]
+        rows.append([mark, c.name, c.detail or "—"])
     if not rows:
         rows = [["—", "—", "无校核项"]]
-    w.table("校核汇总（√ 通过 / × 不通过）", ["结论", "校核项", "计算值"], rows,
+    w.table("校核汇总（√ 通过 / ! 提示 / × 不通过 / — 说明）", ["结论", "校核项", "计算值"], rows,
             widths=[1.4, 5.0, 9.1], aligns=["c", "l", "l"])
-    w.note("不通过项必须处理；标注为“仅陈述”的项不构成判定，只说明量级。"
+    w.note("不通过项必须处理；提示项需人工判断；标注为“说明”的项不构成判定，只说明口径或量级。"
            "矢跨比、吊索力均匀性、索力达到目标三项属于“建议值”级别，"
            "超出时需人工判断而不是直接判不合格。")
 

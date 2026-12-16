@@ -37,6 +37,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from artifact_lineage import (PROJECT_INPUT_UNITS, PROJECT_SCHEMA,
+                              PROJECT_SCHEMA_VERSION, atomic_write_text,
+                              canonical_json_bytes, sha256_bytes, sha256_text)
 from model_spec import Load, ModelSpec, Section, Support
 
 Kind = Literal["beam", "arch", "truss", "beam_bridge",
@@ -1379,7 +1382,8 @@ class ModelDoc:
     """
 
     def __init__(self, kind: str, params: dict[str, Any] | None = None,
-                 dimension: str | None = None):
+                 dimension: str | None = None,
+                 provenance: dict[str, Any] | None = None):
         # 向后兼容旧 8 值 kind（grillage3d/arch_3d）→ 归一化到 (kind, dimension)
         if kind in _LEGACY_KIND:
             kind, dimension = _LEGACY_KIND[kind]
@@ -1401,6 +1405,7 @@ class ModelDoc:
         if params:
             merged.update(params)
         self.params: dict[str, Any] = merged
+        self.provenance: dict[str, Any] = dict(provenance or {})
         self._model: Any = None
         self._info: dict[str, Any] | None = None
 
@@ -2935,21 +2940,76 @@ class ModelDoc:
 
     # ------------------------------------------------------------ 序列化
 
+    def _content_payload(self) -> dict[str, Any]:
+        return {
+            "schema": PROJECT_SCHEMA,
+            "schema_version": PROJECT_SCHEMA_VERSION,
+            "kind": self.kind,
+            "dimension": self.dimension,
+            "params": self.params,
+            "units": PROJECT_INPUT_UNITS,
+        }
+
+    @property
+    def content_sha256(self) -> str:
+        """模型内容规范哈希；不把保存时间和来源元数据混进数值身份。"""
+        return sha256_bytes(canonical_json_bytes(self._content_payload()))
+
     def to_dict(self) -> dict[str, Any]:
-        return {"version": 1, "kind": self.kind, "dimension": self.dimension,
-                "params": self.params}
+        out = self._content_payload()
+        out["content_sha256"] = self.content_sha256
+        out["provenance"] = dict(self.provenance)
+        return out
 
     def save(self, path: str | Path) -> Path:
-        p = Path(path)
-        p.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=2),
-                     encoding="utf-8")
-        return p
+        text = json.dumps(self.to_dict(), ensure_ascii=False, indent=2,
+                          allow_nan=False) + "\n"
+        return atomic_write_text(path, text)
 
     @classmethod
-    def load(cls, path: str | Path) -> "ModelDoc":
-        d = json.loads(Path(path).read_text(encoding="utf-8"))
-        return cls(kind=d["kind"], params=d.get("params", {}),
-                   dimension=d.get("dimension"))
+    def from_dict(cls, d: dict[str, Any], *,
+                  verify_integrity: bool = True) -> "ModelDoc":
+        """读取版本 1/2 工程对象；v1 自动迁移，损坏的 v2 内容哈希默认拒绝。"""
+        if not isinstance(d, dict):
+            raise ValueError("工程文件根节点必须是 JSON 对象")
+        version = d.get("schema_version", 1)
+        if version not in (1, PROJECT_SCHEMA_VERSION):
+            raise ValueError(f"不支持的工程文件版本：{version!r}；当前支持 1/2")
+        kind = d.get("kind")
+        params = d.get("params")
+        if not isinstance(kind, str) or not isinstance(params, dict):
+            raise ValueError("工程文件缺少字符串 kind 或对象 params")
+        provenance = dict(d.get("provenance") or {})
+        if version == 1:
+            provenance["migrated_from_version"] = 1
+        else:
+            if d.get("schema") != PROJECT_SCHEMA:
+                raise ValueError(f"工程文件 schema 应为 {PROJECT_SCHEMA!r}")
+            if d.get("units") != PROJECT_INPUT_UNITS:
+                raise ValueError("工程文件单位声明与当前版本不一致，拒绝猜测换算")
+            payload = {
+                "schema": PROJECT_SCHEMA,
+                "schema_version": PROJECT_SCHEMA_VERSION,
+                "kind": kind,
+                "dimension": d.get("dimension"),
+                "params": params,
+                "units": d.get("units"),
+            }
+            expected = sha256_bytes(canonical_json_bytes(payload))
+            if verify_integrity and d.get("content_sha256") != expected:
+                raise ValueError("工程文件内容哈希不匹配：文件被修改或损坏；"
+                                 "人工编辑后可显式 verify_integrity=False 读取并重存")
+        return cls(kind=kind, params=params, dimension=d.get("dimension"),
+                   provenance=provenance)
+
+    @classmethod
+    def load(cls, path: str | Path, *,
+             verify_integrity: bool = True) -> "ModelDoc":
+        try:
+            d = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"工程文件无法读取：{type(exc).__name__}: {exc}") from exc
+        return cls.from_dict(d, verify_integrity=verify_integrity)
 
     # ------------------------------------------------------------ 构造入口
 
@@ -2998,6 +3058,12 @@ class ModelDoc:
         与 notes，由 `validate()` / `solve()` 拒绝，避免静默按单一体系求解。
         """
         doc, source, diag = cls._parse_text(text, prev, llm_config, hint, dim_hint)
+        doc.provenance.update({
+            "source": str(source),
+            "input_sha256": sha256_text(text or ""),
+        })
+        if prev is not None:
+            doc.provenance["parent_content_sha256"] = prev.content_sha256
         if _COMBO_ARCH_RE.search(text or ""):
             doc.params["combo_system"] = True
             doc.params["combo_kind"] = "BEAM_ARCH"

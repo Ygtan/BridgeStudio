@@ -91,6 +91,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from artifact_lineage import (RESULT_SCHEMA, RESULT_SCHEMA_VERSION,
+                              build_run_manifest, result_lineage_summary,
+                              write_run_manifest)
 import capacity_2d
 import capacity_axial_2d
 import combination
@@ -344,6 +347,28 @@ class Solve2DResult:
         import hashlib
 
         return hashlib.sha1(self.dat_text.encode("utf-8")).hexdigest()[:12]
+
+    def to_dict(self) -> dict[str, Any]:
+        """结果契约摘要（JSON 可序列化）；大表继续由现有专用接口读取。"""
+        lineage = self.lineage_status()
+        return {
+            "schema": RESULT_SCHEMA,
+            "schema_version": RESULT_SCHEMA_VERSION,
+            "kind": self.kind, "title": self.title, "solver": self.solver,
+            "dat_path": self.dat_path, "fingerprint": self.fingerprint,
+            "stats": dict(self.stats),
+            "n_final_beam": len(self.final_beam),
+            "n_final_disp": len(self.final_disp),
+            "n_live_beam": len(self.live_beam),
+            "n_combinations": len(self.combinations()) if self.final_beam else 0,
+            "diagnostics": list(self.diagnostics), "lineage": lineage,
+        }
+
+    def lineage_status(self, *, expected_analysis_options: dict[str, Any] | None = None
+                       ) -> dict[str, Any] | None:
+        return result_lineage_summary(
+            self.dat_path,
+            expected_analysis_options=expected_analysis_options)
 
     def combinations(self) -> list[combination.BeamCombo]:
         """JTG D60 基本/频遇/准永久三种组合。无成桥态内力时返回空表。"""
@@ -1355,6 +1380,51 @@ def solve_2d(
     #    任何求解/组合输入；默认关闭，既有算例与报告逐位不变。
     if diagram_tables:
         res.diagram = {"status": "ok", "source": dg_tables.SOURCE}
+
+    # 统一运行血缘：记录实际 `.dat`、主求解器二进制、同 stem 产物和全部
+    # 分析开关。清单失败不抹掉已经得到的数值结果，但会在 diagnostic 明说。
+    try:
+        primary_result = out / (dat_path.stem + ".result")
+        artifacts = sorted(
+            p for p in out.glob(dat_path.stem + "*")
+            if p.is_file() and p.resolve() != dat_path.resolve()
+            and p.name != "run_manifest.json")
+        solver_path = _find_exe(res.solver) if res.solver else None
+        manifest = build_run_manifest(
+            status="success",
+            input_path=dat_path,
+            solver_path=solver_path,
+            result_path=primary_result if primary_result.is_file() else None,
+            artifacts=artifacts,
+            fields={
+                "pipeline": "2d_bridge",
+                "solver_key": "2d",
+                "analysis_options": {
+                    "compact_dat": bool(compact_dat),
+                    "modal": bool(modal),
+                    "modal_detail": bool(modal_detail),
+                    "strength": bool(strength),
+                    "capacity": bool(capacity),
+                    "axial_capacity": bool(axial_capacity),
+                    "loss_detail": bool(loss_detail),
+                    "stage_loss_detail": bool(stage_loss_detail),
+                    "stage_force_detail": bool(stage_force_detail),
+                    "newton_detail": bool(newton_detail),
+                    "length_detail": bool(length_detail),
+                    "opt_detail": bool(opt_detail),
+                    "camber_iterate": bool(camber_iterate),
+                    "feedback": bool(feedback),
+                    "stage_iterate": bool(stage_iterate),
+                    "backward_stages": bool(backward_stages),
+                    "diagram_tables": bool(diagram_tables),
+                },
+            },
+        )
+        write_run_manifest(out, manifest)
+    except OSError as exc:
+        res.diagnostics.append(
+            f"运行血缘清单未写出（{type(exc).__name__}: {exc}）；"
+            "本次数值结果不受影响")
     return res
 
 

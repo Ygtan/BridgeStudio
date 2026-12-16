@@ -1,0 +1,11 @@
+# Windows / Python 3.13 评审机验证版本（2026-12-16）
+# 仅锁定直接依赖；全新部署应在独立虚拟环境中安装后再保存完整 pip freeze。
+anastruct==1.7.1
+streamlit==1.45.1
+matplotlib==3.10.0
+pydantic==2.10.3
+numpy==2.4.3
+plotly==5.24.1
+requests==2.32.3
+python-docx==1.2.0
+pypdf==7.1.0

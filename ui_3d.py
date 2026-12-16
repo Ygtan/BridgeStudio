@@ -27,6 +27,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import os
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +46,15 @@ SS_RESULT = "r3d_result"
 SS_FIGURES = "r3d_figures"
 SS_REPORT = "r3d_report"
 SS_WORKBENCH_FP = "r3d_workbench_fp"
+RUNS_ROOT = Path(os.environ.get("BRIDGESTUDIO_RUN_ROOT", "out")) / "runs"
+
+
+def _result_dir(res: SolveResult, suffix: str = "") -> Path:
+    """返回本次不可变结果专属目录，禁止回报到按桥型共享的路径。"""
+    raw = str(getattr(res, "dat_path", "") or "")
+    base = (Path(raw).resolve().parent if raw else
+            RUNS_ROOT / uuid.uuid4().hex / str(getattr(res, "kind", "result")))
+    return base / suffix if suffix else base
 
 
 # ---------------------------------------------------------------- 小工具
@@ -76,14 +87,18 @@ def _csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
 def _checks_block(res: SolveResult, model: Any) -> None:
     """校核清单：一条一行，不通过的红字。"""
     checks = res.checks(model)
-    bad = [c for c in checks if not c.passed]
+    bad = [c for c in checks if c.status in ("fail", "warning")]
     if not checks:
         st.caption("本次求解没有产出可判定的校核项。")
         return
-    head = f"工程校核：{len(checks) - len(bad)}/{len(checks)} 通过"
-    (st.error if bad else st.success)(head)
+    n_pass = sum(c.status == "pass" for c in checks)
+    n_info = sum(c.status == "info" for c in checks)
+    head = (f"工程校核：{n_pass} 项通过，{len(bad)} 项需关注，"
+            f"{n_info} 项仅说明")
+    (st.warning if bad else st.info if n_pass == 0 else st.success)(head)
+    icons = {"pass": "✅", "warning": "⚠️", "fail": "❌", "info": "ℹ️"}
     for c in checks:
-        icon = "✅" if c.passed else ("⚠️" if c.level == "warn" else "❌")
+        icon = icons[c.status]
         st.markdown(f"{icon} **{c.name}** — {c.detail}")
 
 
@@ -163,10 +178,10 @@ def _figures_block(doc: ModelDoc, res: SolveResult) -> None:
     按结果指纹缓存：Streamlit 每次交互都会重跑脚本，重新生成 5 张 matplotlib
     图要 1 s 左右，而结果没变时图也不会变。
     """
-    key = (res.fingerprint, res.kind)
+    key = (res.fingerprint, res.kind, str(getattr(res, "dat_path", "")))
     cached = st.session_state.get(SS_FIGURES)
     if not cached or cached[0] != key:
-        figs = build_figures(res, doc.model, Path("out") / doc.kind / "report")
+        figs = build_figures(res, doc.model, _result_dir(res, "report"))
         st.session_state[SS_FIGURES] = (key, figs)
         cached = st.session_state[SS_FIGURES]
     figs = cached[1]
@@ -249,7 +264,7 @@ def _scene_block(doc: ModelDoc, res: SolveResult) -> None:
     if c5.button("生成可旋转视图 (.html)", key=f"v3d_html_{fp}",
                  help="内联 plotly.js 的单文件，约 4 MB，双击即可打开"):
         try:
-            p = V.write_html(scene, Path("out") / doc.kind / "report" / "view_3d.html",
+            p = V.write_html(scene, _result_dir(res, "report") / f"view_3d_{fp}.html",
                              title=f"{res.title or doc.kind_label} · {labels[fk]}")
             st.session_state["v3d_html_path"] = str(p)
         except Exception as e:                     # noqa: BLE001
@@ -288,7 +303,9 @@ def _interop_block(doc: ModelDoc) -> None:
                  help="节点、单元、材料、截面、约束与荷载工况；车道荷载与施工阶段"
                       "不在 MCT 的范围内，会逐条列出"):
         try:
-            p = Path("out") / doc.kind / "export" / f"{doc.kind}.mct"
+            _export_dir = RUNS_ROOT / "exports" / uuid.uuid4().hex
+            _export_dir.mkdir(parents=True, exist_ok=False)
+            p = _export_dir / f"{doc.kind}.mct"
             warns = mct_io.write_mct(doc.model, p)
             st.session_state["mi_export"] = {
                 "path": str(p), "warnings": warns, "fp": _doc_fp(doc)}
@@ -357,6 +374,19 @@ def _interop_block(doc: ModelDoc) -> None:
     _c1.download_button("写出 FEM-Eigen .dat", data=imp.model.to_dat().encode("utf-8"),
                         file_name=f"{up.name.rsplit('.', 1)[0]}.dat",
                         mime="text/plain", key="mi_dl_dat")
+    try:
+        from imported_project import ImportedProject
+        _ip = ImportedProject.from_model(
+            imp.model, source_format="mct", source_name=up.name,
+            source_bytes=up.getvalue(),
+            report={"errors": list(imp.errors), "warnings": list(imp.warnings),
+                    "losses": list(imp.losses), "notes": list(imp.notes)})
+        _c1.download_button(
+            "保存导入工程 (.json)", data=_ip.to_bytes(),
+            file_name=f"{up.name.rsplit('.', 1)[0]}.bridge-import.json",
+            mime="application/json", key="mi_dl_project")
+    except Exception as _pe:                       # noqa: BLE001
+        _c1.caption(f"导入工程包暂不能保存：{type(_pe).__name__}: {_pe}")
     if _c2.button("用本内核试算（恒载静力）", key="mi_solve_btn"):
         from solver_3d import solve as _solve
 
@@ -365,7 +395,7 @@ def _interop_block(doc: ModelDoc) -> None:
                 st.session_state["mi_result"] = {
                     "fp": _bytes_fp(up.getvalue()),   # 绑定当次上传
                     "res": _solve(imp.model, kind="grillage3d",
-                                  out_dir="out/interop"),
+                                  out_dir=str(RUNS_ROOT / "interop" / uuid.uuid4().hex)),
                 }
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop("mi_result", None)
@@ -382,6 +412,46 @@ def _interop_block(doc: ModelDoc) -> None:
         _k[1].metric("成桥挠度", f"{_dz * 1000:.2f} mm")
         _k[2].metric("自由度", str(_r.stats.get("dofs", "—")))
         c2.caption("试算只算恒载（车道荷载不在 MCT 里），结果不参与本页的校核与组合。")
+
+    # 已保存的导入工程包：帮助确认“原 APDL/MCT 文件如何恢复”，不与参数化工程混用。
+    st.markdown("**打开已保存的 MCT / APDL 导入工程**")
+    _saved = st.file_uploader(
+        "打开已保存的 MCT / APDL 导入工程（显式网格 JSON）",
+        type=["json"], key="imported_project_upload")
+    if _saved is not None:
+        try:
+            from imported_project import ImportedProject
+            _proj = ImportedProject.loads(_saved.getvalue())
+            _im = _proj.model
+            st.caption(
+                f"来源 {_proj.source_format} · {_proj.source_name or '未记名'} · "
+                f"{len(_im.nodes)} 节点 / {len(_im.elements)} 单元 · "
+                f"内容 {_proj.content_sha256[:12]}…")
+            _sc1, _sc2 = st.columns([1.2, 1.0])
+            _sc1.download_button(
+                "写出 FEM-Eigen .dat", data=_im.to_dat().encode("utf-8"),
+                file_name="imported_project.dat", mime="text/plain",
+                key="saved_import_dl_dat")
+            if _sc2.button("用本内核试算（恒载静力）", key="saved_import_solve"):
+                from solver_3d import solve as _solve
+                try:
+                    st.session_state["imported_saved_result"] = {
+                        "fp": _bytes_fp(_saved.getvalue()),
+                        "res": _solve(_im, kind="grillage3d", out_dir=str(
+                            RUNS_ROOT / "saved_import" / uuid.uuid4().hex)),
+                    }
+                except Exception as exc:           # noqa: BLE001
+                    st.session_state.pop("imported_saved_result", None)
+                    st.error(f"试算失败：{exc}")
+            _ir = st.session_state.get("imported_saved_result")
+            if (_ir and _ir.get("fp") == _bytes_fp(_saved.getvalue())
+                    and _ir["res"].final_beam and _ir["res"].final_disp):
+                _sr = _ir["res"]
+                _mmax = max(abs(v.get("My", 0.0))
+                            for v in _sr.final_beam.values())
+                st.success(f"复算完成：控制弯矩 |My|={_mmax / 1e3:,.0f} kN·m")
+        except Exception as exc:                   # noqa: BLE001
+            st.error(f"导入工程读取失败：{exc}")
 
 
 # ---------------------------------------------------------------- APDL 只读导入
@@ -470,6 +540,20 @@ def _apdl_import_block(doc: ModelDoc) -> None:
         "写出 FEM-Eigen .dat", data=result.to_dat().encode("utf-8"),
         file_name=f"{up.name.rsplit('.', 1)[0]}.dat",
         mime="text/plain", key="apdl_dl_dat")
+    try:
+        from imported_project import ImportedProject
+        _aip = ImportedProject.from_model(
+            m, source_format="apdl", source_name=up.name,
+            source_bytes=up.getvalue(),
+            report={"rejected": list(rep.rejected),
+                    "ignored": dict(rep.ignored), "warnings": list(rep.warnings),
+                    "read": dict(rep.read)})
+        _c1.download_button(
+            "保存导入工程 (.json)", data=_aip.to_bytes(),
+            file_name=f"{up.name.rsplit('.', 1)[0]}.bridge-import.json",
+            mime="application/json", key="apdl_dl_project")
+    except Exception as _pe:                       # noqa: BLE001
+        _c1.caption(f"导入工程包暂不能保存：{type(_pe).__name__}: {_pe}")
     if _c2.button("用本内核试算（恒载静力）", key="apdl_solve_btn"):
         from solver_3d import solve as _solve
 
@@ -478,7 +562,7 @@ def _apdl_import_block(doc: ModelDoc) -> None:
                 st.session_state["apdl_result"] = {
                     "fp": _bytes_fp(up.getvalue()),   # 绑定当次上传
                     "res": _solve(m, kind="grillage3d",
-                                  out_dir="out/apdl_import"),
+                                  out_dir=str(RUNS_ROOT / "apdl_import" / uuid.uuid4().hex)),
                 }
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop("apdl_result", None)
@@ -511,7 +595,10 @@ def _opt_block(doc: ModelDoc, res: SolveResult) -> None:
             try:
                 from cable_opt import run_opt_round
 
-                opt = run_opt_round(doc.model, res, out_dir=f"out/{doc.kind}/opt")
+                _run_dir = (Path(res.dat_path).parent
+                            if getattr(res, "dat_path", "") else
+                            RUNS_ROOT / uuid.uuid4().hex / doc.kind)
+                opt = run_opt_round(doc.model, res, out_dir=str(_run_dir / "opt"))
                 st.session_state["r3d_opt"] = {"fp": res.fingerprint, "opt": opt}
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop("r3d_opt", None)
@@ -571,15 +658,16 @@ def _report_block(doc: ModelDoc, res: SolveResult) -> None:
                 _opt = st.session_state.get("r3d_opt")
                 _opt_payload = (_opt.get("opt") if _opt and _opt.get("fp") == res.fingerprint
                                 else None)
+                _report_dir = _result_dir(res, "report")
                 rep = build_document(res, doc.model, project=res.title,
-                                     out_dir=Path("out") / doc.kind / "report",
+                                     out_dir=_report_dir,
                                      kind_label=KIND_LABELS.get(doc.kind),
                                      opt=_opt_payload,
                                      # 无应力曲率明细：求解期已把内核原文挂在
                                      # 结果上（只有带 K0Y/K0Z 的模型才有）。
                                      # 空串传 None，报告层据此不出该章。
                                      curvature_txt=(res.curvature_txt or None))
-                _out = Path("out") / doc.kind / "report"
+                _out = _report_dir
                 _stem = f"{doc.kind}_report"
                 # 三件套先落盘，PDF 单独打印：一次浏览器失败只降级这一个
                 # 出口（pdf_error + st.warning），其余三种照常可下载。
@@ -806,7 +894,8 @@ def _inverse_block(doc: ModelDoc, res: SolveResult) -> None:
                 r = solve_inverse(
                     model, variables, targets, max_iter=int(max_iter),
                     tol=1e-4, reg=float(reg),
-                    out_dir=f"out/{doc.kind}/inverse", dat_name="inv3d.dat")
+                    out_dir=str(RUNS_ROOT / "inverse" / uuid.uuid4().hex),
+                    dat_name="inv3d.dat")
             st.session_state["inv3d_state"] = dict(
                 r=r, variables=variables, ginfo=ginfo, fp=res.fingerprint,
                 target_mm=float(target_mm), mode=mode,
@@ -889,7 +978,7 @@ def _cable_extras(doc: ModelDoc, res: SolveResult) -> None:
                 out = build_cable_report(
                     model=doc.model, info=doc.info,
                     res=res.as_legacy_dict(), params=p,
-                    out_path=f"out/cable/report_{res.fingerprint}.docx",
+                    out_path=str(_result_dir(res, "report") / f"report_{res.fingerprint}.docx"),
                     project=res.title or "双塔三跨斜拉桥")
                 st.session_state["cb_report_path"] = str(out)
             except Exception as e:                  # noqa: BLE001
@@ -907,7 +996,8 @@ def _cable_extras(doc: ModelDoc, res: SolveResult) -> None:
     else:
         c2.caption("计算书内的表格与界面显示逐项一致：同一个 SolveResult。")
 
-    _export_block(doc, res, out_dir="out/cable/export", stem="cable", key="cb")
+    _export_block(doc, res, out_dir=str(_result_dir(res, "export")),
+                  stem="cable", key="cb")
 
 
 def _susp_extras(doc: ModelDoc, res: SolveResult) -> None:
@@ -931,9 +1021,9 @@ def _susp_extras(doc: ModelDoc, res: SolveResult) -> None:
                 out = build_suspension_report(
                     model=doc.model, info=doc.info, res=res,
                     params=dict(doc.params),
-                    out_path=f"out/susp/report_{res.fingerprint}.docx",
+                    out_path=str(_result_dir(res, "report") / f"report_{res.fingerprint}.docx"),
                     project=res.title or res.kind_label,
-                    fig_dir=f"out/susp/figs_{res.fingerprint}")
+                    fig_dir=str(_result_dir(res, "report") / f"figs_{res.fingerprint}"))
                 st.session_state["susp_report_path"] = str(out)
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop("susp_report_path", None)
@@ -952,7 +1042,8 @@ def _susp_extras(doc: ModelDoc, res: SolveResult) -> None:
 
     # 悬索桥的导出与斜拉桥共用同一段代码，但目录与文件名分开：
     # out/susp/export/susp.ans，不与 out/cable/export/cable.* 互相覆盖。
-    _export_block(doc, res, out_dir="out/susp/export", stem="susp", key="susp")
+    _export_block(doc, res, out_dir=str(_result_dir(res, "export")),
+                  stem="susp", key="susp")
 
 
 # ---------------------------------------------------------------- 主入口
@@ -1025,7 +1116,8 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
         with st.spinner("构建模型 → 导出 .dat → 调用内核 …"):
             try:
                 _opts = wc.solve_options(cfg)
-                _res = doc.solve(out_dir=f"out/{doc.kind}",
+                _run_dir = RUNS_ROOT / uuid.uuid4().hex / doc.kind
+                _res = doc.solve(out_dir=str(_run_dir),
                                  diagram_tables=_opts["diagram_tables"])
                 st.session_state[SS_RESULT] = _res
                 st.session_state[SS_WORKBENCH_FP] = wc.dump_config(cfg)
@@ -1049,6 +1141,12 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
     if str(st.session_state.get(SS_WORKBENCH_FP, "")) != wc.dump_config(cfg):
         st.warning("高级输入配置已修改，结果来自上一次求解，已隐藏。请重新点求解。")
         return
+    _expected_opts = {"diagram_tables": bool(wc.solve_options(cfg)["diagram_tables"])}
+    _lineage = res.lineage_status(expected_analysis_options=_expected_opts)
+    if _lineage is not None and not _lineage.get("verified"):
+        st.warning("求解器二进制、产物或分析选项与本次运行清单不一致，旧结果已隐藏。"
+                   "请重新求解；原清单仍保留在本次运行目录中供核查。")
+        return
 
     # ---- 三方复核导出（ANSYS APDL / Abaqus / MIDAS）--------------------
     # 求解完成后立刻可见：放在指标卡之前，避免用户只看到 FEM-Eigen 的 .dat
@@ -1058,7 +1156,7 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
         with st.container():
             st.markdown("**三方复核导出（ANSYS APDL / Abaqus / MIDAS）**")
             _export_block(doc, res,
-                          out_dir=f"out/{doc.kind}/export",
+                          out_dir=str(Path(res.dat_path).parent / "export"),
                           stem=doc.kind, key=f"{doc.kind}")
 
     # ---- 本次生效的专项分析（温度 / 剪切 / 稳定 / CE / κ0 / 徐变 / 优化）----

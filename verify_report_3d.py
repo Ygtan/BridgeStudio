@@ -43,6 +43,7 @@ from solver_3d import solve  # noqa: E402
 import report_3d as R  # noqa: E402
 
 PASS: list[tuple[str, bool, str]] = []
+OUT_ROOT = Path(os.environ.get("BRIDGESTUDIO_VERIFY_OUT", "out/verify_report"))
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
@@ -112,8 +113,9 @@ def main() -> int:
     reps = {}
     for kind, model in cases:
         print(f"\n[{kind}]")
-        res = solve(model, kind=kind, out_dir=f"out/verify_report/{kind}")
-        rep = R.build_document(res, model, out_dir=f"out/verify_report/{kind}")
+        out_kind = OUT_ROOT / kind
+        res = solve(model, kind=kind, out_dir=str(out_kind))
+        rep = R.build_document(res, model, out_dir=str(out_kind))
         reps[kind] = (rep, res, model)
 
         kinds = [b["type"] for b in rep.blocks]
@@ -169,7 +171,7 @@ def main() -> int:
                   rep.figures["girder_live"].caption
                   if "girder_live" in rep.figures else "缺")
 
-        paths = R.write_all(rep, f"out/verify_report/{kind}",
+        paths = R.write_all(rep, str(out_kind),
                             stem=f"{kind}_report", pdf=has_pdf)
         check("HTML / Word / CSV 三件套都写出来了",
               all(Path(paths[k]).exists() and Path(paths[k]).stat().st_size > 2000
@@ -254,8 +256,12 @@ def main() -> int:
               html.count("<tr>") >= rows_html + len(rep.checks()),
               f"tr={html.count('<tr>')} vs 明细 {rows_html} + 校核 {len(rep.checks())}")
         bad = [c for c in rep.checks() if not c.passed]
-        check("HTML 结论标记与 checks 一致（不通过数）",
-              html.count("不通过") == len(bad), f"{html.count('不通过')} vs {len(bad)}")
+        n_fail = sum(c.status == "fail" for c in rep.checks())
+        n_warn = sum(c.status == "warning" for c in rep.checks())
+        check("HTML 结论标记与 checks 一致（不通过/提示各自计数）",
+              html.count("<span class='ng'>不通过</span>") == n_fail
+              and html.count("<span class='warn'>提示</span>") == n_warn,
+              f"不通过 {n_fail} / 提示 {n_warn}")
         first = rep.metrics()[0]
         check("HTML 含首张指标卡的数值", first.value in html, f"{first.label}={first.value}")
 
@@ -318,8 +324,8 @@ def main() -> int:
     # 单独起一个带车道荷载的模型：`cases` 里那个没有 LANE_3D，走的是
     # "缺项就说缺" 的分支，两条路径都得守。
     ml = build_box_grillage_3d(staged=True, lane_code="JTG_D60")
-    resl = solve(ml, out_dir="out/verify_report/combo")
-    repl = R.build_document(resl, ml, out_dir="out/verify_report/combo")
+    resl = solve(ml, out_dir=str(OUT_ROOT / "combo"))
+    repl = R.build_document(resl, ml, out_dir=str(OUT_ROOT / "combo"))
     tabsl = repl.tables
     check("三张组合表齐全", {"combo_coef", "combo_summary", "combo_ultimate"}
           <= set(tabsl), str(sorted(set(tabsl) & {"combo_coef", "combo_summary",
@@ -413,7 +419,7 @@ def main() -> int:
                        {"type": "note", "text": "表注里也有**粗体**，不能把星号印出来"}],
                    meta=[("桥型", "三维梁格")])
     # 故障注入用例只要三件套：不重复启动浏览器，也顺带守住 pdf=False 开关
-    paths = R.write_all(rep, "out/verify_report/inject", stem="inject",
+    paths = R.write_all(rep, str(OUT_ROOT / "inject"), stem="inject",
                         pdf=False)
     check("pdf=False 显式关掉 PDF 出口", "pdf" not in paths, str(sorted(paths)))
     html = Path(paths["html"]).read_text(encoding="utf-8")
@@ -438,7 +444,7 @@ def main() -> int:
             _said = str(e)
         check("指定了不存在的浏览器 → 明确报错并给出环境变量名",
               "不存在" in _said and R.PDF_BROWSER_ENV in _said, _said[:80])
-        target = Path("out/verify_report/inject/should_not_exist.pdf")
+        target = OUT_ROOT / "inject" / "should_not_exist.pdf"
         target.write_bytes(b"OLD-PDF-STUB")
         try:
             R.write_pdf(rep, target)
@@ -461,12 +467,12 @@ def main() -> int:
     empty = SolveResult(kind="cable_stayed", stats={}, disp={}, beam={},
                         cables=[], camber={})
     check("无位移时不出位移图",
-          "deflection" not in R.figures(empty, cases[1][1], "out/verify_report/inject"),
-          str(sorted(R.figures(empty, cases[1][1], "out/verify_report/inject"))))
+          "deflection" not in R.figures(empty, cases[1][1], str(OUT_ROOT / "inject")),
+          str(sorted(R.figures(empty, cases[1][1], str(OUT_ROOT / "inject")))))
     check("无索时不出索力图",
-          "tension" not in R.figures(empty, cases[1][1], "out/verify_report/inject"))
+          "tension" not in R.figures(empty, cases[1][1], str(OUT_ROOT / "inject")))
     check("无梁端内力时不出成桥态梁内力图",
-          "girder" not in R.figures(empty, cases[1][1], "out/verify_report/inject"))
+          "girder" not in R.figures(empty, cases[1][1], str(OUT_ROOT / "inject")))
 
     n_pass = sum(1 for _, ok, _ in PASS if ok)
     print("\n" + "=" * 78)

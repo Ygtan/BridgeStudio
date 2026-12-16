@@ -19,6 +19,9 @@
 > 本机现存的历史副本（备份 / 导出包 / 独立包）与换机后最小复现步骤见 **`REPRODUCE.md`**；
 > paths 解析统一走 `cases/env_config.py` + `cases/config.local.json`。
 > **2026-12-01 MIDAS 状态（含 B 类 3D）**：2D 平面梁 10 个算例（含 CB05 弹性支承）与 3D 线弹性静力 10 个算例已完成第三方数值对拍（2D 10/10 PASS、3121 项；3D 10/10 PASS、3198 项；均 0 失败），详见 `cases/midas_validation_report.md`；施工/成桥态、非线性路径与自定义动力单元仍未逐项对拍。
+> **2026-12-16 阶段 0 可信修复**：单梁/2D/3D 界面改用独立作业目录；求解器必须返回 0 且结果结构、数值有限才接受，失败不再继承旧 `.result`；每次作业写出输入/求解器/输出哈希清单。`BeamCombo` 已纳入活载轴力 `NMin/NMax`，各分量包络角点明确标为保守上界（不是并发设计值）；`Check.status` 区分通过/提示/不通过/说明，说明项不再计入通过。Midas 客户端恢复 TLS 校验，Word 路径改走环境变量；FEM 直接输入开始拒绝重复/非有限编号。守卫见 `verify_reliability_hardening.py`。
+> **2026-12-16 阶段 1 第一批契约**：`ModelDoc` 工程文件升为 `bridgestudio.project` v2，声明输入单位、规范内容 SHA-256 和来源血缘；v1 可迁移，v2 默认拒绝被改动但未更新哈希的内容，保存采用原子替换。单梁/2D/3D 共用 `artifact_lineage.py` 写运行清单，2D 也记录求解器与同批产物；`SolveResult.to_dict` / `Solve2DResult.to_dict` 携带结果模式 v2 并回验清单哈希。界面侧栏可保存/打开工程文件。守卫见 `verify_phase1_contracts.py`。
+> **2026-12-16 阶段 1 第二批基础**：界面每次重绘回验结果清单，求解器二进制、结果/附件或分析选项变化会隐藏旧缓存；MCT/APDL 导入的 `ModelSpec3D` 显式网格另存为 `bridgestudio.imported_model` v1 工程包，保留来源文件哈希、提示/告警与完整 `.dat` 可逆往返，并可在三维互导面板重新打开和试算。
 
 ## 契约
 

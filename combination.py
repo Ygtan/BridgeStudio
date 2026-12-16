@@ -91,17 +91,13 @@ ALL: tuple[ComboSpec, ...] = (ULTIMATE, FREQUENT, QUASI)
 class BeamCombo:
     """一种组合下的梁端内力。
 
-    `rows[(单元, 端)] = {"N","MyMin","MyMax","VzMin","VzMax"}`（N·m / N）。
-    弯矩保留 min/max 两侧：活载本身是包络，两端极值对应不同的车辆位置。
+    `rows[(单元, 端)] = {"NMin","NMax","MyMin","MyMax","VzMin","VzMax"}`
+    （N·m / N）。六个分量都是「恒载单值 + 活载同号侧包络」的组合结果。
 
-    **本组合口径的轴力只有单值 N，且只含恒载项。** 内核其实已按每单元每端
-    登记 `FORCE/N`，把活载轴力包络 `NMin/NMax` 写进 `_envelope_lane1.txt`，
-    BS 也解析进了 `live_beam`；但本层按 12 角点应力验算的历史口径只取
-    `q.get("N", 0.0)`（键名不匹配，恒取 0），故组合里 N 只有 γ_G·N_G。
-    这是「本层没消费」，不是「内核没算」：压弯 / 轴压见独立 opt-in 层
-    `capacity_axial_2d.py`（FE 零改动、默认路径一字不动）。对自锚式悬索桥
-    梁轴力 ≈ 0.998H，活载会改变 H；`has_axial_live` 恒 False 只反映本层
-    口径，界面与报告必须如实说出，不得据此推断内核能力。
+    早期版本漏消费活载轴力 `NMin/NMax`，使受轴力构件少算效应；这里已修正。
+    各分量分别取移动荷载极值，**不保证六个极值来自同一车辆位置**。因此
+    N×My×Vz 的角点枚举是保守包络上界，精细的并发设计值仍需内核保留每个
+    加载位置的状态向量。报告不得把这个上界描述为某一真实加载状态。
     """
 
     spec: ComboSpec
@@ -115,17 +111,17 @@ class BeamCombo:
     def worst(self, comp: str = "My") -> tuple[tuple[int, str], float] | None:
         """|分量| 最大的截面 → ((单元, 端), 值)。
 
-        `comp="N"` 时按单值处理：轴力在组合里只有一个数，没有 Min/Max 的
-        两侧之分（本层不消费活载轴力包络，见类文档）。
+        `comp="N"` 同时检查轴力包络两侧，返回绝对值较大的组合值。
         """
         if comp == "N":
             best_n: tuple[tuple[int, str], float] | None = None
             for key, v in self.rows.items():
-                val = v.get("N")
-                if val is None:
-                    continue
-                if best_n is None or abs(val) > abs(best_n[1]):
-                    best_n = (key, val)
+                vals = ([v["NMin"], v["NMax"]]
+                        if "NMin" in v or "NMax" in v
+                        else ([v["N"]] if "N" in v else []))
+                for val in vals:
+                    if best_n is None or abs(val) > abs(best_n[1]):
+                        best_n = (key, val)
             return best_n
 
         lo, hi = f"{comp}Min", f"{comp}Max"
@@ -226,13 +222,18 @@ def beam_combinations(res: Any) -> list[BeamCombo]:
     if not final:
         return []
     has_live = bool(live)
-    # 本层按 12 角点应力口径只消费 My/Vz 与恒载单值 N。内核其实已写出
-    # 活载轴力包络 NMin/NMax（fem_2d.cpp::defaultEnvelopeSpecs），但为了
-    # 不改默认计算书数值，这里保持历史口径；压弯 / 轴压由独立 opt-in 层
-    # capacity_axial_2d.py 直接消费 NMin/NMax，不走本函数。
-    # 下面的判定只看单值键 "N"（而非 "NMin"/"NMax"），故恒为 False：
-    # 这是本组合层的口径标记，不代表内核有没有算活载轴力。
-    has_axial_live = any("N" in (v or {}) for v in live.values())
+    # 新结果使用 NMin/NMax；同时兼容只给单值 N 的旧解析器结果。
+    def live_span(q: dict[str, float], comp: str) -> tuple[float, float] | None:
+        lo_k, hi_k = f"{comp}Min", f"{comp}Max"
+        if lo_k in q or hi_k in q:
+            return float(q.get(lo_k, q.get(hi_k, 0.0))), float(q.get(hi_k, q.get(lo_k, 0.0)))
+        if comp in q:
+            val = float(q[comp])
+            return val, val
+        return None
+
+    has_axial_live = any(live_span((v or {}), "N") is not None
+                         for v in live.values())
     out: list[BeamCombo] = []
     for spec in ALL:
         rows: dict[tuple[int, str], dict[str, float]] = {}
@@ -240,9 +241,11 @@ def beam_combinations(res: Any) -> list[BeamCombo]:
             q = live.get(key) or {}
             # G 是单值；Q 是影响线包络，两侧分别叠加。同截面同分量相加，
             # 不跨端、不跨分量。
+            gn = float(g.get("N", 0.0))
+            qn = live_span(q, "N") or (0.0, 0.0)
             rows[key] = {
-                "N": spec.gamma_g * g.get("N", 0.0)
-                     + spec.gamma_q * q.get("N", 0.0),
+                "NMin": spec.gamma_g * gn + spec.gamma_q * qn[0],
+                "NMax": spec.gamma_g * gn + spec.gamma_q * qn[1],
                 "MyMin": spec.gamma_g * g.get("My", 0.0) + spec.gamma_q * q.get("MyMin", 0.0),
                 "MyMax": spec.gamma_g * g.get("My", 0.0) + spec.gamma_q * q.get("MyMax", 0.0),
                 "VzMin": spec.gamma_g * g.get("Vz", 0.0) + spec.gamma_q * q.get("VzMin", 0.0),
@@ -346,8 +349,10 @@ def beam_table(combo: BeamCombo, limit: int = 0) -> dict[str, Any]:
         "title": f"{combo.spec.name}：梁端弯矩与剪力",
         "note": ("弯矩以 kN·m、剪力以 kN 计；「端」列指出该极值出现在单元的 "
                  "i 端还是 j 端。活载侧取自 JTG D60 车道荷载影响线包络"
-                 "（一辆车队沿桥逐位置布载后取最不利）。轴力 N 在同一截面上"
-                 "是单值、且只含恒载项，故不在此表逐行列，见汇总表。"
+                 "（一辆车队沿桥逐位置布载后取最不利）。轴力 N 的 Min/Max 两侧"
+                 "已进入组合和应力验算；本表按单元汇总弯矩与剪力，轴力控制值见"
+                 "汇总表。各分量的极值不保证来自同一车辆位置，角点验算为保守"
+                 "包络上界，容量设计应采用保留并发状态的结果。"
                  + (("模型定义了车道荷载，但纯 TRUSS 模型无梁内力包络，表中只有恒载项。"
                      if combo.lane_defined else
                      "模型未定义车道荷载，表中只有恒载项。")
@@ -391,9 +396,9 @@ def summary_table(combos: list[BeamCombo], disps: list[DispCombo]) -> dict[str, 
             note += ("本模型未定义车道荷载（*LANE_3D），表中组合值只有恒载项，"
                      "不是组合值。")
     elif combos and not combos[0].has_axial_live:
-        note += ("轴力列只含恒载贡献（γ_G·N_G）：本内核的活载包络只输出弯矩"
-                 "与剪力，不输出活载轴力。对自锚式悬索桥、系杆拱这类靠轴力"
-                 "受力的结构，实际轴力会略大于表中值。")
+        note += ("轴力列只含恒载贡献（γ_G·N_G）：本次求解结果没有提供可用的"
+                 "活载轴力包络。对自锚式悬索桥、系杆拱这类靠轴力受力的结构，"
+                 "该列不能当作完整组合轴力。")
     return {
         "title": "荷载组合控制值汇总",
         "note": note,

@@ -208,18 +208,11 @@ def correction() -> None:
           'slot["NMin"], slot["NMax"] = lo, hi' in s2d)
     check("BS 在车道求解后读入 _envelope_lane1.txt",
           '"_envelope_lane1.txt"' in s2d and "res.live_beam = _parse_lane_envelope" in s2d)
-    check("过时注释已改成如实口径（本层没消费，不是内核没算）",
-          "本层没消费" in comb and "不是「内核没算」" in comb)
-    check("combination 注释点名 FORCE/N 与 _envelope_lane1.txt",
-          "`FORCE/N`" in comb and "`_envelope_lane1.txt`" in comb)
-    check("combination 注释点名 q.get(\"N\", 0.0) 键名不匹配",
-          '`q.get("N", 0.0)`' in comb and "键名不匹配" in comb)
-    check("combination 注释说明 has_axial_live 恒 False 是本层口径",
-          "不代表内核有没有算活载轴力" in comb)
-    check("beam_combinations 数值路径一字未改（仍取 q.get(\"N\")）",
-          'q.get("N", 0.0)' in comb)
-    check("beam_combinations 的 has_axial_live 判定一字未改",
-          'any("N" in (v or {}) for v in live.values())' in comb)
+    check("combination 已声明消费活载轴力 NMin/NMax",
+          "NMin/NMax" in comb and "漏消费活载轴力" in comb)
+    check("beam_combinations 同时组合轴力两侧",
+          '"NMin": spec.gamma_g * gn + spec.gamma_q * qn[0]' in comb
+          and '"NMax": spec.gamma_g * gn + spec.gamma_q * qn[1]' in comb)
     check("capacity_2d 不再写「没有活载轴力包络」",
           "没有活载轴力包络" not in read(ROOT / "capacity_2d.py"))
     check("strength_2d 不再写「无活载轴力包络」",
@@ -228,20 +221,22 @@ def correction() -> None:
           "压弯 / 轴压在 2D 仍不做" not in s2d)
     check("bridge_spec.l0 注释改为 capacity_axial_2d 必填",
           "capacity_axial_2d 必填" in read(ROOT / "bridge_spec.py"))
-    # 数值行为逐位不变：组合结果仍是恒载单值 N
+    # 修正后的默认组合必须纳入活载轴力两侧。
     res, sp = case_a()
     combos = CB.beam_combinations(res)
     ult = next(c for c in combos if c.spec.key == "ultimate")
     gg = CB.ULTIMATE.gamma_g
     check("组合层仍产出三种组合", len(combos) == 3)
-    check("组合层 has_axial_live 仍为 False", ult.has_axial_live is False)
+    check("组合层 has_axial_live 为 True", ult.has_axial_live is True)
     check("组合层 has_live 仍为 True", ult.has_live is True)
     for key in sorted(ult.rows):
-        check(f"组合层 {key} 的 N 仍是 γ_G·N_G（活载项 0）",
-              near(ult.rows[key]["N"], gg * (-1.0e6)))
+        check(f"组合层 {key} 的 NMin = γ_G·N_G + γ_Q·NMin",
+              near(ult.rows[key]["NMin"], gg * (-1.0e6) + CB.ULTIMATE.gamma_q * (-0.5e6)))
+        check(f"组合层 {key} 的 NMax = γ_G·N_G + γ_Q·NMax",
+              near(ult.rows[key]["NMax"], gg * (-1.0e6) + CB.ULTIMATE.gamma_q * 0.5e6))
     for key in sorted(ult.rows):
-        check(f"组合层 {key} 不含 NMin/NMax 键",
-              "NMin" not in ult.rows[key] and "NMax" not in ult.rows[key])
+        check(f"组合层 {key} 保留组合后的 NMin/NMax 键",
+              "NMin" in ult.rows[key] and "NMax" in ult.rows[key])
     check("新层不写回 BeamCombo.rows",
           'rows[key]' not in read(ROOT / "capacity_axial_2d.py"))
     check("FE 三份文档零命中新模块名",

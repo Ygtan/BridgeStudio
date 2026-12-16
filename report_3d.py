@@ -1928,15 +1928,21 @@ def _erection_paragraph(res: SolveResult) -> str:
 def _conclusion_bullets(res: SolveResult, model: Any,
                         checks: Sequence[Check]) -> list[str]:
     """结论从校核结果**生成**，不手写——手写的结论会与数据脱节。"""
-    bad = [c for c in checks if not c.passed]
+    passed = [c for c in checks if c.status == "pass"]
+    bad = [c for c in checks if c.status in ("fail", "warning")]
+    infos = [c for c in checks if c.status == "info"]
     out: list[str] = []
     if not bad:
-        out.append(f"本次共 {len(checks)} 项工程校核全部通过，"
-                   "结果可作为本阶段设计依据。")
+        if passed:
+            out.append(f"本次 {len(passed)} 项已判定校核通过；另有 {len(infos)} "
+                       "项仅作口径/量级说明，不构成通过结论，未验项也不在通过数中。")
+        else:
+            out.append("本次仅形成说明性条目，没有可判定的通过项；"
+                       "不得据此认定设计合格或作为唯一设计依据。")
     else:
-        out.append(f"本次共 {len(checks)} 项校核，{len(checks) - len(bad)} 项通过，"
-                   f"**{len(bad)} 项未通过**，需在下结论前处理：")
-        out += [f"未通过 · {c.name}：{c.detail}" for c in bad]
+        out.append(f"本次 {len(passed)} 项已判定通过，**{len(bad)} 项提示/不通过**，"
+                   "需在下结论前处理；说明性条目不计入通过项：")
+        out += [f"{c.label} · {c.name}：{c.detail}" for c in bad]
     mvd = res.max_vertical_deflection()
     if mvd:
         L = res.total_length(model)
@@ -2109,11 +2115,14 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             "可以脱离界面互相核对。专项开关不改变结构几何，只改变求解口径。")})
 
     blocks.append({"type": "h1", "text": "工程校核"})
-    nbad = sum(1 for c in checks if not c.passed)
+    npass = sum(1 for c in checks if c.status == "pass")
+    nbad = sum(1 for c in checks if c.status in ("fail", "warning"))
+    ninfo = sum(1 for c in checks if c.status == "info")
     blocks.append({"type": "p", "text": (
-        f"共 {len(checks)} 项校核，{len(checks) - nbad} 项通过。"
+        f"共 {len(checks)} 项记录：{npass} 项通过，{nbad} 项提示/不通过，"
+        f"{ninfo} 项仅说明。"
         "判据、限值与实测值同列一表，便于逐条复核；"
-        "标注「提示」的条目只陈述量级，不构成合格判定。" if checks else
+        "标注「说明」的条目只陈述口径/量级，不计为通过。" if checks else
         "本次求解没有产出可判定的校核项。")})
     blocks.append({"type": "checks", "items": checks})
 
@@ -2800,9 +2809,9 @@ def render_html(rep: Report) -> str:
         elif t == "checks":
             rows, lefts = [], ()
             for c in b["items"]:
-                mark = ("<span class='ok'>通过</span>" if c.passed
-                        else ("<span class='warn'>提示</span>" if c.level == "info"
-                              else "<span class='ng'>不通过</span>"))
+                css = {"pass": "ok", "warning": "warn", "info": "warn",
+                       "fail": "ng"}[c.status]
+                mark = f"<span class='{css}'>{c.label}</span>"
                 u = _unit(c.unit)
                 val = ("—" if c.value is None else
                        f"{c.value:.4g}" + (f" {u}" if u else ""))
@@ -3230,7 +3239,7 @@ def write_docx(rep: Report, path: str | Path) -> Path:
         elif t == "checks":
             rows = []
             for c in b["items"]:
-                mark = "通过" if c.passed else ("提示" if c.level == "info" else "不通过")
+                mark = c.label
                 val = "—" if c.value is None else f"{c.value:.4g}"
                 lim = "—" if c.limit is None else f"{c.limit:.4g}"
                 rows.append([c.name, mark, val, lim, c.detail])
@@ -3288,7 +3297,7 @@ def write_csv(rep: Report, path: str | Path) -> Path:
             [[m.label, m.value, m.unit, m.hint] for m in rep.metrics()]))
         z.writestr("01_校核.csv", _csv_text(
             ["校核项", "结论", "实测值", "限值", "单位", "说明"],
-            [[c.name, "通过" if c.passed else ("提示" if c.level == "info" else "不通过"),
+            [[c.name, c.label,
               "" if c.value is None else f"{c.value:.6g}",
               "" if c.limit is None else f"{c.limit:.6g}",
               c.unit, c.detail] for c in rep.checks()]))

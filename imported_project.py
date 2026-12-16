@@ -1,0 +1,146 @@
+"""MCT/APDL 导入后显式网格的版本化工程包。
+
+与参数化 ``ModelDoc`` 分开：导入模型没有原软件跨径/桥型参数，只有显式节点、
+单元、实常数、边界和荷载。本格式保留这些语义，不把它们伪造成可重建的参数。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from artifact_lineage import (ENGINE_UNITS, atomic_write_text, canonical_json_bytes,
+                              sha256_bytes)
+from model_spec_3d import ModelSpec3D, validate_model_3d
+
+IMPORTED_PROJECT_SCHEMA = "bridgestudio.imported_model"
+IMPORTED_PROJECT_VERSION = 1
+
+
+def _payload(model_json: dict[str, Any], *, source_format: str,
+             source_name: str, source_sha256: str,
+             report: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema": IMPORTED_PROJECT_SCHEMA,
+        "schema_version": IMPORTED_PROJECT_VERSION,
+        "model_type": "ModelSpec3D",
+        "units": ENGINE_UNITS,
+        "source_format": source_format,
+        "source_name": source_name,
+        "source_sha256": source_sha256,
+        "report": report,
+        "model": model_json,
+    }
+
+
+@dataclass
+class ImportedProject:
+    model: ModelSpec3D
+    source_format: str
+    source_name: str = ""
+    source_sha256: str = ""
+    report: dict[str, Any] | None = None
+    content_sha256: str = ""
+
+    @classmethod
+    def from_model(cls, model: ModelSpec3D, *, source_format: str,
+                   source_name: str = "", source_bytes: bytes | None = None,
+                   report: dict[str, Any] | None = None) -> "ImportedProject":
+        fmt = str(source_format or "unknown").lower()
+        if fmt not in ("mct", "apdl", "native3d", "unknown"):
+            raise ValueError(f"不支持的导入来源格式：{fmt!r}")
+        if source_bytes is not None:
+            src_hash = sha256_bytes(source_bytes)
+        else:
+            src_hash = ""
+        model_json = model.model_dump(mode="json")
+        errs, warnings = validate_model_3d(model)
+        if errs:
+            raise ValueError("导入模型不能保存：" + "；".join(errs[:5]))
+        supplied = dict(report or {})
+        supplied["load_warnings"] = list(warnings)
+        supplied["saved_from"] = fmt
+        payload = _payload(model_json, source_format=fmt, source_name=str(source_name),
+                           source_sha256=src_hash, report=supplied)
+        digest = sha256_bytes(canonical_json_bytes(payload))
+        return cls(model=model, source_format=fmt, source_name=str(source_name),
+                   source_sha256=src_hash, report=supplied, content_sha256=digest)
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = _payload(
+            self.model.model_dump(mode="json"), source_format=self.source_format,
+            source_name=self.source_name, source_sha256=self.source_sha256,
+            report=dict(self.report or {}))
+        digest = sha256_bytes(canonical_json_bytes(payload))
+        if self.content_sha256 and self.content_sha256 != digest:
+            self.content_sha256 = digest
+        elif not self.content_sha256:
+            self.content_sha256 = digest
+        payload["content_sha256"] = digest
+        return payload
+
+    def to_bytes(self) -> bytes:
+        return (json.dumps(self.to_dict(), ensure_ascii=False, indent=2,
+                           allow_nan=False) + "\n").encode("utf-8")
+
+    def save(self, path: str | Path) -> Path:
+        return atomic_write_text(path, self.to_bytes().decode("utf-8"))
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any], *,
+                  verify_integrity: bool = True) -> "ImportedProject":
+        if not isinstance(d, dict):
+            raise ValueError("导入工程根节点必须是 JSON 对象")
+        if d.get("schema") != IMPORTED_PROJECT_SCHEMA:
+            raise ValueError(f"导入工程 schema 应为 {IMPORTED_PROJECT_SCHEMA!r}")
+        if d.get("schema_version") != IMPORTED_PROJECT_VERSION:
+            raise ValueError(f"不支持的导入工程版本：{d.get('schema_version')!r}")
+        if d.get("model_type") != "ModelSpec3D":
+            raise ValueError(f"不支持的导入模型类型：{d.get('model_type')!r}")
+        if d.get("units") != ENGINE_UNITS:
+            raise ValueError("导入工程单位声明与当前版本不一致，拒绝猜测换算")
+        model_json = d.get("model")
+        if not isinstance(model_json, dict):
+            raise ValueError("导入工程缺少对象 model")
+        payload = _payload(
+            model_json, source_format=str(d.get("source_format", "unknown")),
+            source_name=str(d.get("source_name", "")),
+            source_sha256=str(d.get("source_sha256", "")),
+            report=dict(d.get("report") or {}))
+        digest = sha256_bytes(canonical_json_bytes(payload))
+        if verify_integrity and d.get("content_sha256") != digest:
+            raise ValueError("导入工程内容哈希不匹配：文件被修改或损坏；"
+                             "人工编辑后可显式 verify_integrity=False 读取并重存")
+        try:
+            model = ModelSpec3D.model_validate(model_json)
+        except Exception as exc:
+            raise ValueError(f"导入模型字段校验失败：{exc}") from exc
+        errs, _warnings = validate_model_3d(model)
+        if errs:
+            raise ValueError("导入模型的引用/边界校验失败：" + "；".join(errs[:5]))
+        return cls(
+            model=model, source_format=str(d.get("source_format", "unknown")),
+            source_name=str(d.get("source_name", "")),
+            source_sha256=str(d.get("source_sha256", "")),
+            report=dict(d.get("report") or {}), content_sha256=digest)
+
+    @classmethod
+    def load(cls, path: str | Path, *, verify_integrity: bool = True
+             ) -> "ImportedProject":
+        try:
+            d = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"导入工程无法读取：{type(exc).__name__}: {exc}") from exc
+        return cls.from_dict(d, verify_integrity=verify_integrity)
+
+    @classmethod
+    def loads(cls, data: bytes | str, *, verify_integrity: bool = True
+              ) -> "ImportedProject":
+        try:
+            text = data.decode("utf-8") if isinstance(data, bytes) else data
+            d = json.loads(text)
+        except (UnicodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"导入工程无法读取：{type(exc).__name__}: {exc}") from exc
+        return cls.from_dict(d, verify_integrity=verify_integrity)
