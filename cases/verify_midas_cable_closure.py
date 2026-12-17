@@ -15,7 +15,7 @@ for p in (ROOT, HERE):
         sys.path.insert(0, str(p))
 
 import midas_cable_tuning_closure as cc  # noqa: E402
-from solver_3d import require  # noqa: E402
+from solver_3d import solvers  # noqa: E402
 
 CHECKS: list[tuple[str, bool, str]] = []
 
@@ -65,8 +65,9 @@ def main() -> int:
     check("负例 空目标不建模", threw)
 
     # 3. FEM 多目标真跑闭环
-    spec = require("grillage3d")
-    if spec.available():
+    spec = solvers().get("grillage3d")
+    have_gr = spec is not None and spec.available()
+    if have_gr:
         out = ROOT / "out" / "verify_cable_closure_fem"
         res = cc.run_cable_tuning_closure(
             cc.build_multi_cable_stage_model(targets), targets,
@@ -89,7 +90,7 @@ def main() -> int:
         check("FEM 内核缺席（跳过）", True, "SKIP")
 
     # 4. 负例：空目标 / 越界阶段 / 非正 rtol
-    if spec.available():
+    if have_gr:
         for tag, fn in (
                 ("空目标", lambda: cc.run_cable_tuning_closure(
                     cc.build_multi_cable_stage_model(targets), {},

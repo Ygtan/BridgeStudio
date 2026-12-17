@@ -150,7 +150,7 @@ def doc_chain() -> None:
 def live() -> None:
     print("\n[3] live：example_stage.exe 求解阶段预应力")
     if not solve_2d_available():
-        check("2D 施工内核可用", False, "未找到 example_stage.exe")
+        print("  SKIP  live（未找到 example_stage.exe；CI 仅检出源码）")
         return
     OUT.mkdir(parents=True, exist_ok=True)
     try:

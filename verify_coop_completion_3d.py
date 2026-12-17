@@ -28,6 +28,7 @@ from run_cases_combo import CASE_SPECS, read_cooperative  # noqa: E402
 from coop_completion_3d import (  # noqa: E402
     iterate_completion_targets, read_cable_tensions, trace_text,
 )
+from fem_eigen_cable import cable_solver_available  # noqa: E402
 
 _total = 0
 _failed: list[str] = []
@@ -45,6 +46,10 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 def read(p: Path) -> str:
     return p.read_text(encoding="utf-8", errors="replace")
+
+
+def skip(name: str, why: str = "") -> None:
+    print("SKIP [{}] {}".format(name, why))
 
 
 # ---------------------------------------------------------------- 源码契约
@@ -126,49 +131,63 @@ for tag, dirname, st in (
 
 # ---------------------------------------------------------------- 真跑重放
 print("\n[4] 真跑重放（同参同值，不靠历史档案）")
+have_cable_solver = cable_solver_available()
 m28, _ = build_combo_3d(**CASE_SPECS["CB3D28"]["cfg"])
 m28.lanes = []
-targets28 = [c.tension for c in m28.cable_bridge.cables]
-run = iterate_completion_targets(m28, max_iter=40)
-check("双索面迭代收敛", run["converged"] and int(run["coop"]["coop_ok"]) == 1,
-      run["reason"])
-check("迭代轮数 <= 40", 1 <= run["iterations"] <= 40, str(run["iterations"]))
-check("入参模型目标力未就地改",
-      [c.tension for c in m28.cable_bridge.cables] == targets28)
-final28 = json.loads(read(d28 / (stem + ".model.json")))
-check("归档目标力 = 重放目标力（1e-6 相对）",
-      all(abs(a["tension"] - b) / max(abs(b), 1.0) <= 1e-6
-          for a, b in zip(final28["cable_bridge"]["cables"],
-                          [c.tension for c in run["model"].cable_bridge.cables])))
-check("重放 r_stay 与归档一致",
-      abs(float(run["coop"]["r_stay"]) - float(coop28["r_stay"])) < 1e-5)
-check("重放 r_tower 与归档一致",
-      abs(float(run["coop"]["r_tower"]) - float(coop28["r_tower"])) < 1e-5)
-dsum = abs(run["sum_target_final_N"] - run["sum_target_initial_N"]) / max(
-    abs(run["sum_target_initial_N"]), 1.0)
-check("双索面目标总量差如实登记（<1%，不冒充 0）", 0.0 < dsum < 0.01,
-      "{:.4e}".format(dsum))
-check("trace 行数 = 迭代轮数", len(run["trace"]) == run["iterations"])
-check("trace 文本末轮与结果同源",
-      trace_text(run["trace"], sum0=run["sum_target_initial_N"],
-                 sum1=run["sum_target_final_N"],
-                 converged=True).splitlines()[-3] == trace28.splitlines()[-3])
+if not have_cable_solver:
+    skip("双索面/单索面真跑重放与 trace 一致性",
+         "未找到 cable_solver.exe（CI 仅检出内核源码）")
+else:
+    targets28 = [c.tension for c in m28.cable_bridge.cables]
+    run = iterate_completion_targets(m28, max_iter=40)
+    check("双索面迭代收敛", run["converged"] and int(run["coop"]["coop_ok"]) == 1,
+          run["reason"])
+    check("迭代轮数 <= 40", 1 <= run["iterations"] <= 40, str(run["iterations"]))
+    check("入参模型目标力未就地改",
+          [c.tension for c in m28.cable_bridge.cables] == targets28)
+    final28 = json.loads(read(d28 / (stem + ".model.json")))
+    check("归档目标力 = 重放目标力（1e-6 相对）",
+          all(abs(a["tension"] - b) / max(abs(b), 1.0) <= 1e-6
+              for a, b in zip(final28["cable_bridge"]["cables"],
+                              [c.tension for c in run["model"].cable_bridge.cables])))
+    check("重放 r_stay 与归档一致",
+          abs(float(run["coop"]["r_stay"]) - float(coop28["r_stay"])) < 1e-5)
+    check("重放 r_tower 与归档一致",
+          abs(float(run["coop"]["r_tower"]) - float(coop28["r_tower"])) < 1e-5)
+    dsum = abs(run["sum_target_final_N"] - run["sum_target_initial_N"]) / max(
+        abs(run["sum_target_initial_N"]), 1.0)
+    check("双索面目标总量差如实登记（<1%，不冒充 0）", 0.0 < dsum < 0.01,
+          "{:.4e}".format(dsum))
+    check("trace 行数 = 迭代轮数", len(run["trace"]) == run["iterations"])
+    check("trace 文本末轮与结果同源",
+          trace_text(run["trace"], sum0=run["sum_target_initial_N"],
+                     sum1=run["sum_target_final_N"],
+                     converged=True).splitlines()[-3] == trace28.splitlines()[-3])
 
-m25, _ = build_combo_3d(**CASE_SPECS["CB3D25"]["cfg"])
-m25.lanes = []
-run25 = iterate_completion_targets(m25, max_iter=40)
-check("单索面迭代也收敛", run25["converged"] and int(run25["coop"]["coop_ok"]) == 1,
-      run25["reason"])
-check("单索面总量差如实登记（约 1%，不冒充守恒）",
-      0.001 < abs(run25["sum_target_final_N"] - run25["sum_target_initial_N"])
-      / run25["sum_target_initial_N"] < 0.03)
+    m25, _ = build_combo_3d(**CASE_SPECS["CB3D25"]["cfg"])
+    m25.lanes = []
+    run25 = iterate_completion_targets(m25, max_iter=40)
+    check("单索面迭代也收敛", run25["converged"] and int(run25["coop"]["coop_ok"]) == 1,
+          run25["reason"])
+    check("单索面总量差如实登记（约 1%，不冒充守恒）",
+          0.001 < abs(run25["sum_target_final_N"] - run25["sum_target_initial_N"])
+          / run25["sum_target_initial_N"] < 0.03)
 
 # ---------------------------------------------------------------- 负例
 print("\n[5] 负例（不足轮数不粉饰）")
-bad = iterate_completion_targets(m28, max_iter=1)
-check("max_iter=1 不收敛", not bad["converged"])
-check("不收敛时 model=None", bad["model"] is None)
-check("不收敛时给 reason", "max_iter" in bad["reason"], bad["reason"])
+if not have_cable_solver:
+    skip("max_iter=1 不收敛且不粉饰",
+         "未找到 cable_solver.exe（CI 仅检出内核源码）")
+else:
+    bad = iterate_completion_targets(m28, max_iter=1)
+    check("max_iter=1 不收敛", not bad["converged"])
+    check("不收敛时 model=None", bad["model"] is None)
+    check("不收敛时给 reason", "max_iter" in bad["reason"], bad["reason"])
+try:
+    iterate_completion_targets(m28, max_iter=0)
+    check("max_iter=0 拒绝", False, "未抛异常")
+except ValueError:
+    check("max_iter=0 拒绝", True)
 try:
     iterate_completion_targets(build_combo_3d(**dict(
         CASE_SPECS["CB3D28"]["cfg"], plane_count=1))[0].model_copy(

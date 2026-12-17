@@ -15,7 +15,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from fem_eigen_3d import solve_3d  # noqa: E402
+from fem_eigen_3d import fem_eigen_3d_available, solve_3d  # noqa: E402
 from midas_composite_stage import (  # noqa: E402
     SCOPE_NOTE, build_composite_stage_model, convert_midas_composite_stage,
     parse_cscs_payload,
@@ -158,12 +158,15 @@ def main() -> int:
           all("MAT=" not in line and "SECT=" not in line
               for line in dat.splitlines() if line.startswith("*STAGE")))
 
-    OUT.mkdir(exist_ok=True)
-    r = solve_3d(model, out_dir=str(OUT), dat_name="composite_stage.dat")
-    expected = P * (L1 + L2) ** 3 / (3.0 * E_STEEL * IY2)
-    dz = float(r["final_disp"][(3, 3)])
-    check("阶段末位移=换算截面悬臂解析",
-          close(dz, expected, rel=1e-6), f"{dz:.9g} vs {expected:.9g}")
+    if fem_eigen_3d_available():
+        OUT.mkdir(exist_ok=True)
+        r = solve_3d(model, out_dir=str(OUT), dat_name="composite_stage.dat")
+        expected = P * (L1 + L2) ** 3 / (3.0 * E_STEEL * IY2)
+        dz = float(r["final_disp"][(3, 3)])
+        check("阶段末位移=换算截面悬臂解析",
+              close(dz, expected, rel=1e-6), f"{dz:.9g} vs {expected:.9g}")
+    else:
+        print("SKIP 阶段末位移真跑：example_3d_grillage.exe 未编译")
 
     # 负例：不是 TYPE=USER / 缺 E / 缺刚度 / 阶段引用错误 / 变截面都显式拒绝。
     rejected("拒绝 TYPE=GENERAL", cscs(typ="GENERAL"))

@@ -1137,9 +1137,9 @@ def main() -> int:
         return 0 if n == len(RESULTS) else 1
     if not fem_eigen_3d_available():
         print("\n[跳过在线部分] FEM-Eigen 3D 不可用")
-        return 1
-    online()
-    online_loss()
+    else:
+        online()
+        online_loss()
     n = sum(1 for r in RESULTS if r[0])
     print("=" * 60)
     print(f"  {n}/{len(RESULTS)} 通过")

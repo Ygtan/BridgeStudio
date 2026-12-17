@@ -15,7 +15,7 @@ for p in (ROOT, HERE):
         sys.path.insert(0, str(p))
 
 import midas_nonlinear_stage as mn  # noqa: E402
-from solver_3d import require  # noqa: E402
+from solver_3d import solvers  # noqa: E402
 
 CHECKS: list[tuple[str, bool, str]] = []
 
@@ -149,8 +149,8 @@ def main() -> int:
     check("零污染：转换不改 .dat", model.to_dat() == before)
 
     # 9. FEM 真跑（stage_nl 缺失 SKIP，不虚报）
-    spec = require("stage_nl")
-    if spec.available():
+    spec = solvers().get("stage_nl")
+    if spec is not None and spec.available():
         from solver_3d import solve as solve_registered
         from verify_stage_nl import cantilever
         out = ROOT / "out" / "verify_midas_nonlinear_stage_fem"

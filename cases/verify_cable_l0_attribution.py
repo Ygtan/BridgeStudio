@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import cable_l0_attribution as attr  # noqa: E402
-from solver_3d import require  # noqa: E402
+from solver_3d import solvers  # noqa: E402
 
 OUT = ROOT / "out" / "cable_l0_attribution"
 CHECKS: list[tuple[str, bool, str]] = []
@@ -25,7 +25,8 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 def main() -> int:
-    if not require("stage_nl").available():
+    spec = solvers().get("stage_nl")
+    if spec is None or not spec.available():
         print("SKIP: stage_nl 内核缺席")
         return 0
 

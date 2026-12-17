@@ -75,12 +75,15 @@ from section_lib import section_properties
 import os as _os
 
 _LOCAL_SOLVER_ROOT = Path(__file__).resolve().parent.parent / "solver"
+_SIBLING_FEM_EIGEN = Path(__file__).resolve().parent.parent / "FEM-Eigen"
 
 _FEM_EIGEN_DIR_CANDIDATES = [
     Path(_os.environ.get("FEM_EIGEN_DIR", "")) if _os.environ.get("FEM_EIGEN_DIR") else None,
     # 绿色应用包自带 solver/build/*.exe：换机后不依赖外部 FEM-Eigen 源仓。
     # 主仓中该目录不存在，自动跳过，行为与改动前一致。
     _LOCAL_SOLVER_ROOT,
+    # 双仓并排检出（本地 D:\AI-work 与 GitHub Actions）优先于历史绝对路径。
+    _SIBLING_FEM_EIGEN,
     Path(r"D:\AI-work\FEM-Eigen"),
     Path(r"C:\Users\Thinkpad\WorkBuddy AI\2026-10-06-17-19-31\FEM-Eigen"),
     Path(r"D:\AI-work\前处理\FEM-Eigen"),
@@ -88,13 +91,20 @@ _FEM_EIGEN_DIR_CANDIDATES = [
 
 
 def _detect_fem_eigen_dir() -> Path | None:
-    """在候选目录里找出真正有求解器的那个。"""
+    """在候选目录里找出有求解器或至少有源码的 FEM-Eigen 根目录。
+
+    CI 仅检出源码、不编译 exe；离线口径守卫仍需要读取内核源码与归档样本。
+    是否可执行由调用方继续用 ``_find_exe`` / ``is_file()`` 判断，不能把
+    “源码目录可达”误当成“内核可执行”。
+    """
     for cand in _FEM_EIGEN_DIR_CANDIDATES:
         if cand is None:
             continue
         for sub in ("build", "build_make", "build_local"):
             if (cand / sub / "example_mixed.exe").is_file():
                 return cand
+        if (cand / "fem_2d.cpp").is_file() or (cand / "fem_3d.hpp").is_file():
+            return cand
     return None
 
 

@@ -35,7 +35,7 @@ from midas_cable_tuning_closure import (  # noqa: E402
     run_cable_tuning_closure,
 )
 from cable_stage_audit import build_stage_audit  # noqa: E402
-from solver_3d import require, solve as solve_registered  # noqa: E402
+from solver_3d import solvers, solve as solve_registered  # noqa: E402
 
 OUT = ROOT / "out"
 RESULT = OUT / "midas_cable_closure_result.json"
@@ -156,8 +156,8 @@ def fem_dual_kernel_probe(targets_N: dict[int, float]) -> dict[str, Any]:
         ("stage_nl", {"drop_m": 5.0, "real_W": 7700.0, "spring_k": 1.0e7}),
     )
     for kind, opts in profiles:
-        spec = require(kind)
-        if not spec.available():
+        spec = solvers().get(kind)
+        if spec is None or not spec.available():
             out[kind] = {"status": "SKIP", "reason": f"{kind} 内核缺席"}
             check(f"§56 {kind} 内核缺席（跳过）", True, "SKIP")
             continue

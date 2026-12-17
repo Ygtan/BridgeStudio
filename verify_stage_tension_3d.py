@@ -248,7 +248,7 @@ def doc_chain() -> None:
 def live() -> None:
     print("\n[3] live：example_3d_grillage.exe 求解多束阶段预应力")
     if not fem_eigen_3d_available():
-        check("3D 内核可用", False, "未找到 example_3d_grillage.exe")
+        print("  SKIP  live（未找到 example_3d_grillage.exe；CI 仅检出源码）")
         return
     OUT.mkdir(parents=True, exist_ok=True)
     try:
@@ -416,7 +416,7 @@ def wide_numbering() -> None:
               f"{len(chains)} 束")
 
     if not fem_eigen_3d_available():
-        check("3D 内核可用（宽参 live）", False, "未找到 example_3d_grillage.exe")
+        print("  SKIP  宽参 live（未找到 example_3d_grillage.exe；CI 仅检出源码）")
         return
     for name, kw, nl in cases[:2]:
         m = build_box_grillage_3d(**{**BASE, **kw})

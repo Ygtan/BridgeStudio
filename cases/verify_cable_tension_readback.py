@@ -37,7 +37,7 @@ from model_spec_3d import (  # noqa: E402
     Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
     Node3D, NodalLoad3D, RealConst3D, Stage3D,
 )
-from solver_3d import require, solve as solve_registered  # noqa: E402
+from solver_3d import solvers, solve as solve_registered  # noqa: E402
 
 CHECKS: list[tuple[str, bool, str]] = []
 OUT = ROOT / "out" / "cable_tension_readback"
@@ -152,12 +152,15 @@ def uz(result: Any, node: int = 2) -> float:
 
 # ---------------------------------------------------------------- 主流程
 def main() -> int:
-    have_gr = require("grillage3d").available()
-    have_nl = require("stage_nl").available()
-    check("grillage3d 内核可用", have_gr)
-    check("stage_nl 内核可用", have_nl)
+    reg = solvers()
+    gr = reg.get("grillage3d")
+    nl = reg.get("stage_nl")
+    have_gr = gr is not None and gr.available()
+    have_nl = nl is not None and nl.available()
     if not (have_gr and have_nl):
-        return _finish()
+        print("SKIP verify_cable_tension_readback："
+              "grillage3d 或 stage_nl 内核未编译")
+        return 0
 
     kb = 3.0 * BEAM_E * BEAM_I / SPAN ** 3
     euler = TIP_FZ / kb                      # 阶段 1 端部挠度（向下为负）

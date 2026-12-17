@@ -228,8 +228,8 @@ def live_contracts() -> None:
     try:
         from grillage_3d import build_box_grillage_3d
         from solver_3d import solve
-        from fem_eigen_3d import _find_exe
-        available = _find_exe() is not None
+        from fem_eigen_3d import fem_eigen_3d_available
+        available = fem_eigen_3d_available()
     except Exception as exc:  # noqa: BLE001
         check("3D 模块导入", False, str(exc))
         available = False
