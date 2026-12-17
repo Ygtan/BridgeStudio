@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""2D 命名作用工况与完整状态组合守卫。"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import action_combinations_2d as AC  # noqa: E402
+from load_combination import (CombinationInputError, CombinationRule,  # noqa: E402
+                              EffectState, verify_controlling_state)
+
+CHECKS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    CHECKS.append((name, bool(ok), detail))
+
+
+def close(a: float, b: float, rel: float = 1e-6) -> bool:
+    return abs(a - b) <= max(1.0, abs(b)) * rel
+
+
+def group_offline() -> None:
+    print("\n[1] 纯组合数学与负例")
+    perm = [EffectState("G:base", {"N": 100.0, "My": 10.0, "Vz": 2.0,
+                                    "sigma_top_pa": 1.0, "sigma_bot_pa": 2.0})]
+    var = {
+        "T": [EffectState("T_pos", {"N": 20.0, "My": 5.0, "Vz": 0.5,
+                                      "sigma_top_pa": 0.2, "sigma_bot_pa": 0.4}),
+              EffectState("T_neg", {"N": -10.0, "My": -2.5, "Vz": -0.25,
+                                       "sigma_top_pa": -0.1, "sigma_bot_pa": -0.2})],
+        "Q": [EffectState("Q:max", {"N": 40.0, "My": 20.0, "Vz": 3.0,
+                                      "sigma_top_pa": 0.8, "sigma_bot_pa": 1.2}),
+              EffectState("Q:min", {"N": -20.0, "My": -10.0, "Vz": -1.5,
+                                      "sigma_top_pa": -0.4, "sigma_bot_pa": -0.6})],
+    }
+    rule = CombinationRule(
+        key="test", name="测试组合", permanent_unfavorable=1.2,
+        permanent_favorable=1.0, variable_coefficients={"T": 1.2, "Q": 1.4},
+        basis="验证用独立系数")
+    envs = AC.combine_section_action_states((1, "i"), perm, var, [rule])
+    env = envs["test"]
+    check("完整状态组合保留并发标记且不造边际角点",
+          env.concurrent_states and not env.marginal_component_corners
+          and env.evaluated_states == 2 * 2)
+    ok_recalc = True
+    for comp in env.components:
+        for side in ("min", "max"):
+            try:
+                got = verify_controlling_state(env, comp, side, {"G": perm}, var)
+                exp = (env.min_values if side == "min" else env.max_values)[comp]
+                ok_recalc &= close(got, exp)
+            except Exception:
+                ok_recalc = False
+    check("每个控制分量均可按控制状态 ID 独立回算", ok_recalc)
+    try:
+        AC.combine_section_action_states((1, "i"), perm, var, [CombinationRule(
+            key="bad", name="缺作用", permanent_unfavorable=1.0,
+            permanent_favorable=1.0, variable_coefficients={"T": 1.0},
+            basis="负例")])
+        missing_rejected = False
+    except CombinationInputError:
+        missing_rejected = True
+    check("规则漏掉 Q 作用显式拒绝而非补零", missing_rejected)
+
+    from bridge_spec import build_beam_bridge
+    staged = build_beam_bridge(span=10.0, n_spans=2, staged=True, lane=False)
+    try:
+        AC.solve_action_combinations_2d(
+            staged, [AC.LiveLoadAction2D("Q")], [rule], tempfile.gettempdir())
+        staged_rejected = False
+    except AC.ActionCombinationError:
+        staged_rejected = True
+    check("阶段模型显式拒绝线性作用叠加编排", staged_rejected)
+    nonlinear = build_beam_bridge(span=10.0, n_spans=1, lane=False)
+    nonlinear.analysis = "NONLINEAR"
+    try:
+        AC.solve_action_combinations_2d(
+            nonlinear, [AC.LoadDeltaAction2D("L", (AC.LoadDeltaCase2D("L1"),),)],
+            [rule], tempfile.gettempdir())
+        nonlin_rejected = False
+    except AC.ActionCombinationError:
+        nonlin_rejected = True
+    check("NONLINEAR 基准显式拒绝线性作用叠加", nonlin_rejected)
+
+
+def group_live() -> None:
+    print("\n[2] 真跑：恒载 + 温度 + 沉降 + 活载完整状态组合")
+    from bridge_spec import _dof_set, NodalLoadDef, build_beam_bridge
+    from solve_2d import solve_2d, static_solver_available, influence_solver_available
+    from temperature_gradient import jtg_d60_profile_values, apply_profile_to_bridge_spec
+
+    if not (static_solver_available() and influence_solver_available()):
+        print("  SKIP 2D 命名作用真跑（缺 example_mixed / example_influence）")
+        return
+
+    spec = build_beam_bridge(
+        span=20.0, n_spans=1, n_elem=4, shape="box", h=2.0, b=8.0,
+        tw=0.4, tf=0.25, material="混凝土 C50", udl_kN=10.0, gravity=0.0,
+        lane=True)
+    spec.lanes[0].impact = 1.25
+    pos = jtg_d60_profile_values(2.0, paving="asphalt_100", reverse=False)
+    neg = jtg_d60_profile_values(2.0, paving="asphalt_100", reverse=True)
+    last_node = max(int(n.id) for n in spec.nodes)
+    mid_node = int(spec.nodes[len(spec.nodes) // 2].id)
+    actions = [
+        AC.TemperatureAction2D("T", (
+            AC.TemperatureProfileCase2D("T_pos", pos, "ALL"),
+            AC.TemperatureProfileCase2D("T_neg", neg, "ALL")), "日照温度"),
+        AC.SettlementAction2D("S", (
+            AC.SettlementCase2D("S_down", {(last_node, 2): -0.01}),), "右端沉降"),
+        AC.LiveLoadAction2D("Q"),
+        AC.LoadDeltaAction2D("L", (
+            AC.LoadDeltaCase2D("L_center", nodal_loads=(
+                NodalLoadDef(node=mid_node, dof=2, value=-1000.0),)),),
+            "附加集中荷载"),
+    ]
+    anchor_rule = CombinationRule(
+        key="anchor_T_S", name="温度+沉降锚点",
+        permanent_unfavorable=1.0, permanent_favorable=1.0,
+        variable_coefficients={"T": 1.0, "S": 1.0, "Q": 0.0, "L": 0.0},
+        basis="锚点复核：Q 系数显式 0")
+    main_rule = CombinationRule(
+        key="ULS", name="测试基本组合",
+        permanent_unfavorable=1.2, permanent_favorable=1.0,
+        variable_coefficients={"T": 1.2, "S": 1.0, "Q": 1.4, "L": 0.5},
+        basis="测试用独立系数（不是规范发布值）")
+    with tempfile.TemporaryDirectory(prefix="bs_action2d_") as td:
+        result = AC.solve_action_combinations_2d(
+            spec, actions, [anchor_rule, main_rule], Path(td) / "actions")
+        data = result.to_dict()
+        check("命名作用结果模式/并发标记/动作元数据",
+              data["schema"] == AC.ACTION_COMBINATION_SCHEMA
+              and data["concurrent_states"] and not data["marginal_component_corners"]
+              and {a["key"] for a in data["actions"]} == {"T", "S", "Q", "L"}
+              and len(data["sections"]) == len(spec.elements) * 2,
+              str(data.get("actions")))
+
+        # 独立直接求解锚点：基准 + T_pos/T_neg + S（无活载），与 Q=0 组合包络逐端一致。
+        direct_vals = []
+        for vals in (pos, neg):
+            sp = copy.deepcopy(spec)
+            sp.lanes = []
+            apply_profile_to_bridge_spec(sp, vals, elements="ALL", target="final")
+            for b in sp.boundaries:
+                if int(b.node) == last_node and 2 in _dof_set(b.dofs):
+                    b.value = -0.01
+            direct_vals.append(solve_2d(sp, out_dir=Path(td) / f"direct_{len(direct_vals)}",
+                                        dat_name="direct.dat").final_beam)
+        max_rel = 0.0
+        for sec_key, by_rule in data["sections"].items():
+            eid_s, end = sec_key[1:].split("_")
+            sec = (int(eid_s), end)
+            env = by_rule["anchor_T_S"]
+            for comp in ("N", "My", "Vz"):
+                want = [float(d[sec][comp]) for d in direct_vals]
+                got = (env["min_values"][comp], env["max_values"][comp])
+                exp = (min(want), max(want))
+                for got_v, exp_v in zip(got, exp):
+                    max_rel = max(max_rel, abs(got_v - exp_v) / max(1.0, abs(exp_v)))
+        check("Q=0 时温度+沉降组合包络 = 独立直接求解",
+              max_rel < 1e-6, f"max_rel={max_rel:.3e}")
+
+        # 主规则：所有分量控制状态保留 G/T/S/Q，证明多可变作用真实并发组合。
+        all_ctrl_ok = True
+        for sec_key, by_rule in data["sections"].items():
+            env = by_rule["ULS"]
+            all_ctrl_ok &= env["concurrent_states"] and not env["marginal_component_corners"]
+            for comp in env["components"]:
+                for side in ("min_states", "max_states"):
+                    ids = env[side][comp]
+                    all_ctrl_ok &= set(ids) == {"G", "T", "S", "Q", "L"}
+                    all_ctrl_ok &= ids["G"] == "G:base"
+                    all_ctrl_ok &= ids["T"] in ("T_pos", "T_neg")
+                    all_ctrl_ok &= ids["S"] == "S_down"
+                    all_ctrl_ok &= ids["Q"].startswith("L0:E")
+                    all_ctrl_ok &= ids["L"] == "L_center"
+        check("多作用主规则保留 G/T/S/Q/L 完整状态 ID 与应力分量", all_ctrl_ok)
+
+        json_path = AC.write_action_combination_json(
+            Path(td) / "result.json", result)
+        loaded = json.loads(json_path.read_text(encoding="utf-8"))
+        check("组合结果可原子写 JSON 并回读",
+              loaded["schema"] == AC.ACTION_COMBINATION_SCHEMA
+              and loaded["concurrent_states"] is True
+              and len(loaded["sections"]) == len(spec.elements) * 2)
+
+        # 多规则同时返回，且温度反向状态确实参与了包络。
+        t_states_seen = set()
+        for by_rule in data["sections"].values():
+            env = by_rule["anchor_T_S"]
+            for side in ("min_states", "max_states"):
+                for comp in env["components"]:
+                    t_states_seen.add(env[side][comp].get("T"))
+        check("正/反温差状态均进入组合枚举",
+              t_states_seen == {"T_pos", "T_neg"})
+
+
+def main() -> int:
+    print("2D 命名作用与完整状态组合守卫")
+    group_offline()
+    group_live()
+    bad = [n for n, ok, _ in CHECKS if not ok]
+    for n, ok, d in CHECKS:
+        print(("PASS " if ok else "FAIL ") + n + (f"  — {d}" if not ok and d else ""))
+    print(f"\n汇总: {len(CHECKS) - len(bad)}/{len(CHECKS)} 通过"
+          + (f"；失败: {bad}" if bad else ""))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

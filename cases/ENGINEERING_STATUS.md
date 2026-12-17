@@ -3925,3 +3925,29 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     **(d) 边界。** 仅覆盖 2D `LINEAR` 静力与 `METHOD=LINEAR` 车道；几何非线性/
     非线性车道显式拒绝。仍是单车道候选状态，不等于多车道联合布载、车辆轴距/
     车长完整轮位或非线性 von Mises 最值；2D 温度/沉降的命名作用编排留后续批次。
+
+84. **【阶段 2 第六批：2D 命名作用与完整状态组合（2026-12-17）】**
+
+    **(a) 命名作用编排。** 新增 `action_combinations_2d.py`：
+    `TemperatureAction2D`（支持正/反温差多个完整状态）、`SettlementAction2D`
+    （按现有支座给出沉降布置）、`LoadDeltaAction2D`（附加节点/单元荷载）与
+    `LiveLoadAction2D`（复用第五批 2D 完整状态影响线）。基准模型先经
+    `_clean_base()` 清空活载/温度并求纯永久状态；温度、沉降、附加荷载用同刚度
+    基准相对解 `variant.final_beam - base.final_beam` 隔离作用，活载按
+    N/My/Vz 与上下缘应力/剪力线性泛函展开为同位置完整状态。
+
+    **(b) 组合与输出。** 每个梁端的每个状态同时转成原始 N/My/Vz 与线性应力
+    分量，逐截面调用 `load_combination.combine_rules()`；结果保留控制状态 ID
+    （永久 `G:base`、温度 `T_pos/T_neg`、沉降、活载位置）与完整向量，并可经
+    `write_action_combination_json()` 原子写审计 JSON。组合规则由调用方显式给
+    `CombinationRule` 系数与 basis，模块不猜 JTG 多作用系数。
+
+    **(c) 验证。** 新增 `cases/verify_action_combinations_2d.py` 10/10：
+    纯组合控制状态回算、规则缺作用/阶段/非线性拒绝、真跑恒载+正反温度+
+    支座沉降+活载+附加集中荷载；`Q=0` 时温度+沉降组合包络与独立直接求解逐端
+    一致，主规则的控制状态均保留 `G/T/S/Q/L` 完整 ID。能力矩阵 381/381。
+
+    **(d) 边界。** 仅支持无施工阶段、`analysis='LINEAR'`、不含 CABLE/STRUT 活动集
+    的固定线性系统；基准不得自带温度或非零支座位移（须放入命名作用）。当前
+    不是阶段/非线性并发组合，也不自动生成或覆盖规范系数表；后续可将规则模板
+    与 UI 入口接入同一编排器。
