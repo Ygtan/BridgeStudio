@@ -84,6 +84,7 @@ T0 + 登记 BEAM 端弯矩 → `to_dat()` 写 `*CABLE_OPT2D` →
 from __future__ import annotations
 
 import re
+import os
 import shutil
 import subprocess
 import tempfile
@@ -126,6 +127,11 @@ def _fem_eigen_dir() -> Path | None:
 
 def _find_exe(name: str) -> Path | None:
     """在 FEM-Eigen 的 build 目录里找 2D 内核可执行文件。"""
+    build_override = os.environ.get("BRIDGESTUDIO_FEM_BUILD_DIR")
+    if build_override:
+        p = Path(build_override) / name
+        if p.is_file():
+            return p
     root = _fem_eigen_dir()
     if root is None:
         return None

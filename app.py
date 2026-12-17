@@ -852,6 +852,52 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  "loss 对应 JTG 3362 §6.2 的 *PRESTRESS_LOSS 表；tendon 是"
                  "非阶段 *PRESTRESS 束，elems / P 必须显式给出。两者都会写进"
                  " .dat，默认留空时一个字节不多写。")
+    _tendon_profile_on = False
+    _tendon_profile_obj = None
+    _tendon_profile_text = ""
+    if (_loss2d_on and hasattr(doc.model, "prestress_losses")
+            and hasattr(doc.model, "nodes")):
+        _tendon_profile_on = st.checkbox(
+            "使用分段控制点束线（首版 LINE / PARABOLA，覆盖 E1/E2/F）",
+            value=False, key="tendon_profile2d_on",
+            help="e 为相对梁形心的竖向偏心，向上为正；sag 是该段中点相对"
+                 "两端弦线的附加偏心，向上为正。里程 s 为沿 ELEM 梁链累计长度。")
+        if _tendon_profile_on:
+            try:
+                import pandas as pd
+                from tendon_profile import TendonProfile, preview_figure
+
+                _xs = [float(n.x) for n in doc.model.nodes]
+                _span = (max(_xs) - min(_xs)) if len(_xs) >= 2 else 30.0
+                _half_h = 0.5 * float(next((float(r.H)
+                    for r in getattr(doc.model, "elem_types", [])
+                    if float(getattr(r, "H", 0.0) or 0.0) > 0.0), 1.0))
+                _e_low = -max(0.1, 0.75 * _half_h)
+                _seed = pd.DataFrame([
+                    {"s": 0.0, "e": _e_low, "shape": "PARABOLA", "sag": 0.0},
+                    {"s": _span / 2.0, "e": 0.0, "shape": "PARABOLA", "sag": 0.0},
+                    {"s": _span, "e": _e_low, "shape": "PARABOLA", "sag": 0.0},
+                ])
+                _edited = st.data_editor(
+                    _seed, key="tendon_profile2d_editor", num_rows="dynamic",
+                    column_config={
+                        "s": st.column_config.NumberColumn("里程 s (m)", format="%.3f"),
+                        "e": st.column_config.NumberColumn("偏心 e (m，上正)", format="%.3f"),
+                        "shape": st.column_config.SelectboxColumn(
+                            "曲线段（由前一点到本点）", options=["PARABOLA", "LINE"]),
+                        "sag": st.column_config.NumberColumn("附加矢高 sag (m，上正)", format="%.3f"),
+                    })
+                _tendon_profile_obj = TendonProfile.from_rows(
+                    _edited.to_dict("records"), id=1, name="界面控制点束")
+                _tendon_profile_text = json.dumps(
+                    _tendon_profile_obj.to_dict(), ensure_ascii=False, sort_keys=True)
+                st.caption("预览仅用于核对线形；求解时取每个梁节点里程处的偏心，"
+                           "当前不在梁单元内部自动追加独立筋节点。")
+                _fig = preview_figure(_tendon_profile_obj, title="束线预览")
+                st.pyplot(_fig, clear_figure=True)
+            except Exception as _tpe:              # noqa: BLE001
+                _tendon_profile_obj = None
+                st.error(f"束线控制点无效：{_tpe}")
     _loss2d_supported = hasattr(doc.model, "prestress_losses")
     if _loss2d_supported:
         # build() 每次 rerun 重建 model，清空后再按本次控件值重挂。
@@ -873,6 +919,11 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 raise ValueError("JSON 必须含 loss 与 tendon 两个对象")
             _tendon = Prestress2D(**_cfg["tendon"])
             _tendon.loss_ref = 1
+            if _tendon_profile_on:
+                if _tendon_profile_obj is None:
+                    raise ValueError("束线控制点表尚未通过校验")
+                from tendon_profile import apply_to_tendon
+                apply_to_tendon(_tendon_profile_obj, _tendon, doc.model)
             doc.model.prestress_losses = {1: PrestressLoss2D(**_cfg["loss"])}
             doc.model.prestresses = [_tendon]
             _loss_errs = [e for e in doc.model.validate_model()
@@ -1118,6 +1169,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                             "strength2d": _strength2d_on,
                                             "loss2ddetail": _loss2d_on,
                                             "loss2dcfg": _loss2d_cfg,
+                                            "profile2d": _tendon_profile_text,
                                             "newton2ddetail": _newton2d_on,
                                             "capacity2d": _capacity2d_on,
                                             "capacity2dcfg": _capacity2d_cfg,
@@ -1145,6 +1197,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  or bool(_s2d.get("strength2d", False)) != _strength2d_on
                  or bool(_s2d.get("loss2ddetail", False)) != _loss2d_on
                  or str(_s2d.get("loss2dcfg", "")) != _loss2d_cfg
+                 or str(_s2d.get("profile2d", "")) != _tendon_profile_text
                  or bool(_s2d.get("newton2ddetail", False)) != _newton2d_on
                  or bool(_s2d.get("capacity2d", False)) != _capacity2d_on
                  or str(_s2d.get("capacity2dcfg", "")) != _capacity2d_cfg

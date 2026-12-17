@@ -25,6 +25,7 @@
 > **2026-12-17 阶段 2 第一批**：新增 `load_combination.py` 完整状态多作用组合引擎。每个作用输入是“同一加载布置下完整 N/My/Vz 向量”，按多个永久系数和多个可变作用完整状态笛卡尔积组合，输出各分量控制值、永久系数和实际参与的状态 ID；不把不同位置的边际极值拼成伪并发。支持 `bridgestudio.effect_states` v1 JSON 批处理。现有恒载+汽车硬编码路径保持兼容；待内核输出逐位置完整状态后直接接入，当前角点仍只标保守上界。守卫见 `verify_load_combination.py`。
 > **2026-12-17 阶段 2 第二批**：FEM-Eigen `example_3d_grillage.exe --live-state-influence` 显式输出单车道逐位置 N/My/Vz 完整状态影响线（默认运行产物不变）；BridgeStudio `fem_eigen_3d.solve_live_state_influences()` 读回，`live_state_concurrent.py` 按同一加载布置把完整向量转成上下缘正应力/signed shear 并发状态并接入完整状态组合引擎，支持命令行审计 JSON。该能力仅覆盖线性成桥单车道模型；多车道同时布载、非线性承载力和 von Mises 精确最值仍不冒称覆盖。
 > **2026-12-17 阶段 2 第三批**：2D 一次线性静力 `METHOD=TENDON` 的自动筋单元结果已正式进入产品层：`solve_2d` 将内核生成的筋单元从原始梁单元中分离，保留纯梁 `final_beam`，单独输出 `res.tendon` 筋力与闭合校验，并进入四出口计算书；三跨连续梁不再把 90 根自动筋误报成 180 条梁端内力。已用单跨解析 κ 公式验证协同筋力；边界仍为一次线性静力，不是时变施工阶段/规范设计闭环。
+> **2026-12-17 阶段 2 第四批**：预应力束控制点线形第一版落地。`tendon_profile.py` 支持沿梁链里程 `s`、相对形心向上为正的偏心 `e`、分段 `LINE/PARABOLA` 与附加矢高 `sag`；旧 `E1/E2/F`（向下为正）可无损转换。2D 分项损失面板可选控制点表、实时预览并校验范围/段型；内核 `*PRESTRESS PROFILE=` 接收逐梁节点偏心并覆盖快捷参数，仅支持 `METHOD=TENDON`。首版不在梁单元内部追加独立筋节点，暂不做 ARC 或图形拖拽。
 
 ## 契约
 

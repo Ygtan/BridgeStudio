@@ -340,6 +340,9 @@ jobs:
       - name: 阶段 2 预应力 TENDON 协同主链守卫（有内核真跑，无内核离线负例）
         run: python verify_psc_tendon_2d.py
 
+      - name: 阶段 2 预应力束控制点线形守卫（LINE/PARABOLA/旧 E1E2F 兼容）
+        run: python verify_tendon_profile.py
+
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
           python cases/merge_calcbook.py --all

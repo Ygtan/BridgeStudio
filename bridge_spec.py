@@ -498,11 +498,18 @@ class Prestress2D(BaseModel):
     # EQUIV 不用这两个数。默认 0 = 不写 APS/EPS，既有 .dat 逐字节不变。
     Ap: float = 0.0             # 预应力筋面积 m²
     Ep: float = 0.0             # 预应力筋弹性模量 Pa
+    # 通用分段束线的逐梁节点偏心（m，内核约定向下为正）。默认空，不改变
+    # 历史 *PRESTRESS 输出；非空时长度须为 len(elems)+1，且只支持 TENDON。
+    profile: list[float] = Field(default_factory=list)
 
     def to_dat(self) -> str:
         tail = ""
         if self.Ap > 0.0 or self.Ep > 0.0:
             tail = f" APS={self.Ap:.6g} EPS={self.Ep:.6g}"
+        else:
+            tail = ""
+        if self.profile:
+            tail += " PROFILE=" + ",".join(f"{v:.10g}" for v in self.profile)
         return (
             f"{self.id} ELEM={_int_ranges(self.elems)} "
             f"P={self.P:.6g} F={self.F:.6g} E1={self.E1:.6g} E2={self.E2:.6g} "
@@ -1145,6 +1152,13 @@ class BridgeSpec(BaseModel):
                         f"*PRESTRESS 束 {ps.id} 的 METHOD={ps.method} 会走 TENDON"
                         "（自动生成预应力筋单元），必须同时给 Ap（筋面积 m²）"
                         "与 Ep（筋弹模 Pa）且均 > 0")
+                if ps.profile:
+                    if len(ps.profile) != len(ps.elems) + 1:
+                        errs.append(
+                            f"*PRESTRESS 束 {ps.id} 的 profile 长度必须等于 "
+                            f"单元数+1（{len(ps.elems) + 1}），当前 {len(ps.profile)}")
+                    if not all(math.isfinite(float(v)) for v in ps.profile):
+                        errs.append(f"*PRESTRESS 束 {ps.id} 的 profile 含非有限值")
             elif ps.Ap < 0.0 or ps.Ep < 0.0:
                 errs.append(
                     f"*PRESTRESS 束 {ps.id} 的 Ap / Ep 不能为负"
@@ -1153,6 +1167,8 @@ class BridgeSpec(BaseModel):
                 errs.append(
                     f"*PRESTRESS 束 {ps.id} 的 Ap 与 Ep 必须成对给出"
                     f"（当前 Ap={ps.Ap:g} Ep={ps.Ep:g}）")
+            if ps.profile and not (_m == "TENDON" or _auto_tendon):
+                errs.append(f"*PRESTRESS 束 {ps.id} 的 profile 只支持 METHOD=TENDON")
         if len(mat_ids) != len(self.materials):
             errs.append("存在重复材料 id")
         for t in self.elem_types:
