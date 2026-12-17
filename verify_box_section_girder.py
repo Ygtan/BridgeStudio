@@ -376,12 +376,15 @@ console.log('OK '+ss.length);
     src = (ROOT / "box_section_girder.py").read_text(encoding="utf-8")
     check("核心模块不写 .dat", "to_dat" not in src and "open(" not in src)
     app_dir = ROOT.parent / "BridgeStudio-App" / "app"
-    for name in ("box_section_girder.py", "girder_section_diagram.py"):
-        dst = app_dir / name
-        check("App 副本存在: " + name, dst.exists())
-        if dst.exists():
-            check("App 副本同步: " + name,
-                  dst.read_bytes() == (ROOT / name).read_bytes())
+    if app_dir.is_dir():
+        for name in ("box_section_girder.py", "girder_section_diagram.py"):
+            dst = app_dir / name
+            check("App 副本存在: " + name, dst.exists())
+            if dst.exists():
+                check("App 副本同步: " + name,
+                      dst.read_bytes() == (ROOT / name).read_bytes())
+    else:
+        print("  SKIP  App 副本同步（独立包目录不存在）")
 
     # ---- 汇总 ----
     passed = sum(1 for ok, _, _ in RESULTS if ok)

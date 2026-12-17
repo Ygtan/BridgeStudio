@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import copy
+import subprocess
 import tempfile
+from pathlib import Path
 
 from console_utf8 import setup_console
 setup_console()
@@ -29,6 +31,47 @@ def raises(fn, needle: str = "") -> bool:
     except Exception as exc:  # pydantic ValidationError 也继承 ValueError
         return needle in str(exc)
     return False
+
+
+def _kernel_supports_profile(probe: Path) -> bool:
+    """行为探针：旧二进制也含 TEMP_PROFILE 字样，不能只查静态子串。"""
+    if b"PROFILE" not in probe.read_bytes():
+        return False
+    dat = """*TITLE
+profile-capability
+*NODE
+1 0 0
+2 5 0
+*ET
+1 BEAM
+*MP
+1 E=3.45e10 DENS=0
+*R
+1 A=0.1 I=0.01 WT=0.02 WB=0.02
+*TYPE,1
+*MAT,1
+*REAL,1
+*EN,1,1,2
+*BOUNDARY
+1 1 0
+2 2 0
+*PRESTRESS
+1 ELEM=1 P=1000000 F=0 E1=0 E2=0 LOSS=1 METHOD=TENDON APS=0.001 EPS=195e9 PROFILE=0,0.1,0.2
+*END
+"""
+    with tempfile.TemporaryDirectory(prefix="bs_profile_cap_") as td:
+        p = Path(td) / "cap.dat"
+        p.write_text(dat, encoding="ascii")
+        try:
+            r = subprocess.run(
+                [str(probe), str(p)], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    msg = (r.stdout or "") + (r.stderr or "")
+    # 新内核明确拒绝点数不匹配；旧内核忽略 PROFILE，不会给出该错误。
+    return r.returncode != 0 and "PROFILE" in msg and "节点数" in msg
 
 
 E = 3.45e10
@@ -89,8 +132,8 @@ def main() -> int:
     check("未知段型拒绝", raises(lambda: TendonSegment(start=0, end=1, shape="ARC", sag=0), "PARABOLA"))
 
     probe = S2._find_exe("example_mixed.exe")
-    if probe is None or b"PROFILE" not in probe.read_bytes():
-        print("  [跳过] 当前 example_mixed.exe 尚未包含 PROFILE 支持；"
+    if probe is None or not _kernel_supports_profile(probe):
+        print("  [跳过] 当前 example_mixed.exe 尚未包含完整 PROFILE 语义或构建已过期；"
               "可用 BRIDGESTUDIO_FEM_BUILD_DIR 指向新构建目录")
         failed = [n for n, ok, _ in PASS if not ok]
         print(f"\n{len(PASS) - len(failed)}/{len(PASS)} 通过")

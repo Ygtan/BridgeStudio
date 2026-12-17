@@ -210,8 +210,11 @@ console.log(JSON.stringify(cases.map(function(p){ return boxSectionProperties(p)
     check("交互层不引 numpy", "import numpy" not in src and "from numpy" not in src)
     check("交互层复用 P1 核心", "from box_section_3d import BoxSection3D" in src)
     app = ROOT.parent / "BridgeStudio-App" / "app" / "section_diagram.py"
-    check("App 副本同步",
-          app.is_file() and app.read_bytes() == (ROOT / "section_diagram.py").read_bytes())
+    if app.parent.is_dir():
+        check("App 副本同步",
+              app.is_file() and app.read_bytes() == (ROOT / "section_diagram.py").read_bytes())
+    else:
+        print("  SKIP  App 副本同步（独立包目录不存在）")
 
     with tempfile.TemporaryDirectory() as td:
         for preset in ("single", "twin", "triple"):

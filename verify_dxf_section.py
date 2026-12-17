@@ -199,11 +199,14 @@ def run() -> bool:
 
     print("\n[9] 默认零污染 / App 副本")
     check("未生成 .dat", not list(HERE.glob("section-c*.dat")))
-    for f in ("dxf_section.py", "dxf_section_compare.py"):
-        src = HERE / f
-        dst = APP_COPY / f
-        check("App 副本 %s 已同步" % f,
-              dst.exists() and dst.read_bytes() == src.read_bytes())
+    if APP_COPY.is_dir():
+        for f in ("dxf_section.py", "dxf_section_compare.py"):
+            src = HERE / f
+            dst = APP_COPY / f
+            check("App 副本 %s 已同步" % f,
+                  dst.exists() and dst.read_bytes() == src.read_bytes())
+    else:
+        print("  SKIP  App 副本同步（独立包目录不存在）")
 
     print("\n" + "=" * 72)
     print("守卫结果：%d/%d PASS" % (_pass, _pass + _fail))

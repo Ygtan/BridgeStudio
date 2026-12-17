@@ -187,7 +187,11 @@ def run() -> int:
           "import model_spec_3d" not in src and "from model_spec_3d" not in src)
     check("声明开口拒绝", "开口" in src and "ValueError" in src)
     app = ROOT.parent / "BridgeStudio-App" / "app" / "box_section_3d.py"
-    check("App 副本同步", app.is_file() and app.read_bytes() == (ROOT / "box_section_3d.py").read_bytes())
+    if app.parent.is_dir():
+        check("App 副本同步", app.is_file()
+              and app.read_bytes() == (ROOT / "box_section_3d.py").read_bytes())
+    else:
+        print("  SKIP  App 副本同步（独立包目录不存在）")
 
     from model_spec_3d import RealConst3D, Material3D  # noqa: E402
     rc = RealConst3D(id=1, **s1.to_real_const_kwargs())

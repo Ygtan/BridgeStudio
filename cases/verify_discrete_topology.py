@@ -53,9 +53,10 @@ def main() -> None:
     check("惯容参数标注", "b=30 kg" in svg)
     check("激励标注含幅值", "F=100 N" in svg)
     n_spring = sum(1 for e in m.elements if e.kind.value == "SPRING")
+    n_svg_spring = svg.count('data-kind="spring"')
     check("弹簧图元数 = 单元数",
-          svg.count('data-kind="spring"') == n_spring,
-          f"{svg.count('data-kind=\"spring\"')} vs {n_spring}")
+          n_svg_spring == n_spring,
+          f"{n_svg_spring} vs {n_spring}")
 
     # ---- 2. CE 变速器 + 位移相关变速比 ----
     m2, _, _ = parse_discrete_nl(
@@ -67,8 +68,9 @@ def main() -> None:
     check("CE 放大比标注", "u2=3·u1" in svg2, svg2[-900:])
     check("位移相关变速比标注", "位移相关变速比" in svg2 and "0.05" in svg2)
     n_mass = sum(1 for e in m2.elements if e.kind.value == "MASS")
-    check("两个质量块都画出", svg2.count('data-kind="mass"') == n_mass,
-          f"{svg2.count('data-kind=\"mass\"')} vs {n_mass}")
+    n_svg_mass = svg2.count('data-kind="mass"')
+    check("两个质量块都画出", n_svg_mass == n_mass,
+          f"{n_svg_mass} vs {n_mass}")
 
     # ---- 3. 多节点自适应 + 空模型 ----
     wide = DiscreteModel(nodes=[DiscreteNode(id=i) for i in range(6)])

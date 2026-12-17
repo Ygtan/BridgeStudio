@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-import matplotlib.pyplot as plt
-from matplotlib.patches import Polygon, Circle
 from model_spec import Section
 
 
@@ -38,8 +36,12 @@ def section_properties(sec: Section) -> dict:
     return {"A": A, "I": I, "W": W}
 
 
-def draw_section(sec: Section, ax=None) -> plt.Axes:
+def draw_section(sec: Section, ax=None):
     """在给定 axes 上画截面示意图（竖向为 h，水平为 b）。"""
+    # 绘图依赖延迟到真正画图时再加载，截面力学属性计算保持纯 Python。
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Polygon, Circle
+
     if ax is None:
         fig, ax = plt.subplots(figsize=(3, 4))
     h, b = sec.h, sec.b

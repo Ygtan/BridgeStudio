@@ -109,8 +109,10 @@ def guard_ratio_series() -> None:
 
     回归源：3 规则时 len(ratios)=3*steps=363 而 len(t)=121，
     旧代码 pd.DataFrame({"ratio": 363 值}, index=t[:363]=121) 直接 ValueError。
+
+    纯函数已拆到 discrete_chart.py；CI 无 streamlit 时仍真跑本守卫。
     """
-    from ui_discrete import _ratio_series
+    from discrete_chart import ratio_series as _ratio_series
 
     res = DiscreteResult()
     res.n_rules = 3

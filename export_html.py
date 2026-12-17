@@ -23,7 +23,6 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 
-from fe_solver import solve
 from viz import draw_deformed, draw_moment, draw_model, draw_section_fig
 
 DEMO_TEXT = "一座跨度30米的简支钢梁，矩形截面高1.2米宽0.6米，承受20kN/m均布荷载"
@@ -508,6 +507,10 @@ def build_report(
     out_path: str | Path = "nl_fe_report.html",
     self_weight: bool = False,
 ) -> Path:
+    # 仅完整 HTML 草算报告需要旧 anastruct 求解器；write_2d_html 等纯导出
+    # 入口不应因缺少该可选依赖而无法导入。
+    from fe_solver import solve
+
     result = solve(spec)
 
     total_load = sum(

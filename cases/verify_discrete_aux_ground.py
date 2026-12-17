@@ -113,7 +113,7 @@ def main() -> None:
         # 产物写项目 out/（gitignore）。沙箱禁止写盘时按 CI 同口径 SKIP。
         try:
             res = doc.solve(out_dir=ROOT / "out" / "verify_aux_ground",
-                            dat_name="aux")
+                            dat_name="aux_ground")
         except (PermissionError, OSError) as e:
             skip("探针端到端回读", f"产物目录不可写：{e}")
         else:
