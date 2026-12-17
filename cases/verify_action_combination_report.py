@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""2D 命名作用组合计算书与四出口守卫。"""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import action_combination_report as ACR  # noqa: E402
+from action_combinations_2d import ACTION_COMBINATION_SCHEMA  # noqa: E402
+from load_combination import (CombinationRule, EffectState,  # noqa: E402
+                              combine_state_envelope)
+from report_3d import render_html  # noqa: E402
+
+CHECKS: list[tuple[str, bool]] = []
+
+
+def check(name: str, ok: bool) -> None:
+    CHECKS.append((name, bool(ok)))
+
+
+def synthetic_result() -> dict:
+    def st(sid, n, m, v):
+        return EffectState(sid, {"N": n, "My": m, "Vz": v,
+                                 "sigma_top_pa": n - m, "sigma_bot_pa": n + m})
+    perm = [st("G:base", 100.0, 10.0, 2.0)]
+    var = {
+        "T": [st("T_pos", 20.0, 5.0, 0.5), st("T_neg", -10.0, -2.5, -0.25)],
+        "Q": [st("Q:max", 40.0, 20.0, 3.0), st("Q:min", -20.0, -10.0, -1.5)],
+    }
+    rule = CombinationRule(
+        key="ULS_GQ", name="基本组合", permanent_unfavorable=1.2,
+        permanent_favorable=1.0, variable_coefficients={"T": 1.2, "Q": 1.4},
+        basis="JTG D60-2015 §4.1.5（验证用）", use="承载力基本组合")
+    env = combine_state_envelope({"G": perm}, var, rule)
+    return {
+        "schema": ACTION_COMBINATION_SCHEMA,
+        "schema_version": 1,
+        "basis": "linear_elastic_2d_action_superposition",
+        "concurrent_states": True,
+        "marginal_component_corners": False,
+        "actions": [
+            {"key": "T", "kind": "temperature", "category": "temperature",
+             "state_count": 2, "description": "日照温度"},
+            {"key": "Q", "kind": "live", "category": "vehicle",
+             "state_count": 2, "impact_mode": "exclude", "description": "活载"},
+        ],
+        "rules": ["ULS_GQ"],
+        "sections": {"E1_i": {"ULS_GQ": env.to_dict()}},
+        "boundaries": ["合成测试结果，不代表真实规范验算结论。"],
+    }
+
+
+def main() -> int:
+    data = synthetic_result()
+    tables = ACR.action_combination_tables(data)
+    check("生成四张同源表：作用/系数/依据/逐截面控制",
+          set(tables) == {"action_states_table", "combination_factors_table",
+                          "combination_basis_table", "combination_control_table"})
+    check("作用表保留 impact_mode=exclude 与状态数",
+          len(tables["action_states_table"]["rows"]) == 2
+          and "冲击口径=exclude" in tables["action_states_table"]["rows"][1][4])
+    frow = tables["combination_factors_table"]["rows"][0]
+    check("系数表列出永久/可变最终系数",
+          frow[2] == "1.2" and frow[3] == "1" and "Q=1.4" in frow[4]
+          and "T=1.2" in frow[4])
+    check("依据表保留规范条文与用途",
+          "§4.1.5" in tables["combination_basis_table"]["rows"][0][1]
+          and "基本组合" in tables["combination_basis_table"]["rows"][0][2])
+    crows = tables["combination_control_table"]["rows"]
+    check("控制表逐分量保留真实控制状态 ID",
+          len(crows) == 5 and "G=G:base" in crows[0][5]
+          and "Q=Q:max" in crows[0][6]
+          and "T=T_pos" in crows[0][6])
+
+    rep = ACR.build_action_combination_document(data)
+    check("Report 内容/表/指纹同源",
+          len(rep.fingerprint) == 12 and all(
+              b.get("key") in rep.tables for b in rep.blocks
+              if b.get("type") == "table"))
+    rep2 = ACR.build_action_combination_document(data)
+    check("同输入两次构建指纹一致", rep.fingerprint == rep2.fingerprint)
+    html = render_html(rep)
+    check("HTML 含控制状态 ID、规范依据与并发语义",
+          "Q:max" in html and "§4.1.5" in html and "完整状态" in html
+          and "合成测试结果" in html)
+
+    trunc = ACR.action_combination_tables(data, max_control_rows=2)
+    check("控制表可限行且明确标注截断",
+          len(trunc["combination_control_table"]["rows"]) == 2
+          and "仅显示前 2 行" in trunc["combination_control_table"]["note"])
+
+    with tempfile.TemporaryDirectory(prefix="bs_ac_report_") as td:
+        paths = ACR.write_action_combination_report(
+            data, td, stem="review", pdf=False)
+        check("四出口（无 PDF）写出 HTML/DOCX/CSV ZIP",
+              set(paths) == {"html", "docx", "zip"}
+              and all(Path(p).is_file() and Path(p).stat().st_size > 0
+                      for p in paths.values()))
+        with zipfile.ZipFile(paths["zip"]) as z:
+            names = z.namelist()
+            check("CSV 包每张表独立文件且含控制结果",
+                  any(n.endswith("action_states_table.csv") for n in names)
+                  and any(n.endswith("combination_control_table.csv") for n in names))
+
+    bad = dict(data, schema="wrong.schema")
+    try:
+        ACR.build_action_combination_document(bad)
+        bad_rejected = False
+    except ACR.ActionCombinationReportError:
+        bad_rejected = True
+    check("非 action_combination_2d 结果显式拒绝", bad_rejected)
+
+    bad_cases = [n for n, ok in CHECKS if not ok]
+    for n, ok in CHECKS:
+        print(("PASS " if ok else "FAIL ") + n)
+    print(f"\n汇总: {len(CHECKS) - len(bad_cases)}/{len(CHECKS)} 通过"
+          + (f"；失败: {bad_cases}" if bad_cases else ""))
+    return 1 if bad_cases else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

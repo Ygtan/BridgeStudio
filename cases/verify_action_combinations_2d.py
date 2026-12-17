@@ -390,8 +390,10 @@ def group_live() -> None:
         project_path.write_text(json.dumps(project, ensure_ascii=False, indent=2),
                                 encoding="utf-8")
         cli_out = Path(td) / "cli_result.json"
+        report_dir = Path(td) / "report_out"
         rc = AC._cli([str(project_path), "-o", str(cli_out),
-                      "--work-dir", str(Path(td) / "cli_work")])
+                      "--work-dir", str(Path(td) / "cli_work"),
+                      "--report-dir", str(report_dir)])
         cli_doc = json.loads(cli_out.read_text(encoding="utf-8")) if cli_out.is_file() else {}
         first_env = next(iter(cli_doc.get("sections", {}).values()), {})
         check("JSON 作用工程经 CLI 真跑并输出 ULS/频遇/准永久审计结果",
@@ -406,7 +408,10 @@ def group_live() -> None:
               and close(first_env["JTG_D60_2015_SL_FREQUENT"]["rule"]
                         ["variable_coefficients"]["Q"], 0.7)
               and close(first_env["JTG_D60_2015_SL_QUASI"]["rule"]
-                        ["variable_coefficients"]["Q"], 0.4))
+                        ["variable_coefficients"]["Q"], 0.4)
+              and (report_dir / "action_combination.html").is_file()
+              and (report_dir / "action_combination.docx").is_file()
+              and (report_dir / "action_combination_数据表.zip").is_file())
 
         # 多规则同时返回，且温度反向状态确实参与了包络。
         t_states_seen = set()

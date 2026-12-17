@@ -1186,6 +1186,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--work-dir", default=None, help="各作用求解工作目录（默认输出旁 _work）")
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--max-states", type=int, default=200_000)
+    ap.add_argument("--report-dir", default=None,
+                    help="另写 HTML/DOCX/CSV 四出口计算书目录（默认不写）")
+    ap.add_argument("--report-stem", default="action_combination")
+    ap.add_argument("--report-pdf", action="store_true",
+                    help="计算书额外生成 PDF（需要本机浏览器）")
+    ap.add_argument("--report-max-rows", type=int, default=1000)
     args = ap.parse_args(argv)
     out = Path(args.output)
     work = (Path(args.work_dir) if args.work_dir else
@@ -1193,6 +1199,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     try:
         result = run_action_project_2d(
             args.project, work, out, timeout=args.timeout, max_states=args.max_states)
+        if args.report_dir:
+            from action_combination_report import write_action_combination_report
+            paths = write_action_combination_report(
+                result, args.report_dir, stem=args.report_stem,
+                pdf=args.report_pdf, max_control_rows=args.report_max_rows)
+            print("已写出计算书：" + "，".join(f"{k}={v}" for k, v in paths.items()))
     except (OSError, UnicodeError, json.JSONDecodeError, RuntimeError,
             ActionCombinationError, ValueError) as exc:
         print(f"失败：{type(exc).__name__}: {exc}")

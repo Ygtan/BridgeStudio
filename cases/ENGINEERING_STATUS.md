@@ -4056,3 +4056,28 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     横向轮迹优化或非线性联合最值；`lane_group_factor` 及每条车道 factor 的
     横向折减/偏载组合由调用方显式给，不自动猜 JTG 表 4.3.1-5 口径；Midas
     多车道移动荷载对拍尚未完成。
+
+89. **【阶段 2 第十一批：2D 命名作用组合计算书四出口（2026-12-17）】**
+
+    新增 `action_combination_report.py`：`action_combination_tables()` /
+    `build_action_combination_document()` 把 `ActionCombinationResult` 或 JSON
+    转成同源 `report_3d.Report`，四张表为 `action_states_table`（作用/类别/
+    impact_mode）、`combination_factors_table`（永久与可变最终系数）、
+    `combination_basis_table`（规范/覆盖依据与用途）、`combination_control_table`
+    （逐截面/规则/分量 min/max 与真实控制状态 ID）；`max_control_rows` 可限行
+    并在表注明完整结果见 JSON。fingerprint 由 canonical JSON SHA-1 前 12 位
+    计算，同输入重复构建稳定。
+
+    `write_action_combination_report()` 复用 `report_3d.write_all()` 出 HTML/
+    DOCX/CSV ZIP；PDF 由 `pdf=True` 显式开启（依赖本机浏览器）。CLI
+    `action_combinations_2d.py project.json -o result.json --report-dir out/report
+    [--report-pdf]` 一次完成求解与计算书四出口。报告只消费已算结果，不重算
+    力学、不把 basis 当合格判定、不将不同状态 N/My/Vz 边际极值拼成伪并发。
+
+    验证：`cases/verify_action_combination_report.py` **12/12**（四表、冲击口径、
+    最终系数、basis、真实控制状态 ID、fingerprint 稳定、HTML 同源、限行标注、
+    三件套落盘与 CSV 分表、非法 schema 拒绝）；`verify_action_combinations_2d.py`
+    28/28（真跑 CLI 同时产出计算书 HTML/DOCX/ZIP）；能力矩阵 385/385。
+
+    边界：只整理 2D 命名作用线性组合结果；尚未接入 Streamlit 主界面按钮、
+    设计承载力/裂缝/挠度规范判定或 Midas/ANSYS 对拍；PDF 需本机 Chromium/Edge。

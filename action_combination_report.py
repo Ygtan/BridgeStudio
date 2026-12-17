@@ -1,0 +1,239 @@
+"""2D 命名作用完整状态组合的同源计算书与四出口。
+
+输入是 ``ActionCombinationResult`` 或其 JSON 字典；本模块只整理已算出的
+组合包络，不重新求解、不重算力学。输出统一 ``report_3d.Report``，复用
+HTML/DOCX/CSV/PDF 四出口渲染器，保证报告、CSV 与 JSON 中的控制状态 ID 同源。
+"""
+from __future__ import annotations
+
+import copy
+import datetime as _dt
+import hashlib
+import json
+from pathlib import Path
+from typing import Any, Mapping
+
+from action_combinations_2d import ACTION_COMBINATION_SCHEMA
+
+
+class ActionCombinationReportError(ValueError):
+    pass
+
+
+def _as_data(result: Any) -> dict[str, Any]:
+    if hasattr(result, "to_dict"):
+        data = result.to_dict()
+    elif isinstance(result, Mapping):
+        data = copy.deepcopy(dict(result))
+    else:
+        raise ActionCombinationReportError("输入必须是 ActionCombinationResult 或其 JSON 字典")
+    if not isinstance(data, dict):
+        raise ActionCombinationReportError("组合结果必须是对象")
+    if data.get("schema") != ACTION_COMBINATION_SCHEMA:
+        raise ActionCombinationReportError(
+            f"不是 {ACTION_COMBINATION_SCHEMA} 结果：{data.get('schema')!r}")
+    if not isinstance(data.get("sections"), dict) or not data["sections"]:
+        raise ActionCombinationReportError("组合结果 sections 不能为空")
+    if not isinstance(data.get("actions"), list) or not data["actions"]:
+        raise ActionCombinationReportError("组合结果 actions 不能为空")
+    if not isinstance(data.get("rules"), list) or not data["rules"]:
+        raise ActionCombinationReportError("组合结果 rules 不能为空")
+    return data
+
+
+def _num(v: Any) -> str:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return str(v)
+    return f"{x:.6g}"
+
+
+def _state_text(ids: Mapping[str, str] | None) -> str:
+    if not ids:
+        return "—"
+    return "；".join(f"{k}={v}" for k, v in sorted(ids.items()))
+
+
+def _section_sort_key(key: str) -> tuple[int, str]:
+    if key.startswith("E") and "_" in key:
+        eid, end = key[1:].split("_", 1)
+        try:
+            return int(eid), end
+        except ValueError:
+            pass
+    return (10**12, key)
+
+
+def action_combination_tables(
+    result: Any, *, max_control_rows: int = 1000,
+) -> dict[str, dict[str, Any]]:
+    """生成计算书/CSV 用的三张表（作用状态、系数、逐截面控制结果）。"""
+    if not isinstance(max_control_rows, int) or max_control_rows < 0:
+        raise ActionCombinationReportError("max_control_rows 必须是非负整数")
+    data = _as_data(result)
+    sections = data["sections"]
+    rule_keys = [str(x) for x in data["rules"]]
+    rule_defs: dict[str, dict[str, Any]] = {}
+    for skey in sorted(sections, key=_section_sort_key):
+        for rk, env in (sections[skey] or {}).items():
+            rule_defs.setdefault(str(rk), dict((env or {}).get("rule") or {}))
+    for rk in rule_keys:
+        if rk not in rule_defs:
+            raise ActionCombinationReportError(f"结果缺少规则 {rk} 的包络定义")
+
+    action_rows: list[list[Any]] = []
+    for a in data["actions"]:
+        extra = str(a.get("impact_mode", ""))
+        if not extra:
+            extra = str(a.get("description", ""))
+        else:
+            extra = f"冲击口径={extra}" + (
+                f"；{a.get('description')}" if a.get("description") else "")
+        action_rows.append([
+            str(a.get("key", "")), str(a.get("kind", "")),
+            str(a.get("category", "")), str(a.get("state_count", "")), extra,
+        ])
+    action_table = {
+        "title": "命名作用与完整状态",
+        "headers": ["作用", "类型", "JTG 类别", "状态数", "冲击口径/说明"],
+        "rows": action_rows,
+        "note": ("每个作用的状态均为同一工况下的完整 N/My/Vz 向量；"
+                 "活载 impact_mode=exclude 表示已逐车道去除冲击，供频遇/准永久组合使用。"),
+    }
+
+    factor_rows: list[list[Any]] = []
+    basis_rows: list[list[Any]] = []
+    for rk in rule_keys:
+        rd = rule_defs[rk]
+        vc = rd.get("variable_coefficients") or {}
+        coef_text = "；".join(f"{k}={_num(v)}" for k, v in sorted(vc.items()))
+        factor_rows.append([
+            rk, str(rd.get("name", "")), _num(rd.get("permanent_unfavorable", 0)),
+            _num(rd.get("permanent_favorable", 0)), coef_text,
+        ])
+        basis_rows.append([rk, str(rd.get("basis", "")), str(rd.get("use", ""))])
+    factor_table = {
+        "title": "组合规则与最终系数",
+        "headers": ["规则", "规则名称", "永久不利系数", "永久有利系数", "可变作用系数"],
+        "rows": factor_rows,
+        "note": ("可变作用系数已包含调用方给出的分项/组合/冲击/覆盖值；"
+                 "永久作用系数由每分量实际控制状态记录，详见控制结果表的系数列。"),
+    }
+    basis_table = {
+        "title": "规则依据与用途",
+        "headers": ["规则", "规范/系数依据", "用途"],
+        "rows": basis_rows,
+        "note": ("basis 由规则生成器/工程师显式给出；自动模板的覆盖值也写入其中。"
+                 "本计算书不把 basis 当作规范合格判定。"),
+    }
+
+    control_rows: list[list[Any]] = []
+    truncated = False
+    for skey in sorted(sections, key=_section_sort_key):
+        for rk in rule_keys:
+            env = (sections[skey] or {}).get(rk)
+            if not env:
+                continue
+            comps = env.get("components") or []
+            mins = env.get("min_values") or {}
+            maxs = env.get("max_values") or {}
+            min_ids = env.get("min_states") or {}
+            max_ids = env.get("max_states") or {}
+            for comp in comps:
+                if max_control_rows and len(control_rows) >= max_control_rows:
+                    truncated = True
+                    break
+                control_rows.append([
+                    skey, rk, str(comp), _num(mins.get(comp)), _num(maxs.get(comp)),
+                    _state_text(min_ids.get(comp)), _state_text(max_ids.get(comp)),
+                ])
+            if truncated:
+                break
+        if truncated:
+            break
+    note = ("每个最小值/最大值均来自同一完整状态；状态 ID 记录该控制状态下实际参与的"
+            "永久作用与各可变作用，禁止把不同状态的 N/My/Vz 边际极值拼成伪并发角点。"
+            "永久作用有利/不利系数在各控制状态下独立选择。")
+    if truncated:
+        note += f" 表格仅显示前 {max_control_rows} 行，完整结果见 JSON。"
+    control_table = {
+        "title": "逐截面完整状态组合控制结果",
+        "headers": ["截面", "规则", "分量", "最小值", "最大值",
+                    "最小控制状态", "最大控制状态"],
+        "rows": control_rows,
+        "note": note,
+    }
+    return {"action_states_table": action_table,
+            "combination_factors_table": factor_table,
+            "combination_basis_table": basis_table,
+            "combination_control_table": control_table}
+
+
+def build_action_combination_document(
+    result: Any, *, title: str = "2D 命名作用完整状态组合计算书",
+    subtitle: str = "BridgeStudio · FEM-Eigen",
+    max_control_rows: int = 1000,
+) -> Any:
+    """构造 ``report_3d.Report``（不写文件、不调内核、不重算结果）。"""
+    from report_3d import Report
+    data = _as_data(result)
+    tables = action_combination_tables(result, max_control_rows=max_control_rows)
+    canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"), allow_nan=False)
+    fp = hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:12]
+    n_sections = len(data["sections"])
+    n_rules = len(data["rules"])
+    meta = [
+        ("结果模式", f"{data.get('schema')} v{data.get('schema_version')}"),
+        ("计算口径", str(data.get("basis", ""))),
+        ("作用数 / 截面数 / 规则数", f"{len(data['actions'])} / {n_sections} / {n_rules}"),
+        ("并发状态", "是（marginal_component_corners=false）"
+         if data.get("concurrent_states") else "否"),
+        ("结果指纹", fp),
+    ]
+    blocks: list[dict[str, Any]] = [
+        {"type": "h1", "text": "计算概要"},
+        {"type": "p", "text": (
+            f"本报告整理 {len(data['actions'])} 个命名作用、{n_sections} 个梁端截面、"
+            f"{n_rules} 条组合规则的完整状态组合结果。组合在笛卡尔积完整状态上计算并"
+            "记录每个控制分量的真实参与状态，不把不同作用/加载位置的边际极值拼成"
+            "伪并发工况。全部数值来自已完成的求解与组合结果，本报告不重新求解。")},
+        {"type": "bullets", "items": [
+            str(x) for x in data.get("boundaries") or [
+                "当前为 2D 线性固定刚度命名作用模型；施工阶段、非线性、含 CABLE/STRUT 活动集不适用。",
+                "组合系数与规范依据以规则 basis 为准；规则模板不构成规范合格判定。",
+                "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+            ]
+        ]},
+        {"type": "h1", "text": "作用与完整状态"},
+        {"type": "table", "key": "action_states_table"},
+        {"type": "h1", "text": "组合规则与系数依据"},
+        {"type": "table", "key": "combination_factors_table"},
+        {"type": "table", "key": "combination_basis_table"},
+        {"type": "h1", "text": "逐截面控制结果"},
+        {"type": "table", "key": "combination_control_table"},
+        {"type": "note", "text": (
+            "状态 ID 是审计入口：例如 G:base 表示永久基准状态，T_pos/T_neg 表示正/反"
+            "温差状态，Q 状态保留车道与位置来源。报告当前不自动输出设计承载力判定；"
+            "未验项和适用范围应由工程师按项目规范另行复核。")},
+    ]
+    return Report(
+        title=title, subtitle=subtitle, kind="2d_action_combination", meta=meta,
+        blocks=blocks, figures={}, tables=tables,
+        diagnostics=list(data.get("boundaries") or []),
+        fingerprint=fp,
+        generated_at=_dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
+    )
+
+
+def write_action_combination_report(
+    result: Any, out_dir: str | Path, stem: str = "action_combination", *,
+    pdf: bool = True, max_control_rows: int = 1000,
+    title: str = "2D 命名作用完整状态组合计算书",
+) -> dict[str, Path]:
+    """写 HTML/DOCX/CSV ZIP（以及可选 PDF）；复用四出口渲染器。"""
+    from report_3d import write_all
+    rep = build_action_combination_document(
+        result, title=title, max_control_rows=max_control_rows)
+    return write_all(rep, out_dir, stem=stem, pdf=pdf)
