@@ -37,6 +37,7 @@ import capacity_2d
 import capacity_axial_2d
 import length_2d
 import opt_2d
+import psc_tendon_2d
 import report_3d as R
 import vehicle_load_2d
 import diagram_tables
@@ -424,6 +425,19 @@ def build_2d_document(res: Any, spec: Any,
             blocks.append({"type": "note",
                            "text": str(loss_status_text(pl))})
         blocks.append({"type": "note", "text": LOSS_BOUNDARY_NOTE})
+
+    # ⑦-0 2D 线性静力 TENDON 协同筋力：只在内核实际生成自动筋单元且解出
+    # 结果时出现；与 EQUIV 等效荷载/分项损失段互不冒充，默认模型无痕。
+    td = getattr(res, "tendon", None) or {}
+    if td.get("status") not in (None, "not_requested"):
+        blocks.append({"type": "h1",
+                       "text": "2D 预应力筋—混凝土协同（METHOD=TENDON 静力）"})
+        tt = res.tendon_tables() if hasattr(res, "tendon_tables") else {}
+        if tt:
+            add("psc_tendon_table", tt.get("psc_tendon_table"))
+        else:
+            blocks.append({"type": "note", "text": str(td.get("note") or "未产出筋力")})
+        blocks.append({"type": "note", "text": psc_tendon_2d.BOUNDARY_NOTE})
 
     # ⑦a σl2(x) 沿程分布（阶段 C opt-in）：设计辅助表，不接 σpe/Pe。
     #     默认不传 l2_profile → 整章不出现；非 ok 只给中文状态。

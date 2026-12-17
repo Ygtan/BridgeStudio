@@ -102,6 +102,7 @@ import length_2d
 import modal_2d
 import newton_2d
 import opt_2d
+import psc_tendon_2d
 import prestress_loss_2d as loss2d
 import strength_2d
 import vehicle_load_2d
@@ -224,6 +225,11 @@ class Solve2DResult:
     prestress_stage_force: dict[str, Any] = field(
         default_factory=lambda: {"status": "force_not_requested",
                                  "source": loss2d.FORCE_SOURCE})
+    # 2D 线性静力 METHOD=TENDON：内核自动生成的筋单元力（只读）。默认未请求，
+    # 不进报告；有结果时与原始 BEAM 梁内力分离保管，不污染 final_beam。
+    tendon: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": psc_tendon_2d.SOURCE})
     # 2D 内层 Newton 逐迭代过程量（opt-in）：newton_2d.parse_newton_txt 的结果。
     # 默认 "not_requested"；不重算 K·ΔU=R、不由位移反推残差、缺段不补零。
     newton: dict[str, Any] = field(
@@ -322,6 +328,11 @@ class Solve2DResult:
         t = loss2d.stage_force_table(self.prestress_stage_force)
         return {"prestress_stage_force_table": t} if t else {}
 
+    def tendon_tables(self) -> dict[str, dict[str, Any]]:
+        if (self.tendon or {}).get("status") != "ok":
+            return {}
+        return {"psc_tendon_table": psc_tendon_2d.table(self.tendon)}
+
     def newton_tables(self) -> dict[str, dict[str, Any]]:
         """2D 内层 Newton 过程量表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
         return newton_2d.tables(self.newton)
@@ -360,6 +371,8 @@ class Solve2DResult:
             "n_final_beam": len(self.final_beam),
             "n_final_disp": len(self.final_disp),
             "n_live_beam": len(self.live_beam),
+            "n_tendon_elems": len(self.tendon.get("forces") or {})
+                              if self.tendon.get("status") == "ok" else 0,
             "n_combinations": len(self.combinations()) if self.final_beam else 0,
             "diagnostics": list(self.diagnostics), "lineage": lineage,
         }
@@ -1080,10 +1093,29 @@ def solve_2d(
         from fem_eigen_export import parse_result
 
         r = parse_result(result_path)
-        res.final_beam = _forces_to_final({
-            int(e): {"N1": v["N1"], "N2": v["N2"], "M1": v["M1"], "M2": v["M2"],
-                     "V1": v["V1"], "V2": v["V2"]}
-            for e, v in r["elements"].items()})
+        original_ids = {int(e.id) for e in spec.elements}
+        original_forces: dict[int, dict[str, float]] = {}
+        tendon_forces: dict[int, dict[str, float]] = {}
+        generated_other = 0
+        for raw_id, v in r["elements"].items():
+            eid = int(raw_id)
+            row = {"N1": v["N1"], "N2": v["N2"], "M1": v["M1"], "M2": v["M2"],
+                   "V1": v["V1"], "V2": v["V2"]}
+            if eid in original_ids:
+                original_forces[eid] = row
+            elif str(v.get("type", "")).upper() == "CABLE":
+                tendon_forces[eid] = row
+            else:
+                generated_other += 1
+        # 自动生成筋单元必须与原始梁单元隔离，否则会混入 final_beam/组合表。
+        res.final_beam = _forces_to_final(original_forces)
+        wants_tendon = any(
+            str(getattr(ps, "method", "")).upper() == "TENDON" for ps in
+            (getattr(spec, "prestresses", None) or []))
+        if tendon_forces or wants_tendon:
+            res.tendon = psc_tendon_2d.analyze(
+                tendon_forces, generated_non_tendon=generated_other)
+            res.diagnostics.append(res.tendon.get("note") or psc_tendon_2d.BOUNDARY_NOTE)
         res.final_disp = {(int(n), 2): float(v["v"]) for n, v in r["nodes"].items()}
         res.diagnostics.append("一次性静力（无施工阶段）：成桥态即当前模型的全荷载解。")
 
