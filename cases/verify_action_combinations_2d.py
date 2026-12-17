@@ -72,6 +72,40 @@ def group_offline() -> None:
     check("规则漏掉 Q 作用显式拒绝而非补零", missing_rejected)
 
     from bridge_spec import build_beam_bridge
+    from temperature_gradient import jtg_d60_profile_values
+    project_spec = build_beam_bridge(span=10.0, n_spans=1, lane=True)
+    project_actions = [
+        AC.TemperatureAction2D("T", (
+            AC.TemperatureProfileCase2D(
+                "T_pos", jtg_d60_profile_values(2.0, paving="asphalt_100")),)),
+        AC.LiveLoadAction2D("Q"),
+    ]
+    project_rule = CombinationRule(
+        key="r", name="工程往返", permanent_unfavorable=1.2,
+        permanent_favorable=1.0, variable_coefficients={"T": 1.2, "Q": 1.4},
+        basis="测试")
+    proj = AC.action_project_to_dict(project_spec, project_actions, [project_rule])
+    loaded_spec, loaded_actions, loaded_rules = AC.load_action_project_2d(
+        json.loads(json.dumps(proj, ensure_ascii=False)))
+    check("作用组合 JSON 工程往返保留模型/作用/规则",
+          loaded_spec.to_dat() == project_spec.to_dat()
+          and {a.key for a in loaded_actions} == {"T", "Q"}
+          and loaded_rules[0].variable_coefficients == {"T": 1.2, "Q": 1.4})
+    bad_unknown = copy.deepcopy(proj)
+    bad_unknown["surprise"] = 1
+    bad_ver = copy.deepcopy(proj)
+    bad_ver["schema_version"] = 99
+    bad_kind = copy.deepcopy(proj)
+    bad_kind["actions"][0]["kind"] = "bogus"
+    rejected = []
+    for bad_doc in (bad_unknown, bad_ver, bad_kind):
+        try:
+            AC.load_action_project_2d(bad_doc)
+            rejected.append(False)
+        except AC.ActionCombinationError:
+            rejected.append(True)
+    check("未知字段/未来版本/未知作用 kind 显式拒绝", all(rejected), str(rejected))
+
     staged = build_beam_bridge(span=10.0, n_spans=2, staged=True, lane=False)
     try:
         AC.solve_action_combinations_2d(
@@ -192,6 +226,18 @@ def group_live() -> None:
               loaded["schema"] == AC.ACTION_COMBINATION_SCHEMA
               and loaded["concurrent_states"] is True
               and len(loaded["sections"]) == len(spec.elements) * 2)
+
+        project = AC.action_project_to_dict(spec, actions, [anchor_rule, main_rule])
+        project_path = Path(td) / "project.json"
+        project_path.write_text(json.dumps(project, ensure_ascii=False, indent=2),
+                                encoding="utf-8")
+        cli_out = Path(td) / "cli_result.json"
+        rc = AC._cli([str(project_path), "-o", str(cli_out),
+                      "--work-dir", str(Path(td) / "cli_work")])
+        cli_doc = json.loads(cli_out.read_text(encoding="utf-8")) if cli_out.is_file() else {}
+        check("JSON 作用工程经 CLI 真跑并输出审计结果",
+              rc == 0 and cli_doc.get("schema") == AC.ACTION_COMBINATION_SCHEMA
+              and len(cli_doc.get("sections", {})) == len(spec.elements) * 2)
 
         # 多规则同时返回，且温度反向状态确实参与了包络。
         t_states_seen = set()

@@ -3951,3 +3951,24 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     的固定线性系统；基准不得自带温度或非零支座位移（须放入命名作用）。当前
     不是阶段/非线性并发组合，也不自动生成或覆盖规范系数表；后续可将规则模板
     与 UI 入口接入同一编排器。
+
+85. **【阶段 2 第七批：2D 作用组合 JSON 工程与 CLI 审计（2026-12-17）】**
+
+    新增 `bridgestudio.action_cases_2d` v1 工程契约（`action_project_to_dict` /
+    `load_action_project_2d` / `run_action_project_2d`）：JSON 内显式包含
+    `permanent_spec`（BridgeSpec）、命名作用（temperature/settlement/load_delta/
+    live）与带 basis 的 `CombinationRule`；严格拒绝未知字段、未来版本、未知
+    作用 kind、重复 key/state_id、缺温度控制点、非法沉降 dof、非有限值及
+    Pydantic 荷载/车道格式错误，不静默忽略拼错字段。
+
+    CLI：`python action_combinations_2d.py project.json -o result.json
+    [--work-dir ...] [--timeout ...] [--max-states ...]` 一键运行全部命名作用、
+    写逐截面组合包络审计 JSON；`--work-dir` 隔离各作用求解产物，默认输出
+    同目录 `<stem>_work`，失败返回非零码并打印中文原因。
+
+    验证：`cases/verify_action_combinations_2d.py` 扩至 **13/13**（JSON 工程
+    往返、未知字段/未来版本/未知 kind 负例、CLI 真跑、Q=0 温度+沉降包络对
+    独立直接求解、G/T/S/Q/L 控制状态与并发标记）；能力矩阵 381/381。
+
+    边界：仍未接入规范多作用系数模板或 UI 入口；组合系数必须由工程 JSON /
+    CombinationRule 显式给出并人工核对 basis。

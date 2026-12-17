@@ -185,7 +185,7 @@ jobs:
       - name: 8d3/9 2D 活载完整状态影响线守卫（同位置 N/My/Vz 完整向量 + 并发组合）
         run: python cases/verify_live_state_2d.py
 
-      - name: 8d4/9 2D 命名作用与完整状态组合守卫（恒载/温度/沉降/活载）
+      - name: 8d4/9 2D 命名作用与完整状态组合守卫（恒载/温度/沉降/活载 + JSON/CLI）
         run: python cases/verify_action_combinations_2d.py
 
       - name: 8e/9 梁端释放 2D 守卫（FEM 真跑锚点）

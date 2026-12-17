@@ -25,6 +25,8 @@ from load_combination import CombinationRule, CombinedEnvelope, EffectState, com
 ACTION_COMBINATION_SCHEMA = "bridgestudio.action_combination_2d"
 ACTION_COMBINATION_VERSION = 1
 ACTION_BASIS = "linear_elastic_2d_action_superposition"
+ACTION_PROJECT_SCHEMA = "bridgestudio.action_cases_2d"
+ACTION_PROJECT_VERSION = 1
 
 
 class ActionCombinationError(ValueError):
@@ -458,3 +460,310 @@ def write_action_combination_json(path: str | Path, result: ActionCombinationRes
     atomic_write_text(p, json.dumps(result.to_dict(), ensure_ascii=False,
                                     indent=2, allow_nan=False) + "\n")
     return p
+
+
+def _exact_keys(obj: Any, required: set[str], optional: set[str], label: str) -> None:
+    if not isinstance(obj, dict):
+        raise ActionCombinationError(f"{label} 必须是对象")
+    missing = sorted(required - set(obj))
+    unknown = sorted(set(obj) - required - optional)
+    if missing:
+        raise ActionCombinationError(f"{label} 缺少字段：{missing}")
+    if unknown:
+        raise ActionCombinationError(f"{label} 含未知字段：{unknown}")
+
+
+def _dump_model_or_dict(x: Any) -> dict[str, Any]:
+    if hasattr(x, "model_dump"):
+        return x.model_dump(mode="json")
+    if isinstance(x, Mapping):
+        return copy.deepcopy(dict(x))
+    raise ActionCombinationError(f"无法序列化对象：{type(x).__name__}")
+
+
+def action_project_to_dict(
+    permanent_spec: Any,
+    actions: Sequence[VariableAction2D],
+    rules: Sequence[CombinationRule],
+) -> dict[str, Any]:
+    """把基准模型、命名作用和组合规则序列化为可审计 JSON 工程。"""
+    from bridge_spec import BridgeSpec
+    if not isinstance(permanent_spec, BridgeSpec):
+        raise ActionCombinationError("permanent_spec 必须是 BridgeSpec")
+    acts: list[dict[str, Any]] = []
+    for action in actions:
+        if isinstance(action, TemperatureAction2D):
+            acts.append({
+                "kind": "temperature", "key": action.key,
+                "description": action.description,
+                "cases": [{"state_id": c.state_id, "elements": c.elements,
+                           "values": copy.deepcopy(dict(c.values))}
+                          for c in action.cases],
+            })
+        elif isinstance(action, SettlementAction2D):
+            acts.append({
+                "kind": "settlement", "key": action.key,
+                "description": action.description,
+                "cases": [{"state_id": c.state_id,
+                           "boundary_values": [
+                               {"node": int(nd), "dof": int(dof), "value": float(val)}
+                               for (nd, dof), val in c.boundary_values.items()]}
+                          for c in action.cases],
+            })
+        elif isinstance(action, LoadDeltaAction2D):
+            acts.append({
+                "kind": "load_delta", "key": action.key,
+                "description": action.description,
+                "cases": [{
+                    "state_id": c.state_id,
+                    "nodal_loads": [_dump_model_or_dict(x) for x in c.nodal_loads],
+                    "elem_loads": [_dump_model_or_dict(x) for x in c.elem_loads],
+                } for c in action.cases],
+            })
+        elif isinstance(action, LiveLoadAction2D):
+            acts.append({
+                "kind": "live", "key": action.key,
+                "description": action.description,
+                "lanes": [_dump_model_or_dict(x) for x in action.lanes],
+            })
+        else:
+            raise ActionCombinationError(
+                f"无法序列化作用类型：{type(action).__name__}")
+    rule_dicts = [{
+        "key": r.key, "name": r.name,
+        "permanent_unfavorable": float(r.permanent_unfavorable),
+        "permanent_favorable": float(r.permanent_favorable),
+        "variable_coefficients": {str(k): float(v)
+                                  for k, v in r.variable_coefficients.items()},
+        "basis": r.basis, "use": r.use,
+    } for r in rules]
+    return {
+        "schema": ACTION_PROJECT_SCHEMA,
+        "schema_version": ACTION_PROJECT_VERSION,
+        "permanent_spec": permanent_spec.model_dump(mode="json"),
+        "actions": acts,
+        "rules": rule_dicts,
+    }
+
+
+def _load_temperature_case(obj: Any, label: str) -> TemperatureProfileCase2D:
+    _exact_keys(obj, {"state_id", "values"}, {"elements"}, label)
+    sid = str(obj["state_id"]).strip()
+    if not sid:
+        raise ActionCombinationError(f"{label} 的 state_id 不能为空")
+    vals = obj["values"]
+    if not isinstance(vals, dict):
+        raise ActionCombinationError(f"{label} 的 values 必须是对象")
+    req = ("T1", "T2", "A", "B", "H")
+    miss = [k for k in req if k not in vals]
+    if miss:
+        raise ActionCombinationError(f"{label} 的温度 values 缺少 {miss}")
+    try:
+        nums = {k: float(vals[k]) for k in req}
+    except (TypeError, ValueError) as exc:
+        raise ActionCombinationError(f"{label} 的温度 values 必须为数值") from exc
+    if not all(math.isfinite(v) for v in nums.values()):
+        raise ActionCombinationError(f"{label} 的温度 values 含非有限值")
+    if nums["A"] <= 0.0 or nums["H"] <= 0.0:
+        raise ActionCombinationError(f"{label} 需要 A>0 且 H>0")
+    if nums["B"] > 0.0 and nums["B"] < nums["A"]:
+        raise ActionCombinationError(f"{label} 的 B 不能小于 A")
+    return TemperatureProfileCase2D(
+        state_id=sid, values=copy.deepcopy(vals),
+        elements=str(obj.get("elements", "ALL")))
+
+
+def _load_settlement_case(obj: Any, label: str) -> SettlementCase2D:
+    _exact_keys(obj, {"state_id", "boundary_values"}, set(), label)
+    sid = str(obj["state_id"]).strip()
+    if not sid:
+        raise ActionCombinationError(f"{label} 的 state_id 不能为空")
+    raw = obj["boundary_values"]
+    if not isinstance(raw, list) or not raw:
+        raise ActionCombinationError(f"{label} 的 boundary_values 必须是非空数组")
+    vals: dict[tuple[int, int], float] = {}
+    for i, item in enumerate(raw):
+        ilab = f"{label}.boundary_values[{i}]"
+        _exact_keys(item, {"node", "dof", "value"}, set(), ilab)
+        try:
+            nd, dof = int(item["node"]), int(item["dof"])
+            val = float(item["value"])
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError(f"{ilab} 的 node/dof/value 非法") from exc
+        if dof not in (1, 2, 3) or not math.isfinite(val):
+            raise ActionCombinationError(f"{ilab} 的 dof/value 非法")
+        if (nd, dof) in vals:
+            raise ActionCombinationError(f"{label} 重复定义 ({nd}, dof={dof})")
+        vals[(nd, dof)] = val
+    return SettlementCase2D(sid, vals)
+
+
+def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], list[CombinationRule]]:
+    from bridge_spec import (BridgeSpec, ElemLoadDef, Lane2D, NodalLoadDef)
+    _exact_keys(obj, {"schema", "schema_version", "permanent_spec", "actions", "rules"},
+                set(), "作用组合工程")
+    if obj["schema"] != ACTION_PROJECT_SCHEMA:
+        raise ActionCombinationError(
+            f"不是 {ACTION_PROJECT_SCHEMA} 工程：{obj['schema']!r}")
+    if obj["schema_version"] != ACTION_PROJECT_VERSION:
+        raise ActionCombinationError(
+            f"不支持的作用组合工程版本：{obj['schema_version']!r}")
+    try:
+        spec = BridgeSpec.model_validate(obj["permanent_spec"])
+    except ValueError as exc:
+        raise ActionCombinationError(f"permanent_spec 校验失败：{exc}") from exc
+
+    raw_actions = obj["actions"]
+    if not isinstance(raw_actions, list) or not raw_actions:
+        raise ActionCombinationError("actions 必须是非空数组")
+    actions: list[VariableAction2D] = []
+    seen_keys: set[str] = set()
+    for i, a in enumerate(raw_actions):
+        if not isinstance(a, dict):
+            raise ActionCombinationError(f"actions[{i}] 必须是对象")
+        kind = str(a.get("kind", "")).strip().lower()
+        key = str(a.get("key", "")).strip()
+        if not key:
+            raise ActionCombinationError(f"actions[{i}] 缺少 key")
+        if key in seen_keys:
+            raise ActionCombinationError(f"作用 key 重复：{key}")
+        seen_keys.add(key)
+        desc = str(a.get("description", ""))
+        label = f"作用 {key}"
+        if kind == "temperature":
+            _exact_keys(a, {"kind", "key", "cases"}, {"description"}, label)
+            cases = a["cases"]
+            if not isinstance(cases, list) or not cases:
+                raise ActionCombinationError(f"{label} 的 cases 必须是非空数组")
+            parsed = tuple(_load_temperature_case(c, f"{label}.cases[{j}]")
+                           for j, c in enumerate(cases))
+            _validate_case_ids(parsed, label)
+            actions.append(TemperatureAction2D(key, parsed, desc))
+        elif kind == "settlement":
+            _exact_keys(a, {"kind", "key", "cases"}, {"description"}, label)
+            cases = a["cases"]
+            if not isinstance(cases, list) or not cases:
+                raise ActionCombinationError(f"{label} 的 cases 必须是非空数组")
+            parsed_s = tuple(_load_settlement_case(c, f"{label}.cases[{j}]")
+                             for j, c in enumerate(cases))
+            _validate_case_ids(parsed_s, label)
+            actions.append(SettlementAction2D(key, parsed_s, desc))
+        elif kind == "load_delta":
+            _exact_keys(a, {"kind", "key", "cases"}, {"description"}, label)
+            cases = a["cases"]
+            if not isinstance(cases, list) or not cases:
+                raise ActionCombinationError(f"{label} 的 cases 必须是非空数组")
+            parsed_l: list[LoadDeltaCase2D] = []
+            for j, c in enumerate(cases):
+                clab = f"{label}.cases[{j}]"
+                _exact_keys(c, {"state_id"}, {"nodal_loads", "elem_loads"}, clab)
+                sid = str(c["state_id"]).strip()
+                if not sid:
+                    raise ActionCombinationError(f"{clab} 的 state_id 不能为空")
+                nl = c.get("nodal_loads", [])
+                el = c.get("elem_loads", [])
+                if not isinstance(nl, list) or not isinstance(el, list):
+                    raise ActionCombinationError(f"{clab} 的荷载必须是数组")
+                try:
+                    nods = tuple(NodalLoadDef.model_validate(x) for x in nl)
+                    elems = tuple(ElemLoadDef.model_validate(x) for x in el)
+                except ValueError as exc:
+                    raise ActionCombinationError(f"{clab} 的荷载格式非法：{exc}") from exc
+                parsed_l.append(LoadDeltaCase2D(sid, nods, elems))
+            _validate_case_ids(parsed_l, label)
+            actions.append(LoadDeltaAction2D(key, tuple(parsed_l), desc))
+        elif kind == "live":
+            _exact_keys(a, {"kind", "key"}, {"description", "lanes"}, label)
+            raw_lanes = a.get("lanes", [])
+            if not isinstance(raw_lanes, list):
+                raise ActionCombinationError(f"{label} 的 lanes 必须是数组")
+            try:
+                lanes = tuple(Lane2D.model_validate(x) for x in raw_lanes)
+            except ValueError as exc:
+                raise ActionCombinationError(f"{label} 的 lanes 格式非法：{exc}") from exc
+            actions.append(LiveLoadAction2D(key, lanes, desc))
+        else:
+            raise ActionCombinationError(f"未知作用 kind：{kind!r}")
+
+    raw_rules = obj["rules"]
+    if not isinstance(raw_rules, list) or not raw_rules:
+        raise ActionCombinationError("rules 必须是非空数组")
+    rules: list[CombinationRule] = []
+    seen_rules: set[str] = set()
+    for i, r in enumerate(raw_rules):
+        rlab = f"rules[{i}]"
+        _exact_keys(r, {"key", "name", "permanent_unfavorable", "permanent_favorable",
+                        "variable_coefficients", "basis"}, {"use"}, rlab)
+        rk = str(r["key"]).strip()
+        if not rk or rk in seen_rules:
+            raise ActionCombinationError(f"{rlab} 的 key 为空或重复：{rk!r}")
+        seen_rules.add(rk)
+        vc = r["variable_coefficients"]
+        if not isinstance(vc, dict):
+            raise ActionCombinationError(f"{rlab} 的 variable_coefficients 必须是对象")
+        try:
+            rule = CombinationRule(
+                key=rk, name=str(r["name"]),
+                permanent_unfavorable=float(r["permanent_unfavorable"]),
+                permanent_favorable=float(r["permanent_favorable"]),
+                variable_coefficients={str(k): float(v) for k, v in vc.items()},
+                basis=str(r["basis"]), use=str(r.get("use", "")))
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError(f"{rlab} 规则非法：{exc}") from exc
+        rules.append(rule)
+    return spec, actions, rules
+
+
+def load_action_project_2d(
+    source: str | Path | Mapping[str, Any],
+) -> tuple[Any, list[VariableAction2D], list[CombinationRule]]:
+    """读取 bridgestudio.action_cases_2d v1 JSON 或对象，返回 (基准模型, 作用, 规则)。"""
+    if isinstance(source, Mapping):
+        obj = copy.deepcopy(dict(source))
+    else:
+        obj = json.loads(Path(source).read_text(encoding="utf-8"))
+    return _load_action_project_obj(obj)
+
+
+def run_action_project_2d(
+    project: str | Path | Mapping[str, Any],
+    out_dir: str | Path,
+    output_path: str | Path | None = None,
+    *,
+    timeout: float = 120.0,
+    max_states: int = 200_000,
+) -> ActionCombinationResult:
+    """一键运行命名作用工程；可选原子写审计 JSON。"""
+    spec, actions, rules = load_action_project_2d(project)
+    result = solve_action_combinations_2d(
+        spec, actions, rules, out_dir, timeout=timeout, max_states=max_states)
+    if output_path is not None:
+        write_action_combination_json(output_path, result)
+    return result
+
+
+def _cli(argv: Sequence[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="BridgeStudio 2D 命名作用与完整状态组合")
+    ap.add_argument("project", help="bridgestudio.action_cases_2d v1 JSON")
+    ap.add_argument("-o", "--output", required=True, help="输出组合包络审计 JSON")
+    ap.add_argument("--work-dir", default=None, help="各作用求解工作目录（默认输出旁 _work）")
+    ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--max-states", type=int, default=200_000)
+    args = ap.parse_args(argv)
+    out = Path(args.output)
+    work = (Path(args.work_dir) if args.work_dir else
+            out.resolve().parent / (out.stem + "_work"))
+    try:
+        result = run_action_project_2d(
+            args.project, work, out, timeout=args.timeout, max_states=args.max_states)
+    except (OSError, UnicodeError, json.JSONDecodeError, RuntimeError,
+            ActionCombinationError, ValueError) as exc:
+        print(f"失败：{type(exc).__name__}: {exc}")
+        return 1
+    print(f"OK：{len(result.data['sections'])} 个截面 × {len(result.data['rules'])} 条规则 -> {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())
