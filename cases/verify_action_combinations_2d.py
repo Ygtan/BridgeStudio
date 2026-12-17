@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import action_combinations_2d as AC  # noqa: E402
+import live_state_concurrent as LSC  # noqa: E402
 from load_combination import (CombinationInputError, CombinationRule,  # noqa: E402
                               EffectState, verify_controlling_state)
 
@@ -162,6 +163,47 @@ def group_jtg_rules() -> None:
           and close(r1.variable_coefficients["T"], 0.9)
           and "T=0.9" in r1.basis and "permanent_unfavorable=1.25" in r1.basis)
 
+    book_imp = AC.jtg_d60_2015_basic_rules(
+        cats, leading_actions=["Q"], vehicle_impact_factor=1.25)
+    rimp = book_imp.rules[0]
+    check("基本组合 vehicle 冲击系数按 1.4×1.25 进入系数与 basis",
+          close(rimp.variable_coefficients["Q"], 1.75)
+          and close(rimp.variable_coefficients["T"], 1.05)
+          and "车辆冲击系数=1.25" in rimp.basis)
+
+    freq = AC.jtg_d60_2015_frequent_rules(cats).rules[0]
+    quasi = AC.jtg_d60_2015_quasi_rules(cats).rules[0]
+    check("频遇组合系数：Q=0.7、人群/汽车=0.4、风=0.75、温度=0.8、其他=1",
+          close(freq.permanent_unfavorable, 1.0)
+          and close(freq.variable_coefficients["Q"], 0.7)
+          and close(freq.variable_coefficients["T"], 0.8)
+          and close(freq.variable_coefficients["W"], 0.75)
+          and close(freq.variable_coefficients["L"], 1.0)
+          and close(freq.variable_coefficients["S"], 1.0)
+          and "§4.1.6-1" in freq.basis and "不计冲击" in freq.basis)
+    check("准永久组合系数：Q=0.4、温度=0.8、风=0.75、其他=1",
+          close(quasi.permanent_unfavorable, 1.0)
+          and close(quasi.variable_coefficients["Q"], 0.4)
+          and close(quasi.variable_coefficients["T"], 0.8)
+          and close(quasi.variable_coefficients["W"], 0.75)
+          and close(quasi.variable_coefficients["S"], 1.0)
+          and "§4.1.6-2" in quasi.basis)
+
+    # 完整状态生成器：include_impact=False 只除掉 impact，不改变其余车道系数。
+    live_txt = "\n".join([
+        "live state influence", "schema=bridgestudio.live_state_influence",
+        "schema_version=1", "basis=linear_elastic_2d_lane_model", "lane_count=1",
+        "L0 npos=2 q=-10500 p=-270000 impact=1.25 reduction=1 lane_count=1 eccentricity=1 factor=1.25 weights=5,5",
+        "T 0 E1 i N=0,1 My=2,3 Vz=4,5", "end"])
+    ld = LSC.parse_live_state_text(live_txt)
+    inc = LSC.generate_linear_response_states(ld, 1, "i", {"My": (0.0, 1.0, 0.0)})
+    exc = LSC.generate_linear_response_states(
+        ld, 1, "i", {"My": (0.0, 1.0, 0.0)}, include_impact=False)
+    check("generate_linear_response_states 可分离车辆冲击",
+          len(inc) == len(exc) == 2
+          and all(close(a.components["My"], b.components["My"] * 1.25)
+                  for a, b in zip(inc, exc)))
+
     bad_cat = dict(cats, Z="bogus")
     rejects = []
     for fn in (
@@ -191,6 +233,40 @@ def group_jtg_rules() -> None:
     check("JSON 工程 rule_template 自动生成基本组合规则",
           {r.key for r in loaded_rules}
           == {"JTG_D60_2015_ULS__T", "JTG_D60_2015_ULS__Q"})
+    acts_exc = [
+        AC.TemperatureAction2D("T", (
+            AC.TemperatureProfileCase2D(
+                "T_pos", jtg_d60_profile_values(2.0, paving="asphalt_100")),)),
+        AC.LiveLoadAction2D("Q", impact_mode="exclude"),
+    ]
+    proj_all = AC.action_project_to_dict(
+        spec, acts_exc, rule_template={
+            "standard": "JTG D60-2015", "limit_state": "all",
+            "safety_class": "II", "vehicle_impact_factor": 1.25})
+    _, _, all_rules = AC.load_action_project_2d(proj_all)
+    all_by_key = {r.key: r for r in all_rules}
+    check("impact_mode=exclude + 显式冲击系数生成 ULS/频遇/准永久全套规则",
+          len(all_rules) == 4
+          and close(all_by_key["JTG_D60_2015_ULS__Q"].variable_coefficients["Q"], 1.75)
+          and close(all_by_key["JTG_D60_2015_SL_FREQUENT"].variable_coefficients["Q"], 0.7)
+          and close(all_by_key["JTG_D60_2015_SL_QUASI"].variable_coefficients["Q"], 0.4))
+    proj_no_factor = copy.deepcopy(proj_all)
+    del proj_no_factor["rule_template"]["vehicle_impact_factor"]
+    try:
+        AC.load_action_project_2d(proj_no_factor)
+        no_factor_rejected = False
+    except AC.ActionCombinationError as exc:
+        no_factor_rejected = "vehicle_impact_factor" in str(exc)
+    check("自动冲击系数未给且车道为自动冲击时显式拒绝", no_factor_rejected)
+    spec_explicit_imp = copy.deepcopy(spec)
+    spec_explicit_imp.lanes[0].impact = 1.25
+    proj_infer = AC.action_project_to_dict(
+        spec_explicit_imp, acts_exc,
+        rule_template={"standard": "JTG D60-2015", "limit_state": "basic"})
+    _, _, infer_rules = AC.load_action_project_2d(proj_infer)
+    infer_q = next(r for r in infer_rules if r.key.endswith("__Q"))
+    check("显式且一致的车道冲击系数可自动用于 ULS",
+          close(infer_q.variable_coefficients["Q"], 1.75))
     bad_freq = copy.deepcopy(templ_proj)
     bad_freq["rule_template"]["limit_state"] = "frequent"
     try:
@@ -302,10 +378,14 @@ def group_live() -> None:
               and loaded["concurrent_states"] is True
               and len(loaded["sections"]) == len(spec.elements) * 2)
 
+        actions_cli = [
+            actions[0], actions[1],
+            AC.LiveLoadAction2D("Q", impact_mode="exclude"), actions[3],
+        ]
         project = AC.action_project_to_dict(
-            spec, actions, rule_template={
-                "standard": "JTG D60-2015", "limit_state": "basic",
-                "safety_class": "II"})
+            spec, actions_cli, rule_template={
+                "standard": "JTG D60-2015", "limit_state": "all",
+                "safety_class": "II", "vehicle_impact_factor": 1.25})
         project_path = Path(td) / "project.json"
         project_path.write_text(json.dumps(project, ensure_ascii=False, indent=2),
                                 encoding="utf-8")
@@ -313,12 +393,20 @@ def group_live() -> None:
         rc = AC._cli([str(project_path), "-o", str(cli_out),
                       "--work-dir", str(Path(td) / "cli_work")])
         cli_doc = json.loads(cli_out.read_text(encoding="utf-8")) if cli_out.is_file() else {}
-        check("JSON 作用工程经 CLI 真跑并输出审计结果",
+        first_env = next(iter(cli_doc.get("sections", {}).values()), {})
+        check("JSON 作用工程经 CLI 真跑并输出 ULS/频遇/准永久审计结果",
               rc == 0 and cli_doc.get("schema") == AC.ACTION_COMBINATION_SCHEMA
               and len(cli_doc.get("sections", {})) == len(spec.elements) * 2
               and set(cli_doc.get("rules", [])) == {
                   "JTG_D60_2015_ULS__T", "JTG_D60_2015_ULS__Q",
-                  "JTG_D60_2015_ULS__L"})
+                  "JTG_D60_2015_ULS__L", "JTG_D60_2015_SL_FREQUENT",
+                  "JTG_D60_2015_SL_QUASI"}
+              and close(first_env["JTG_D60_2015_ULS__Q"]["rule"]
+                        ["variable_coefficients"]["Q"], 1.75)
+              and close(first_env["JTG_D60_2015_SL_FREQUENT"]["rule"]
+                        ["variable_coefficients"]["Q"], 0.7)
+              and close(first_env["JTG_D60_2015_SL_QUASI"]["rule"]
+                        ["variable_coefficients"]["Q"], 0.4))
 
         # 多规则同时返回，且温度反向状态确实参与了包络。
         t_states_seen = set()

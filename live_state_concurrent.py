@@ -167,17 +167,29 @@ def parse_live_state_file(path: str | Path) -> LiveStateData:
 def generate_linear_response_states(
     data: LiveStateData, elem: int, end: str,
     functionals: Mapping[str, tuple[float, float, float]],
+    *,
+    include_impact: bool = True,
 ) -> list[EffectState]:
     """为每个线性泛函生成 ± 两种真实加载布置，并同时输出 N/My/Vz。
 
     functional 系数顺序为 (N, My, Vz)。均布荷载加载在该泛函影响线同号区，
     集中荷载放在泛函最不利位置；同一个 active/p 位置对 N/My/Vz 同时积分。
+
+    ``include_impact=False`` 只用于需要“汽车不计冲击”的频遇/准永久组合：
+    从车道总系数中除掉 ``lane.impact``，其余横向/车道系数保持不变。
     """
     out: list[EffectState] = []
     for (lidx, eid, pend), inp in sorted(data.targets.items()):
         if eid != elem or pend != end:
             continue
         lane = data.lanes[lidx]
+        factor = lane.factor
+        if not include_impact:
+            if not math.isfinite(lane.impact) or lane.impact <= 0.0:
+                raise LiveStateError(f"车道 {lidx} 的冲击系数必须为正有限数")
+            factor = lane.factor / lane.impact
+            if not math.isfinite(factor):
+                raise LiveStateError(f"车道 {lidx} 去除冲击后的系数非有限")
         for name, coeffs in sorted(functionals.items()):
             if len(coeffs) != 3 or not all(math.isfinite(float(x)) for x in coeffs):
                 raise LiveStateError(f"泛函 {name} 系数非法")
@@ -201,7 +213,7 @@ def generate_linear_response_states(
                         else max(range(lane.npos), key=lambda i: phi[i])
                 def response(eta: Sequence[float]) -> float:
                     qsum = sum(lane.q * eta[i] * lane.weights[i] for i in active)
-                    return lane.factor * (qsum + lane.p * eta[pidx])
+                    return factor * (qsum + lane.p * eta[pidx])
                 raw = {"N": response(inp.N), "My": response(inp.My), "Vz": response(inp.Vz)}
                 out.append(EffectState(
                     f"L{lidx}:E{elem}:{end}:{name}:{side}", raw))

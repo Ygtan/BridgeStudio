@@ -3988,7 +3988,7 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     `{"standard":"JTG D60-2015","limit_state":"basic","safety_class":"II",
     ...}`；未知模板字段/非法类别/未知覆盖/非正安全系数显式拒绝。频遇/准永久
     自动模板显式拒绝并提示“汽车不计冲击”——当前活载完整状态含冲击，须先
-    完成冲击分离，避免把含冲击效应误用于正常使用组合。
+    完成冲击分离，避免把含冲击效应误用于正常使用组合（该边界已由第 87 条补齐）。
 
     验证：`cases/verify_action_combinations_2d.py` 扩至 **21/21**（安全等级、
     Q/T 主导系数、风/沉降/伴随系数、覆盖生效与 basis、非法类别/安全等级/
@@ -3998,3 +3998,34 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     边界：自动模板仅覆盖基本组合且不改变/不猜项目实际作用语义；类别须由
     作用声明（默认 temperature/vehicle/settlement_concrete/other）或工程师
     显式给出；频遇/准永久与荷载组合 UI 入口仍待后续批次。
+
+87. **【阶段 2 第九批：活载冲击分离 + JTG D60 频遇/准永久组合（2026-12-17）】**
+
+    **(a) 冲击分离。** `live_state_concurrent.generate_linear_response_states()`
+    新增 `include_impact=False`：只从车道总系数除掉 `lane.impact`，保留 3D/2D
+    其他横向/车道系数。`LiveLoadAction2D` 新增 `impact_mode='include'|'exclude'`
+    （默认 include 保持既有兼容），工程 JSON 同步序列化/严格校验；`exclude`
+    生成不计冲击原始活载状态。
+
+    **(b) JTG D60-2015 §4.1.6。** 新增 `jtg_d60_2015_frequent_rules()` /
+    `jtg_d60_2015_quasi_rules()`：频遇组合永久 1.0、汽车 0.7（不计冲击）、
+    其他按准永久值（人群/汽车 0.4、风 0.75、温度梯度 0.8、其他 1.0、支座
+    变位 1.0）；准永久组合汽车/人群 0.4、风 0.75、温度 0.8、其他 1.0。规则
+    覆盖与 basis 仍保留。基本组合新增 `vehicle_impact_factor`，对 vehicle 类别
+    乘入 1.4 主导/伴随系数，basis 写明冲击系数来源。
+
+    **(c) JSON/CLI。** `rule_template.limit_state` 支持 `basic/frequent/quasi/all`；
+    含冲击 `impact_mode='include'` 活载用于频遇/准永久显式拒绝。`all` 或
+    `exclude` 活载生成基本组合时须显式给 `vehicle_impact_factor`；若所有车道
+    impact 显式且一致则自动推断，自动冲击系数须待内核计算后显式传入，避免
+    用 1.0 猜测。CLI 一次可输出基本+频遇+准永久完整状态组合审计 JSON。
+
+    **(d) 验证。** `cases/verify_action_combinations_2d.py` 扩至 **28/28**：
+    基本 Q/T 系数、冲击 1.25 后基本 Q=1.75、频遇 Q=0.7、准永久 Q=0.4、
+    风/温度/人群/沉降系数、`include_impact=False` 精确除冲击、`limit_state=all`
+    JSON 生成四条规则、自动冲击未给系数拒绝、一致显式 impact 自动推断、
+    含冲击 SLS 拒绝，以及原 2D 真跑/CLI 审计锚点。能力矩阵 381/381。
+
+    **(e) 边界。** 频遇/准永久模板要求调用方先准备 `impact_mode='exclude'` 活载；
+    多车道冲击系数不一致时基本组合不能用单一 `vehicle_impact_factor` 自动生成，
+    需拆分为独立作用或显式规则。当前仍是 2D 线性固定刚度命名作用模型。

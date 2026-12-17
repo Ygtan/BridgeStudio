@@ -91,6 +91,7 @@ class LiveLoadAction2D:
     lanes: tuple[Any, ...] = ()
     description: str = ""
     category: str = "vehicle"
+    impact_mode: str = "include"  # include（当前活载含冲击）| exclude（原始车道力，供 SLS）
 
 
 VariableAction2D = Union[
@@ -105,6 +106,7 @@ JTG_BASIC_ACTION_CATEGORIES = frozenset({
     "vehicle", "temperature", "crowd", "wind", "other",
     "settlement_concrete", "settlement_steel",
 })
+LIVE_IMPACT_MODES = frozenset({"include", "exclude"})
 
 
 @dataclass(frozen=True)
@@ -119,6 +121,7 @@ class JtgRuleBook:
     rules: tuple[CombinationRule, ...]
     categories: Mapping[str, str]
     coefficient_overrides: Mapping[str, float]
+    vehicle_impact_factor: float = 1.0
 
 
 def jtg_d60_2015_basic_rules(
@@ -128,6 +131,7 @@ def jtg_d60_2015_basic_rules(
     safety_factor: float | None = None,
     leading_actions: Sequence[str] | None = None,
     coefficient_overrides: Mapping[str, float] | None = None,
+    vehicle_impact_factor: float = 1.0,
 ) -> JtgRuleBook:
     """生成 JTG D60-2015 §4.1.5 承载能力基本组合规则（2D 线性命名作用）。
 
@@ -141,9 +145,9 @@ def jtg_d60_2015_basic_rules(
     1.2/1.0；钢桥面板结构重力 1.1、土侧压力 1.4、水浮力 1.0 等专用组成必须由
     调用方通过 ``coefficient_overrides`` 覆盖。
 
-    本函数只自动生成承载能力基本组合。频遇/准永久组合中汽车荷载不计冲击，
-    而当前活载完整状态可包含冲击，故这两类组合仍要求调用方显式给
-    ``CombinationRule``，避免把含冲击状态误用于正常使用组合。
+    本函数生成承载能力基本组合。频遇/准永久组合见
+    ``jtg_d60_2015_frequent_rules`` / ``jtg_d60_2015_quasi_rules``；这两类组合
+    要求活载完整状态已通过 ``impact_mode='exclude'`` 去除汽车冲击。
     """
     if not isinstance(categories, Mapping) or not categories:
         raise ActionCombinationError("JTG 规则生成至少需要一个可变作用类别")
@@ -172,6 +176,12 @@ def jtg_d60_2015_basic_rules(
             raise ActionCombinationError("safety_factor 必须为数值") from exc
         if not math.isfinite(g0) or g0 <= 0.0:
             raise ActionCombinationError("safety_factor 必须为正的有限数")
+    try:
+        impact = float(vehicle_impact_factor)
+    except (TypeError, ValueError) as exc:
+        raise ActionCombinationError("vehicle_impact_factor 必须为数值") from exc
+    if not math.isfinite(impact) or impact <= 0.0:
+        raise ActionCombinationError("vehicle_impact_factor 必须为正的有限数")
 
     candidates = [k for k, c in cat.items()
                   if c not in ("settlement_concrete", "settlement_steel")]
@@ -221,6 +231,8 @@ def jtg_d60_2015_basic_rules(
                 val = 1.1 * 0.75 * g0
             else:
                 val = 1.4 * 0.75 * g0
+            if kind == "vehicle":
+                val *= impact
             if key in overrides:
                 val = overrides[key]
             coeffs[key] = val
@@ -233,7 +245,9 @@ def jtg_d60_2015_basic_rules(
             "γQ1=1.4；伴随可变作用 ψc=0.75（一般 γQ=1.4，风 γQ=1.1），γLj=1.0；"
             "车道荷载 γQ1=1.4（非车辆荷载 1.8）；支座变位按表 4.1.5-2 "
             "混凝土 0.5 / 钢结构 1.0；聚合永久作用默认按重力/预加力 1.2/1.0，"
-            f"钢桥面板/土侧压力/浮力等专用组成须覆盖；系数覆盖：{ov_text}。")
+            f"钢桥面板/土侧压力/浮力等专用组成须覆盖；车辆冲击系数={impact:g}"
+            "（vehicle 类别乘以该系数；状态已含冲击时保持 1.0）；"
+            f"系数覆盖：{ov_text}。")
         key_name = ("JTG_D60_2015_ULS" if lead is None
                     else f"JTG_D60_2015_ULS__{lead}")
         rules.append(CombinationRule(
@@ -247,7 +261,8 @@ def jtg_d60_2015_basic_rules(
     return JtgRuleBook(
         standard="JTG D60-2015", limit_state="basic", safety_class=sc,
         safety_factor=g0, leading_actions=tuple(leads), rules=tuple(rules),
-        categories=copy.deepcopy(cat), coefficient_overrides=copy.deepcopy(overrides))
+        categories=copy.deepcopy(cat), coefficient_overrides=copy.deepcopy(overrides),
+        vehicle_impact_factor=impact)
 
 
 def _action_category(action: VariableAction2D) -> str:
@@ -258,6 +273,110 @@ def _action_category(action: VariableAction2D) -> str:
 def categories_from_actions(actions: Sequence[VariableAction2D]) -> dict[str, str]:
     """读取命名作用声明的 JTG 类别；缺省类别按作用类型给出。"""
     return {str(a.key): _action_category(a) for a in actions}
+
+
+def _jtg_sls_rulebook(
+    categories: Mapping[str, str],
+    *,
+    limit_state: str,
+    coefficient_overrides: Mapping[str, float] | None = None,
+) -> JtgRuleBook:
+    if not isinstance(categories, Mapping) or not categories:
+        raise ActionCombinationError("JTG 规则生成至少需要一个可变作用类别")
+    cat: dict[str, str] = {}
+    for raw_key, raw_cat in categories.items():
+        key = str(raw_key).strip()
+        if not key:
+            raise ActionCombinationError("作用类别映射含空 key")
+        kind = str(raw_cat).strip().lower()
+        if kind not in JTG_BASIC_ACTION_CATEGORIES:
+            raise ActionCombinationError(
+                f"作用 {key} 的类别 {raw_cat!r} 不受支持；可选："
+                + "/".join(sorted(JTG_BASIC_ACTION_CATEGORIES)))
+        cat[key] = kind
+    vehicles = [k for k, c in cat.items() if c == "vehicle"]
+    if len(vehicles) > 1:
+        raise ActionCombinationError(
+            f"{limit_state} 组合只允许一个 vehicle 类别作用；当前 {vehicles}")
+
+    overrides: dict[str, float] = {}
+    for raw_key, raw_val in dict(coefficient_overrides or {}).items():
+        key = str(raw_key).strip()
+        if key not in ("permanent_unfavorable", "permanent_favorable", *cat.keys()):
+            raise ActionCombinationError(f"系数覆盖引用了未知项：{key!r}")
+        try:
+            val = float(raw_val)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError(f"系数覆盖 {key} 必须为数值") from exc
+        if not math.isfinite(val) or val < 0.0:
+            raise ActionCombinationError(f"系数覆盖 {key} 必须为有限非负数")
+        overrides[key] = val
+
+    # JTG D60-2015 §4.1.6：汽车频遇 ψf1=0.7、准永久 ψq=0.4；其他可变作用取
+    # 准永久值系数（人群 0.4、风 0.75、温度梯度 0.8、其他 1.0）。
+    quasi = {
+        "vehicle": 0.4, "crowd": 0.4, "wind": 0.75,
+        "temperature": 0.8, "other": 1.0,
+        "settlement_concrete": 1.0, "settlement_steel": 1.0,
+    }
+    coeffs: dict[str, float] = {}
+    for key, kind in cat.items():
+        if limit_state == "frequent" and kind == "vehicle":
+            val = 0.7
+        else:
+            val = quasi[kind]
+        if key in overrides:
+            val = overrides[key]
+        coeffs[key] = val
+    perm_unfav = overrides.get("permanent_unfavorable", 1.0)
+    perm_fav = overrides.get("permanent_favorable", 1.0)
+    ov_text = "无" if not overrides else "；".join(
+        f"{k}={v:g}" for k, v in overrides.items())
+    if limit_state == "frequent":
+        key_name = "JTG_D60_2015_SL_FREQUENT"
+        name = "JTG D60-2015 频遇组合"
+        basis = (
+            "JTG D60-2015 §4.1.6-1 频遇组合：永久作用标准值 1.0；汽车荷载"
+            "频遇值系数 ψf1=0.7（不计冲击）；其他可变作用准永久值系数："
+            "汽车/人群 0.4、风 0.75、温度梯度 0.8、其他 1.0；支座变位 1.0；"
+            f"γLj=1.0；系数覆盖：{ov_text}。要求活载 impact_mode='exclude'。")
+    else:
+        key_name = "JTG_D60_2015_SL_QUASI"
+        name = "JTG D60-2015 准永久组合"
+        basis = (
+            "JTG D60-2015 §4.1.6-2 准永久组合：永久作用标准值 1.0；"
+            "汽车/人群 0.4、风 0.75、温度梯度 0.8、其他 1.0；支座变位 1.0；"
+            f"γLj=1.0；系数覆盖：{ov_text}。要求活载 impact_mode='exclude'。")
+    rule = CombinationRule(
+        key=key_name, name=name, permanent_unfavorable=perm_unfav,
+        permanent_favorable=perm_fav, variable_coefficients=coeffs,
+        basis=basis, use="正常使用极限状态组合（自动生成；不计汽车冲击）")
+    lead = vehicles[0] if vehicles else None
+    return JtgRuleBook(
+        standard="JTG D60-2015", limit_state=limit_state, safety_class="N/A",
+        safety_factor=1.0, leading_actions=(lead,), rules=(rule,),
+        categories=copy.deepcopy(cat), coefficient_overrides=copy.deepcopy(overrides),
+        vehicle_impact_factor=1.0)
+
+
+def jtg_d60_2015_frequent_rules(
+    categories: Mapping[str, str], *,
+    coefficient_overrides: Mapping[str, float] | None = None,
+) -> JtgRuleBook:
+    """生成频遇组合规则；要求活载完整状态已用 ``impact_mode='exclude'`` 去除冲击。"""
+    return _jtg_sls_rulebook(
+        categories, limit_state="frequent",
+        coefficient_overrides=coefficient_overrides)
+
+
+def jtg_d60_2015_quasi_rules(
+    categories: Mapping[str, str], *,
+    coefficient_overrides: Mapping[str, float] | None = None,
+) -> JtgRuleBook:
+    """生成准永久组合规则；要求活载完整状态已用 ``impact_mode='exclude'`` 去除冲击。"""
+    return _jtg_sls_rulebook(
+        categories, limit_state="quasi",
+        coefficient_overrides=coefficient_overrides)
 
 
 @dataclass
@@ -509,6 +628,10 @@ def solve_action_combinations_2d(
             if not lanes:
                 raise ActionCombinationError(
                     f"活载作用 {key} 未给 lanes，且基准模型没有 *LANE_LOAD")
+            impact_mode = str(action.impact_mode or "include").strip().lower()
+            if impact_mode not in LIVE_IMPACT_MODES:
+                raise ActionCombinationError(
+                    f"活载作用 {key} 的 impact_mode 只能是 include/exclude")
             spec = copy.deepcopy(base_spec)
             spec.lanes = lanes
             res = solve_2d(spec, out_dir=action_dir, dat_name=f"{key}.dat",
@@ -520,7 +643,8 @@ def solve_action_combinations_2d(
                 eid, end = sec
                 sec_obj = section_obj[int(eid)]
                 raw_states = lsc.generate_linear_response_states(
-                    data, int(eid), str(end), _section_functionals(sec_obj))
+                    data, int(eid), str(end), _section_functionals(sec_obj),
+                    include_impact=(impact_mode != "exclude"))
                 by_section[sec] = [
                     _effect_state(sec_obj, st.components, st.state_id)
                     for st in raw_states
@@ -528,6 +652,7 @@ def solve_action_combinations_2d(
             action_meta.append({"key": key, "kind": "live", "description": action.description,
                                 "lane_count": len(lanes),
                                 "category": _action_category(action),
+                                "impact_mode": impact_mode,
                                 "state_count": len(by_section[sections[0]])})
         elif isinstance(action, TemperatureAction2D):
             _validate_case_ids(action.cases, f"温度作用 {key}")
@@ -702,6 +827,7 @@ def action_project_to_dict(
                 "kind": "live", "key": action.key,
                 "description": action.description,
                 "category": action.category,
+                "impact_mode": action.impact_mode,
                 "lanes": [_dump_model_or_dict(x) for x in action.lanes],
             })
         else:
@@ -866,7 +992,8 @@ def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], lis
             cat = _parse_action_category(a, "other", label)
             actions.append(LoadDeltaAction2D(key, tuple(parsed_l), desc, cat))
         elif kind == "live":
-            _exact_keys(a, {"kind", "key"}, {"description", "lanes", "category"}, label)
+            _exact_keys(a, {"kind", "key"},
+                        {"description", "lanes", "category", "impact_mode"}, label)
             raw_lanes = a.get("lanes", [])
             if not isinstance(raw_lanes, list):
                 raise ActionCombinationError(f"{label} 的 lanes 必须是数组")
@@ -875,7 +1002,11 @@ def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], lis
             except ValueError as exc:
                 raise ActionCombinationError(f"{label} 的 lanes 格式非法：{exc}") from exc
             cat = _parse_action_category(a, "vehicle", label)
-            actions.append(LiveLoadAction2D(key, lanes, desc, cat))
+            impact_mode = str(a.get("impact_mode", "include")).strip().lower()
+            if impact_mode not in LIVE_IMPACT_MODES:
+                raise ActionCombinationError(
+                    f"{label} 的 impact_mode 只能是 include/exclude")
+            actions.append(LiveLoadAction2D(key, lanes, desc, cat, impact_mode))
         else:
             raise ActionCombinationError(f"未知作用 kind：{kind!r}")
 
@@ -914,27 +1045,108 @@ def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], lis
         tmpl = obj["rule_template"]
         _exact_keys(tmpl, {"standard", "limit_state"},
                     {"safety_class", "safety_factor", "leading_actions",
-                     "coefficient_overrides"}, "rule_template")
+                     "coefficient_overrides", "vehicle_impact_factor"}, "rule_template")
         if str(tmpl["standard"]).strip() != "JTG D60-2015":
             raise ActionCombinationError(
                 f"不支持的自动规则标准：{tmpl['standard']!r}（当前仅 JTG D60-2015）")
-        if str(tmpl["limit_state"]).strip().lower() != "basic":
+        limit_state = str(tmpl["limit_state"]).strip().lower()
+        if limit_state not in ("basic", "frequent", "quasi", "all"):
             raise ActionCombinationError(
-                "自动规则模板当前仅支持 limit_state='basic'（基本组合）；"
-                "频遇/准永久组合中汽车不计冲击，请显式给 CombinationRule")
+                "rule_template.limit_state 只能是 basic/frequent/quasi/all")
         if "leading_actions" in tmpl and tmpl["leading_actions"] is not None \
                 and not isinstance(tmpl["leading_actions"], list):
             raise ActionCombinationError("rule_template.leading_actions 必须是数组或 null")
         if "coefficient_overrides" in tmpl \
                 and not isinstance(tmpl["coefficient_overrides"], dict):
             raise ActionCombinationError("rule_template.coefficient_overrides 必须是对象")
-        book = jtg_d60_2015_basic_rules(
-            categories_from_actions(actions),
-            safety_class=str(tmpl.get("safety_class", "II")),
-            safety_factor=tmpl.get("safety_factor"),
-            leading_actions=tmpl.get("leading_actions"),
-            coefficient_overrides=tmpl.get("coefficient_overrides"))
-        rules = list(book.rules)
+        if limit_state in ("frequent", "quasi") \
+                and tmpl.get("vehicle_impact_factor") is not None:
+            raise ActionCombinationError(
+                "频遇/准永久组合必须不计冲击，不能设置 vehicle_impact_factor")
+
+        live_vehicle = [a for a in actions
+                        if isinstance(a, LiveLoadAction2D)
+                        and _action_category(a) == "vehicle"]
+        need_sls = limit_state in ("frequent", "quasi", "all")
+        if need_sls:
+            bad_modes = [a.key for a in live_vehicle
+                         if str(a.impact_mode).strip().lower() != "exclude"]
+            if bad_modes:
+                raise ActionCombinationError(
+                    "频遇/准永久组合要求活载 impact_mode='exclude'（汽车不计冲击），"
+                    f"当前作用 {bad_modes} 仍含冲击；请修改仍含冲击的 LiveLoadAction2D")
+
+        categories = categories_from_actions(actions)
+        if limit_state in ("basic", "all") and live_vehicle:
+            modes = {str(a.impact_mode).strip().lower() for a in live_vehicle}
+            if modes == {"include"}:
+                if limit_state == "all":
+                    raise ActionCombinationError(
+                        "limit_state='all' 需要同一套活载状态同时满足含冲击基本组合"
+                        "与不计冲击频遇/准永久组合；请用 impact_mode='exclude' 并提供 "
+                        "vehicle_impact_factor")
+                if tmpl.get("vehicle_impact_factor") not in (None, 1, 1.0):
+                    raise ActionCombinationError(
+                        "活载 impact_mode='include' 已含冲击，不能再设置 "
+                        "vehicle_impact_factor")
+                basic_impact = 1.0
+            elif modes == {"exclude"}:
+                if tmpl.get("vehicle_impact_factor") is not None:
+                    try:
+                        basic_impact = float(tmpl["vehicle_impact_factor"])
+                    except (TypeError, ValueError) as exc:
+                        raise ActionCombinationError(
+                            "vehicle_impact_factor 必须为数值") from exc
+                else:
+                    factors: set[float] = set()
+                    auto_seen = False
+                    for a in live_vehicle:
+                        lanes = list(a.lanes) if a.lanes else list(spec.lanes)
+                        if not lanes:
+                            raise ActionCombinationError(
+                                f"活载作用 {a.key} 没有可推断冲击系数的车道")
+                        for lane in lanes:
+                            imp = float(getattr(lane, "impact", 1.0) or 1.0)
+                            if not math.isfinite(imp) or imp <= 0.0:
+                                raise ActionCombinationError(
+                                    f"活载作用 {a.key} 的车道冲击系数非法")
+                            if abs(imp - 1.0) <= 1e-12:
+                                auto_seen = True
+                                factors = set()
+                                break
+                            factors.add(round(imp, 12))
+                        if auto_seen:
+                            break
+                    basic_impact = (next(iter(factors))
+                                    if not auto_seen and len(factors) == 1 else None)
+                if basic_impact is None:
+                    raise ActionCombinationError(
+                        "基本组合使用 impact_mode='exclude' 活载时必须给 "
+                        "rule_template.vehicle_impact_factor（自动冲击系数须由内核计算后显式传入）")
+            else:
+                raise ActionCombinationError(
+                    "同一工程中多个活载 vehicle 作用的 impact_mode 不一致，无法生成自动规则")
+        else:
+            basic_impact = 1.0
+
+        generated: list[CombinationRule] = []
+        if limit_state in ("basic", "all"):
+            generated.extend(jtg_d60_2015_basic_rules(
+                categories,
+                safety_class=str(tmpl.get("safety_class", "II")),
+                safety_factor=tmpl.get("safety_factor"),
+                leading_actions=tmpl.get("leading_actions"),
+                coefficient_overrides=tmpl.get("coefficient_overrides"),
+                vehicle_impact_factor=basic_impact).rules)
+        if limit_state in ("frequent", "all"):
+            generated.extend(jtg_d60_2015_frequent_rules(
+                categories,
+                coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
+        if limit_state in ("quasi", "all"):
+            generated.extend(jtg_d60_2015_quasi_rules(
+                categories,
+                coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
+        rules = generated
     return spec, actions, rules
 
 
