@@ -4029,3 +4029,30 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     **(e) 边界。** 频遇/准永久模板要求调用方先准备 `impact_mode='exclude'` 活载；
     多车道冲击系数不一致时基本组合不能用单一 `vehicle_impact_factor` 自动生成，
     需拆分为独立作用或显式规则。当前仍是 2D 线性固定刚度命名作用模型。
+
+88. **【阶段 2 第十批：多车道同时布载完整状态（2026-12-17）】**
+
+    新增 `live_state_concurrent.generate_multilane_response_states()`：对指定
+    `lane_ids`（或全部车道），对每个线性响应泛函逐车道在自身影响线同号区布置
+    q、在自身峰值布置 P，把同一联合加载的 N/My/Vz 向量求和后乘显式
+    `lane_group_factor`。因此联合泛函极值等于各车道各自最不利贡献之和，P 位置
+    可因车道不同；不是把单车道候选状态简单取外包。支持 `include_impact=False`
+    逐车道扣除 impact；缺失任一选中车道目标、空/重复/不存在 lane id、非有限
+    或非正组系数均显式拒绝。
+
+    `multilane_stress_envelope()` 将联合状态按截面属性转上下缘应力/剪力并交
+    `load_combination`；CLI 增加 `--joint-lanes 0,1|all`、`--lane-group-factor`、
+    `--exclude-impact`，输出 scope `linear_edge_normal_and_signed_shear_multilane_joint`
+    及 joint_lanes/组系数/impact 元数据。原有单车道 `concurrent_stress_envelope()`
+    默认路径和 CLI 不填 `--joint-lanes` 时保持原口径。
+
+    验证：新增 `cases/verify_multilane_live_states.py` **9/9**：单车道 360/150、
+    联合 max My=510、联合去冲击=450、组系数 0.78→397.8、联合线性应力包络、
+    缺目标/空/不存在车道/零组系数负例、CLI joint/exclude-impact 输出；既有
+    `verify_live_state_concurrent.py` 21/21、`verify_action_combinations_2d.py` 28/28；
+    能力矩阵 383/383。
+
+    边界：仍基于固定车道线的影响线线性叠加，不是实际车轮/多轴车辆横向轮位、
+    横向轮迹优化或非线性联合最值；`lane_group_factor` 及每条车道 factor 的
+    横向折减/偏载组合由调用方显式给，不自动猜 JTG 表 4.3.1-5 口径；Midas
+    多车道移动荷载对拍尚未完成。

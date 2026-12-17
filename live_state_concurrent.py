@@ -164,13 +164,54 @@ def parse_live_state_file(path: str | Path) -> LiveStateData:
     return parse_live_state_text(Path(path).read_text(encoding="utf-8"))
 
 
+def _effective_lane_factor(lane: LaneInfluence, lidx: int,
+                           include_impact: bool) -> float:
+    factor = lane.factor
+    if not include_impact:
+        if not math.isfinite(lane.impact) or lane.impact <= 0.0:
+            raise LiveStateError(f"车道 {lidx} 的冲击系数必须为正有限数")
+        factor = lane.factor / lane.impact
+        if not math.isfinite(factor):
+            raise LiveStateError(f"车道 {lidx} 去除冲击后的系数非有限")
+    return factor
+
+
+def _select_lane_positions(phi: Sequence[float], lane: LaneInfluence,
+                           side: str) -> tuple[list[int], int]:
+    npos = lane.npos
+    if npos <= 0 or len(phi) != npos:
+        raise LiveStateError("泛函影响线长度与车道位置数不一致")
+    if side == "max":
+        active = ([i for i, v in enumerate(phi) if v > 0] if lane.q >= 0
+                  else [i for i, v in enumerate(phi) if v < 0])
+    else:
+        active = ([i for i, v in enumerate(phi) if v < 0] if lane.q >= 0
+                  else [i for i, v in enumerate(phi) if v > 0])
+    if lane.p >= 0:
+        pidx = (max(range(npos), key=lambda i: phi[i]) if side == "max"
+                else min(range(npos), key=lambda i: phi[i]))
+    else:
+        pidx = (min(range(npos), key=lambda i: phi[i]) if side == "max"
+                else max(range(npos), key=lambda i: phi[i]))
+    return active, pidx
+
+
+def _lane_raw_components(inp: TargetInfluence, lane: LaneInfluence,
+                         factor: float, active: Sequence[int],
+                         pidx: int) -> dict[str, float]:
+    def response(eta: Sequence[float]) -> float:
+        qsum = sum(lane.q * eta[i] * lane.weights[i] for i in active)
+        return factor * (qsum + lane.p * eta[pidx])
+    return {"N": response(inp.N), "My": response(inp.My), "Vz": response(inp.Vz)}
+
+
 def generate_linear_response_states(
     data: LiveStateData, elem: int, end: str,
     functionals: Mapping[str, tuple[float, float, float]],
     *,
     include_impact: bool = True,
 ) -> list[EffectState]:
-    """为每个线性泛函生成 ± 两种真实加载布置，并同时输出 N/My/Vz。
+    """为每条车道、每个线性泛函生成 ± 两种真实加载布置，并同时输出 N/My/Vz。
 
     functional 系数顺序为 (N, My, Vz)。均布荷载加载在该泛函影响线同号区，
     集中荷载放在泛函最不利位置；同一个 active/p 位置对 N/My/Vz 同时积分。
@@ -183,13 +224,7 @@ def generate_linear_response_states(
         if eid != elem or pend != end:
             continue
         lane = data.lanes[lidx]
-        factor = lane.factor
-        if not include_impact:
-            if not math.isfinite(lane.impact) or lane.impact <= 0.0:
-                raise LiveStateError(f"车道 {lidx} 的冲击系数必须为正有限数")
-            factor = lane.factor / lane.impact
-            if not math.isfinite(factor):
-                raise LiveStateError(f"车道 {lidx} 去除冲击后的系数非有限")
+        factor = _effective_lane_factor(lane, lidx, include_impact)
         for name, coeffs in sorted(functionals.items()):
             if len(coeffs) != 3 or not all(math.isfinite(float(x)) for x in coeffs):
                 raise LiveStateError(f"泛函 {name} 系数非法")
@@ -197,28 +232,75 @@ def generate_linear_response_states(
             phi = [a * inp.N[i] + b * inp.My[i] + c * inp.Vz[i]
                    for i in range(lane.npos)]
             for side in ("max", "min"):
-                if side == "max" and lane.q >= 0:
-                    active = [i for i, v in enumerate(phi) if v > 0]
-                elif side == "max":
-                    active = [i for i, v in enumerate(phi) if v < 0]
-                elif lane.q >= 0:
-                    active = [i for i, v in enumerate(phi) if v < 0]
-                else:
-                    active = [i for i, v in enumerate(phi) if v > 0]
-                if lane.p >= 0:
-                    pidx = max(range(lane.npos), key=lambda i: phi[i]) if side == "max" \
-                        else min(range(lane.npos), key=lambda i: phi[i])
-                else:
-                    pidx = min(range(lane.npos), key=lambda i: phi[i]) if side == "max" \
-                        else max(range(lane.npos), key=lambda i: phi[i])
-                def response(eta: Sequence[float]) -> float:
-                    qsum = sum(lane.q * eta[i] * lane.weights[i] for i in active)
-                    return factor * (qsum + lane.p * eta[pidx])
-                raw = {"N": response(inp.N), "My": response(inp.My), "Vz": response(inp.Vz)}
+                active, pidx = _select_lane_positions(phi, lane, side)
+                raw = _lane_raw_components(inp, lane, factor, active, pidx)
                 out.append(EffectState(
                     f"L{lidx}:E{elem}:{end}:{name}:{side}", raw))
     if not out:
         raise LiveStateError(f"没有单元 {elem}·{end} 的完整状态影响线")
+    return out
+
+
+def generate_multilane_response_states(
+    data: LiveStateData, elem: int, end: str,
+    functionals: Mapping[str, tuple[float, float, float]],
+    *,
+    lane_ids: Sequence[int] | None = None,
+    lane_group_factor: float = 1.0,
+    include_impact: bool = True,
+) -> list[EffectState]:
+    """多车道同时布载的完整状态（线性影响线叠加）。
+
+    对一个线性响应泛函，每条被选车道的均布荷载放在该车道自身影响线同号区，
+    集中荷载放在该车道自身最不利位置；各车道在同一“联合状态”中同时加载，
+    再把 N/My/Vz 向量求和并乘 ``lane_group_factor``。因此泛函极值严格等于
+    各车道独立泛函极值之和（各车道 P 位置可不同），不是单车道包络的外包。
+
+    ``lane_group_factor`` 由调用方显式给（例如多车道横向折减/偏载的组合
+    系数），本函数不猜规范横向系数；每条 ``LaneInfluence.factor`` 仍按输入
+    文件使用，``include_impact=False`` 只去除每条车道的 ``impact``。
+    """
+    ids = (sorted(data.lanes) if lane_ids is None else [int(x) for x in lane_ids])
+    if not ids:
+        raise LiveStateError("多车道联合状态至少需要一条车道")
+    if len(ids) != len(set(ids)):
+        raise LiveStateError("多车道联合状态 lane_ids 重复")
+    for lidx in ids:
+        if lidx not in data.lanes:
+            raise LiveStateError(f"多车道联合状态引用不存在车道 {lidx}")
+    try:
+        group = float(lane_group_factor)
+    except (TypeError, ValueError) as exc:
+        raise LiveStateError("lane_group_factor 必须为数值") from exc
+    if not math.isfinite(group) or group <= 0.0:
+        raise LiveStateError("lane_group_factor 必须为正有限数")
+
+    out: list[EffectState] = []
+    tag = "ML[" + ",".join(str(i) for i in ids) + "]"
+    for name, coeffs in sorted(functionals.items()):
+        if len(coeffs) != 3 or not all(math.isfinite(float(x)) for x in coeffs):
+            raise LiveStateError(f"泛函 {name} 系数非法")
+        a, b, c = map(float, coeffs)
+        for side in ("max", "min"):
+            total = {"N": 0.0, "My": 0.0, "Vz": 0.0}
+            for lidx in ids:
+                inp = data.targets.get((lidx, elem, end))
+                if inp is None:
+                    raise LiveStateError(
+                        f"车道 {lidx} 缺少单元 {elem}·{end} 的完整状态影响线")
+                lane = data.lanes[lidx]
+                phi = [a * inp.N[i] + b * inp.My[i] + c * inp.Vz[i]
+                       for i in range(lane.npos)]
+                active, pidx = _select_lane_positions(phi, lane, side)
+                factor = _effective_lane_factor(lane, lidx, include_impact)
+                raw = _lane_raw_components(inp, lane, factor, active, pidx)
+                for comp in total:
+                    total[comp] += raw[comp]
+            raw_total = {k: v * group for k, v in total.items()}
+            out.append(EffectState(
+                f"{tag}:E{elem}:{end}:{name}:{side}", raw_total))
+    if not out:
+        raise LiveStateError(f"没有单元 {elem}·{end} 的多车道完整状态影响线")
     return out
 
 
@@ -256,6 +338,7 @@ def concurrent_stress_envelope(
     data: LiveStateData, *, elem: int, end: str, section: Any,
     permanent_raw: EffectState, rule: CombinationRule,
     variable_key: str = "Q", max_states: int = 200_000,
+    include_impact: bool = True,
 ) -> CombinedEnvelope:
     """完整状态组合的线性应力包络（单车道模型，永久作用状态须同截面）。"""
     A, WT, WB, AW = _section_values(section)
@@ -271,12 +354,53 @@ def concurrent_stress_envelope(
         functionals["sigma_axial"] = (1.0 / A, 0.0, 0.0)
     if AW > 0:
         functionals["signed_shear"] = (0.0, 0.0, 1.0 / AW)
-    raw_states = generate_linear_response_states(data, elem, end, functionals)
+    raw_states = generate_linear_response_states(
+        data, elem, end, functionals, include_impact=include_impact)
     variable_states = [to_stress_state(s, section) for s in raw_states]
     permanent_state = to_stress_state(permanent_raw, section)
     # 规则的可变作用名由调用者显式指定；这里不偷偷改写规则。
     if set(rule.variable_coefficients) != {variable_key}:
         raise LiveStateError(f"该并发应力调用要求规则只含可变作用 {variable_key}")
+    return combine_state_envelope(
+        {"G": [permanent_state]}, {variable_key: variable_states}, rule,
+        max_states=max_states)
+
+
+def multilane_stress_envelope(
+    data: LiveStateData, *, elem: int, end: str, section: Any,
+    permanent_raw: EffectState, rule: CombinationRule,
+    lane_ids: Sequence[int] | None = None,
+    lane_group_factor: float = 1.0,
+    variable_key: str = "Q", max_states: int = 200_000,
+    include_impact: bool = True,
+) -> CombinedEnvelope:
+    """多车道同时布载的并发线性应力包络（永久作用状态须同截面）。
+
+    与 ``concurrent_stress_envelope`` 的区别：活载 variable states 来自
+    ``generate_multilane_response_states``（每条车道可同时在自己最不利纵向
+    位置放置 P；不是单车道包络的外包）。横向折减/偏载由调用方通过
+    ``lane_group_factor`` 或各车道 ``factor`` 显式给出。
+    """
+    A, WT, WB, AW = _section_values(section)
+    if permanent_raw.components.keys() != {"N", "My", "Vz"}:
+        raise LiveStateError("permanent_raw 必须恰含 N/My/Vz 完整向量")
+    functionals: dict[str, tuple[float, float, float]] = {}
+    if WT > 0 or WB > 0:
+        wt = WT if WT > 0 else WB
+        wb = WB if WB > 0 else WT
+        functionals["sigma_top"] = (1.0 / A, -1.0 / wt, 0.0)
+        functionals["sigma_bot"] = (1.0 / A, 1.0 / wb, 0.0)
+    else:
+        functionals["sigma_axial"] = (1.0 / A, 0.0, 0.0)
+    if AW > 0:
+        functionals["signed_shear"] = (0.0, 0.0, 1.0 / AW)
+    raw_states = generate_multilane_response_states(
+        data, elem, end, functionals, lane_ids=lane_ids,
+        lane_group_factor=lane_group_factor, include_impact=include_impact)
+    variable_states = [to_stress_state(s, section) for s in raw_states]
+    permanent_state = to_stress_state(permanent_raw, section)
+    if set(rule.variable_coefficients) != {variable_key}:
+        raise LiveStateError(f"该多车道并发应力调用要求规则只含可变作用 {variable_key}")
     return combine_state_envelope(
         {"G": [permanent_state]}, {variable_key: variable_states}, rule,
         max_states=max_states)
@@ -301,6 +425,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--gamma-g-fav", type=float, default=1.0)
     ap.add_argument("--gamma-q", type=float, default=1.4)
     ap.add_argument("--basis", default="调用方显式给定系数（须按规范复核）")
+    ap.add_argument("--joint-lanes", default=None,
+                    help="多车道联合：逗号分隔车道号或 all；不填=既有单车道候选")
+    ap.add_argument("--lane-group-factor", type=float, default=1.0,
+                    help="多车道联合总系数（横向折减/偏载，调用方显式给）")
+    ap.add_argument("--exclude-impact", action="store_true",
+                    help="去除各车道 impact（频遇/准永久不计冲击）")
     ap.add_argument("-o", "--output", required=True)
     args = ap.parse_args(argv)
     try:
@@ -313,13 +443,36 @@ def _cli(argv: Sequence[str] | None = None) -> int:
         rule = CombinationRule(
             "ULS_GQ", "永久+活载完整状态组合", args.gamma_g_unfav,
             args.gamma_g_fav, {"Q": args.gamma_q}, args.basis)
-        env = concurrent_stress_envelope(
-            data, elem=args.elem, end=args.end, section=sec,
-            permanent_raw=permanent, rule=rule)
+        if args.joint_lanes is None:
+            if abs(args.lane_group_factor - 1.0) > 1e-15:
+                raise ValueError("--lane-group-factor 需要与 --joint-lanes 同用")
+            env = concurrent_stress_envelope(
+                data, elem=args.elem, end=args.end, section=sec,
+                permanent_raw=permanent, rule=rule,
+                include_impact=not args.exclude_impact)
+            scope = "linear_edge_normal_and_signed_shear_single_lane"
+        else:
+            joint_txt = str(args.joint_lanes).strip()
+            if joint_txt.lower() == "all":
+                joint_ids = None
+            else:
+                joint_ids = [int(x.strip()) for x in joint_txt.split(",") if x.strip()]
+                if not joint_ids:
+                    raise ValueError("--joint-lanes 不能为空")
+            env = multilane_stress_envelope(
+                data, elem=args.elem, end=args.end, section=sec,
+                permanent_raw=permanent, rule=rule, lane_ids=joint_ids,
+                lane_group_factor=args.lane_group_factor,
+                include_impact=not args.exclude_impact)
+            scope = "linear_edge_normal_and_signed_shear_multilane_joint"
         out = env.to_dict()
         out["schema"] = COMBINATION_SCHEMA
         out["schema_version"] = COMBINATION_SCHEMA_VERSION
-        out["stress_scope"] = "linear_edge_normal_and_signed_shear_single_lane"
+        out["stress_scope"] = scope
+        if args.joint_lanes is not None:
+            out["joint_lanes"] = (joint_ids if joint_ids is not None else "all")
+            out["lane_group_factor"] = float(args.lane_group_factor)
+            out["include_impact"] = not args.exclude_impact
         atomic_write_text(args.output, json.dumps(
             out, ensure_ascii=False, indent=2, allow_nan=False) + "\n")
     except (OSError, UnicodeError, ValueError) as exc:
