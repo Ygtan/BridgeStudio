@@ -30,6 +30,7 @@
 > **2026-12-17 阶段 2 第五批（2D 活载完整状态）**：FEM-Eigen `example_influence.exe --live-state-influence` 写出逐车道、逐 2D BEAM 两端的 N/My/Vz 完整状态影响线；`solve_2d(..., live_state_influence=True)` 读回并由 `live_state_concurrent.py` 生成同一加载布置的完整 `EffectState`，接入现有 `load_combination.py` 并发线性应力组合。默认关闭；仅支持 2D 线性静力 + `METHOD=LINEAR` 车道，非线性显式拒绝；多车道同时布载、非线性泛函与 Midas 移动荷载对拍仍是边界。守卫 `cases/verify_live_state_2d.py`。
 > **2026-12-17 阶段 2 第六批（2D 命名作用与完整状态组合）**：新增 `action_combinations_2d.py`，把无阶段 2D 线性基准（永久作用）与命名活载、正/反日照温度梯度、支座沉降、附加节点/单元荷载分别求解；利用线性叠加隔离可变作用并保留每个控制结果的 `G/T/S/Q` 状态 ID，交现有完整状态组合引擎。`CombinationRule` 系数仍由调用方显式给出并记录 basis；支持原子 JSON 输出。守卫 `cases/verify_action_combinations_2d.py`，覆盖 Q=0 时温度+沉降包络与独立直接求解逐端一致。
 > **2026-12-17 阶段 2 第七批（2D 作用组合 JSON 工程与 CLI）**：`action_combinations_2d.py` 新增 `bridgestudio.action_cases_2d` v1 工程契约、严格字段/版本校验、`action_project_to_dict` / `load_action_project_2d` / `run_action_project_2d` 与 CLI `python action_combinations_2d.py project.json -o result.json`。工程师可在 JSON 中显式列出永久基准、命名作用、正反温差/沉降/荷载状态及带 basis 的组合规则，输出逐截面完整状态组合审计 JSON；未知名、未来版本、非法作用/荷载格式显式拒绝。守卫扩至 13/13。
+> **2026-12-17 阶段 2 第八批（JTG D60-2015 基本组合规则模板与覆盖）**：`action_combinations_2d.py` 新增 `jtg_d60_2015_basic_rules()` / `JtgRuleBook` 与 JSON `rule_template`：按 §4.1.5 自动生成安全等级（1.1/1.0/0.9）、永久作用 1.2/1.0、主导/伴随可变作用（γQ1=1.4、ψc=0.75、风 1.1、γLj=1.0）和支座变位 0.5/1.0 的组合规则，支持按最终系数覆盖并把覆盖写入 basis；默认枚举每个非支座变位作用为主导，也可指定 leading_actions。频遇/准永久模板因当前活载状态含冲击、规范要求汽车不计冲击而显式拒绝，须先完成冲击分离或显式给规则。守卫 21/21。
 
 ## 契约
 

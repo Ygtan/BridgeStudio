@@ -126,8 +126,83 @@ def group_offline() -> None:
     check("NONLINEAR 基准显式拒绝线性作用叠加", nonlin_rejected)
 
 
+def group_jtg_rules() -> None:
+    print("\n[2] JTG D60-2015 基本组合规则模板与覆盖")
+    cats = {"Q": "vehicle", "T": "temperature", "W": "wind",
+            "L": "other", "S": "settlement_concrete"}
+    book = AC.jtg_d60_2015_basic_rules(cats, safety_class="II")
+    by_key = {r.key: r for r in book.rules}
+    check("安全等级 II 默认生成 4 条主导可变作用基本组合",
+          set(by_key) == {f"JTG_D60_2015_ULS__{k}" for k in ("Q", "T", "W", "L")})
+    rq = by_key["JTG_D60_2015_ULS__Q"]
+    check("Q 主导基本组合系数符合 §4.1.5 通用式",
+          close(rq.permanent_unfavorable, 1.2)
+          and close(rq.permanent_favorable, 1.0)
+          and close(rq.variable_coefficients["Q"], 1.4)
+          and close(rq.variable_coefficients["T"], 1.05)
+          and close(rq.variable_coefficients["L"], 1.05)
+          and close(rq.variable_coefficients["W"], 0.825)
+          and close(rq.variable_coefficients["S"], 0.5))
+    check("规则 basis 写明条文/安全等级/覆盖状态",
+          "§4.1.5" in rq.basis and "γ0=1" in rq.basis
+          and "ψc=0.75" in rq.basis and "覆盖：无" in rq.basis)
+    rt = by_key["JTG_D60_2015_ULS__T"]
+    check("温度主导时温度系数 1.4、汽车作为伴随 1.05",
+          close(rt.variable_coefficients["T"], 1.4)
+          and close(rt.variable_coefficients["Q"], 1.05))
+    book1 = AC.jtg_d60_2015_basic_rules(
+        cats, safety_class="I", leading_actions=["Q"],
+        coefficient_overrides={"T": 0.9, "permanent_unfavorable": 1.25})
+    r1 = book1.rules[0]
+    check("安全等级 I / 指定主导 / 工程师覆盖生效",
+          len(book1.rules) == 1 and close(book1.safety_factor, 1.1)
+          and close(r1.permanent_unfavorable, 1.25)
+          and close(r1.permanent_favorable, 1.1)
+          and close(r1.variable_coefficients["Q"], 1.54)
+          and close(r1.variable_coefficients["T"], 0.9)
+          and "T=0.9" in r1.basis and "permanent_unfavorable=1.25" in r1.basis)
+
+    bad_cat = dict(cats, Z="bogus")
+    rejects = []
+    for fn in (
+        lambda: AC.jtg_d60_2015_basic_rules(bad_cat),
+        lambda: AC.jtg_d60_2015_basic_rules(cats, safety_class="IV"),
+        lambda: AC.jtg_d60_2015_basic_rules(cats, leading_actions=["S"]),
+        lambda: AC.jtg_d60_2015_basic_rules(cats, coefficient_overrides={"X": 1.0}),
+    ):
+        try:
+            fn()
+            rejects.append(False)
+        except AC.ActionCombinationError:
+            rejects.append(True)
+    check("非法类别/安全等级/主导支座/未知覆盖显式拒绝", all(rejects), str(rejects))
+
+    from bridge_spec import build_beam_bridge
+    from temperature_gradient import jtg_d60_profile_values
+    spec = build_beam_bridge(span=10.0, n_spans=1, lane=True)
+    acts = [AC.TemperatureAction2D("T", (
+        AC.TemperatureProfileCase2D(
+            "T_pos", jtg_d60_profile_values(2.0, paving="asphalt_100")),)),
+        AC.LiveLoadAction2D("Q")]
+    templ_proj = AC.action_project_to_dict(
+        spec, acts, rule_template={"standard": "JTG D60-2015", "limit_state": "basic",
+                                   "safety_class": "II"})
+    _, _, loaded_rules = AC.load_action_project_2d(templ_proj)
+    check("JSON 工程 rule_template 自动生成基本组合规则",
+          {r.key for r in loaded_rules}
+          == {"JTG_D60_2015_ULS__T", "JTG_D60_2015_ULS__Q"})
+    bad_freq = copy.deepcopy(templ_proj)
+    bad_freq["rule_template"]["limit_state"] = "frequent"
+    try:
+        AC.load_action_project_2d(bad_freq)
+        freq_rejected = False
+    except AC.ActionCombinationError as exc:
+        freq_rejected = "不计冲击" in str(exc)
+    check("频遇/准永久自动模板显式拒绝并说明冲击边界", freq_rejected)
+
+
 def group_live() -> None:
-    print("\n[2] 真跑：恒载 + 温度 + 沉降 + 活载完整状态组合")
+    print("\n[3] 真跑：恒载 + 温度 + 沉降 + 活载完整状态组合")
     from bridge_spec import _dof_set, NodalLoadDef, build_beam_bridge
     from solve_2d import solve_2d, static_solver_available, influence_solver_available
     from temperature_gradient import jtg_d60_profile_values, apply_profile_to_bridge_spec
@@ -227,7 +302,10 @@ def group_live() -> None:
               and loaded["concurrent_states"] is True
               and len(loaded["sections"]) == len(spec.elements) * 2)
 
-        project = AC.action_project_to_dict(spec, actions, [anchor_rule, main_rule])
+        project = AC.action_project_to_dict(
+            spec, actions, rule_template={
+                "standard": "JTG D60-2015", "limit_state": "basic",
+                "safety_class": "II"})
         project_path = Path(td) / "project.json"
         project_path.write_text(json.dumps(project, ensure_ascii=False, indent=2),
                                 encoding="utf-8")
@@ -237,7 +315,10 @@ def group_live() -> None:
         cli_doc = json.loads(cli_out.read_text(encoding="utf-8")) if cli_out.is_file() else {}
         check("JSON 作用工程经 CLI 真跑并输出审计结果",
               rc == 0 and cli_doc.get("schema") == AC.ACTION_COMBINATION_SCHEMA
-              and len(cli_doc.get("sections", {})) == len(spec.elements) * 2)
+              and len(cli_doc.get("sections", {})) == len(spec.elements) * 2
+              and set(cli_doc.get("rules", [])) == {
+                  "JTG_D60_2015_ULS__T", "JTG_D60_2015_ULS__Q",
+                  "JTG_D60_2015_ULS__L"})
 
         # 多规则同时返回，且温度反向状态确实参与了包络。
         t_states_seen = set()
@@ -253,6 +334,7 @@ def group_live() -> None:
 def main() -> int:
     print("2D 命名作用与完整状态组合守卫")
     group_offline()
+    group_jtg_rules()
     group_live()
     bad = [n for n, ok, _ in CHECKS if not ok]
     for n, ok, d in CHECKS:

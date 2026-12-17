@@ -47,6 +47,7 @@ class TemperatureAction2D:
     key: str
     cases: tuple[TemperatureProfileCase2D, ...]
     description: str = ""
+    category: str = "temperature"
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ class SettlementAction2D:
     key: str
     cases: tuple[SettlementCase2D, ...]
     description: str = ""
+    category: str = "settlement_concrete"
 
 
 @dataclass(frozen=True)
@@ -78,6 +80,7 @@ class LoadDeltaAction2D:
     key: str
     cases: tuple[LoadDeltaCase2D, ...]
     description: str = ""
+    category: str = "other"
 
 
 @dataclass(frozen=True)
@@ -87,11 +90,174 @@ class LiveLoadAction2D:
     key: str = "Q"
     lanes: tuple[Any, ...] = ()
     description: str = ""
+    category: str = "vehicle"
 
 
 VariableAction2D = Union[
     TemperatureAction2D, SettlementAction2D, LoadDeltaAction2D, LiveLoadAction2D
 ]
+
+JTG_D60_SAFETY_FACTORS: dict[str, float] = {
+    "I": 1.1, "II": 1.0, "III": 0.9,
+    "一级": 1.1, "二级": 1.0, "三级": 0.9,
+}
+JTG_BASIC_ACTION_CATEGORIES = frozenset({
+    "vehicle", "temperature", "crowd", "wind", "other",
+    "settlement_concrete", "settlement_steel",
+})
+
+
+@dataclass(frozen=True)
+class JtgRuleBook:
+    """JTG D60-2015 自动规则集及系数来源审计。"""
+
+    standard: str
+    limit_state: str
+    safety_class: str
+    safety_factor: float
+    leading_actions: tuple[str | None, ...]
+    rules: tuple[CombinationRule, ...]
+    categories: Mapping[str, str]
+    coefficient_overrides: Mapping[str, float]
+
+
+def jtg_d60_2015_basic_rules(
+    categories: Mapping[str, str],
+    *,
+    safety_class: str = "II",
+    safety_factor: float | None = None,
+    leading_actions: Sequence[str] | None = None,
+    coefficient_overrides: Mapping[str, float] | None = None,
+) -> JtgRuleBook:
+    """生成 JTG D60-2015 §4.1.5 承载能力基本组合规则（2D 线性命名作用）。
+
+    ``categories`` 把每个可变作用 key 映射到 vehicle / temperature / crowd /
+    wind / other / settlement_concrete / settlement_steel。规则系数严格按 4.1.5
+    的通用式给出：安全等级、永久作用、主导可变作用、伴随作用 ψc、风荷载与
+    支座变位表 4.1.5-2 分别计算；``coefficient_overrides`` 可按最终系数覆盖，
+    覆盖记录写入每条规则的 ``basis``。
+
+    永久作用在基准模型中聚合为一个 G 状态，模板默认按常见重力/预加力取
+    1.2/1.0；钢桥面板结构重力 1.1、土侧压力 1.4、水浮力 1.0 等专用组成必须由
+    调用方通过 ``coefficient_overrides`` 覆盖。
+
+    本函数只自动生成承载能力基本组合。频遇/准永久组合中汽车荷载不计冲击，
+    而当前活载完整状态可包含冲击，故这两类组合仍要求调用方显式给
+    ``CombinationRule``，避免把含冲击状态误用于正常使用组合。
+    """
+    if not isinstance(categories, Mapping) or not categories:
+        raise ActionCombinationError("JTG 规则生成至少需要一个可变作用类别")
+    cat: dict[str, str] = {}
+    for raw_key, raw_cat in categories.items():
+        key = str(raw_key).strip()
+        if not key:
+            raise ActionCombinationError("作用类别映射含空 key")
+        kind = str(raw_cat).strip().lower()
+        if kind not in JTG_BASIC_ACTION_CATEGORIES:
+            raise ActionCombinationError(
+                f"作用 {key} 的类别 {raw_cat!r} 不受支持；可选："
+                + "/".join(sorted(JTG_BASIC_ACTION_CATEGORIES)))
+        cat[key] = kind
+
+    sc = str(safety_class or "II").strip()
+    if safety_factor is None:
+        if sc not in JTG_D60_SAFETY_FACTORS:
+            raise ActionCombinationError(
+                f"未知结构安全等级 {safety_class!r}；可选 I/II/III 或 一级/二级/三级")
+        g0 = JTG_D60_SAFETY_FACTORS[sc]
+    else:
+        try:
+            g0 = float(safety_factor)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError("safety_factor 必须为数值") from exc
+        if not math.isfinite(g0) or g0 <= 0.0:
+            raise ActionCombinationError("safety_factor 必须为正的有限数")
+
+    candidates = [k for k, c in cat.items()
+                  if c not in ("settlement_concrete", "settlement_steel")]
+    if leading_actions is None:
+        leads: list[str | None] = list(candidates) if candidates else [None]
+    else:
+        wanted = [str(x).strip() for x in leading_actions]
+        if not wanted:
+            raise ActionCombinationError("leading_actions 不能为空数组；无主导作用时留 None")
+        for key in wanted:
+            if key not in cat:
+                raise ActionCombinationError(f"主导作用 {key!r} 不在 categories 中")
+            if cat[key] in ("settlement_concrete", "settlement_steel"):
+                raise ActionCombinationError(f"支座变位作用 {key} 不能作为基本组合主导可变作用")
+        leads = wanted
+
+    overrides: dict[str, float] = {}
+    for raw_key, raw_val in dict(coefficient_overrides or {}).items():
+        key = str(raw_key).strip()
+        if key not in ("permanent_unfavorable", "permanent_favorable", *cat.keys()):
+            raise ActionCombinationError(f"系数覆盖引用了未知项：{key!r}")
+        try:
+            val = float(raw_val)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError(f"系数覆盖 {key} 必须为数值") from exc
+        if not math.isfinite(val) or val < 0.0:
+            raise ActionCombinationError(f"系数覆盖 {key} 必须为有限非负数")
+        overrides[key] = val
+
+    rules: list[CombinationRule] = []
+    for lead in leads:
+        perm_unfav = 1.2 * g0
+        perm_fav = 1.0 * g0
+        if "permanent_unfavorable" in overrides:
+            perm_unfav = overrides["permanent_unfavorable"]
+        if "permanent_favorable" in overrides:
+            perm_fav = overrides["permanent_favorable"]
+        coeffs: dict[str, float] = {}
+        for key, kind in cat.items():
+            if kind == "settlement_concrete":
+                val = 0.5 * g0
+            elif kind == "settlement_steel":
+                val = 1.0 * g0
+            elif key == lead:
+                val = 1.4 * g0
+            elif kind == "wind":
+                val = 1.1 * 0.75 * g0
+            else:
+                val = 1.4 * 0.75 * g0
+            if key in overrides:
+                val = overrides[key]
+            coeffs[key] = val
+
+        ov_text = "无" if not overrides else "；".join(
+            f"{k}={v:g}" for k, v in overrides.items())
+        basis = (
+            f"JTG D60-2015 §4.1.5-1/2 基本组合：γ0={g0:g}（安全等级 {sc}）；"
+            f"永久作用 γG={perm_unfav:g}/{perm_fav:g}；主导作用 {lead or '无'} "
+            "γQ1=1.4；伴随可变作用 ψc=0.75（一般 γQ=1.4，风 γQ=1.1），γLj=1.0；"
+            "车道荷载 γQ1=1.4（非车辆荷载 1.8）；支座变位按表 4.1.5-2 "
+            "混凝土 0.5 / 钢结构 1.0；聚合永久作用默认按重力/预加力 1.2/1.0，"
+            f"钢桥面板/土侧压力/浮力等专用组成须覆盖；系数覆盖：{ov_text}。")
+        key_name = ("JTG_D60_2015_ULS" if lead is None
+                    else f"JTG_D60_2015_ULS__{lead}")
+        rules.append(CombinationRule(
+            key=key_name,
+            name="JTG D60-2015 基本组合" + (f"（主导：{lead}）" if lead else ""),
+            permanent_unfavorable=perm_unfav,
+            permanent_favorable=perm_fav,
+            variable_coefficients=coeffs,
+            basis=basis,
+            use="承载能力极限状态基本组合（自动生成规则；覆盖值须工程师复核）"))
+    return JtgRuleBook(
+        standard="JTG D60-2015", limit_state="basic", safety_class=sc,
+        safety_factor=g0, leading_actions=tuple(leads), rules=tuple(rules),
+        categories=copy.deepcopy(cat), coefficient_overrides=copy.deepcopy(overrides))
+
+
+def _action_category(action: VariableAction2D) -> str:
+    raw = getattr(action, "category", "")
+    return str(raw or "").strip().lower()
+
+
+def categories_from_actions(actions: Sequence[VariableAction2D]) -> dict[str, str]:
+    """读取命名作用声明的 JTG 类别；缺省类别按作用类型给出。"""
+    return {str(a.key): _action_category(a) for a in actions}
 
 
 @dataclass
@@ -361,6 +527,7 @@ def solve_action_combinations_2d(
                 ]
             action_meta.append({"key": key, "kind": "live", "description": action.description,
                                 "lane_count": len(lanes),
+                                "category": _action_category(action),
                                 "state_count": len(by_section[sections[0]])})
         elif isinstance(action, TemperatureAction2D):
             _validate_case_ids(action.cases, f"温度作用 {key}")
@@ -377,6 +544,7 @@ def solve_action_combinations_2d(
                         sec_obj, delta, f"{case.state_id}"))
             action_meta.append({"key": key, "kind": "temperature",
                                 "description": action.description,
+                                "category": _action_category(action),
                                 "state_count": len(action.cases)})
         elif isinstance(action, SettlementAction2D):
             _validate_case_ids(action.cases, f"沉降作用 {key}")
@@ -400,6 +568,7 @@ def solve_action_combinations_2d(
                         sec_obj, delta, case.state_id))
             action_meta.append({"key": key, "kind": "settlement",
                                 "description": action.description,
+                                "category": _action_category(action),
                                 "state_count": len(action.cases)})
         elif isinstance(action, LoadDeltaAction2D):
             _validate_case_ids(action.cases, f"附加荷载作用 {key}")
@@ -419,6 +588,7 @@ def solve_action_combinations_2d(
                         sec_obj, delta, case.state_id))
             action_meta.append({"key": key, "kind": "load_delta",
                                 "description": action.description,
+                                "category": _action_category(action),
                                 "state_count": len(action.cases)})
         else:
             raise ActionCombinationError(
@@ -484,18 +654,23 @@ def _dump_model_or_dict(x: Any) -> dict[str, Any]:
 def action_project_to_dict(
     permanent_spec: Any,
     actions: Sequence[VariableAction2D],
-    rules: Sequence[CombinationRule],
+    rules: Sequence[CombinationRule] | None = None,
+    *,
+    rule_template: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """把基准模型、命名作用和组合规则序列化为可审计 JSON 工程。"""
     from bridge_spec import BridgeSpec
     if not isinstance(permanent_spec, BridgeSpec):
         raise ActionCombinationError("permanent_spec 必须是 BridgeSpec")
+    if (rules is None) == (rule_template is None):
+        raise ActionCombinationError("必须且只能给 rules 或 rule_template 之一")
     acts: list[dict[str, Any]] = []
     for action in actions:
         if isinstance(action, TemperatureAction2D):
             acts.append({
                 "kind": "temperature", "key": action.key,
                 "description": action.description,
+                "category": action.category,
                 "cases": [{"state_id": c.state_id, "elements": c.elements,
                            "values": copy.deepcopy(dict(c.values))}
                           for c in action.cases],
@@ -504,6 +679,7 @@ def action_project_to_dict(
             acts.append({
                 "kind": "settlement", "key": action.key,
                 "description": action.description,
+                "category": action.category,
                 "cases": [{"state_id": c.state_id,
                            "boundary_values": [
                                {"node": int(nd), "dof": int(dof), "value": float(val)}
@@ -514,6 +690,7 @@ def action_project_to_dict(
             acts.append({
                 "kind": "load_delta", "key": action.key,
                 "description": action.description,
+                "category": action.category,
                 "cases": [{
                     "state_id": c.state_id,
                     "nodal_loads": [_dump_model_or_dict(x) for x in c.nodal_loads],
@@ -524,26 +701,30 @@ def action_project_to_dict(
             acts.append({
                 "kind": "live", "key": action.key,
                 "description": action.description,
+                "category": action.category,
                 "lanes": [_dump_model_or_dict(x) for x in action.lanes],
             })
         else:
             raise ActionCombinationError(
                 f"无法序列化作用类型：{type(action).__name__}")
-    rule_dicts = [{
-        "key": r.key, "name": r.name,
-        "permanent_unfavorable": float(r.permanent_unfavorable),
-        "permanent_favorable": float(r.permanent_favorable),
-        "variable_coefficients": {str(k): float(v)
-                                  for k, v in r.variable_coefficients.items()},
-        "basis": r.basis, "use": r.use,
-    } for r in rules]
-    return {
+    out: dict[str, Any] = {
         "schema": ACTION_PROJECT_SCHEMA,
         "schema_version": ACTION_PROJECT_VERSION,
         "permanent_spec": permanent_spec.model_dump(mode="json"),
         "actions": acts,
-        "rules": rule_dicts,
     }
+    if rules is not None:
+        out["rules"] = [{
+            "key": r.key, "name": r.name,
+            "permanent_unfavorable": float(r.permanent_unfavorable),
+            "permanent_favorable": float(r.permanent_favorable),
+            "variable_coefficients": {str(k): float(v)
+                                      for k, v in r.variable_coefficients.items()},
+            "basis": r.basis, "use": r.use,
+        } for r in rules]
+    else:
+        out["rule_template"] = copy.deepcopy(dict(rule_template or {}))
+    return out
 
 
 def _load_temperature_case(obj: Any, label: str) -> TemperatureProfileCase2D:
@@ -598,10 +779,19 @@ def _load_settlement_case(obj: Any, label: str) -> SettlementCase2D:
     return SettlementCase2D(sid, vals)
 
 
+def _parse_action_category(a: Mapping[str, Any], default: str, label: str) -> str:
+    cat = str(a.get("category", default)).strip().lower()
+    if cat not in JTG_BASIC_ACTION_CATEGORIES:
+        raise ActionCombinationError(
+            f"{label} 的 category {cat!r} 不受支持；可选："
+            + "/".join(sorted(JTG_BASIC_ACTION_CATEGORIES)))
+    return cat
+
+
 def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], list[CombinationRule]]:
     from bridge_spec import (BridgeSpec, ElemLoadDef, Lane2D, NodalLoadDef)
-    _exact_keys(obj, {"schema", "schema_version", "permanent_spec", "actions", "rules"},
-                set(), "作用组合工程")
+    _exact_keys(obj, {"schema", "schema_version", "permanent_spec", "actions"},
+                {"rules", "rule_template"}, "作用组合工程")
     if obj["schema"] != ACTION_PROJECT_SCHEMA:
         raise ActionCombinationError(
             f"不是 {ACTION_PROJECT_SCHEMA} 工程：{obj['schema']!r}")
@@ -631,25 +821,27 @@ def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], lis
         desc = str(a.get("description", ""))
         label = f"作用 {key}"
         if kind == "temperature":
-            _exact_keys(a, {"kind", "key", "cases"}, {"description"}, label)
+            _exact_keys(a, {"kind", "key", "cases"}, {"description", "category"}, label)
             cases = a["cases"]
             if not isinstance(cases, list) or not cases:
                 raise ActionCombinationError(f"{label} 的 cases 必须是非空数组")
             parsed = tuple(_load_temperature_case(c, f"{label}.cases[{j}]")
                            for j, c in enumerate(cases))
             _validate_case_ids(parsed, label)
-            actions.append(TemperatureAction2D(key, parsed, desc))
+            cat = _parse_action_category(a, "temperature", label)
+            actions.append(TemperatureAction2D(key, parsed, desc, cat))
         elif kind == "settlement":
-            _exact_keys(a, {"kind", "key", "cases"}, {"description"}, label)
+            _exact_keys(a, {"kind", "key", "cases"}, {"description", "category"}, label)
             cases = a["cases"]
             if not isinstance(cases, list) or not cases:
                 raise ActionCombinationError(f"{label} 的 cases 必须是非空数组")
             parsed_s = tuple(_load_settlement_case(c, f"{label}.cases[{j}]")
                              for j, c in enumerate(cases))
             _validate_case_ids(parsed_s, label)
-            actions.append(SettlementAction2D(key, parsed_s, desc))
+            cat = _parse_action_category(a, "settlement_concrete", label)
+            actions.append(SettlementAction2D(key, parsed_s, desc, cat))
         elif kind == "load_delta":
-            _exact_keys(a, {"kind", "key", "cases"}, {"description"}, label)
+            _exact_keys(a, {"kind", "key", "cases"}, {"description", "category"}, label)
             cases = a["cases"]
             if not isinstance(cases, list) or not cases:
                 raise ActionCombinationError(f"{label} 的 cases 必须是非空数组")
@@ -671,9 +863,10 @@ def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], lis
                     raise ActionCombinationError(f"{clab} 的荷载格式非法：{exc}") from exc
                 parsed_l.append(LoadDeltaCase2D(sid, nods, elems))
             _validate_case_ids(parsed_l, label)
-            actions.append(LoadDeltaAction2D(key, tuple(parsed_l), desc))
+            cat = _parse_action_category(a, "other", label)
+            actions.append(LoadDeltaAction2D(key, tuple(parsed_l), desc, cat))
         elif kind == "live":
-            _exact_keys(a, {"kind", "key"}, {"description", "lanes"}, label)
+            _exact_keys(a, {"kind", "key"}, {"description", "lanes", "category"}, label)
             raw_lanes = a.get("lanes", [])
             if not isinstance(raw_lanes, list):
                 raise ActionCombinationError(f"{label} 的 lanes 必须是数组")
@@ -681,36 +874,67 @@ def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], lis
                 lanes = tuple(Lane2D.model_validate(x) for x in raw_lanes)
             except ValueError as exc:
                 raise ActionCombinationError(f"{label} 的 lanes 格式非法：{exc}") from exc
-            actions.append(LiveLoadAction2D(key, lanes, desc))
+            cat = _parse_action_category(a, "vehicle", label)
+            actions.append(LiveLoadAction2D(key, lanes, desc, cat))
         else:
             raise ActionCombinationError(f"未知作用 kind：{kind!r}")
 
-    raw_rules = obj["rules"]
-    if not isinstance(raw_rules, list) or not raw_rules:
-        raise ActionCombinationError("rules 必须是非空数组")
     rules: list[CombinationRule] = []
-    seen_rules: set[str] = set()
-    for i, r in enumerate(raw_rules):
-        rlab = f"rules[{i}]"
-        _exact_keys(r, {"key", "name", "permanent_unfavorable", "permanent_favorable",
-                        "variable_coefficients", "basis"}, {"use"}, rlab)
-        rk = str(r["key"]).strip()
-        if not rk or rk in seen_rules:
-            raise ActionCombinationError(f"{rlab} 的 key 为空或重复：{rk!r}")
-        seen_rules.add(rk)
-        vc = r["variable_coefficients"]
-        if not isinstance(vc, dict):
-            raise ActionCombinationError(f"{rlab} 的 variable_coefficients 必须是对象")
-        try:
-            rule = CombinationRule(
-                key=rk, name=str(r["name"]),
-                permanent_unfavorable=float(r["permanent_unfavorable"]),
-                permanent_favorable=float(r["permanent_favorable"]),
-                variable_coefficients={str(k): float(v) for k, v in vc.items()},
-                basis=str(r["basis"]), use=str(r.get("use", "")))
-        except (TypeError, ValueError) as exc:
-            raise ActionCombinationError(f"{rlab} 规则非法：{exc}") from exc
-        rules.append(rule)
+    has_rules, has_template = "rules" in obj, "rule_template" in obj
+    if has_rules == has_template:
+        raise ActionCombinationError(
+            "作用组合工程必须且只能给 rules 或 rule_template 之一")
+    if has_rules:
+        raw_rules = obj["rules"]
+        if not isinstance(raw_rules, list) or not raw_rules:
+            raise ActionCombinationError("rules 必须是非空数组")
+        seen_rules: set[str] = set()
+        for i, r in enumerate(raw_rules):
+            rlab = f"rules[{i}]"
+            _exact_keys(r, {"key", "name", "permanent_unfavorable", "permanent_favorable",
+                            "variable_coefficients", "basis"}, {"use"}, rlab)
+            rk = str(r["key"]).strip()
+            if not rk or rk in seen_rules:
+                raise ActionCombinationError(f"{rlab} 的 key 为空或重复：{rk!r}")
+            seen_rules.add(rk)
+            vc = r["variable_coefficients"]
+            if not isinstance(vc, dict):
+                raise ActionCombinationError(f"{rlab} 的 variable_coefficients 必须是对象")
+            try:
+                rule = CombinationRule(
+                    key=rk, name=str(r["name"]),
+                    permanent_unfavorable=float(r["permanent_unfavorable"]),
+                    permanent_favorable=float(r["permanent_favorable"]),
+                    variable_coefficients={str(k): float(v) for k, v in vc.items()},
+                    basis=str(r["basis"]), use=str(r.get("use", "")))
+            except (TypeError, ValueError) as exc:
+                raise ActionCombinationError(f"{rlab} 规则非法：{exc}") from exc
+            rules.append(rule)
+    else:
+        tmpl = obj["rule_template"]
+        _exact_keys(tmpl, {"standard", "limit_state"},
+                    {"safety_class", "safety_factor", "leading_actions",
+                     "coefficient_overrides"}, "rule_template")
+        if str(tmpl["standard"]).strip() != "JTG D60-2015":
+            raise ActionCombinationError(
+                f"不支持的自动规则标准：{tmpl['standard']!r}（当前仅 JTG D60-2015）")
+        if str(tmpl["limit_state"]).strip().lower() != "basic":
+            raise ActionCombinationError(
+                "自动规则模板当前仅支持 limit_state='basic'（基本组合）；"
+                "频遇/准永久组合中汽车不计冲击，请显式给 CombinationRule")
+        if "leading_actions" in tmpl and tmpl["leading_actions"] is not None \
+                and not isinstance(tmpl["leading_actions"], list):
+            raise ActionCombinationError("rule_template.leading_actions 必须是数组或 null")
+        if "coefficient_overrides" in tmpl \
+                and not isinstance(tmpl["coefficient_overrides"], dict):
+            raise ActionCombinationError("rule_template.coefficient_overrides 必须是对象")
+        book = jtg_d60_2015_basic_rules(
+            categories_from_actions(actions),
+            safety_class=str(tmpl.get("safety_class", "II")),
+            safety_factor=tmpl.get("safety_factor"),
+            leading_actions=tmpl.get("leading_actions"),
+            coefficient_overrides=tmpl.get("coefficient_overrides"))
+        rules = list(book.rules)
     return spec, actions, rules
 
 
