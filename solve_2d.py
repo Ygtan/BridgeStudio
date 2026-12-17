@@ -73,6 +73,14 @@ T0 + 登记 BEAM 端弯矩 → `to_dat()` 写 `*CABLE_OPT2D` →
 内核段，不重算优化、不补零、不由位移反推弯矩、不猜索力箱。`[OPT2D]`
 段带 2D 后缀，不与 3D `[OPT]` 解析链串段。
 
+`live_state_influence=True`（**opt-in，默认关闭**）时，给
+`example_influence.exe` 追加 `--live-state-influence`，只读同批写出的
+`<stem>_live_state.txt`：每条车道、每个 BEAM 两端在同一组位置单位集中力下的
+完整 N/My/Vz 影响线，供 `live_state_concurrent` 生成同加载布置的
+`EffectState` 并交 `load_combination`。默认 False 时 `.dat` / `.result` /
+包络文件与既有诊断不变；显式请求但缺 exe/文件/解析失败直接报错，不静默退化。
+仅覆盖 2D **线性静力 + METHOD=LINEAR** 车道；非线性模型/车道显式拒绝。
+
 坐标约定
 --------
 2D 内核自由度：1=u(x)、2=v(y)、3=θ。竖向位移是 dof 2（不是三维的 dof 3）。
@@ -100,6 +108,7 @@ import capacity_axial_2d
 import combination
 import compact_dat_2d  # 第十七次：2D .dat opt-in 紧凑写法（默认关闭）
 import length_2d
+import live_state_concurrent
 import modal_2d
 import newton_2d
 import opt_2d
@@ -191,6 +200,11 @@ class Solve2DResult:
     beam: dict[int, dict[str, float]] = field(default_factory=dict)
     # 车道活载内力包络：{(单元, "i"/"j"): {NMin,NMax,MyMin,MyMax,VzMin,VzMax}}
     live_beam: dict[tuple[int, str], dict[str, float]] = field(default_factory=dict)
+    # 2D 车道活载完整状态影响线（opt-in）：只记录解析结果元数据与文件路径；
+    # 具体 N/My/Vz 向量由 live_state_data() 从内核同批文件读取。
+    live_state: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": live_state_concurrent.SOURCE})
     # 车道节点活载位移包络：{节点: (max, min)}，竖向，单位 m。不计冲击
     # （表 4.3.2 挠度限值针对汽车荷载本身，冲击只放大内力包络）。
     live_disp: dict[int, tuple[float, float]] = field(default_factory=dict)
@@ -377,6 +391,8 @@ class Solve2DResult:
             "n_final_beam": len(self.final_beam),
             "n_final_disp": len(self.final_disp),
             "n_live_beam": len(self.live_beam),
+            "n_live_state_targets": int(self.live_state.get("target_count", 0))
+            if self.live_state.get("status") == "ok" else 0,
             "n_tendon_elems": len(self.tendon.get("forces") or {})
                               if self.tendon.get("status") == "ok" else 0,
             "n_combinations": len(self.combinations()) if self.final_beam else 0,
@@ -396,6 +412,13 @@ class Solve2DResult:
     def moving_load_tables(self) -> dict[str, dict[str, Any]]:
         """车辆列阵 opt-in 表。无车队工况 / 影响线缺失时为空 dict。"""
         return vehicle_load_2d.moving_load_tables(self.moving_load)
+
+    def live_state_data(self):
+        """解析并返回 2D 活载完整状态影响线；未请求/失败返回 None。"""
+        if self.live_state.get("status") != "ok":
+            return None
+        p = self.live_state.get("file")
+        return live_state_concurrent.parse_live_state_file(p) if p else None
 
     def max_vertical_deflection(self) -> tuple[int, float] | None:
         """竖向（dof=2）挠度绝对值最大者 → (节点号, 值 m)。负号保留原向。"""
@@ -710,6 +733,7 @@ def solve_2d(
     opt_detail: bool = False,
     compact_dat: bool = False,
     diagram_tables: bool = False,
+    live_state_influence: bool = False,
     camber_iterate: bool = False,
     feedback: bool = False,
     stage_iterate: bool = False,
@@ -1129,12 +1153,18 @@ def solve_2d(
     if spec.lanes:
         exe = _find_exe("example_influence.exe")
         if exe is None:
+            if live_state_influence:
+                raise SolverUnavailable2D(
+                    "已请求 2D 活载完整状态影响线，但未找到 example_influence.exe；"
+                    "请先编译 FEM-Eigen 的 example_influence 目标。")
             # 车道不可算时诚实降级：留空 live_beam，组合只出恒载项。
             res.diagnostics.append(
                 "模型定义了车道荷载，但未找到 example_influence.exe，"
                 "无活载内力包络，组合只出恒载项。")
         else:
-            stdout = _run(exe, dat_name, out, timeout)
+            extra_args = (["--live-state-influence"]
+                          if live_state_influence else None)
+            stdout = _run(exe, dat_name, out, timeout, extra_args=extra_args)
             env_path = out / (dat_path.stem + "_envelope_lane1.txt")
             if env_path.is_file():
                 env_text = env_path.read_text(encoding="utf-8", errors="replace")
@@ -1191,6 +1221,30 @@ def solve_2d(
                     res.diagnostics.append(
                         ".dat 里有 *INFLUENCE，但内核未写出影响线明细，"
                         f"见 example_influence.exe 输出。\n{stdout}")
+            if live_state_influence:
+                ls_path = out / (dat_path.stem + "_live_state.txt")
+                if not ls_path.is_file():
+                    raise SolverUnavailable2D(
+                        "已请求 2D 活载完整状态影响线，但 example_influence.exe "
+                        f"未写出 {ls_path.name}。\n{stdout}")
+                ls_data = live_state_concurrent.parse_live_state_file(ls_path)
+                res.live_state = {
+                    "status": "ok",
+                    "source": live_state_concurrent.SOURCE,
+                    "file": str(ls_path),
+                    "basis": ls_data.basis,
+                    "lane_count": len(ls_data.lanes),
+                    "target_count": len(ls_data.targets),
+                }
+                res.diagnostics.append(
+                    f"2D 活载完整状态影响线：{len(ls_data.lanes)} 条车道、"
+                    f"{len(ls_data.targets)} 个梁端目标；每个目标在同一加载"
+                    "位置同时给出 N/My/Vz，用于完整状态组合。")
+    elif live_state_influence:
+        res.live_state = {"status": "no_lanes",
+                          "source": live_state_concurrent.SOURCE}
+        res.diagnostics.append(
+            "live_state_influence=True 但模型没有 *LANE_LOAD，本次不生成完整状态影响线。")
     # ②b 车辆列阵 opt-in：只读同一次 example_influence.exe 写出的影响线，
     #    不改 .dat、不改①②的包络与组合输入。
     vehicle_load_2d.apply_vehicle_cases(spec, res, out)
@@ -1455,6 +1509,7 @@ def solve_2d(
                     "stage_iterate": bool(stage_iterate),
                     "backward_stages": bool(backward_stages),
                     "diagram_tables": bool(diagram_tables),
+                    "live_state_influence": bool(live_state_influence),
                 },
             },
         )

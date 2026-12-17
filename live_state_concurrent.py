@@ -1,6 +1,7 @@
 """从车道完整状态影响线生成并发线性应力状态。
 
-适用范围：3D 线性成桥构型的 ``*LANE_3D`` 单车道模型。内核文件给出每条车道、
+适用范围：3D 线性成桥构型（``linear_elastic_final_stage_lane_model``）与
+2D 线性车道模型（``linear_elastic_2d_lane_model``）。内核文件给出每条车道、
 每根梁端在同一组位置单位集中力下的 N/My/Vz 影响线；本模块按某个线性响应
 泛函选择同一组均布/集中荷载位置，再同时计算 N、My、Vz。对线性上下缘正应力
 和 signed Vz/AW，极值精确等于该车道模型的标量影响线包络；不把不同位置的
@@ -21,6 +22,14 @@ from load_combination import (CombinationRule, CombinedEnvelope, EffectState,
 
 LIVE_STATE_SCHEMA = "bridgestudio.live_state_influence"
 LIVE_STATE_VERSION = 1
+LIVE_STATE_BASES = (
+    "linear_elastic_final_stage_lane_model",
+    "linear_elastic_2d_lane_model",
+)
+SOURCE = (
+    "FEM-Eigen example_3d_grillage.exe --live-state-influence / "
+    "example_influence.exe --live-state-influence → <stem>_live_state.txt"
+)
 
 
 class LiveStateError(ValueError):
@@ -70,6 +79,7 @@ class TargetInfluence:
 class LiveStateData:
     lanes: dict[int, LaneInfluence]
     targets: dict[tuple[int, int, str], TargetInfluence]
+    basis: str = ""
 
 
 def parse_live_state_text(text: str) -> LiveStateData:
@@ -136,7 +146,7 @@ def parse_live_state_text(text: str) -> LiveStateData:
             raise LiveStateError(f"第 {no} 行无法识别：{line}")
     if schema != LIVE_STATE_SCHEMA or version != LIVE_STATE_VERSION:
         raise LiveStateError(f"不支持的模式/版本：{schema!r} v{version!r}")
-    if basis != "linear_elastic_final_stage_lane_model":
+    if basis not in LIVE_STATE_BASES:
         raise LiveStateError(f"不支持的影响线基准：{basis!r}")
     if declared_lanes is None or declared_lanes != len(lanes):
         raise LiveStateError(
@@ -147,7 +157,7 @@ def parse_live_state_text(text: str) -> LiveStateData:
         n = lanes[lidx].npos
         if not (len(row.N) == len(row.My) == len(row.Vz) == n):
             raise LiveStateError(f"target {(lidx, elem, end)} 向量长度与车道位置数不一致")
-    return LiveStateData(lanes=lanes, targets=targets)
+    return LiveStateData(lanes=lanes, targets=targets, basis=basis)
 
 
 def parse_live_state_file(path: str | Path) -> LiveStateData:

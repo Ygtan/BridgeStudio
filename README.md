@@ -27,6 +27,7 @@
 > **2026-12-17 阶段 2 第三批**：2D 一次线性静力 `METHOD=TENDON` 的自动筋单元结果已正式进入产品层：`solve_2d` 将内核生成的筋单元从原始梁单元中分离，保留纯梁 `final_beam`，单独输出 `res.tendon` 筋力与闭合校验，并进入四出口计算书；三跨连续梁不再把 90 根自动筋误报成 180 条梁端内力。已用单跨解析 κ 公式验证协同筋力；边界仍为一次线性静力，不是时变施工阶段/规范设计闭环。
 > **2026-12-17 阶段 2 第四批**：预应力束控制点线形第一版落地。`tendon_profile.py` 支持沿梁链里程 `s`、相对形心向上为正的偏心 `e`、分段 `LINE/PARABOLA` 与附加矢高 `sag`；旧 `E1/E2/F`（向下为正）可无损转换。2D 分项损失面板可选控制点表、实时预览并校验范围/段型；内核 `*PRESTRESS PROFILE=` 接收逐梁节点偏心并覆盖快捷参数，仅支持 `METHOD=TENDON`。首版不在梁单元内部追加独立筋节点，暂不做 ARC 或图形拖拽。
 > **2026-12-17 规范日照温度梯度（2D/3D）**：新增 `temperature_gradient.py` 统一 JTG D60-2015 §4.3.12 的 `T1→T2→0` 折线、铺装预设、反温差 `×-0.5`、程序 `A=T2深度 / B=归零深度 A_std` 映射、箱形/工形/圆截面及 3D 梁格纵梁的 `*TEMP_SECTION` 宽度剖面。工作台「高级输入 → 边界与荷载」2D/3D 共用同一入口，阶段模型写 `*STAGE_TEMP_PROFILE`；2D/3D 导出、阶段、计算书与内核真跑由 `cases/verify_temperature_gradient.py` 守卫。Midas 现有 GTMP 对拍仍是线性梯度，未冒称双折线逐值对拍完成。
+> **2026-12-17 阶段 2 第五批（2D 活载完整状态）**：FEM-Eigen `example_influence.exe --live-state-influence` 写出逐车道、逐 2D BEAM 两端的 N/My/Vz 完整状态影响线；`solve_2d(..., live_state_influence=True)` 读回并由 `live_state_concurrent.py` 生成同一加载布置的完整 `EffectState`，接入现有 `load_combination.py` 并发线性应力组合。默认关闭；仅支持 2D 线性静力 + `METHOD=LINEAR` 车道，非线性显式拒绝；多车道同时布载、非线性泛函与 Midas 移动荷载对拍仍是边界。守卫 `cases/verify_live_state_2d.py`。
 
 ## 契约
 

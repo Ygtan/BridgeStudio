@@ -3896,3 +3896,32 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     自应力），要求竖向对称截面；圆截面宽度剖面为 96 段离散近似。当前温度梯度
     作为独立静力工况，不自动并入恒载+汽车规范组合；Midas 现有 GTMP 对拍仍是
     线性梯度，未宣称双折线逐值对拍完成；2D/3D 倒拆不支持阶段温度。
+
+83. **【阶段 2 第五批：2D 活载完整状态影响线（2026-12-17）】**
+
+    **(a) FEM 内核。** 新增 `live_state_influence_2d.hpp` 与
+    `compute2DLiveBeamStateInfluences()`：对每条车道、每个 2D BEAM 两端，在
+    同一组位置单位集中力下同时输出 N/My/Vz 影响线、梯形权重、q/P 与冲击系数。
+    `example_influence.exe` 新增 opt-in `--live-state-influence`，写
+    `<stem>_live_state.txt`（同一 `bridgestudio.live_state_influence` v1 文本，
+    basis=`linear_elastic_2d_lane_model`）；不带参数时默认包络/输出不变。
+    实现放在 `fem_2d.cpp`，与 `ReusableSolver` 同编译单元，避免 CHOLMOD 头文件
+    可见性差异导致类布局/ODR 冲突（本次实测否则 `example_influence` 退出
+    `0xC0000374`）。新增 `test_live_state_2d`：逐分量 `computeInfluenceCurve` 同值、
+    简支梁 `L/4`/`0.5` 闭式锚点、文本模式与非线性负例。
+
+    **(b) BridgeStudio。** `live_state_concurrent.py` 接受 2D/3D 两种 basis，沿用
+    同一完整状态生成与并发线性应力算法；`solve_2d.py` 新增默认关闭的
+    `live_state_influence=True` 与 `Solve2DResult.live_state / live_state_data()`：
+    显式请求时调用内核新参数并解析文件，缺 exe/缺文件/解析失败直接报错，
+    不静默退化。完整状态重建的 N/My/Vz 包络与既有 `live_beam` 同值，并可把
+    同一位置的真实 `EffectState` 送 `load_combination.py` 得到并发上下缘应力。
+
+    **(c) 验证。** 新增 `cases/verify_live_state_2d.py` 10/10（解析负例、默认零污染、
+    真跑完整状态、包络同值、并发组合、审计 CLI JSON）；FEM `test_live_state_2d` 8/8、
+    CTest `live_state_influences_2d` 通过；既有 `verify_live_state_concurrent.py` 21/21、
+    `verify_load_combination.py` 24/24；能力矩阵 379/379。
+
+    **(d) 边界。** 仅覆盖 2D `LINEAR` 静力与 `METHOD=LINEAR` 车道；几何非线性/
+    非线性车道显式拒绝。仍是单车道候选状态，不等于多车道联合布载、车辆轴距/
+    车长完整轮位或非线性 von Mises 最值；2D 温度/沉降的命名作用编排留后续批次。
