@@ -2027,6 +2027,31 @@ def _cover_facts(model: Any) -> list[tuple[str, str]]:
     return facts
 
 
+def _temperature_profile_table_3d(model: Any) -> dict[str, Any] | None:
+    """3D 规范折线温度梯度输入表；仅在模型显式设置时生成。"""
+    rows_data: list[tuple[str, Any]] = []
+    for tp in getattr(model, "temp_profiles", None) or []:
+        rows_data.append(("顶层", tp))
+    for st in getattr(model, "stages", None) or []:
+        for tp in getattr(st, "temp_profiles", None) or []:
+            rows_data.append((f"阶段 {st.id}", tp))
+    if not rows_data:
+        return None
+    rows = [[loc, str(tp.elements), f"{tp.T1:.6g}", f"{tp.T2:.6g}",
+             f"{tp.A:.6g}", f"{tp.B:.6g}", f"{tp.H:.6g}"]
+            for loc, tp in rows_data]
+    return {
+        "title": "规范日照竖向温度梯度（JTG D60-2015 §4.3.12）",
+        "headers": ["作用位置", "单元", "T1 (℃)", "T2 (℃)",
+                    "程序 A=T2 深度 (m)", "程序 B=归零深度 (m)", "H (m)"],
+        "rows": rows,
+        "note": ("正温差按规范折线 T1→T2→0；反温差为 T1/T2 同乘 -0.5。"
+                 "程序字段 A 是 T2 深度（规范 0.10m），B 才是规范归零深度 A。"
+                 "箱形/工形截面由 *TEMP_SECTION 按真实宽度剖面积分；"
+                 "该温度效应是独立静力工况，本报告不自动并入规范荷载组合。"),
+    }
+
+
 def _envelope_paragraph(res: SolveResult, status_text: str) -> str:
     """「3D 包络视图」章的口径段：三类量分开 + 本次状态 + 冲击系数。"""
     imp = res.meta.get("impact_factor")
@@ -2106,13 +2131,20 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     if _spec_lines:
         blocks.append({"type": "h1", "text": "专项分析与计算参数"})
         blocks.append({"type": "p", "text": (
-            "下列专项由前处理的「专项分析」面板显式开启，并逐条写进了求解器"
+            "下列专项由前处理的「专项分析」/「高级输入工作台」面板显式开启，并逐条写进了求解器"
             "读到的 `.dat`；未列出的项即为内核默认口径（全部关闭）。"
             "每条的后处理口径与边界见各自章节，本节只登记「开了什么」。")})
         blocks.append({"type": "bullets", "items": _spec_lines})
         blocks.append({"type": "note", "text": (
             "登记来源是模型字段本身（不是界面会话状态），因此本报告与 `.dat` "
             "可以脱离界面互相核对。专项开关不改变结构几何，只改变求解口径。")})
+
+    _tprof3 = _temperature_profile_table_3d(model)
+    if _tprof3:
+        tabs["temperature_profile_table"] = _tprof3
+        blocks.append({"type": "h1", "text": "日照温度梯度"})
+        blocks.append({"type": "table", "key": "temperature_profile_table"})
+        blocks.append({"type": "note", "text": _tprof3["note"]})
 
     blocks.append({"type": "h1", "text": "工程校核"})
     npass = sum(1 for c in checks if c.status == "pass")
@@ -2632,6 +2664,7 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     rest.pop("l2_profile_table", None)       # 已跟着「σl2(x) 沿程分布」章走
     rest.pop("curvature_table", None)        # 已跟着「成桥态无应力曲率」章走
     rest.pop("stage_prestress_table", None)  # 已跟着「施工阶段预应力」章走
+    rest.pop("temperature_profile_table", None)  # 已跟着「日照温度梯度」章走
     rest.pop(ENVELOPE_PEAK_KEY, None)       # 已跟着「3D 包络视图」章走
     rest.pop(MODAL_TABLE_KEY, None)      # 已跟着「模态与自振特性」章走
     rest.pop(DYNAMIC_SUMMARY_TABLE_KEY, None)  # 已跟着「动力工况」章走

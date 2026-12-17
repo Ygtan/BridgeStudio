@@ -91,23 +91,24 @@ def _download_template(name: str, section: str) -> None:
 
 def _tab_boundary(cfg: dict[str, Any], doc: Any) -> None:
     temp = cfg["temperature"]
-    if bool(getattr(doc, "is_3d", False)):
+    is_3d = bool(getattr(doc, "is_3d", False))
+    if is_3d:
         # 3D 温度走「②B-2 专项分析」面板（optin_spec.temperature）：那里能同时
         # 给线膨胀系数 α、截面高 H 与逐单元温度组，写的是同一组内核段
         # （*TEMPERATURE / *ELEMENT_TEMPERATURE / *R ALPHA,H）。工作台不再保留
         # 第二份入口——两处都能设、实际只生效一处是最坏的一种"看起来支持"。
-        st.caption("3D 温度荷载在「②B-2 专项分析」面板设置（均匀温差 + 逐单元"
-                   "温度组 + 线膨胀系数 α / 截面高 H）。本页的温度表只对 2D "
-                   "桥型生效，避免两处入口抢同一个字段。")
+        st.caption("3D 均匀温度与逐单元线性温度仍在「②B-2 专项分析」面板设置；"
+                   "下方的规范日照温度梯度（JTG D60-2015 §4.3.12，双折线）"
+                   "对 2D/3D 均可用，3D 阶段模型自动写入 *STAGE_TEMP_PROFILE。")
         temp["enabled"] = False
         temp["elements"] = []
         temp["uniform_dT"] = 0.0
     else:
         temp["enabled"] = st.checkbox(
-            "启用温度荷载（2D 桥型；3D 请用专项分析面板）",
+            "启用均匀/逐单元温度荷载（2D 桥型；3D 见专项分析面板）",
             value=bool(temp.get("enabled")), key="wb_temp_enable",
             help="全桥均匀 ΔT 与单元温度写 *TEMPERATURE / *ELEMENT_TEMPERATURE。"
-                 "3D 模型的 α/H 与逐单元组在「②B-2 专项分析」里设，此处只对 2D 生效。")
+                 "规范日照双折线请用下方「规范日照温度梯度」入口。")
         temp["uniform_dT"] = st.number_input(
             "全桥均匀温差 ΔT（℃，正=升温）",
             value=float(temp.get("uniform_dT") or 0.0), step=1.0,
@@ -122,6 +123,117 @@ def _tab_boundary(cfg: dict[str, Any], doc: Any) -> None:
                 "dT": st.column_config.NumberColumn("温差 ℃", format="%.2f"),
             },
             "单元温度表（空表=不启用）")
+
+    # ---- 规范日照温度梯度（JTG D60-2015 §4.3.12，2D/3D 共用一个入口）----
+    import temperature_gradient as _tg
+    prof = temp.setdefault("profile", {})
+    base_prof = wc.default_config()["temperature"]["profile"]
+    for k, v in base_prof.items():
+        prof.setdefault(k, v)
+    st.markdown("**规范日照温度梯度（JTG D60-2015 §4.3.12，折线 / 反温差）**")
+    prof["enabled"] = st.checkbox(
+        "启用规范折线温度梯度（T1→T2→0，可反温差 -0.5）",
+        value=bool(prof.get("enabled")), key="wb_temp_profile_enable",
+        help="2D 梁桥写 *TEMP_PROFILE / *STAGE_TEMP_PROFILE；3D 梁格按"
+             "纵梁宽度剖面 *TEMP_SECTION 精确积分，阶段模型写入 *STAGE_TEMP_PROFILE。")
+    if prof.get("enabled"):
+        h_int = 0.0
+        try:
+            h_int = _tg.infer_section_height(getattr(doc, "model", None))
+        except Exception:
+            h_int = 0.0
+        c1, c2, c3 = st.columns(3)
+        paving_opts = list(_tg.JTG_D60_PRESETS)
+        cur_p = prof.get("paving") if prof.get("paving") in paving_opts else "asphalt_100"
+        prof["paving"] = c1.selectbox(
+            "桥面铺装档位", paving_opts,
+            index=paving_opts.index(cur_p), key="wb_temp_prof_paving",
+            format_func=lambda k: _tg.JTG_D60_PRESETS[k]["label"])
+        st_opts = ["concrete", "steel_concrete"]
+        cur_st = prof.get("structure_type") if prof.get("structure_type") in st_opts else "concrete"
+        prof["structure_type"] = c2.selectbox(
+            "结构类型", st_opts, index=st_opts.index(cur_st),
+            key="wb_temp_prof_stype",
+            format_func=lambda s: {"concrete": "混凝土上部结构",
+                                   "steel_concrete": "带混凝土桥面板的钢结构"}[s])
+        prof["reverse"] = c3.checkbox("日照反温差（× -0.5）",
+                                      value=bool(prof.get("reverse")),
+                                      key="wb_temp_prof_reverse")
+        if prof["paving"] == "custom":
+            c1, c2 = st.columns(2)
+            prof["T1"] = c1.number_input("自定义 T1（℃）",
+                                          value=float(14.0 if prof.get("T1") is None else prof["T1"]),
+                                          step=0.5, key="wb_temp_prof_t1")
+            prof["T2"] = c2.number_input("自定义 T2（℃）",
+                                          value=float(5.5 if prof.get("T2") is None else prof["T2"]),
+                                          step=0.5, key="wb_temp_prof_t2")
+
+        c1, c2, c3 = st.columns(3)
+        prof["H"] = c1.number_input(
+            "截面高度 H（m；0=自动取模型梁高）", value=float(prof.get("H") or 0.0),
+            min_value=0.0, step=0.05, format="%.3f", key="wb_temp_prof_H",
+            help=(f"当前模型识别梁高 {h_int:g} m" if h_int > 0 else "未识别到梁高，请显式填写"))
+        prof["auto_geometry"] = c2.checkbox(
+            "按规范自动 A=0.10 / 归零深度 B", value=bool(prof.get("auto_geometry", True)),
+            key="wb_temp_prof_auto_geom",
+            help="规范 A_std：H>=0.40m 取 0.30m；H<0.40m 取 H-0.10m；"
+                 "带混凝土桥面板钢结构取 0.30m。程序字段 A=T2 深度，B=归零深度。")
+        cur_sel = str(prof.get("elements") or "").strip()
+        if not cur_sel or cur_sel.upper() in ("AUTO", "BEAM_AUTO"):
+            cur_sel = "AUTO" if is_3d else "ALL"
+        prof["elements"] = c3.text_input(
+            "单元范围（2D: ALL；3D: AUTO=箱梁纵梁）",
+            value=cur_sel,
+            key="wb_temp_prof_elems",
+            help="3D 默认 AUTO 仅选带 *TEMP_SECTION 的箱梁纵梁；也可填 1-10 或 1,3。")
+
+        stages = list(getattr(getattr(doc, "model", None), "stages", []) or [])
+        if stages:
+            stage_choices = ["final", "all"] + [str(s.id) for s in stages]
+            cur_t = str(prof.get("target_stage") or "final")
+            if cur_t not in stage_choices:
+                cur_t = "final"
+            prof["target_stage"] = st.selectbox(
+                "施加阶段", stage_choices, index=stage_choices.index(cur_t),
+                format_func=lambda s: {"final": "最终阶段（默认）",
+                                       "all": "全部阶段（每阶段各施加一次）"}.get(s, f"阶段 {s}"),
+                key="wb_temp_prof_stage")
+        else:
+            prof["target_stage"] = "final"
+
+        if not prof["auto_geometry"]:
+            c1, c2 = st.columns(2)
+            prof["A"] = c1.number_input(
+                "程序 A：T2 控制点深度（m，规范 0.10）",
+                value=float(prof.get("A") or 0.10), min_value=0.001,
+                step=0.01, format="%.3f", key="wb_temp_prof_A")
+            prof["B"] = c2.number_input(
+                "程序 B：温度归零深度（m，对应规范 A_std）",
+                value=float(prof.get("B") or 0.30), min_value=0.001,
+                step=0.01, format="%.3f", key="wb_temp_prof_B")
+        try:
+            hv = float(prof.get("H") or 0.0) or h_int
+            if hv > 0:
+                vals = _tg.jtg_d60_profile_values(
+                    hv, paving=prof["paving"], reverse=bool(prof["reverse"]),
+                    structure_type=prof["structure_type"],
+                    T1=(float(14.0 if prof.get("T1") is None else prof["T1"])
+                        if prof["paving"] == "custom" else None),
+                    T2=(float(5.5 if prof.get("T2") is None else prof["T2"])
+                        if prof["paving"] == "custom" else None),
+                    A=(None if prof["auto_geometry"] else
+                       float(0.10 if prof.get("A") is None else prof["A"])),
+                    B=(None if prof["auto_geometry"] else
+                       float(0.0 if prof.get("B") is None else prof["B"])))
+                pts = _tg.profile_points(vals)
+                st.caption(
+                    f"当前折线：T1={vals['T1']:g}℃ → (z={vals['A']:g}m) T2={vals['T2']:g}℃ "
+                    f"→ (z={vals['B']:g}m) 0℃；H={vals['H']:g}m；"
+                    + "；".join(f"{z:g}m:{t:g}℃" for z, t in pts))
+            else:
+                st.caption("请填写截面高度 H（或确保模型实常数带有 H）后预览折线。")
+        except Exception as e:                          # noqa: BLE001
+            st.error(f"规范日照温度梯度参数：{e}")
 
     st.divider()
     b = cfg["boundary"]

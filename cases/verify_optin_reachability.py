@@ -515,9 +515,10 @@ def group_ui() -> None:
     check("面板有勾选与启用计数", "已启用" in ui and "checkbox" in ui)
     check("面板把边界写在控件旁", "spec.boundary" in ui)
     wb = read("ui_workbench.py")
-    check("工作台对 3D 隐藏温度表（不许两处都能设）",
+    check("工作台对 3D 隐藏均匀/逐单元温度表（规范折线单独入口）",
           "getattr(doc, \"is_3d\", False)" in wb.replace("'", '"')
-          and "3D 温度荷载在" in wb)
+          and "3D 均匀温度与逐单元线性温度仍在" in wb
+          and 'temp["enabled"] = False' in wb)
     check("工作台 3D 温度给出指向而非静默",
           "②B-2 专项分析" in wb)
 

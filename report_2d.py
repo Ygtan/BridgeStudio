@@ -286,6 +286,30 @@ def _metrics(res: Any) -> list[Metric]:
     ]
 
 
+def _temperature_profile_table(spec: Any) -> dict[str, Any] | None:
+    rows_data: list[tuple[str, Any]] = []
+    for tp in getattr(spec, "temp_profiles", []) or []:
+        rows_data.append(("顶层", tp))
+    for st in getattr(spec, "stages", []) or []:
+        for tp in getattr(st, "temp_profiles", []) or []:
+            rows_data.append((f"阶段 {st.id}", tp))
+    if not rows_data:
+        return None
+    rows = [[loc, str(tp.elements), f"{tp.T1:.6g}", f"{tp.T2:.6g}",
+             f"{tp.A:.6g}", f"{tp.B:.6g}", f"{tp.H:.6g}"]
+            for loc, tp in rows_data]
+    return {
+        "title": "规范日照竖向温度梯度（JTG D60-2015 §4.3.12）",
+        "headers": ["作用位置", "单元", "T1 (℃)", "T2 (℃)",
+                    "程序 A=T2 深度 (m)", "程序 B=归零深度 (m)", "H (m)"],
+        "rows": rows,
+        "note": ("正温差按规范折线 T1→T2→0；反温差为 T1/T2 同乘 -0.5。"
+                 "程序字段 A 是 T2 深度（规范 0.10m），B 才是规范归零深度 A。"
+                 "箱形/工形截面由 *TEMP_SECTION 按真实宽度剖面积分；"
+                 "该温度效应是独立静力工况，本报告不自动并入规范荷载组合。"),
+    }
+
+
 # ---------------------------------------------------------------- 中间结构
 
 
@@ -348,6 +372,14 @@ def build_2d_document(res: Any, spec: Any,
         add("stage_age_table", age)
         add("stage_envelope_table", env)
         add("live_beam_table", live)
+
+    # ③a 规范日照温度梯度（仅显式设置时出章，默认零污染）
+    tprof = _temperature_profile_table(spec)
+    if tprof:
+        blocks.append({"type": "h1", "text": "日照温度梯度"})
+        tabs["temperature_profile_table"] = tprof
+        blocks.append({"type": "table", "key": "temperature_profile_table"})
+        blocks.append({"type": "note", "text": tprof["note"]})
 
     # ③b 车辆列阵 / 移动荷载 Tracer（opt-in；无工况时整章不出现）
     vt = res.moving_load_tables() if hasattr(res, "moving_load_tables") else {}

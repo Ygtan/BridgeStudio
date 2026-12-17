@@ -23,7 +23,10 @@
 
     {
       "schema": "bridgestudio.workbench.v1",
-      "temperature": {"enabled": false, "uniform_dT": 0.0, "elements": []},
+      "temperature": {
+        "enabled": false, "uniform_dT": 0.0, "elements": [],
+        "profile": {"enabled": false, "paving": "asphalt_100", ...}
+      },
       "boundary": {"releases": [], "midas_links": {...}},
       "dynamic": {"spectrum_cases": [], "time_history_cases": []},
       "moving_load": {"cases": []},
@@ -56,6 +59,20 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "enabled": False,
         "uniform_dT": 0.0,
         "elements": [],
+        "profile": {
+            "enabled": False,
+            "paving": "asphalt_100",
+            "structure_type": "concrete",
+            "reverse": False,
+            "T1": 14.0,
+            "T2": 5.5,
+            "A": 0.10,
+            "B": 0.30,
+            "H": 0.0,
+            "auto_geometry": True,
+            "elements": "AUTO",
+            "target_stage": "final",
+        },
     },
     "boundary": {
         "releases": [],
@@ -173,6 +190,13 @@ def normalize_config(raw: str | bytes | dict[str, Any] | None) -> dict[str, Any]
     for sec, key in list_fields:
         if not isinstance(cfg[sec].get(key), list):
             raise WorkbenchConfigError(f"高级配置 {sec}.{key} 必须是数组")
+    prof = cfg["temperature"].get("profile")
+    if not isinstance(prof, dict):
+        raise WorkbenchConfigError("高级配置 temperature.profile 必须是对象")
+    if not isinstance(prof.get("elements"), str):
+        raise WorkbenchConfigError("高级配置 temperature.profile.elements 必须是字符串")
+    if not isinstance(prof.get("target_stage"), str):
+        raise WorkbenchConfigError("高级配置 temperature.profile.target_stage 必须是字符串")
     links = cfg["boundary"].get("midas_links")
     if not isinstance(links, dict):
         raise WorkbenchConfigError("高级配置 boundary.midas_links 必须是对象")
@@ -201,6 +225,8 @@ def has_any_input(cfg: dict[str, Any]) -> bool:
     cfg = normalize_config(cfg)
     t = cfg["temperature"]
     if t["enabled"] and (t.get("uniform_dT") or t.get("elements")):
+        return True
+    if (t.get("profile") or {}).get("enabled"):
         return True
     b = cfg["boundary"]
     if b["releases"] or any(b["midas_links"].values()):
@@ -386,13 +412,13 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
         raise WorkbenchConfigError("没有可应用高级配置的模型")
     report: dict[str, Any] = {"applied": [], "notes": [], "errors": []}
 
-    # ---- 温度：只在 2D ModelSpec/BridgeSpec 已有入口上设值 ----
+    # ---- 温度：均匀/线性梯度（2D 工作台） + 规范双折线（2D/3D）----
     t = cfg["temperature"]
+    is_3d = "etypes" in getattr(model, "model_fields", {})
     if t.get("enabled") and (float(t.get("uniform_dT") or 0.0) != 0.0
                              or t["elements"]):
         # 3D ModelSpec3D 已有 uniform_temperature 字段（内核 opt-in 温度入口），
         # 但工作台的温度配置是 2D 口径（无 α / 梁高 H），不为 3D 伪造字段。
-        is_3d = "etypes" in getattr(model, "model_fields", {})
         if hasattr(model, "uniform_temperature") and not is_3d:
             if "stages" in getattr(model, "model_fields", {}):
                 from bridge_spec import ElementTempDef as _ElemT
@@ -413,6 +439,47 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
                 "3D 温度荷载请用「②B-2 专项分析」面板（optin_spec.temperature）："
                 "那里同时给线膨胀系数 α、截面高 H 与逐单元温度组，写的是同一组"
                 "内核段。本工作台的温度表是 2D 口径，对 3D 不启用。")
+
+    prof = t.get("profile") or {}
+    if prof.get("enabled"):
+        from temperature_gradient import (
+            apply_profile_to_bridge_spec, apply_profile_to_model3d,
+            infer_section_height, jtg_d60_profile_values, normalize_2d_selector,
+        )
+        try:
+            height = float(prof.get("H") or 0.0) or infer_section_height(model)
+            if height <= 0.0:
+                raise ValueError("无法从模型推断截面高度 H，请显式填写 H（m）")
+            paving = str(prof.get("paving") or "asphalt_100")
+            auto_geom = bool(prof.get("auto_geometry", True))
+            values = jtg_d60_profile_values(
+                height, paving=paving,
+                reverse=bool(prof.get("reverse", False)),
+                structure_type=str(prof.get("structure_type") or "concrete"),
+                T1=(float(prof.get("T1", 14.0)) if paving == "custom" else None),
+                T2=(float(prof.get("T2", 5.5)) if paving == "custom" else None),
+                A=(None if auto_geom else float(prof.get("A") or 0.10)),
+                B=(None if auto_geom else float(prof.get("B") or 0.0)),
+            )
+            elements = str(prof.get("elements") or "").strip()
+            target = str(prof.get("target_stage") or "final")
+            if is_3d:
+                detail = apply_profile_to_model3d(
+                    model, values, elements=elements or None, target=target)
+                # 选择器/引用/阶段契约复用模型自己的同一份预检。
+                if hasattr(model, "check_optins"):
+                    model.check_optins()
+            else:
+                if not hasattr(model, "temp_profiles"):
+                    raise ValueError(
+                        "当前 2D 单梁模型没有 *TEMP_PROFILE 入口；请改用二维梁桥模型")
+                elements = normalize_2d_selector(elements)
+                detail = apply_profile_to_bridge_spec(
+                    model, values, elements=elements or "ALL", target=target)
+            report["applied"].append(
+                f"规范日照温度梯度（JTG D60-2015 §4.3.12，{detail}）")
+        except Exception as e:                            # noqa: BLE001
+            report["errors"].append(f"规范日照温度梯度：{e}")
 
     # ---- 梁端释放：FEM 同构 ----
     rel = cfg["boundary"]["releases"]

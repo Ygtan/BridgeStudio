@@ -3856,3 +3856,43 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     - 不宣称：影响面仍无第三方对拍；不宣称带索垂度/自重的 REFERENCE 路径已
       第三方对拍；不宣称面板 opt-in 的 COMPLETION/STAGE 基准由本脚本覆盖
       （由 CB3D21/CB3D22/CB3D23 覆盖）；不宣称 λ 是规范稳定安全系数。
+
+82. **【规范日照折线温度梯度 2D/3D 完整化（2026-12-17）】**
+
+    **(a) 前处理统一口径。** 新增 `temperature_gradient.py`：JTG D60-2015 §4.3.12
+    三档铺装预设（水泥混凝土 25/6.7、50 mm 沥青 20/6.7、100 mm 沥青 14/5.5）、
+    自定义 T1/T2、反温差 ×-0.5、程序 `A=T2深度(0.10m)` / `B=规范归零深度 A_std`
+    映射（H≥0.40 m 取 0.30 m，H<0.40 m 取 H-0.10 m，钢-混凝土取 0.30 m）。箱形/
+    工形/圆截面建造器自动生成 `*TEMP_SECTION` 宽度剖面；3D 梁格按纵梁线数拆分，
+    默认 `AUTO` 只选带剖面的箱梁纵梁；矩形缺省等效矩形 `A_sec/H`。2D
+    `TempProfileDef` 的 A 默认从 0.25 修正为 0.10，选择符 AUTO/空值规范为 ALL，
+    修复工作台默认字串 `AUTO` 直接写进 2D `.dat` 导致内核解析报错的问题。
+
+    **(b) 工作台与导出。** 2D/3D 共用「高级输入工作台→边界与荷载→规范日照温度梯度」
+    面板（`temperature.profile` 持久化）：铺装/结构类型/反温差/自定义 T1T2/
+    H/自动 A-B/单元范围/施加阶段/实时折线预览。2D 无阶段写 `*TEMP_PROFILE`，
+    阶段写 `*STAGE_TEMP_PROFILE`；3D 阶段模型只写阶段段并补写参与 BEAM 实常数
+    `ALPHA/H`。3D 阶段模型调用 `check_optins()` 复验选择器与阶段契约。2D/3D
+    计算书新增「日照温度梯度」输入表，标明 A/B 与规范符号对应关系及组合边界。
+
+    **(c) FEM 内核。** 新增 `temperature_profile.hpp` 共享积分层：分段折线
+    `T1→T2→0`、真实 `b(z)` 线性宽度剖面 3 点 Gauss 积分、面积/形心与等效热轴力/
+    热弯矩；2D/3D 均解析 `*TEMP_PROFILE`、`*STAGE_TEMP_PROFILE`、`*TEMP_SECTION`。
+    3D 线性阶段消费阶段温度并扣除固端力；共转非线性换算为初始轴向应变与曲率，
+    跨阶段固化到当时激活的 BEAM（不污染后来激活构件）；2D 多阶段全量平衡补齐
+    已施加温度的跨阶段保留（修复旧实现只在当前阶段保留、下一阶段消失）；3D
+    倒拆显式拒绝阶段温度，2D 倒拆保留旧不施加行为；非有限参数/非 BEAM/缺梁高显式报错。
+
+    **(d) 验证。** FEM `test_2d` 139/139、`test_3d` 128/128、`test_3d_nl` 95/95；
+    BridgeStudio `cases/verify_temperature_gradient.py` **54/54**（含 2D/3D 真跑
+    箱形宽度剖面热轴力/热弯矩解析锚点、反温差、阶段、简支自由热变形）、
+    `verify_workbench_ui` 50/50、`verify_optin_reachability` 155/155、
+    `verify_temperature_load` 13/13、`verify_2d_contract_gaps` 110/110（H4/H9
+    精确 Gauss 积分值较旧 400 段矩形积分更贴近解析解，已刷新归档报告）、
+    `verify_report_2d` 151/151、`verify_phase1_contracts` 29/29、
+    `verify_capability_matrix` 377/377、`verify_midas_feature_gap` 60/60。
+
+    **(e) 边界。** 规范折线仅支持 BEAM（不含 BEAM7/板壳三维温度场/纤维级温度
+    自应力），要求竖向对称截面；圆截面宽度剖面为 96 段离散近似。当前温度梯度
+    作为独立静力工况，不自动并入恒载+汽车规范组合；Midas 现有 GTMP 对拍仍是
+    线性梯度，未宣称双折线逐值对拍完成；2D/3D 倒拆不支持阶段温度。

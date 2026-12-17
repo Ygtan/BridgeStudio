@@ -58,7 +58,7 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | 节点荷载、梁分布荷载、自重 | Y | 已对拍 | 保持 |
-| 温度荷载 / 非线性温度梯度 | 2D Y / 3D Y（线性均匀+梯度） | **P0-1 + §30 已完成**：2D 均匀经 `/db/ETMP` 5 项 0 失败、梯度经 `/db/GTMP` 11/11 0 失败（`M=EIαΔT/H`）；3D 新增 opt-in `alpha/h` + `*TEMPERATURE`/`*ELEMENT_TEMPERATURE`，固结轴力 `−EAαΔT`、端矩 `−EIαΔT/h`，8/8 PASS 逐位一致，内核 CTest 7/7。**§41 已补 3D 本体真跑**：`/db/ETMP` 固端轴力 480000 N×2、简支自由伸长 0.0024 m；`/db/GTMP` 固端弯矩 4800 N·m×2、简支跨中 0.003 m，FEM 同值，**13/13 PASS、LIVE、worst_rel=4.34e-19** | 保持线性均匀/梯度；JTG 非线性温度曲线仍 N |
+| 温度荷载 / 非线性温度梯度 | 2D Y / 3D Y（杆系梁单元） | **P0-1 + §30 + 规范折线完成**：2D/3D 均匀/线性梯度导出与解析锚点已通；新增 JTG D60-2015 §4.3.12 双折线 `*TEMP_PROFILE` / `*STAGE_TEMP_PROFILE`，2D/3D 共转与阶段梁单元均消费，`*TEMP_SECTION` 按真实箱形/工形宽度剖面精确积分（矩形回退 A_sec/H），`cases/verify_temperature_gradient.py` 54/54 + 内核 CTest 解析锚点。**边界**：Midas `/db/GTMP` 现有 11/11 只验证线性梯度，双折线逐值对拍尚未补齐；不含板壳温度场、纤维级自应力与 BEAM7 | 保持线性/折线均可用；补 Midas/ANSYS 双折线对拍和纤维级温度应力 |
 | 压力荷载、平面荷载、楼面荷载 | N | 主要服务板/实体模型 | 与板单元一起评估 |
 | 流体荷载、波浪荷载、疲劳荷载 | N | 无对应对象 | P2/场景驱动 |
 | 强制位移、支座沉降组 | 2D/3D Y（单工况）+ 组合链 Y（叠加层） | **单工况已完成**：`BoundaryDef.value` / `Boundary3D.value` → FEM `*BOUNDARY` 第三列 ↔ Midas `/db/SDSP` 真跑，两端固结梁单端沉降各 15/15 PASS、worst_rel=3e-9（§26/§27）。**组合链已补**：opt-in `settlement_combo.py` 按 `U_comb=Σc_i·U_i` 叠加多沉降工况，23/23 PASS、worst_rel=0（§28）；只在线弹性静力成立，Midas 组合真跑为可选证据未取得，施工阶段时变沉降仍 N | 保持直梁边界；Midas 组合真跑通道与时变沉降另立 |

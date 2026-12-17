@@ -926,7 +926,8 @@ SPECS: tuple[OptIn, ...] = (
           switch=("*TEMPERATURE", "*ELEMENT_TEMPERATURE"), outputs=("beam",),
           report="温度作用", needs_stage_free=True,
           boundary="只给等效热荷载（杆系），不做板壳温度应力；梯度温度按 H 线性，"
-                   "不是规范温度梯度曲线。**只在无阶段线性模型上有效**：3D 阶段模型"
+                   "不是规范温度梯度曲线（规范折线在高级输入工作台「日照温度梯度」中设置）。"
+                   "**只在无阶段线性模型上有效**：3D 阶段模型"
                    "内核直接拒绝温度段，索承非线性内核整个忽略它——所以本项对 3D "
                    "建造器产出的模型不出现（脚本里直接对 ModelSpec3D 设字段可用）"),
     OptIn(key="shear3d", label="Timoshenko 剪切变形", group="单元",
@@ -1117,6 +1118,16 @@ def describe(model: Any) -> list[str]:
         out.append("温度作用：逐单元温度组 "
                    + "、".join(f"{k} {v} 组" for k, v in sorted(kinds.items()))
                    + "（*ELEMENT_TEMPERATURE；GRADIENT 按截面高 H 线性）")
+    tps = list(getattr(model, "temp_profiles", []) or [])
+    for st in getattr(model, "stages", []) or []:
+        tps.extend(getattr(st, "temp_profiles", []) or [])
+    if tps:
+        out.append("温度作用：规范日照折线温度梯度 "
+                   + "、".join(
+                       f"T1={tp.T1:g}℃→T2={tp.T2:g}℃@z={tp.A:g}m→0@z={tp.B or tp.H:g}m"
+                       for tp in tps[:4])
+                   + (" 等" if len(tps) > 4 else "")
+                   + "（*TEMP_PROFILE / *STAGE_TEMP_PROFILE）")
 
     b7_ids = {t.id for t in getattr(model, "etypes", []) or []
               if str(getattr(t, "kind", "")).upper() == "BEAM7"}

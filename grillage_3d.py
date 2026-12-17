@@ -47,6 +47,7 @@ from model_spec_3d import (
     RealConst3D,
     RebarSpec3D,
     Stage3D,
+    TempSectionPoint3D,
 )
 
 
@@ -226,12 +227,18 @@ def build_box_grillage_3d(
 
     # ---- 单元类型/材料/实常数 ----
     materials = [Material3D(id=1, E=E, dens=dens, grade=grade)]
+    from temperature_gradient import box_grillage_width_profile
+    girder_temp_section = [
+        TempSectionPoint3D(z=z, width=w)
+        for z, w in box_grillage_width_profile(B, h, tf, tw, n_lines)
+    ]
     reals = [
         RealConst3D(id=1, A=box["A"] / n_lines, IY=box["IY"] / n_lines,
                     IZ=box["A"] / n_lines * (B / n_lines) ** 2 / 8,  # 横向弯曲粗估
                     J=box["J"] / n_lines, G=G,
                     WT=box["WT"] / n_lines, WB=box["WB"] / n_lines,
                     AW=box["AW"] / n_lines,          # 腹板也按纵梁线均分
+                    temp_section=girder_temp_section,
                     rebar=_rebar_spec(box, B, h, tf, tw, n_lines,
                                       rebar_ratio, as_, stirrup_dia, stirrup_sv,
                                       rebar_ratio_neg)),

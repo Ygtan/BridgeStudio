@@ -105,6 +105,12 @@ class RebarSpec2D(BaseModel):
     outer_bf: float = 0.0              # 外轮廓宽 mm（0=按 bf 取）
 
 
+class TempSectionPoint(BaseModel):
+    """`*TEMP_SECTION` 的 (z, width) 控制点：z 自截面顶面向下 (m)。"""
+    z: float = Field(ge=0.0, allow_inf_nan=False)
+    width: float = Field(ge=0.0, allow_inf_nan=False)
+
+
 class ElemTypeDef(BaseModel):
     """实常数（`*R`）。BEAM 必须有 I；TRUSS/CABLE/STRUT 必须有 A。
 
@@ -128,6 +134,10 @@ class ElemTypeDef(BaseModel):
     # 矩形截面 κ=5/6、工形 ≈(A_web/A)、圆 0.9。默认 0 = 不写 K，仍是
     # Euler-Bernoulli 梁，既有 .dat 与 12 格黄金哈希逐字节不变。
     K: float = 0.0
+    # opt-in 温度梯度截面宽度剖面（*TEMP_SECTION）：仅当 TempProfileDef 存在时
+    # 才写入 .dat；矩形不需要（内核 A_sec/H 等效矩形即精确），箱形/工形/圆截面
+    # 用真实 b(z) 精确积分。默认空，既有 .dat 逐字节不变。
+    temp_section: list[TempSectionPoint] = Field(default_factory=list)
     # 以下两个是 2D 截面应力验算的 **opt-in Python-only 契约**，不是 .dat 字段：
     # to_dat() 的 *R 只写 A/I/WT/WB/H/ADDMASS/ISTRN/HTH，绝不写这两项，
     # 因此默认 .dat 逐位不变。0 = 未声明，strength_2d.evaluate() 显式拒绝：
@@ -263,7 +273,7 @@ class SelfWeightDef(BaseModel):
 
 
 class TempProfileDef(BaseModel):
-    """`*TEMP_PROFILE` 规范竖向温度梯度（JTG D60 §4.3.10 那类双折线）。
+    """`*TEMP_PROFILE` 规范竖向温度梯度（JTG D60-2015 §4.3.12 双折线）。
 
     与 `ElementTempDef(kind="GRADIENT")` **不是一回事**：
     GRADIENT 是「上下缘温差 dT 的线性梯度」，只用到 H；本段是「顶面 T1、
@@ -273,14 +283,24 @@ class TempProfileDef(BaseModel):
 
     单位：T1/T2 为 ℃，A/B/H 为 m。`B=0` 时内核取 B=H（全高线性收零），
     `H=0` 时退回该单元类型的截面高度 H。段选择符支持 `ALL`/单元号/区间。
+
+    字段名与规范符号的对应：本类的 **A 是 T2 所在深度**（规范固定 0.10 m），
+    **B 才是温度归零深度**（规范里的 A：H>=0.40 m 时 0.30 m，H<0.40 m 时
+    H-0.10 m）。反温差由 T1/T2 同乘 -0.5 表达。
     """
 
     elements: str = "ALL"
-    T1: float = 0.0
-    T2: float = 0.0
-    A: float = Field(default=0.25, gt=0)
-    B: float = 0.0
-    H: float = 0.0
+    T1: float = Field(default=0.0, allow_inf_nan=False)
+    T2: float = Field(default=0.0, allow_inf_nan=False)
+    A: float = Field(default=0.10, gt=0, allow_inf_nan=False)
+    B: float = Field(default=0.0, allow_inf_nan=False)
+    H: float = Field(default=0.0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _normalize_selector(self) -> "TempProfileDef":
+        from temperature_gradient import normalize_2d_selector
+        self.elements = normalize_2d_selector(self.elements)
+        return self
 
 
 class ElementTempDef(BaseModel):
@@ -1257,6 +1277,8 @@ class BridgeSpec(BaseModel):
             for tp in st.temp_profiles:
                 if tp.A <= 0.0:
                     errs.append(f"施工阶段 {st.id} 温度梯度 A 必须大于 0")
+                if tp.H < 0.0:
+                    errs.append(f"施工阶段 {st.id} 温度梯度 H 不能为负")
                 elif tp.B > 0.0 and tp.B < tp.A:
                     errs.append(
                         f"施工阶段 {st.id} 温度梯度 B={tp.B:g} 不能小于 A={tp.A:g}")
@@ -1366,11 +1388,35 @@ class BridgeSpec(BaseModel):
                 errs.append(f"*SELF_WEIGHT 引用了不存在的单元 {sw.elem}")
             if sw.rule not in ("RHO", "MASS"):
                 errs.append(f"*SELF_WEIGHT 规则 {sw.rule} 只能是 RHO 或 MASS")
-        for tp in self.temp_profiles:
-            if tp.B > 0.0 and tp.B < tp.A:
-                errs.append(f"*TEMP_PROFILE 的 B={tp.B:g} 不能小于 A={tp.A:g}")
-            if tp.H < 0.0:
-                errs.append("*TEMP_PROFILE 的 H 不能为负")
+        _kind_by_type = {t.id: getattr(t.kind, "value", t.kind)
+                         for t in self.elem_types}
+        _kind_by_elem = {e.id: _kind_by_type.get(e.type_id, "")
+                         for e in self.elements}
+
+        def _check_temp_profiles(lst: list[TempProfileDef], tag: str) -> None:
+            from temperature_gradient import parse_2d_selector
+            for tp in lst:
+                if tp.B > 0.0 and tp.B < tp.A:
+                    errs.append(f"{tag} 的 B={tp.B:g} 不能小于 A={tp.A:g}")
+                if tp.H < 0.0:
+                    errs.append(f"{tag} 的 H 不能为负")
+                if str(tp.elements).strip().upper() == "ALL":
+                    continue
+                try:
+                    ids = parse_2d_selector(tp.elements)
+                except ValueError as exc:
+                    errs.append(f"{tag} 单元选择符非法：{exc}")
+                    continue
+                for eid in ids:
+                    if eid not in elem_ids:
+                        errs.append(f"{tag} 引用了不存在的单元 {eid}")
+                    elif _kind_by_elem.get(eid) != "BEAM":
+                        errs.append(f"{tag} 只支持 BEAM 单元；单元 {eid} 不是 BEAM")
+
+        _check_temp_profiles(self.temp_profiles, "*TEMP_PROFILE")
+        for _st in self.stages:
+            _check_temp_profiles(_st.temp_profiles,
+                                 f"阶段 {_st.id} *STAGE_TEMP_PROFILE")
 
         seen_ce: set[int] = set()
         for ce in self.ces:
@@ -1630,6 +1676,20 @@ class BridgeSpec(BaseModel):
                 f.append(f"K={t.K:.6g}")
             out.append(f"{t.id} " + " ".join(f))
         out.append("")
+
+        # 温度梯度宽度剖面（opt-in）：只在确有 *TEMP_PROFILE/*STAGE_TEMP_PROFILE
+        # 时写出，且只写有真实剖面的元素类型；默认无温度时零字节变化。
+        has_prof = bool(self.temp_profiles) or any(st.temp_profiles for st in self.stages)
+        if has_prof:
+            rows: list[str] = []
+            for t in self.elem_types:
+                for pt in t.temp_section:
+                    rows.append(f"{t.id} {pt.z:.8g} {pt.width:.8g}")
+            if rows:
+                out.append("! 温度梯度截面宽度剖面（z 自顶向下 m / width m）")
+                out.append("*TEMP_SECTION")
+                out.extend(rows)
+                out.append("")
 
         if compact:
             out.append("! 紧凑写法：*FILL 补等间距节点、*DO 展开规则单元"
@@ -2083,8 +2143,14 @@ def _elem_type_from_section(tid: int, kind: ElemKind, shape: str, h: float, b: f
                             addmass: float | None = None) -> ElemTypeDef:
     p = _section_props(shape, h, b, tw, tf)
     if kind == ElemKind.BEAM:
+        temp_section: list[TempSectionPoint] = []
+        if shape in ("box", "i_beam", "circular"):
+            from temperature_gradient import width_profile_for_shape
+            pts = width_profile_for_shape(shape, b, h, tw, tf)
+            temp_section = [TempSectionPoint(z=z, width=w) for z, w in pts]
         return ElemTypeDef(id=tid, kind=kind, A=p["A"], I=p["I"],
-                           WT=p.get("W"), WB=p.get("W"), H=h, addmass=addmass)
+                           WT=p.get("W"), WB=p.get("W"), H=h, addmass=addmass,
+                           temp_section=temp_section)
     return ElemTypeDef(id=tid, kind=kind, A=p["A"], addmass=addmass)
 
 

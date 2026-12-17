@@ -247,6 +247,12 @@ class Material3D(BaseModel):
     grade: str = ""
 
 
+class TempSectionPoint3D(BaseModel):
+    """`*TEMP_SECTION` 的 (z, width) 控制点：z 自截面顶面向下 (m)。"""
+    z: float = Field(ge=0.0, allow_inf_nan=False)
+    width: float = Field(ge=0.0, allow_inf_nan=False)
+
+
 class RealConst3D(BaseModel):
     """实常数（*R）。竖向弯曲用 IY；IZ 为横向弯曲；J 扭转。"""
     id: int
@@ -281,6 +287,8 @@ class RealConst3D(BaseModel):
     #: 默认 0：既有 .dat 逐字节不变；只有非零才写进 *R。
     ALPHA: float = 0.0
     H: float = 0.0
+    # opt-in 温度梯度截面宽度剖面（*TEMP_SECTION）；仅 TempProfile3D 存在时写出。
+    temp_section: list[TempSectionPoint3D] = Field(default_factory=list)
     #: 逐单元材料非线性（opt-in，只在 3D 非线性路径生效）。内核
     #: `fem_3d_nl.hpp` 按 MATKIND=STEEL/CONCRETE 构造矩形等效纤维截面
     #: （Gauss-Legendre 网格，弹性段与 Kl12 的 EA/EIy/EIz 逐位一致）。
@@ -533,6 +541,27 @@ class PrestressLoss3D(BaseModel):
         return f"{table_id} " + " ".join(f"{k}={fmt(v)}" for k, v in kv)
 
 
+class TempProfile3D(BaseModel):
+    """3D `*TEMP_PROFILE` / `*STAGE_TEMP_PROFILE` 规范竖向温度梯度。
+
+    字段与 2D bridge_spec.TempProfileDef 一致：T1/T2 为 ℃，A/B/H 为 m；
+    程序 A 是 T2 深度（规范 0.10 m），程序 B 是归零深度（规范 A_std）。
+    """
+    elements: str = "ALL"
+    T1: float = 0.0
+    T2: float = 0.0
+    A: float = Field(default=0.10, gt=0.0)
+    B: float = 0.0
+    H: float = 0.0
+
+    @field_validator("T1", "T2", "A", "B", "H")
+    @classmethod
+    def _finite_profile(cls, v: float) -> float:
+        if not math.isfinite(float(v)):
+            raise ValueError("温度梯度参数必须为有限数")
+        return float(v)
+
+
 class Stage3D(BaseModel):
     """施工阶段（*STAGE + *STAGE_LOAD + *STAGE 行内的 TENSION= / L0= / PRESTRESS=）。
 
@@ -565,6 +594,8 @@ class Stage3D(BaseModel):
     # 线性 stage 解增量，写本阶段新增 δ_i；非线性 stage 由内核累加为累计 Δ_i。
     # 空 = 不覆盖，stage 沿用 *CE 原常量，既有阶段算例逐位不变。
     ce_constants: dict[int, float] = Field(default_factory=dict)
+    # 本阶段的规范竖向温度梯度（*STAGE_TEMP_PROFILE，opt-in）。
+    temp_profiles: list[TempProfile3D] = Field(default_factory=list)
 
 
 class Influence3D(BaseModel):
@@ -814,6 +845,71 @@ TEMP3D_CABLE_IGNORED = (
     "实测同模型开/关 20 ℃ 位移逐位相同，写了也没有温度效应，故显式拒绝而不是静默忽略。")
 
 
+def _temp_selector_ids_3d(sel: str) -> list[int]:
+    out: list[int] = []
+    nonempty = 0
+    for part in str(sel or "").replace("，", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        nonempty += 1
+        if "-" in part:
+            a, z = part.split("-", 1)
+            if int(z) < int(a):
+                raise ValueError(f"单元区间倒置：{part}")
+            out.extend(range(int(a), int(z) + 1))
+        else:
+            out.append(int(part))
+    if nonempty == 0:
+        raise ValueError("单元选择符为空")
+    return out
+
+
+def _temp_profile_errors_3d(model: Any) -> list[str]:
+    """3D 温度梯度契约校验（validate_model_3d / check_optins 共用同一份）。"""
+    errs: list[str] = []
+    e_by_id = {int(e.id): e for e in getattr(model, "elements", []) or []}
+    et_by_id = {int(t.id): t for t in getattr(model, "etypes", []) or []}
+
+    def check(label: str, lst: list[Any]) -> None:
+        for i, tp in enumerate(lst):
+            where = f"{label} 第 {i + 1} 条 *TEMP_PROFILE"
+            if tp.A <= 0.0:
+                errs.append(f"{where} 的 A 必须大于 0")
+            if tp.B > 0.0 and tp.B < tp.A:
+                errs.append(f"{where} 的 B={tp.B:g} 不能小于 A={tp.A:g}")
+            if tp.H < 0.0:
+                errs.append(f"{where} 的 H 不能为负")
+            sel = str(tp.elements or "").strip()
+            if not sel:
+                errs.append(f"{where} 缺少单元选择符")
+                continue
+            if sel.upper() == "ALL":
+                continue
+            try:
+                ids = _temp_selector_ids_3d(sel)
+            except (TypeError, ValueError):
+                errs.append(f"{where} 单元选择符非法：{sel!r}")
+                continue
+            for eid in ids:
+                e = e_by_id.get(eid)
+                if e is None:
+                    errs.append(f"{where} 引用了不存在的单元 {eid}")
+                    continue
+                et = et_by_id.get(int(e.etype))
+                if et is None or et.kind != "BEAM":
+                    errs.append(f"{where} 只支持 BEAM 单元；单元 {eid} 不是 BEAM")
+
+    if getattr(model, "stages", None) and getattr(model, "temp_profiles", None):
+        errs.append(
+            "3D 阶段模型不支持顶层 *TEMP_PROFILE：请写入 Stage3D.temp_profiles，"
+            "内核会写成 *STAGE_TEMP_PROFILE 按阶段施加")
+    check("顶层", list(getattr(model, "temp_profiles", []) or []))
+    for st in getattr(model, "stages", []) or []:
+        check(f"阶段 {st.id}", list(getattr(st, "temp_profiles", []) or []))
+    return errs
+
+
 class ModelSpec3D(BaseModel):
     """三维模型完整规范。to_dat() 输出 fem_3d.hpp 可直接读取的 .dat。"""
     title: str = "untitled_3d"
@@ -840,6 +936,9 @@ class ModelSpec3D(BaseModel):
     # 均匀温度 ΔT 作用全场；单元温度按 UNIFORM/GRADIENT 逐单元展开。
     uniform_temperature: float | None = None
     element_temperatures: list[ElementTemp3D] = Field(default_factory=list)
+    # 3D 规范折线温度梯度（opt-in）：无阶段模型写 *TEMP_PROFILE；阶段模型写
+    # Stage3D.temp_profiles 的 *STAGE_TEMP_PROFILE。
+    temp_profiles: list[TempProfile3D] = Field(default_factory=list)
     # B3 3D Timoshenko 总开关。默认 False → 不写 *SHEAR3D，旧 .dat 逐位不变。
     shear3d: bool = False
     # 约束方程（索鞍顶推等相对位移工况；opt-in，默认空 → 逐位不变）。
@@ -1055,6 +1154,9 @@ class ModelSpec3D(BaseModel):
                     raise ValueError(
                         f"索 {c.elem} 的锚点 {c.anchor} 不是其端点（{e.n1}/{e.n2}）")
             self._validate_cable_optin(cb, node_ids)
+        _perr = _temp_profile_errors_3d(self)
+        if _perr:
+            raise ValueError("；".join(_perr))
         return self
 
     def _validate_cable_optin(self, cb: "CableBridge3D",
@@ -1306,6 +1408,9 @@ class ModelSpec3D(BaseModel):
         for t in self.element_temperatures:
             if str(t.elements).strip().upper() == "ALL":
                 raise ValueError("3D 单元温度不支持 ALL，请给出单元号/区间/逗号列表")
+        _perr = _temp_profile_errors_3d(self)
+        if _perr:
+            raise ValueError(_perr[0])
         if self.shear3d and not any(
                 r.ASY or r.ASZ or r.KY or r.KZ for r in self.reals):
             raise ValueError(
@@ -1573,6 +1678,18 @@ class ModelSpec3D(BaseModel):
                     kv.append(f"{key}={fmt(v)}")
             L.append(" ".join(kv))
 
+        # 温度梯度截面宽度剖面（opt-in）：只在确有 *TEMP_PROFILE 时写出。
+        has_tp = bool(self.temp_profiles) or any(s.temp_profiles for s in self.stages)
+        if has_tp:
+            rows_tp: list[str] = []
+            for r in sorted(self.reals, key=lambda r: r.id):
+                for pt in r.temp_section:
+                    rows_tp.append(f"{r.id} {pt.z:.8g} {pt.width:.8g}")
+            if rows_tp:
+                L.append("# 温度梯度截面宽度剖面（z 自顶向下 m / width m）")
+                L.append("*TEMP_SECTION")
+                L.extend(rows_tp)
+
         # B3 opt-in：默认 False 时这一段完全不写，既有 .dat 逐位不变。
         if self.shear3d:
             L.append("*SHEAR3D")
@@ -1708,6 +1825,14 @@ class ModelSpec3D(BaseModel):
             for ld in s.loads:
                 L.append(f"*STAGE_LOAD")
                 L.append(f"{s.id} NODE={ld.node} DOF={ld.dof} VALUE={fmt(ld.value)}")
+            for tp in s.temp_profiles:
+                bits = [f"T1={fmt(tp.T1)}", f"T2={fmt(tp.T2)}", f"A={fmt(tp.A)}"]
+                if tp.B > 0.0:
+                    bits.append(f"B={fmt(tp.B)}")
+                if tp.H > 0.0:
+                    bits.append(f"H={fmt(tp.H)}")
+                L.append("*STAGE_TEMP_PROFILE")
+                L.append(f"{s.id} {str(tp.elements).strip() or 'ALL'} " + " ".join(bits))
 
         for inf in self.influences:
             L.append("*INFLUENCE_3D")
@@ -1871,9 +1996,8 @@ class ModelSpec3D(BaseModel):
                 L.append(body)
 
         # 3D 温度荷载（opt-in）：默认 None / 空表时一个字节都不写，逐位不变。
-        # 但两个组合写出来也**不可能生效**（实测）：阶段模型内核对温度段直接
-        # 报错退出，索承非线性内核则整个忽略它。写之前就拦住，不让用户拿到一份
-        # 「看着在算温度、其实没有」的结果。
+        # 均匀/逐单元温度仍只支持无阶段线性模型；规范折线温度梯度走独立
+        # TempProfile3D（阶段模型写 *STAGE_TEMP_PROFILE，见上）。
         has_temp = (self.uniform_temperature is not None
                     or bool(self.element_temperatures))
         if has_temp and self.stages:
@@ -1895,6 +2019,21 @@ class ModelSpec3D(BaseModel):
                 if sel.upper() == "ALL":
                     raise ValueError("3D 单元温度不支持 ALL，请给出单元号/区间/逗号列表")
                 L.append(f"{sel} {kind} {t.dT:.6g}")
+
+        # 无阶段模型的规范折线温度梯度（非空才写，默认零污染）。
+        if self.stages and self.temp_profiles:
+            raise ValueError(
+                "3D 阶段模型不支持顶层 *TEMP_PROFILE：请写入 Stage3D.temp_profiles，"
+                "内核会写成 *STAGE_TEMP_PROFILE 按阶段施加")
+        if not self.stages:
+            for tp in self.temp_profiles:
+                bits = [f"T1={fmt(tp.T1)}", f"T2={fmt(tp.T2)}", f"A={fmt(tp.A)}"]
+                if tp.B > 0.0:
+                    bits.append(f"B={fmt(tp.B)}")
+                if tp.H > 0.0:
+                    bits.append(f"H={fmt(tp.H)}")
+                L.append("*TEMP_PROFILE")
+                L.append(f"{str(tp.elements).strip() or 'ALL'} " + " ".join(bits))
 
         L.append("*END")
         return "\n".join(L) + "\n"
@@ -1923,6 +2062,7 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
     """
     errors: list[str] = []
     warnings: list[str] = []
+    errors.extend(_temp_profile_errors_3d(model))
 
     # ---------------------------------------------------------- 编号唯一性
     def duplicates(kind: str, ids: list[int]) -> None:
