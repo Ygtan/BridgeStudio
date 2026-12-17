@@ -423,6 +423,39 @@ def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict
     return parsed
 
 
+def solve_live_state_influences(
+    model, out_dir: str | Path, dat_name: str = "model_3d.dat",
+    timeout: float = 120.0,
+) -> dict:
+    """显式请求 FEM-Eigen 写出逐车道位置的 N/My/Vz 完整状态影响线。
+
+    该入口不改变默认 ``solve_3d`` 产物；仅支持线性三维成桥构型的梁端单车道
+    模型。调用方须自行把返回数据映射为并发应力/组合状态。
+    """
+    from live_state_concurrent import parse_live_state_file
+
+    exe = _find_exe()
+    out = Path(out_dir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    dat = (out / dat_name).resolve()
+    dat.write_text(model.to_dat(), encoding="utf-8")
+    txt = dat.with_name(dat.stem + "_live_state.txt")
+    if txt.exists():
+        txt.unlink()
+    proc = subprocess.run(
+        [str(exe), str(dat), "--live-state-influence"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        cwd=str(out), timeout=timeout)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"FEM-Eigen 活载完整状态影响线失败 (code={proc.returncode}):\n"
+            f"{proc.stdout}\n{proc.stderr}")
+    if not txt.is_file():
+        raise RuntimeError(f"内核未产出活载完整状态影响线：{txt}")
+    data = parse_live_state_file(txt)
+    return {"dat": dat, "path": txt, "data": data, "stdout": proc.stdout}
+
+
 # ---------------------------------------------------------------- CLI 自检
 if __name__ == "__main__":
     import sys

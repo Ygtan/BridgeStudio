@@ -23,6 +23,7 @@
 > **2026-12-16 阶段 1 第一批契约**：`ModelDoc` 工程文件升为 `bridgestudio.project` v2，声明输入单位、规范内容 SHA-256 和来源血缘；v1 可迁移，v2 默认拒绝被改动但未更新哈希的内容，保存采用原子替换。单梁/2D/3D 共用 `artifact_lineage.py` 写运行清单，2D 也记录求解器与同批产物；`SolveResult.to_dict` / `Solve2DResult.to_dict` 携带结果模式 v2 并回验清单哈希。界面侧栏可保存/打开工程文件。守卫见 `verify_phase1_contracts.py`。
 > **2026-12-16 阶段 1 第二批基础**：界面每次重绘回验结果清单，求解器二进制、结果/附件或分析选项变化会隐藏旧缓存；MCT/APDL 导入的 `ModelSpec3D` 显式网格另存为 `bridgestudio.imported_model` v1 工程包，保留来源文件哈希、提示/告警与完整 `.dat` 可逆往返，并可在三维互导面板重新打开和试算。
 > **2026-12-17 阶段 2 第一批**：新增 `load_combination.py` 完整状态多作用组合引擎。每个作用输入是“同一加载布置下完整 N/My/Vz 向量”，按多个永久系数和多个可变作用完整状态笛卡尔积组合，输出各分量控制值、永久系数和实际参与的状态 ID；不把不同位置的边际极值拼成伪并发。支持 `bridgestudio.effect_states` v1 JSON 批处理。现有恒载+汽车硬编码路径保持兼容；待内核输出逐位置完整状态后直接接入，当前角点仍只标保守上界。守卫见 `verify_load_combination.py`。
+> **2026-12-17 阶段 2 第二批**：FEM-Eigen `example_3d_grillage.exe --live-state-influence` 显式输出单车道逐位置 N/My/Vz 完整状态影响线（默认运行产物不变）；BridgeStudio `fem_eigen_3d.solve_live_state_influences()` 读回，`live_state_concurrent.py` 按同一加载布置把完整向量转成上下缘正应力/signed shear 并发状态并接入完整状态组合引擎，支持命令行审计 JSON。该能力仅覆盖线性成桥单车道模型；多车道同时布载、非线性承载力和 von Mises 精确最值仍不冒称覆盖。
 
 ## 契约
 

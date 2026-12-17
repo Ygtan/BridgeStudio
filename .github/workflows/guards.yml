@@ -333,7 +333,9 @@ jobs:
         run: python verify_phase1_contracts.py
 
       - name: 阶段 2 完整状态组合引擎守卫（多作用/并发状态 ID/闭式对拍）
-        run: python verify_load_combination.py
+        run: |
+          python verify_load_combination.py
+          python verify_live_state_concurrent.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |
