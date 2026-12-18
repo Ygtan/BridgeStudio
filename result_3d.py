@@ -418,6 +418,12 @@ class SolveResult:
     influence_surface: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested"})
 
+    # ---- 3D 车行道面实际轴列/轮位扫描（Python-only）--------------------
+    # 消费 influence_surface 的已算 η 网格与 model.surface_vehicle_cases；
+    # 不改内核、不写 .dat。默认 not_requested；没有影响面时明确 unavailable。
+    surface_vehicle: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested"})
+
     # ---- 3D Timoshenko 剪切参数明细（`.shear3d.txt`）---------------------
     # 由 example_3d_report.exe --shear3d-detail 产出，解析在 shear3d_detail_3d。
     # **过程量**，不是应力/内力：φ = 12EI/(G·As·L²)，PHIY 配 ASZ、PHIZ 配 ASY。
@@ -2473,6 +2479,41 @@ class SolveResult:
                     except Exception:              # noqa: BLE001
                         # 换算失败不阻断主表：影响面本身仍然有效。
                         pass
+        # 3D 实际轴列/轮位扫描：直接消费 solver_3d 已算好的 vehicle_effects，
+        # 不在这里重扫、不重算插值。按“目标 × 车辆工况”各出一张同源表，
+        # 第一个沿用 surface_vehicle_table，后续 _2/_3…。
+        sv = self.surface_vehicle or {}
+        if sv.get("status") in ("ok", "partial"):
+            import surface_load_3d as _sl
+
+            _vi = 0
+            for _svt in (sv.get("targets") or []):
+                for _svr in (_svt.get("results") or []):
+                    if _svr.get("status") != "ok" or not _svr.get("effects"):
+                        continue
+                    _vt = _sl.vehicle_table(_svr["effects"])
+                    if not _vt:
+                        continue
+                    _vi += 1
+                    _vk = ("surface_vehicle_table" if _vi == 1
+                           else f"surface_vehicle_table_{_vi}")
+                    _eff = _svr["effects"]
+                    out[_vk] = dict(
+                        _vt,
+                        title=(f"实际轴列/轮位扫描（{_svt.get('label', '?')} · "
+                               f"{_svr.get('case', '?')}）"),
+                        note=(f"响应目标 {_svt.get('label', '?')}"
+                              f"（节点 {_svt.get('node')}、DOF{_svt.get('dof')}），"
+                              f"车辆工况 {_svr.get('case', '?')}。"
+                              + str(_vt.get("note") or "")),
+                        extrema={
+                            "max_N": _eff.get("max_N"), "x_max": _eff.get("x_max"),
+                            "y_max": _eff.get("y_max"),
+                            "min_N": _eff.get("min_N"), "x_min": _eff.get("x_min"),
+                            "y_min": _eff.get("y_min"),
+                            "axles": _eff.get("axles"),
+                            "total_load_N": _eff.get("total_load_N"),
+                        })
         # BEAM7 七自由度：φ（第 7 DOF）与双力矩 B 两张表，直接沿用
         # beam7_results.tables()（与命令行自检/CSV 导出同一份口径）。
         if (self.beam7 or {}).get("status") == "ok":
@@ -2996,6 +3037,11 @@ class SolveResult:
                 "pass"),
             "cable_opt_reject": ",".join(
                 (self.cable_opt.get("syscheck") or {}).get("reject") or []),
+            "surface_vehicle_status": (self.surface_vehicle or {}).get("status", ""),
+            "n_surface_vehicle_cases": len((self.surface_vehicle or {}).get("cases") or []),
+            "n_surface_vehicle_results": sum(
+                len(t.get("results") or [])
+                for t in ((self.surface_vehicle or {}).get("targets") or [])),
             "diagnostics": list(self.diagnostics),
             "metrics": [m.to_dict() for m in self.metrics()],
             "checks": [c.to_dict() for c in self.checks()],

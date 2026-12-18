@@ -436,6 +436,117 @@ def _adapt_influence_surface(model: Any, raw: Any, res: SolveResult) -> None:
     res.meta.setdefault("notes", []).append(note + "。")
 
 
+def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
+    """消费已算出的 3D 车行道面 η，按显式车辆工况做实际轴列/轮位扫描。
+
+    本函数不改 `influence_surface`、不重跑影响面，也不把失败工况补成 0。
+    无车辆工况时保持 `not_requested`；有工况但无可用影响面时记 `unavailable`；
+    单个车辆/目标失败按项记录 `error`，成功项仍保留，整体为 `partial/error`。
+    """
+    raw_cases = list(getattr(model, "surface_vehicle_cases", []) or [])
+    if not raw_cases:
+        res.surface_vehicle = {"status": "not_requested"}
+        return
+    try:
+        from influence_surface_2d import SurfaceVehicleCase
+        import surface_load_3d
+    except Exception as exc:  # noqa: BLE001
+        res.surface_vehicle = {
+            "status": "error", "reason": f"车辆扫描模块不可用：{exc}",
+            "cases": [], "targets": [], "n_cases": 0, "n_targets": 0,
+            "n_ok": 0, "n_error": 0,
+        }
+        res.meta.setdefault("notes", []).append("实际轮位扫描未执行：模块不可用。")
+        return
+
+    normalized: list[Any] = []
+    case_meta: list[dict[str, Any]] = []
+    for i, raw in enumerate(raw_cases):
+        try:
+            c = raw if isinstance(raw, SurfaceVehicleCase) else SurfaceVehicleCase.model_validate(raw)
+        except Exception as exc:  # noqa: BLE001
+            normalized.append(None)
+            case_meta.append({
+                "index": i, "name": f"#{i + 1}", "status": "error",
+                "error": str(exc),
+            })
+            continue
+        normalized.append(c)
+        case_meta.append({
+            "index": i, "name": c.name, "status": "ok",
+            "axles": len(c.axles),
+            "total_load_N": sum(float(a.load_N) for a in c.axles),
+            "step_x_m": float(c.step_x_m), "step_y_m": float(c.step_y_m),
+            "scan_y": bool(c.scan_y), "y_fixed_m": float(c.y_fixed_m),
+            "direction": c.direction, "speed_mps": float(c.speed_mps),
+            "definition": c.model_dump(mode="json"),
+        })
+
+    sf = res.influence_surface or {}
+    targets = [t for t in (sf.get("targets") or [])
+               if t.get("status") == "ok" and t.get("values")]
+    base = {
+        "source": "surface_load_3d.vehicle_effects(3D *LANE_SURFACE_3D eta)",
+        "cases": case_meta, "n_cases": len(case_meta),
+    }
+    if sf.get("status") != "ok" or not targets:
+        reason = "3D 车行道面影响面未生成或为空"
+        res.surface_vehicle = {
+            **base, "status": "unavailable", "reason": reason,
+            "targets": [], "n_targets": 0, "n_ok": 0, "n_error": 0,
+        }
+        res.meta.setdefault("notes", []).append(f"实际轮位扫描未执行：{reason}。")
+        return
+
+    surf = getattr(model, "lane_surface", None)
+    x_nodes = list(getattr(surf, "x_nodes", []) or [])
+    y_nodes = list(getattr(surf, "y_nodes", []) or [])
+    node_xy = {int(n.id): (float(n.x), float(n.y))
+               for n in (getattr(model, "nodes", []) or [])}
+    target_results: list[dict[str, Any]] = []
+    errors: list[str] = []
+    n_ok = n_err = 0
+    for target in targets:
+        label = str(target.get("label") or f"{target.get('node')}:{target.get('dof')}")
+        results: list[dict[str, Any]] = []
+        for i, c in enumerate(normalized):
+            name = case_meta[i]["name"]
+            if c is None:
+                err = case_meta[i].get("error", "车辆工况非法")
+                results.append({"case": name, "case_index": i,
+                                "status": "error", "effects": None, "error": err})
+                errors.append(f"{label}/{name}: {err}")
+                n_err += 1
+                continue
+            try:
+                eff = surface_load_3d.vehicle_effects(
+                    target["values"], x_nodes, y_nodes, node_xy, c, label=label)
+            except Exception as exc:  # noqa: BLE001
+                results.append({"case": name, "case_index": i,
+                                "status": "error", "effects": None, "error": str(exc)})
+                errors.append(f"{label}/{name}: {exc}")
+                n_err += 1
+            else:
+                results.append({"case": name, "case_index": i,
+                                "status": "ok", "effects": eff, "error": ""})
+                n_ok += 1
+        target_results.append({
+            "node": target.get("node"), "dof": target.get("dof"),
+            "label": label, "results": results,
+        })
+    status = ("ok" if n_ok and not n_err else
+              "partial" if n_ok else "error")
+    res.surface_vehicle = {
+        **base, "status": status, "targets": target_results,
+        "n_targets": len(target_results), "n_ok": n_ok, "n_error": n_err,
+        "errors": errors,
+    }
+    if n_err:
+        res.meta.setdefault("notes", []).append(
+            f"实际轮位扫描：{n_ok} 项成功，{n_err} 项未完成；"
+            + "；".join(errors[:3]) + ("…" if len(errors) > 3 else ""))
+
+
 def _report_available() -> bool:
     try:
         _find_report_exe()
@@ -894,6 +1005,9 @@ def solve(
             res.meta.setdefault("notes", []).append(
                 f"影响面未生成（{type(e).__name__}: {e}）；主结果不受影响，"
                 "影响面表本次为空")
+    # 实际轴列/轮位扫描：只消费上面已经得到的车行道面结果，不再调用
+    # 影响面内核；没有车辆工况时直接 not_requested。
+    _adapt_surface_vehicle_cases(model, res)
     # opt-in 动力后处理：只在模型声明了反应谱/时程工况时动，既不改 .dat
     # 也不改静力/模态/屈曲结果。无工况时这一句直接返回，既有算例逐位不变。
     apply_dynamic_cases(model, res)

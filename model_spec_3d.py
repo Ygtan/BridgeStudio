@@ -964,6 +964,10 @@ class ModelSpec3D(BaseModel):
     # 一个字节都不写，既有 3D .dat 逐位不变。与 `lanes`（单纵列 *LANE_3D）
     # 并存但互不替代：一个有横向维度，一个只有纵向。
     lane_surface: "LaneSurface3D | None" = None
+    # 实际轴列/轮位扫描工况（Python-only；**不写进 .dat**）。
+    # 由 solver_3d 在已有 `*LANE_SURFACE_3D` 影响面结果上逐工况扫描，结果挂
+    # `SolveResult.surface_vehicle`；空表 = 未请求，默认求解与 .dat 不变。
+    surface_vehicle_cases: list[Any] = Field(default_factory=list)
     cable_bridge: "CableBridge3D | None" = None
     # 全模型一个徐变系数。刚度用 E/(1+χφ)。0 表示不折减。
     # 这不是按龄期分阶段的 AEMM。

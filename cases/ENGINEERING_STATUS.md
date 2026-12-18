@@ -4257,3 +4257,39 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     轮迹面积分；并排列车共用同一纵向车头基准，不做各车道独立纵向最不利
     位置优化；不含车桥耦合、冲击自动取值或 Midas 移动荷载逐值对拍。
     该 API 尚未自动挂入 `result_3d`/报告主链，调用方需显式传入车辆工况。
+
+96. **【阶段 2 第十八批：3D 实际轮位扫描接入求解主链与计算书（2026-12-18）】**
+
+    `ModelSpec3D.surface_vehicle_cases` 作为 Python-only 车辆工况列表（`SurfaceVehicleCase`
+    或等价 dict），不写 `.dat`，默认导出与既有求解逐字节不变。`solver_3d.solve()`
+    在影响面补跑之后调用 `_adapt_surface_vehicle_cases()`：只消费
+    `res.influence_surface` 已算出的 η 网格，不再调用影响面内核；对每个成功
+    响应目标 × 每个车辆工况调用 `surface_load_3d.vehicle_effects()`，结果挂
+    `SolveResult.surface_vehicle`（状态 `ok/partial/error/unavailable/not_requested`
+    及 `cases/targets/effects/errors`）。无车辆工况保持 `not_requested`；无可用
+    影响面记 `unavailable`；非法车辆或扫描异常按项记 `error`，有成功项时整体
+    `partial`，失败项 `effects=None` 不补零。
+
+    `result_3d.tables()` 为每个成功结果生成 `surface_vehicle_table`（多目标×
+    多车型顺延 `surface_vehicle_table_2/_3…`），直接调用
+    `surface_load_3d.vehicle_table()`，不在报告层重算插值；`to_dict()` 增加
+    `surface_vehicle_status/n_surface_vehicle_cases/n_surface_vehicle_results`。
+    `report_3d` 在「车行道面影响面」章新增「实际轴列/轮位影响面扫描」小节，
+    张贴全部同源表、车辆/目标口径与五条扫描边界（点轮位双线性插值、显式轮位
+    不乘隐藏横向分布系数、无轮迹面积分/车桥耦合/独立车道纵向最不利/Midas
+    对拍、不自动判定承载力/裂缝或正常使用合格），并显式列出失败项。同时修复
+    默认 3D 报告误出「车行道面影响面」章的既有缺陷：`{'status':'not_requested'}`
+    是 truthy dict，旧 `if res.influence_surface:` 判据恒真；新增
+    `_surface_requested()` 统一判定，未请求且无 `lane_surface` 不出章。
+
+    验证：新增 `cases/verify_surface_vehicle_pipeline_3d.py`，离线 **20/20**、
+    本机真跑 **25/25**（2 响应目标 × 2 车型 = 4 张表；真实内核 7×5 影响面上
+    y=1.5 m 非网格轮位与 `vehicle_effects` 手算极值/位置/Tracer 一致；非法工况
+    与无影响面不补零；HTML/DOCX/CSV ZIP 保留车型、边界与“不自动判定”且无
+    自动合格用语；登记车辆工况前后 `.dat` 逐字节一致）。既有报告 149/149、
+    求解器 72/72、可选项可达性 153/153、能力矩阵 393/393，Midas 移动荷载/
+    板面/板弯矩/主弯矩/弯矩组合守卫继续通过。
+
+    边界：仍是点轮位双线性插值，不含有限轮迹面积分、车桥耦合、各车道独立
+    纵向最不利位置优化或 Midas 移动荷载逐值对拍；报告只消费已算扫描结果，
+    不重新求解，也不自动给出承载力、裂缝或正常使用合格判定。

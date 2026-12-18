@@ -1245,6 +1245,11 @@ SURFACE_FIGURE_KEY = "surface_envelope"
 #: 不是 η（N⁻¹ 量纲），两章不可互相校核。
 SURFACE_LOAD_TABLE_KEY = "surface_lane_table"
 
+#: 实际轴列/轮位在 3D 车行道面 η 上的扫描结果表（`solver_3d` 已算好、
+#: `result_3d.tables()` 已整理，报告只挂表不重算）。逐目标 × 车辆工况各一张：
+#: `surface_vehicle_table` / `_2` / `_3`…，与 `result_3d.tables()` 同名。
+SURFACE_VEHICLE_TABLE_KEY = "surface_vehicle_table"
+
 #: 索长迭代章：逐轮收敛表与收敛图跟着章节走；逐索终值表（几十行）
 #: 归文末明细表。收敛图必须从通用图循环里排除，否则一图两处出现。
 LENGTH_TABLE_KEY = "cable_length_table"
@@ -1339,10 +1344,9 @@ def figures(res: SolveResult, model: Any, out_dir: str | Path,
             out["shear"] = Figure(
                 "shear", "梁单元剪力包络（Vz）", sp,
                 note="实线为 min、虚线为 max。" + snote)
-    if res.influence_surface:
-        # 有 `res.influence_surface` 就说明用户开了车行道面（内核产出了 CSV）。
-        # 状态非 ok 时也画一张"未解析"的空骨架？不——宁可不出图，由正文写
-        # 中文原因；空坐标轴会被读成"影响面全为零"。
+    if _surface_requested(res, model):
+        # 只有模型开了车行道面/车辆扫描才检查影响面图。状态非 ok 时也不画
+        # 空骨架——宁可不出图，由正文写中文原因；空坐标轴会被读成"影响面全为零"。
         if (res.influence_surface or {}).get("status") == "ok":
             _sf = res.influence_surface
             _first = next((t for t in (_sf.get("targets") or [])
@@ -1795,6 +1799,22 @@ def _beam7_paragraph(res: SolveResult) -> str:
     return txt
 
 
+def _surface_requested(res: SolveResult, model: Any) -> bool:
+    """是否请求或产出了 3D 车行道面影响面 / 实际轮位扫描。
+
+    `SolveResult` 的默认值是 `{"status": "not_requested"}`（truthy dict），
+    不能直接用 `if res.influence_surface:` 判“有没有开这项”；默认模型没有
+    声明 `lane_surface`、也没有车辆工况时，报告不应出现该章。
+    """
+    sf = res.influence_surface or {}
+    sv = res.surface_vehicle or {}
+    return (
+        sf.get("status") not in (None, "", "not_requested")
+        or sv.get("status") not in (None, "", "not_requested")
+        or getattr(model, "lane_surface", None) is not None
+    )
+
+
 def _surface_paragraph(res: SolveResult, model: Any) -> str:
     """车行道面影响面章节引言：先说清网格与荷载口径，再给极值位置。
 
@@ -1868,6 +1888,55 @@ def _surface_load_paragraph(res: SolveResult, n_tabs: int = 1) -> str:
         txt += (f" 本次 {n_tabs} 个响应目标各一张表（响应 DOF 不同，单位也"
                 "不同，见各表表头）。")
     return txt
+
+
+def _surface_vehicle_paragraph(res: SolveResult, n_tabs: int = 1) -> str:
+    """「实际轴列/轮位影响面扫描」小节引言：先列车辆工况，再说清插值口径。"""
+    sv = res.surface_vehicle or {}
+    cases = sv.get("cases") or []
+    parts: list[str] = []
+    for c in cases:
+        if c.get("status") == "ok":
+            lat = (f"横向扫描步长 {float(c.get('step_y_m') or 0.0):g} m"
+                   if c.get("scan_y") else
+                   f"横向固定 y={float(c.get('y_fixed_m') or 0.0):g} m")
+            parts.append(
+                f"{c.get('name', '?')}（{int(c.get('axles') or 0)} 轴、"
+                f"总轴重 {float(c.get('total_load_N') or 0.0):g} N，"
+                f"纵向步长 {float(c.get('step_x_m') or 0.0):g} m，{lat}，"
+                f"方向 {c.get('direction', '?')}）")
+        else:
+            parts.append(f"{c.get('name', '?')}（工况非法，未扫描）")
+    txt = ("本节消费求解器已算出的车行道面单位荷载影响面 η，按显式车辆工况的"
+           "实际轴距/轮距逐位置叠加各轮载响应：每个轮位在真实坐标网格上做"
+           "**双线性插值**，不乘隐藏横向分布系数，峰值取决于给定扫描步长。")
+    if parts:
+        txt += " 本次车辆工况：" + "；".join(parts) + "。"
+    if n_tabs > 1:
+        txt += (f" 按「响应目标 × 车辆工况」共给出 {n_tabs} 张同源表，"
+                "逐表极值与 Tracer 见各表。")
+    return txt
+
+
+def _surface_vehicle_error_text(sv: dict[str, Any]) -> str:
+    """汇总实际轮位扫描的失败项；成功项仍保留，失败项不补 0。"""
+    items: list[str] = []
+    for c in (sv.get("cases") or []):
+        if c.get("status") != "ok":
+            items.append(f"{c.get('name', '?')}："
+                         f"{c.get('error', '车辆工况非法')}")
+    for t in (sv.get("targets") or []):
+        for r in (t.get("results") or []):
+            if r.get("status") != "ok":
+                items.append(f"{t.get('label', '?')} / {r.get('case', '?')}："
+                             f"{r.get('error', '未完成')}")
+    if not items:
+        return ""
+    show = "；".join(items[:4])
+    if len(items) > 4:
+        show += f"；…（共 {len(items)} 项）"
+    return ("未完成的实际轮位扫描项：" + show +
+            "。失败项不补零、不参与本表极值；已成功的工况仍按上表展示。")
 
 
 def _stage_paragraph(res: SolveResult) -> str:
@@ -2185,7 +2254,7 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     if res.stability:
         skip_fig.add(STABILITY_FIGURE_KEY)
     # 车行道面影响面包络图跟着「车行道面影响面」章走，通用循环里不重复。
-    if res.influence_surface:
+    if _surface_requested(res, model):
         skip_fig.add(SURFACE_FIGURE_KEY)
     # 索长迭代章只要内核给了段就出：连 ERROR 段（STATIC / 悬索桥找形）
     # 也要写明"本路径本来就没有外层迭代"，不能整章消失让人以为没算过。
@@ -2558,7 +2627,7 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     # 车行道面影响面（opt-in）：只有模型声明了 `lane_surface`（`*LANE_SURFACE_3D`）
     # 且内核真产出 `_surface.csv`，`res.influence_surface` 才非空。空 = 没请求，
     # 不出章、不补格点、不拿单车道 `*LANE_3D` 影响线冒充横向影响面。
-    if res.influence_surface:
+    if _surface_requested(res, model):
         blocks.append({"type": "h1", "text": "车行道面影响面"})
         _sf_tab = tabs.get(SURFACE_TABLE_KEY)
         if _sf_tab:
@@ -2619,6 +2688,44 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                 "坐标定位、不插值）或影响面求解器未编译（"
                 "`example_3d_influence_surface`）。错误原因见上一节说明，"
                 "不补 0、不插值。")})
+
+        # 实际轴列/轮位扫描（`solver_3d._adapt_surface_vehicle_cases` 已按
+        # 「响应目标 × 车辆工况」算好；这里只挂 `result_3d.tables()` 已整理
+        # 好的表，不重扫、不重算插值，也不做承载力/裂缝合格判定）。
+        _sv = res.surface_vehicle or {}
+        _veh_keys = [SURFACE_VEHICLE_TABLE_KEY]
+        _m = 2
+        while tabs.get(f"{SURFACE_VEHICLE_TABLE_KEY}_{_m}"):
+            _veh_keys.append(f"{SURFACE_VEHICLE_TABLE_KEY}_{_m}")
+            _m += 1
+        _veh_keys = [k for k in _veh_keys if tabs.get(k)]
+        if _veh_keys:
+            blocks.append({"type": "h2", "text": "实际轴列/轮位影响面扫描"})
+            blocks.append({"type": "p", "text": (
+                _surface_vehicle_paragraph(res, len(_veh_keys)))})
+            for _k in _veh_keys:
+                blocks.append({"type": "table", "key": _k})
+                blocks.append({"type": "note", "text": tabs[_k].get("note", "")})
+            blocks.append({"type": "note", "text": (
+                "扫描边界（本程序做到哪一步、没做到哪一步）："
+                "① **点轮位双线性插值**——轮载按实际轴距/轮距落在车行道面 η "
+                "网格上，非网格轮位由相邻格点双线性插值，峰值取决于给定"
+                "纵向/横向步长；"
+                "② 显式车辆工况不乘隐藏的横向分布系数/车道折减，并排列车须"
+                "由 `merge_lane_cases` 写出每个实际轮位；"
+                "③ **不含**有限尺寸轮迹面接触积分、悬架/轮胎接触、车桥耦合"
+                "与动力放大，也不做各车道独立纵向最不利位置优化；"
+                "④ 未与 Midas 移动荷载逐值对拍；"
+                "⑤ 本节只展示已算出的移动荷载响应极值与 Tracer，"
+                "**不自动判定承载力、裂缝或正常使用是否合格**。")})
+        _veh_err = _surface_vehicle_error_text(_sv)
+        if _veh_err:
+            blocks.append({"type": "note", "text": _veh_err})
+        elif _sv.get("status") in ("unavailable", "error"):
+            blocks.append({"type": "note", "text": (
+                "实际轴列/轮位扫描未完成："
+                + str(_sv.get("reason") or "未取得可用影响面")
+                + "。本次不补 0、不补表。")})
 
     if opt:
         from cable_opt import opt_table
