@@ -1897,24 +1897,39 @@ def _surface_vehicle_paragraph(res: SolveResult, n_tabs: int = 1) -> str:
     parts: list[str] = []
     for c in cases:
         if c.get("status") == "ok":
-            lat = (f"横向扫描步长 {float(c.get('step_y_m') or 0.0):g} m"
-                   if c.get("scan_y") else
-                   f"横向固定 y={float(c.get('y_fixed_m') or 0.0):g} m")
-            parts.append(
-                f"{c.get('name', '?')}（{int(c.get('axles') or 0)} 轴、"
-                f"总轴重 {float(c.get('total_load_N') or 0.0):g} N，"
-                f"纵向步长 {float(c.get('step_x_m') or 0.0):g} m，{lat}，"
-                f"方向 {c.get('direction', '?')}）")
+            if c.get("kind") == "independent_lanes":
+                lanes = c.get("lanes") or []
+                lane_txt = "、".join(
+                    f"{l.get('name', '?')}(y={float(l.get('y_fixed_m') or 0.0):g} m)"
+                    for l in lanes)
+                parts.append(
+                    f"{c.get('name', '?')}（多车道独立纵向分组，"
+                    f"{int(c.get('lane_count') or len(lanes))} 条车道：{lane_txt}，"
+                    f"总轴重 {float(c.get('total_load_N') or 0.0):g} N；"
+                    "各车道固定横向位置、独立取纵向最不利后叠加）")
+            else:
+                lat = (f"横向扫描步长 {float(c.get('step_y_m') or 0.0):g} m"
+                       if c.get("scan_y") else
+                       f"横向固定 y={float(c.get('y_fixed_m') or 0.0):g} m")
+                parts.append(
+                    f"{c.get('name', '?')}（{int(c.get('axles') or 0)} 轴、"
+                    f"总轴重 {float(c.get('total_load_N') or 0.0):g} N，"
+                    f"纵向步长 {float(c.get('step_x_m') or 0.0):g} m，{lat}，"
+                    f"方向 {c.get('direction', '?')}）")
         else:
             parts.append(f"{c.get('name', '?')}（工况非法，未扫描）")
     txt = ("本节消费求解器已算出的车行道面单位荷载影响面 η，按显式车辆工况的"
            "实际轴距/轮距逐位置叠加各轮载响应：每个轮位在真实坐标网格上做"
            "**双线性插值**，不乘隐藏横向分布系数，峰值取决于给定扫描步长。")
+    if any(c.get("kind") == "independent_lanes" for c in cases):
+        txt += (" 多车道独立纵向分组对每条固定横向位置的车道分别扫描，再按同一"
+                "响应目标线性叠加逐车道最不利包络；各车道控制车头位置可以不同，"
+                "不是同一纵向车头位置的同步车队，也不保证多响应分量并发。")
     if parts:
         txt += " 本次车辆工况：" + "；".join(parts) + "。"
     if n_tabs > 1:
-        txt += (f" 按「响应目标 × 车辆工况」共给出 {n_tabs} 张同源表，"
-                "逐表极值与 Tracer 见各表。")
+        txt += (f" 按「响应目标 × 车辆工况/分组」共给出 {n_tabs} 张同源表，"
+                "逐表极值与逐车道控制位置见各表。")
     return txt
 
 
@@ -2711,12 +2726,14 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                 "① **点轮位双线性插值**——轮载按实际轴距/轮距落在车行道面 η "
                 "网格上，非网格轮位由相邻格点双线性插值，峰值取决于给定"
                 "纵向/横向步长；"
-                "② 显式车辆工况不乘隐藏的横向分布系数/车道折减，并排列车须"
-                "由 `merge_lane_cases` 写出每个实际轮位；"
+                "② 显式车辆/车道工况不乘隐藏的横向分布系数/车道折减；同一纵向"
+                "车头基准的并排同步车队须由 `merge_lane_cases` 写出每个实际轮位，"
+                "多车道独立纵向分组则逐车道取自身最不利车头位置后线性叠加，"
+                "**不代表同一纵向位置的同步车队，也不保证不同响应分量并发**；"
                 "③ **不含**有限尺寸轮迹面接触积分、悬架/轮胎接触、车桥耦合"
-                "与动力放大，也不做各车道独立纵向最不利位置优化；"
+                "与动力放大；"
                 "④ 未与 Midas 移动荷载逐值对拍；"
-                "⑤ 本节只展示已算出的移动荷载响应极值与 Tracer，"
+                "⑤ 本节只展示已算出的移动荷载响应包络、逐车道控制位置与 Tracer，"
                 "**不自动判定承载力、裂缝或正常使用是否合格**。")})
         _veh_err = _surface_vehicle_error_text(_sv)
         if _veh_err:

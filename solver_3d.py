@@ -450,6 +450,7 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
     try:
         from influence_surface_2d import SurfaceVehicleCase
         import surface_load_3d
+        SurfaceLaneGroup = surface_load_3d.SurfaceLaneGroup
     except Exception as exc:  # noqa: BLE001
         res.surface_vehicle = {
             "status": "error", "reason": f"车辆扫描模块不可用：{exc}",
@@ -462,18 +463,54 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
     normalized: list[Any] = []
     case_meta: list[dict[str, Any]] = []
     for i, raw in enumerate(raw_cases):
+        is_group = (isinstance(raw, SurfaceLaneGroup)
+                    or (isinstance(raw, dict) and "lanes" in raw))
+        if is_group:
+            raw_name = (raw.name if isinstance(raw, SurfaceLaneGroup)
+                        else str(raw.get("name") or f"#{i + 1}"))
+            try:
+                g = (raw if isinstance(raw, SurfaceLaneGroup)
+                     else SurfaceLaneGroup.model_validate(raw))
+            except Exception as exc:  # noqa: BLE001
+                normalized.append(None)
+                case_meta.append({
+                    "index": i, "name": raw_name, "status": "error",
+                    "kind": "independent_lanes", "error": str(exc),
+                })
+                continue
+            normalized.append(("independent_lanes", g))
+            case_meta.append({
+                "index": i, "name": g.name, "status": "ok",
+                "kind": "independent_lanes", "lane_count": len(g.lanes),
+                "axles": sum(len(c.axles) for c in g.lanes),
+                "total_load_N": sum(float(a.load_N)
+                                    for c in g.lanes for a in c.axles),
+                "lanes": [{
+                    "name": c.name, "y_fixed_m": float(c.y_fixed_m),
+                    "direction": c.direction, "step_x_m": float(c.step_x_m),
+                    "speed_mps": float(c.speed_mps), "axles": len(c.axles),
+                    "total_load_N": sum(float(a.load_N) for a in c.axles),
+                    "definition": c.model_dump(mode="json"),
+                } for c in g.lanes],
+                "definition": g.model_dump(mode="json"),
+            })
+            continue
         try:
             c = raw if isinstance(raw, SurfaceVehicleCase) else SurfaceVehicleCase.model_validate(raw)
         except Exception as exc:  # noqa: BLE001
+            raw_name = (str(raw.get("name"))
+                        if isinstance(raw, dict) and raw.get("name")
+                        else f"#{i + 1}")
             normalized.append(None)
             case_meta.append({
-                "index": i, "name": f"#{i + 1}", "status": "error",
-                "error": str(exc),
+                "index": i, "name": raw_name, "status": "error",
+                "kind": "single_vehicle", "error": str(exc),
             })
             continue
-        normalized.append(c)
+        normalized.append(("single_vehicle", c))
         case_meta.append({
             "index": i, "name": c.name, "status": "ok",
+            "kind": "single_vehicle",
             "axles": len(c.axles),
             "total_load_N": sum(float(a.load_N) for a in c.axles),
             "step_x_m": float(c.step_x_m), "step_y_m": float(c.step_y_m),
@@ -486,7 +523,8 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
     targets = [t for t in (sf.get("targets") or [])
                if t.get("status") == "ok" and t.get("values")]
     base = {
-        "source": "surface_load_3d.vehicle_effects(3D *LANE_SURFACE_3D eta)",
+        "source": ("surface_load_3d.vehicle_effects / independent_lane_effects "
+                   "(3D *LANE_SURFACE_3D eta)"),
         "cases": case_meta, "n_cases": len(case_meta),
     }
     if sf.get("status") != "ok" or not targets:
@@ -514,20 +552,30 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
             if c is None:
                 err = case_meta[i].get("error", "车辆工况非法")
                 results.append({"case": name, "case_index": i,
+                                "kind": case_meta[i].get("kind", ""),
                                 "status": "error", "effects": None, "error": err})
                 errors.append(f"{label}/{name}: {err}")
                 n_err += 1
                 continue
+            kind, obj = c
             try:
-                eff = surface_load_3d.vehicle_effects(
-                    target["values"], x_nodes, y_nodes, node_xy, c, label=label)
+                if kind == "independent_lanes":
+                    eff = surface_load_3d.independent_lane_effects(
+                        target["values"], x_nodes, y_nodes, node_xy, obj,
+                        label=label)
+                else:
+                    eff = surface_load_3d.vehicle_effects(
+                        target["values"], x_nodes, y_nodes, node_xy, obj,
+                        label=label)
             except Exception as exc:  # noqa: BLE001
                 results.append({"case": name, "case_index": i,
+                                "kind": kind,
                                 "status": "error", "effects": None, "error": str(exc)})
                 errors.append(f"{label}/{name}: {exc}")
                 n_err += 1
             else:
                 results.append({"case": name, "case_index": i,
+                                "kind": kind,
                                 "status": "ok", "effects": eff, "error": ""})
                 n_ok += 1
         target_results.append({

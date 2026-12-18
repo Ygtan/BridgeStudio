@@ -233,6 +233,67 @@ def offline_checks() -> None:
           == ["surface_vehicle_table"]
           and len(tabs3["surface_vehicle_table"].get("rows") or []) == 2)
 
+    print("[4b] 多车道独立纵向分组：主链、表与边界")
+    res4 = _synthetic_result(m, x_ids, y_ids, node_xy, n_targets=2)
+    m_grp = m.model_copy(deep=True)
+    group = SL.SurfaceLaneGroup(name="ML_INDEP", lanes=[
+        _case_fixed("LANE_A", 1.5), _case_fixed("LANE_B", -1.5)])
+    m_grp.surface_vehicle_cases = [group]
+    solver_3d._adapt_surface_vehicle_cases(m_grp, res4)
+    sv4 = res4.surface_vehicle
+    check("独立车道分组经 solver_3d 适配：kind/effects 非同步、2 目标 ok",
+          sv4.get("status") == "ok" and sv4.get("n_ok") == 2
+          and sv4.get("n_error") == 0
+          and sv4["cases"][0].get("kind") == "independent_lanes"
+          and sv4["cases"][0].get("lane_count") == 2
+          and all(r["status"] == "ok"
+                  and r["effects"].get("mode") == "independent_longitudinal_lanes"
+                  and r["effects"].get("simultaneous_positions") is False
+                  for t in sv4["targets"] for r in t["results"]))
+    vals0 = res4.influence_surface["targets"][0]["values"]
+    manual_a = SL.vehicle_effects(vals0, x_ids, y_ids, node_xy, group.lanes[0])
+    manual_b = SL.vehicle_effects(vals0, x_ids, y_ids, node_xy, group.lanes[1])
+    got4 = sv4["targets"][0]["results"][0]["effects"]
+    check("独立分组 max/min = 逐车道 vehicle_effects 包络之和（逐值一致）",
+          close(got4["max_N"], manual_a["max_N"] + manual_b["max_N"])
+          and close(got4["min_N"], manual_a["min_N"] + manual_b["min_N"])
+          and [l["x_max"] for l in got4["lanes"]]
+          == [manual_a["x_max"], manual_b["x_max"]]
+          and got4["total_load_N"] == 400e3
+          and got4["n_lanes"] == 2)
+    tabs4 = res4.tables(m_grp)
+    vk4 = [k for k in tabs4 if k.startswith("surface_vehicle_table")]
+    vt4 = tabs4.get("surface_vehicle_table") or {}
+    ex4 = vt4.get("extrema") or {}
+    check("独立分组生成 2 张同源表：逐车道行+合计行，extrema 标明非同步",
+          vk4 == ["surface_vehicle_table", "surface_vehicle_table_2"]
+          and len(vt4.get("rows") or []) == 3
+          and "多车道独立纵向最不利叠加" in str(vt4.get("title"))
+          and "ML_INDEP" in str(vt4.get("title"))
+          and ex4.get("simultaneous_positions") is False
+          and ex4.get("lanes") == 2
+          and "不是同一纵向车头位置的同步车队" in str(vt4.get("note")))
+    res5 = _synthetic_result(m, x_ids, y_ids, node_xy, n_targets=1)
+    m_badgrp = m.model_copy(deep=True)
+    m_badgrp.surface_vehicle_cases = [
+        _case_fixed("GOOD"),
+        {"name": "BAD_GRP", "lanes": [{
+            "name": "S", "axles": [{"load_N": 1.0}],
+            "step_x_m": 1.0, "step_y_m": 1.0,
+            "scan_y": True, "y_fixed_m": 0.0}]},
+    ]
+    solver_3d._adapt_surface_vehicle_cases(m_badgrp, res5)
+    sv5 = res5.surface_vehicle
+    rr5 = sv5["targets"][0]["results"]
+    check("非法独立分组按项记 error、合法工况保留（partial，不补零）",
+          sv5.get("status") == "partial" and sv5.get("n_ok") == 1
+          and sv5.get("n_error") == 1
+          and sv5["cases"][1].get("name") == "BAD_GRP"
+          and rr5[0].get("status") == "ok" and rr5[0].get("effects")
+          and rr5[1].get("status") == "error"
+          and rr5[1].get("effects") is None
+          and "scan_y" in str(rr5[1].get("error") or ""))
+
     print("[5] 报告章节与 HTML/DOCX/CSV 四出口")
     with tempfile.TemporaryDirectory(prefix="bs_svpipe_report_") as td:
         out = Path(td)
@@ -276,6 +337,34 @@ def offline_checks() -> None:
               and csv_body.count("最大") == 4 and csv_body.count("最小") == 4
               and "车头 x (m)" in csv_body and "车头 y (m)" in csv_body)
 
+        rep_grp = R.build_document(res4, m_grp, project="独立纵向叠加", out_dir=out)
+        h2g = [b.get("text") for b in rep_grp.blocks if b.get("type") == "h2"]
+        pg = " ".join(str(b.get("text")) for b in rep_grp.blocks
+                       if b.get("type") in ("p", "note"))
+        grp_sec = next((i for i, b in enumerate(rep_grp.blocks)
+                        if b.get("type") == "h2"
+                        and "实际轴列/轮位影响面扫描" in str(b.get("text"))), -1)
+        grp_tabs: list[str] = []
+        for b in rep_grp.blocks[grp_sec + 1:]:
+            if b.get("type") in ("h1", "h2"):
+                break
+            if b.get("type") == "table":
+                grp_tabs.append(str(b.get("key")))
+        gpaths = R.write_all(rep_grp, out / "exports_grp", stem="veh3d_grp", pdf=False)
+        ghtml = Path(gpaths["html"]).read_text(encoding="utf-8")
+        gdx = docx_text(Path(gpaths["docx"]))
+        check("报告独立纵向分组：标题/边界/非同步声明进入 HTML/DOCX 与表格顺序",
+              "实际轴列/轮位影响面扫描" in h2g
+              and grp_tabs == vk4
+              and "ML_INDEP" in pg and "多车道独立纵向分组" in pg
+              and "不是同一纵向车头位置" in pg
+              and all(s in ghtml for s in ("多车道独立纵向最不利叠加", "ML_INDEP",
+                                           "不是同一纵向车头位置", "不自动判定承载力"))
+              and all(s in gdx for s in ("多车道独立纵向最不利叠加", "ML_INDEP",
+                                         "不是同一纵向车头位置", "不自动判定承载力"))
+              and "校核完成" not in ghtml and "验算通过" not in ghtml
+              and "校核完成" not in gdx and "验算通过" not in gdx)
+
         rep_part = R.build_document(res3, m_part, project="部分失败", out_dir=out)
         ptext = " ".join(str(b.get("text")) for b in rep_part.blocks
                          if b.get("type") in ("p", "note"))
@@ -304,8 +393,10 @@ def kernel_checks() -> None:
                     Influence3D(node=target_q.id, dof=3)]
     case_fixed = _case_fixed("MID_FIXED", 1.5)
     case_scan = _case_scan("SINGLE_SCAN")
+    case_group = SL.SurfaceLaneGroup(name="ML_REAL", lanes=[
+        _case_fixed("LANE_L", 1.5), _case_fixed("LANE_R", -1.5)])
     dat0 = m.to_dat()
-    m.surface_vehicle_cases = [case_fixed, case_scan]
+    m.surface_vehicle_cases = [case_fixed, case_scan, case_group]
     dat1 = m.to_dat()
     check("真实模型：登记车辆工况后 .dat 仍逐字节不变", dat0 == dat1)
 
@@ -314,10 +405,10 @@ def kernel_checks() -> None:
         res = solver_3d.solve(m, out_dir=out, dat_name="veh_pipeline.dat")
         sf = res.influence_surface or {}
         sv = res.surface_vehicle or {}
-        check("真实求解同时产出影响面与实际轮位扫描（2 目标 × 2 车型）",
+        check("真实求解同时产出影响面与实际轮位扫描（2 目标 × 2 车型 + 1 独立车道分组）",
               sf.get("status") == "ok" and sf.get("n_ok") == 2
-              and sv.get("status") == "ok" and sv.get("n_ok") == 4
-              and sv.get("n_error") == 0 and sv.get("n_cases") == 2,
+              and sv.get("status") == "ok" and sv.get("n_ok") == 6
+              and sv.get("n_error") == 0 and sv.get("n_cases") == 3,
               f"sf={sf.get('status')} sv={sv.get('status')} ok={sv.get('n_ok')}")
         got = sv["targets"][0]["results"][0]["effects"]
         manual = SL.vehicle_effects(
@@ -328,11 +419,23 @@ def kernel_checks() -> None:
               and close(got["x_max"], manual["x_max"])
               and close(got["y_max"], 1.5)
               and got["tracer"] == manual["tracer"])
+        got_g = sv["targets"][0]["results"][2]["effects"]
+        manual_g = SL.independent_lane_effects(
+            sf["targets"][0]["values"], x_ids, y_ids, node_xy, case_group)
+        check("真实影响面独立车道分组极值 = 逐车道包络之和且非同步",
+              got_g.get("mode") == "independent_longitudinal_lanes"
+              and got_g.get("simultaneous_positions") is False
+              and got_g.get("n_lanes") == 2
+              and close(got_g["max_N"], manual_g["max_N"])
+              and close(got_g["min_N"], manual_g["min_N"]))
         tabs = res.tables(m)
         vkeys = [k for k in tabs if k.startswith("surface_vehicle_table")]
-        check("真实结果生成 4 张实际轮位表",
-              vkeys == ["surface_vehicle_table", "surface_vehicle_table_2",
-                        "surface_vehicle_table_3", "surface_vehicle_table_4"],
+        check("真实结果生成 6 张实际轮位表（含独立车道分组）",
+              vkeys == [f"surface_vehicle_table{'' if i == 1 else '_' + str(i)}"
+                        for i in range(1, 7)]
+              and len(tabs["surface_vehicle_table_3"].get("rows") or []) == 3
+              and "多车道独立纵向最不利叠加" in str(
+                  tabs["surface_vehicle_table_3"].get("title")),
               str(vkeys))
         rep = R.build_document(res, m, project="真实实际轮位扫描", out_dir=out)
         h2 = [b.get("text") for b in rep.blocks if b.get("type") == "h2"]
@@ -351,11 +454,13 @@ def kernel_checks() -> None:
         dx = docx_text(Path(paths["docx"]))
         # 整份真实报告另有既有的「承载力计算书」章，不能把那里的既有文字
         # 当成本小节自动判定；只对本小节正文/表注检查“不自动判定”。
-        check("真实报告挂上实际轮位小节且三出口含车型与边界",
+        check("真实报告挂上实际轮位小节且三出口含车型/独立分组与边界",
               "实际轴列/轮位影响面扫描" in h2
               and all(s in html for s in ("MID_FIXED", "SINGLE_SCAN",
+                                          "ML_REAL", "多车道独立纵向最不利叠加",
                                           "不自动判定承载力"))
               and all(s in dx for s in ("MID_FIXED", "SINGLE_SCAN",
+                                         "ML_REAL", "多车道独立纵向最不利叠加",
                                          "不自动判定承载力"))
               and all(s in sec_all for s in ("双线性插值", "不自动判定承载力"))
               and "校核完成" not in sec_all and "验算通过" not in sec_all)

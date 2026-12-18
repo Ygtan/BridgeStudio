@@ -54,6 +54,23 @@ def grid_data():
     return values, x_nodes, y_nodes, node_xy
 
 
+def shifted_grid():
+    """三条横向车道各自在不同纵向位置达到峰值，用于区分独立/同步叠加。"""
+    x_nodes = [101, 102, 103, 104, 105]
+    y_nodes = [201, 202, 203]
+    node_xy = {
+        101: (0.0, 0.0), 102: (1.0, 0.0), 103: (2.0, 0.0),
+        104: (3.0, 0.0), 105: (4.0, 0.0),
+        201: (0.0, -2.0), 202: (0.0, 0.0), 203: (0.0, 2.0),
+    }
+    prof = {201: [0.0, 1.0, 0.0, 0.0, 0.0],
+            202: [0.0, 0.0, 1.0, 0.0, 0.0],
+            203: [0.0, 0.0, 0.0, 1.0, 0.0]}
+    values = {(xn, yn): prof[yn][i]
+              for i, xn in enumerate(x_nodes) for yn in y_nodes}
+    return values, x_nodes, y_nodes, node_xy
+
+
 def offline_checks() -> None:
     print("[1] 3D 节点编号影响面 → 真实坐标网格")
     values, x_nodes, y_nodes, node_xy = grid_data()
@@ -140,6 +157,46 @@ def offline_checks() -> None:
           and raises(lambda: SL.merge_lane_cases([l1, l2], lateral_offsets_m=(0.0,)), "数量")
           and raises(lambda: SL.merge_lane_cases([l1, l2], lateral_offsets_m=(0.0, math.inf)), "有限"))
 
+    print("[3b] 多车道独立纵向最不利叠加包络（与同一车头同步车队区分）")
+    v2, x2, y2, xy2 = shifted_grid()
+    l1s, l2s = lane_case("L1", -2.0), lane_case("L2", 2.0)
+    grp = SL.SurfaceLaneGroup(name="ML_INDEP", lanes=[l1s, l2s])
+    ind = SL.independent_lane_effects(v2, x2, y2, xy2, grp)
+    check("两车道独立扫描：各自峰值在 x=1/3 m，线性叠加 max=200 kN",
+          ind.get("mode") == "independent_longitudinal_lanes"
+          and ind.get("simultaneous_positions") is False
+          and ind.get("n_lanes") == 2
+          and close(ind["max_N"], 200e3)
+          and [l["x_max"] for l in ind["lanes"]] == [1.0, 3.0]
+          and [c["x"] for c in ind["max_controls"]] == [1.0, 3.0]
+          and close(ind["min_N"], 0.0))
+    sync = SL.merge_lane_cases([l1s, l2s], name="ML_SYNC")
+    eff_sync = SL.vehicle_effects(v2, x2, y2, xy2, sync)
+    check("同一纵向车头同步并排 max=100 kN，严格小于独立叠加 200 kN",
+          close(eff_sync["max_N"], 100e3)
+          and eff_sync["max_N"] < ind["max_N"] - 1.0)
+    itab = SL.independent_lane_table(ind)
+    check("independent_lane_table 给逐车道行+合计行并声明非同步/非并发边界",
+          len(itab.get("rows") or []) == 3
+          and itab["rows"][-1][0] == "合计（独立叠加）"
+          and "不是同一纵向车头位置的同步车队" in itab.get("note", "")
+          and "不乘隐藏横向分布系数" in itab.get("note", "")
+          and SL.vehicle_table(ind) == {}
+          and SL.independent_lane_table(eff_t) == {})
+    check("独立车道分组拒绝横向扫描/重名/空名/未知字段与非分组输入",
+          raises(lambda: SL.SurfaceLaneGroup(name="G", lanes=[
+              lane_case("S", 0.0).model_copy(update={"scan_y": True}), l2s]), "scan_y")
+          and raises(lambda: SL.SurfaceLaneGroup(name="G", lanes=[
+              lane_case("L1", -2.0), lane_case("L1", 2.0)]), "重复")
+          and raises(lambda: SL.SurfaceLaneGroup(name="  ", lanes=[l1s]), "不能为空")
+          and raises(lambda: SL.SurfaceLaneGroup(
+              name="G", lanes=[l1s], extra_key=1), "extra")
+          and raises(lambda: SL.independent_lane_effects(
+              v2, x2, y2, xy2, {"name": "G"}), "需要")
+          and close(SL.independent_lane_effects(
+              v2, x2, y2, xy2, {"name": "DICT", "lanes": [l1s, l2s]})["max_N"],
+              200e3))
+
     print("[4] Midas 车面中心/轮距定位修正")
     veh = mm.MidasVehicle(
         name="V", code=3, load_num=1, vehicle_type="T",
@@ -221,6 +278,25 @@ def kernel_checks() -> None:
               and len(eff["tracer"]) == 31
               and all(eff["tracer"][i + 1][0] > eff["tracer"][i][0]
                       for i in range(len(eff["tracer"]) - 1)))
+        grp = SL.SurfaceLaneGroup(name="ML_REAL", lanes=[
+            SurfaceVehicleCase(
+                name="LEFT", axles=[SurfaceAxle(load_N=100e3)],
+                step_x_m=1.0, step_y_m=1.0, scan_y=False,
+                y_fixed_m=-1.5, direction="FORWARD"),
+            SurfaceVehicleCase(
+                name="RIGHT", axles=[SurfaceAxle(load_N=100e3)],
+                step_x_m=1.0, step_y_m=1.0, scan_y=False,
+                y_fixed_m=1.5, direction="FORWARD"),
+        ])
+        ind_r = SL.independent_lane_effects(vals, x_ids, y_ids, node_xy, grp)
+        manual_r = sum(
+            100e3 * surf.eta_at(l["x_max"], l["y_fixed_m"])
+            for l in ind_r["lanes"])
+        check("真实影响面上多车道独立纵向叠加 = 逐车道最不利手算之和且标明非同步",
+              close(ind_r["max_N"], manual_r)
+              and ind_r["simultaneous_positions"] is False
+              and ind_r["n_lanes"] == 2
+              and [l["y_fixed_m"] for l in ind_r["lanes"]] == [-1.5, 1.5])
 
 
 def main() -> int:

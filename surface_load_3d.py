@@ -26,11 +26,14 @@
    基准一致才可比；施工阶段模型的影响面基准要另行说明。
 
 本模块另有 ``surface_from_nodes()`` / ``vehicle_effects()`` /
-``merge_lane_cases()``：把 3D ``*LANE_SURFACE_3D`` 的节点编号影响面还原成
-真实坐标网格，按 ``SurfaceVehicleCase`` 的实际轴距/轮距在不同轮位做双线性
-插值扫描，并支持显式横向偏移的多车道并排列车。该路径不乘任何隐藏的
-``lane_count/reduction`` 横向分布系数，仍不等于轮迹面接触积分、车桥耦合或
-Midas 对拍。
+``merge_lane_cases()`` / ``independent_lane_effects()``：把 3D
+``*LANE_SURFACE_3D`` 的节点编号影响面还原成真实坐标网格，按
+``SurfaceVehicleCase`` 的实际轴距/轮距在不同轮位做双线性插值扫描。
+``merge_lane_cases()`` 把多条固定车道合并为共用同一纵向车头基准的并排
+车队；``independent_lane_effects()`` 则让每条固定横向位置的车道各自取
+纵向最不利车头位置后线性叠加包络（不是同一纵向位置的同步车队，也不保证
+多响应分量并发）。该路径不乘任何隐藏的 ``lane_count/reduction`` 横向分布
+系数，仍不等于轮迹面接触积分、车桥耦合或 Midas 对拍。
 """
 
 from __future__ import annotations
@@ -38,8 +41,67 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping, Sequence
 
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
 from influence_surface_2d import (InfluenceSurface2D, SurfaceAxle,
                                   SurfaceVehicleCase, scan_surface)
+
+
+class SurfaceLaneGroup(BaseModel):
+    """多条固定横向位置车道的独立纵向最不利叠加分组。
+
+    每条车道必须是 ``scan_y=False``（横向位置固定）；各车道可各自设置
+    轴列、方向与纵向步长。独立模式在求解时逐车道扫描，再把同一响应目标
+    的逐车道最不利包络线性叠加，不代表同一纵向车头位置的同步车队。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    lanes: list[SurfaceVehicleCase] = Field(min_length=1)
+
+    @field_validator("name")
+    @classmethod
+    def _nonempty_name(cls, v: str) -> str:
+        s = str(v).strip()
+        if not s:
+            raise ValueError("车道分组 name 不能为空")
+        return s
+
+    @model_validator(mode="after")
+    def _check_lanes(self) -> "SurfaceLaneGroup":
+        names: list[str] = []
+        for i, c in enumerate(self.lanes):
+            if c.scan_y:
+                raise ValueError(
+                    f"lane[{i}] {c.name!r} 开启了 scan_y；独立纵向叠加要求每条"
+                    "车道固定横向位置（scan_y=False）")
+            names.append(c.name)
+        dup = sorted({n for n in names if names.count(n) > 1})
+        if dup:
+            raise ValueError(f"车道分组内 lane 名称重复：{dup}")
+        return self
+
+
+def _as_lane_group(group: Any) -> SurfaceLaneGroup:
+    """接受 SurfaceLaneGroup / 含 lanes 的分组对象 / 车道工况序列。"""
+    if isinstance(group, SurfaceLaneGroup):
+        return group
+    if isinstance(group, Mapping) and "lanes" in group:
+        try:
+            return SurfaceLaneGroup.model_validate(group)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"车道分组格式非法：{exc}") from exc
+    if isinstance(group, Sequence) and not isinstance(group, (str, bytes)):
+        try:
+            lanes = [c if isinstance(c, SurfaceVehicleCase)
+                     else SurfaceVehicleCase.model_validate(c) for c in group]
+            return SurfaceLaneGroup(name="INDEPENDENT_LANES", lanes=lanes)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"车道分组格式非法：{exc}") from exc
+    raise ValueError(
+        "independent_lane_effects 需要 SurfaceLaneGroup、含 lanes 的分组对象"
+        "或车道工况序列")
 
 
 def _series(values: dict[tuple[int, int], float], y_node: int,
@@ -318,9 +380,85 @@ def merge_lane_cases(
         speed_mps=speed, direction=objs[0].direction)
 
 
+def independent_lane_effects(
+    values: Mapping[tuple[int, int], float],
+    x_nodes: Sequence[int], y_nodes: Sequence[int],
+    node_xy: Mapping[Any, Any],
+    group: SurfaceLaneGroup | Mapping[str, Any] | Sequence[Any],
+    *, label: str = "SURFACE_3D",
+) -> dict[str, Any]:
+    """多车道独立纵向最不利叠加包络（实际轮位，线性叠加）。
+
+    每条车道固定横向位置（``scan_y=False``），各自在 3D 影响面上独立扫描
+    车头纵向位置取极值，再把同一响应目标的逐车道最大/最小值线性相加。
+    在给定离散扫描位置与线性响应前提下，独立布置的 max/min 包络就是
+    Σmax/Σmin；它不是所有车道共用同一纵向车头位置的同步车队（同步车队
+    用 ``merge_lane_cases`` 合并后调用 ``vehicle_effects``），也不保证不同
+    响应分量之间的并发性。
+    """
+    obj = _as_lane_group(group)
+    lanes: list[dict[str, Any]] = []
+    for i, c in enumerate(obj.lanes):
+        try:
+            eff = vehicle_effects(
+                values, x_nodes, y_nodes, node_xy, c, label=label)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"车道 {c.name!r} 扫描失败：{exc}") from exc
+        lanes.append({
+            "lane_index": i,
+            "name": c.name,
+            "y_fixed_m": float(c.y_fixed_m),
+            "direction": c.direction,
+            "step_x_m": float(c.step_x_m),
+            "speed_mps": float(c.speed_mps),
+            "axles": int(eff["axles"]),
+            "total_load_N": float(eff["total_load_N"]),
+            "max_N": float(eff["max_N"]),
+            "x_max": float(eff["x_max"]),
+            "y_max": float(eff["y_max"]),
+            "min_N": float(eff["min_N"]),
+            "x_min": float(eff["x_min"]),
+            "y_min": float(eff["y_min"]),
+            "tracer": eff["tracer"],
+        })
+    total_load = sum(l["total_load_N"] for l in lanes)
+    max_total = sum(l["max_N"] for l in lanes)
+    min_total = sum(l["min_N"] for l in lanes)
+    if not all(math.isfinite(v) for v in (total_load, max_total, min_total)):
+        raise ValueError("多车道独立纵向叠加结果含非有限值")
+    return {
+        "status": "ok",
+        "name": obj.name,
+        "mode": "independent_longitudinal_lanes",
+        "simultaneous_positions": False,
+        "n_lanes": len(lanes),
+        "axles": sum(l["axles"] for l in lanes),
+        "total_load_N": total_load,
+        "max_N": max_total,
+        "min_N": min_total,
+        "lanes": lanes,
+        "max_controls": [
+            {"lane": l["name"], "x": l["x_max"], "y": l["y_max"],
+             "value": l["max_N"]} for l in lanes],
+        "min_controls": [
+            {"lane": l["name"], "x": l["x_min"], "y": l["y_min"],
+             "value": l["min_N"]} for l in lanes],
+        "interpolation": "bilinear_on_3d_lane_surface_eta",
+        "scope": "independent_longitudinal_lane_envelope_no_lateral_distribution_factor",
+        "source": "surface_load_3d.independent_lane_effects(3D *LANE_SURFACE_3D eta)",
+        "note": (
+            "各车道固定在自身横向位置独立取纵向最不利车头位置后线性叠加；"
+            "不是同一纵向车头位置的同步车队，也不保证不同响应分量之间并发。"
+            "点轮位双线性插值，不乘隐藏横向分布系数，不含轮迹面接触积分、"
+            "车桥耦合，不等同 Midas 对拍。"),
+    }
+
+
 def vehicle_table(eff: dict[str, Any]) -> dict[str, Any]:
     """实际轴列/轮位影响面扫描的极值与位置表物料。"""
-    if not eff or "max_N" not in eff:
+    if (not eff or eff.get("mode") == "independent_longitudinal_lanes"
+            or not all(k in eff for k in ("max_N", "x_max", "y_max",
+                                          "min_N", "x_min", "y_min"))):
         return {}
     rows = [
         ["最大", f"{float(eff['max_N']):.6g}",
@@ -338,6 +476,45 @@ def vehicle_table(eff: dict[str, Any]) -> dict[str, Any]:
             f"横向{'扫描步长 ' + format(float(eff.get('step_y_m', 0)), '.3g') + ' m' if eff.get('scan_y') else '位置固定'}；"
             "按实际轴距/轮距在 3D 影响面网格上双线性插值，峰值取决于扫描步长，"
             "不乘隐藏横向分布系数；不含轮迹面接触积分、车桥耦合，不等同 Midas 对拍。"),
+    }
+
+
+def independent_lane_table(eff: dict[str, Any]) -> dict[str, Any]:
+    """多车道独立纵向最不利叠加包络表物料（逐车道控制位置 + 合计行）。"""
+    if (not eff
+            or eff.get("mode") != "independent_longitudinal_lanes"
+            or not eff.get("lanes")):
+        return {}
+    rows: list[list[str]] = []
+    for l in eff["lanes"]:
+        rows.append([
+            str(l.get("name", "?")),
+            f"{float(l['y_fixed_m']):.3f}",
+            str(l.get("direction", "")),
+            f"{float(l['total_load_N']):.6g}",
+            f"{float(l['max_N']):.6g}",
+            f"{float(l['x_max']):.3f}",
+            f"{float(l['min_N']):.6g}",
+            f"{float(l['x_min']):.3f}",
+        ])
+    rows.append([
+        "合计（独立叠加）", "—", "—",
+        f"{float(eff['total_load_N']):.6g}",
+        f"{float(eff['max_N']):.6g}", "逐车道独立",
+        f"{float(eff['min_N']):.6g}", "逐车道独立",
+    ])
+    return {
+        "title": "多车道独立纵向最不利叠加包络（实际轮位）",
+        "headers": ["车道", "横向中心 y (m)", "方向", "总轴重 (N)",
+                    "最大响应", "控制 x_max (m)", "最小响应", "控制 x_min (m)"],
+        "rows": rows,
+        "note": (
+            f"{len(eff['lanes'])} 条独立车道，总轴重 {float(eff['total_load_N']):g} N；"
+            "每条车道固定在自己的横向位置，独立扫描取纵向最不利车头位置后再"
+            "线性叠加，合计行不是同一纵向车头位置的同步车队，也不保证不同"
+            "响应分量之间并发；峰值取决于各车道给定扫描步长。按实际轴距/"
+            "轮距在 3D 影响面网格上双线性插值，不乘隐藏横向分布系数；不含"
+            "有限轮迹面接触积分、车桥耦合，不等同 Midas 对拍。"),
     }
 
 

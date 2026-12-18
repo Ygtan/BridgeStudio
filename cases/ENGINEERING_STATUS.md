@@ -4293,3 +4293,38 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     边界：仍是点轮位双线性插值，不含有限轮迹面积分、车桥耦合、各车道独立
     纵向最不利位置优化或 Midas 移动荷载逐值对拍；报告只消费已算扫描结果，
     不重新求解，也不自动给出承载力、裂缝或正常使用合格判定。
+
+97. **【阶段 2 第十九批：3D 多车道独立纵向最不利叠加（2026-12-18）】**
+
+    `surface_load_3d.py` 新增 `SurfaceLaneGroup(name, lanes)`、
+    `independent_lane_effects()` 与 `independent_lane_table()`。每条车道固定
+    横向位置（`scan_y=False`，组内名称不可重复），各车道可独立设置轴列、方向
+    与纵向步长；求解时逐车道在 3D 车行道面 η 上扫描自身纵向最不利车头位置，
+    再按同一响应目标线性叠加 max/min（`mode=independent_longitudinal_lanes`、
+    `simultaneous_positions=False`、`max_controls/min_controls`、逐车道 Tracer）。
+    它与 `merge_lane_cases()` 的“同一纵向车头基准同步并排车队”严格区分：
+    独立叠加是包络，不是同步车队，也不保证不同响应分量并发；同样不乘隐藏
+    的 `lane_count/reduction` 横向分布系数。
+
+    `ModelSpec3D.surface_vehicle_cases` 现同时接受 `SurfaceVehicleCase` 与
+    `SurfaceLaneGroup`（或含 `lanes` 的 dict），仍为 Python-only、不写 `.dat`。
+    `solver_3d._adapt_surface_vehicle_cases()` 对分组调用
+    `independent_lane_effects()`，结果项带 `kind=independent_lanes`；非法分组
+    （如 `scan_y=True`、重名、未知字段）按项记错、成功项保留（`partial`），不
+    补零。`result_3d.tables()` 生成逐车道控制 + 合计行的同源表（表键仍为
+    `surface_vehicle_table` 及 `_2/_3…`），`report_3d` 在「实际轴列/轮位影响面
+    扫描」小节展示「多车道独立纵向最不利叠加」表、逐车道 `x_max/x_min` 与
+    非同步/非并发边界；仍不自动判定承载力、裂缝或正常使用合格。
+
+    验证：`cases/verify_surface_vehicle_3d.py` 离线 **15/15**、本机真跑 **18/18**
+    （三条车道各在不同 x 达峰的合成影响面：独立叠加 max=200 kN，而同步并排
+    仅 100 kN；真实 7×5 影响面独立叠加与逐车道手算之和一致）。
+    `cases/verify_surface_vehicle_pipeline_3d.py` 离线 **25/25**、本机真跑
+    **31/31**（2 响应目标 × 2 单车况 + 1 独立车道分组 = 6 张表；分组表 3 行
+    （2 车道 + 合计）、HTML/DOCX/CSV ZIP 含分组标题与非同步边界、非法分组
+    partial 不补零）。既有报告 149/149、求解器 72/72、可选项可达性 153/153、
+    能力矩阵 393/393 与 Midas 移动荷载/板壳守卫继续通过。
+
+    边界：点轮位双线性插值，不含有限轮迹面接触积分、悬架/轮胎接触、车桥
+    耦合或 Midas 移动荷载逐值对拍；独立纵向叠加仅对同一响应目标的线性叠加
+    包络成立，不构成多响应分量并发状态。
