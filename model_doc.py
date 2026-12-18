@@ -279,6 +279,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "stage_tension_e": 0.0,             # 端部偏心 m，形心上方为正
         "stage_tension_loss": 1.0,          # 总损失系数（非规范分项损失）
         "stage_tension_s": 0.0,             # 曲线筋矢高 m，0 = 直线筋
+        # 空 = 用 stage_tension_loss。非空 = PrestressLoss3D JSON（*PRESTRESS_LOSS
+        # + LOSSREF=1，JTG 3362 §6.2 分项损失）；与总损失系数互斥。
+        "stage_loss_json": "",
     },
     "cable_stayed": {
         "Lm": 200.0, "Ls": 80.0, "Ht": 60.0,
@@ -658,6 +661,15 @@ FIELDS: dict[str, list[list[Field]]] = {
             {"key": "stage_tension_s", "label": "曲线筋矢高 s (m，0 = 直线筋)",
              "type": "float", "min": -2.0, "max": 2.0, "step": 0.05,
              "when": lambda p: p.get("staged")},
+        ],
+        [
+            {"key": "stage_loss_json",
+             "label": "分项损失参数 JSON（留空 = 用总损失系数）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "JTG 3362-2018 §6.2 的 σl1~σl6 参数（键名同 "
+                     "PrestressLoss3D）；填了就把「总损失系数」留 1.0，"
+                     "两者互斥；只作用于逐跨张拉阶段束。"},
         ],
     ],
     "cable_stayed": [
@@ -1826,6 +1838,18 @@ class ModelDoc:
 
         p = self.params
         lane_ys = _parse_lane_ys_text(str(p.get("lane_ys") or ""))
+        raw_loss = str(p.get("stage_loss_json") or "").strip()
+        loss_table = None
+        if raw_loss:
+            from model_spec_3d import PrestressLoss3D
+
+            try:
+                obj = json.loads(raw_loss)
+            except Exception as e:                   # noqa: BLE001
+                raise ValueError(f"stage_loss_json JSON 解析失败：{e}") from e
+            if not isinstance(obj, dict):
+                raise ValueError("stage_loss_json 必须是 JSON 对象")
+            loss_table = PrestressLoss3D(**obj)
         return build_box_grillage_3d(
             spans=(float(p["sp1"]), float(p["sp2"]), float(p["sp1"])),
             B=float(p["B"]), h=float(p["h"]),
@@ -1837,6 +1861,7 @@ class ModelDoc:
             stage_tension_kN=float(p.get("stage_tension_kN") or 0.0),
             stage_tension_e=float(p.get("stage_tension_e") or 0.0),
             stage_tension_loss=float(p.get("stage_tension_loss") or 1.0),
+            stage_tension_loss_table=loss_table,
             stage_tension_s=float(p.get("stage_tension_s") or 0.0),
             lane_code="JTG_D60" if p.get("lane", True) else "",
             lane_ys=lane_ys if lane_ys else None,
@@ -2445,7 +2470,11 @@ class ModelDoc:
         """
         p = self.params
         pt = float(p.get("stage_tension_kN") or 0.0)
+        raw_loss = str(p.get("stage_loss_json") or "").strip()
         if pt <= 0.0:
+            if raw_loss:
+                return ["填写 3D 梁格分项损失表需要同时设置逐跨张拉力 > 0"
+                        "（否则损失表不会应用到任何阶段束）"]
             return []
         errs: list[str] = []
         if not p.get("staged"):
@@ -2453,6 +2482,31 @@ class ModelDoc:
         loss = float(p.get("stage_tension_loss") or 0.0)
         if not 0.0 < loss <= 1.0:
             errs.append("预应力总损失系数必须在 (0, 1]")
+        if raw_loss:
+            if abs(loss - 1.0) > 1e-12:
+                errs.append("启用分项损失表时，「总损失系数」必须留 1.0"
+                            "（LOSS 与 LOSSREF 互斥）")
+            try:
+                obj = json.loads(raw_loss)
+            except Exception as e:                   # noqa: BLE001
+                errs.append(f"分项损失参数 JSON 解析失败：{e}")
+            else:
+                if not isinstance(obj, dict):
+                    errs.append("分项损失参数 JSON 必须是一个键值对象")
+                else:
+                    from model_spec_3d import PrestressLoss3D
+
+                    unknown = sorted(set(obj) - set(PrestressLoss3D.model_fields))
+                    if unknown:
+                        errs.append("分项损失参数有未知键：" + "、".join(unknown)
+                                    + f"；可用键：{'、'.join(PrestressLoss3D.model_fields)}")
+                    elif not obj.get("sigma_con"):
+                        errs.append("分项损失参数缺少 sigma_con（张拉控制应力，Pa）")
+                    else:
+                        try:
+                            PrestressLoss3D(**obj)
+                        except Exception as e:           # noqa: BLE001
+                            errs.append(f"分项损失参数不合法：{e}")
         h = float(p.get("h") or 0.0)
         if h > 0:
             e = float(p.get("stage_tension_e") or 0.0)

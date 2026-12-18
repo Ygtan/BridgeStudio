@@ -642,6 +642,44 @@ def stage_loss_contract() -> None:
           "prestress_stage_loss_tables" in app
           and '"stageloss2ddetail"' in app
           and "_psl2.get(\"status\") != \"stage_ok\"" in app)
+    check("app.py 提供 2D 分项损失表应用到阶段束 LOSSREF 入口",
+          'key="stage_lossref2d_on"' in app
+          and '"stagelossref2d"' in app
+          and "_ps.loss_ref = 1" in app
+          and "_ps.loss = 1.0" in app)
+    check("app.py 的 LOSSREF 开关纳入结果过期判断",
+          'bool(_s2d.get("stagelossref2d", False)) != _stage_lossref2d_on'
+          in app)
+
+    # 端到端：把同一张损失表挂到阶段束后，loss/force 两个独立段均可回读。
+    if static_solver_available():
+        cfg_sl = {**CFG, "l": 30.0}
+        spec_sl = build_beam_bridge(
+            span=90.0, n_spans=3, udl_kN=0.0, gravity=0.0,
+            staged=True, stage_tension_kN=1000.0)
+        spec_sl.prestress_losses = {1: PrestressLoss2D(**cfg_sl)}
+        for st in spec_sl.stages:
+            for ps in st.prestresses:
+                ps.loss_ref = 1
+                ps.loss = 1.0
+        r_sl = solve_2d(
+            spec_sl, out_dir=OUT / "stage_lossref_solve",
+            dat_name="stage_lossref.dat",
+            stage_loss_detail=True, stage_force_detail=True)
+        check("阶段束 LOSSREF=1 真跑产出 stage_ok / force_ok",
+              r_sl.prestress_stage_loss.get("status") == "stage_ok"
+              and len(r_sl.prestress_stage_loss.get("rows", [])) == 3
+              and r_sl.prestress_stage_force.get("status") == "force_ok"
+              and len(r_sl.prestress_stage_force.get("rows", [])) == 3,
+              f"{r_sl.prestress_stage_loss.get('status')} / "
+              f"{r_sl.prestress_stage_force.get('status')}")
+        ratio_sl = oracle(cfg_sl)["RATIO"]
+        fr_sl = r_sl.prestress_stage_force.get("rows", [])
+        check("阶段束 LOSSREF=1 → Pe=P·(σpe/σcon) 与闭式一致",
+              len(fr_sl) == 3
+              and all(abs(row["PE"] - row["P"] * ratio_sl)
+                      < 1e-4 * row["P"] for row in fr_sl),
+              str(fr_sl[0] if fr_sl else None)[:100])
 
     # --- 文档 / 矩阵仍锁 P ---
     fe_log = read(FE / "CHANGELOG.md")

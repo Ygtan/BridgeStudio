@@ -4583,3 +4583,40 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：工作台只整理既有结果对象中的表，不重新求解、不调用内核重算损失、不改变
      默认 `.dat` 或任何既有报告；非成功状态一律不补零、不摆空表，也不据此给出
      承载力、裂缝或正常使用合格判定。
+
+107. **【阶段 2 第二十九批：分项预应力损失表接入 2D/3D 阶段束 LOSSREF（2026-12-18）】**
+
+     2D `app.py` 在「2D 分项损失参数 JSON」面板新增默认关闭的复选框
+     `stage_lossref2d_on`（仅当已勾选 `loss2ddetail_opt` 且模型存在逐跨施工阶段束时
+     出现）：用同一张 `*PRESTRESS_LOSS` 表给 `doc.model.stages[*].prestresses` 写入
+     `loss_ref=1`、`loss=1.0`，并在 `validate_model()` 前完成引用校验；
+     `st.session_state.solve2d` 与过期判断纳入 `stagelossref2d`。配合既有
+     `stage_loss2ddetail_opt` / `stage_force2ddetail_opt` 输出开关，界面现在可以直接
+     生成带 `LOSSREF=1` 的阶段预应力模型并真跑回读 `stage_ok` / `force_ok`，不再只能
+     依赖手写 `.dat` 或已保存工程文件。非阶段损失表仍走独立文件/段，与本开关不混行。
+
+     3D `grillage_3d.build_box_grillage_3d()` 新增可选参数
+     `stage_tension_loss_table`（`PrestressLoss3D` 或 dict）：给出时要求 `staged=True`、
+     `stage_tension_kN > 0`、`stage_tension_loss == 1.0`（LOSS 与 LOSSREF 互斥），
+     生成 `ModelSpec3D.prestress_losses={1: table}`，每跨每条纵梁线的 `Prestress3D`
+     写 `loss_ref=1, loss=1.0`，`.dat` 输出 `*PRESTRESS_LOSS` 与 `LOSSREF=1`。
+     `model_doc.ModelDoc` 的 `grillage3d` 新增默认空字符串 `stage_loss_json` 控件
+     （`when=staged`）：解析 `PrestressLoss3D` JSON 并传入建造器；非法 JSON、非对象、
+     未知键、缺 `sigma_con`、非法参数、与总损失系数互斥或无张拉力均给中文诊断，
+     不静默忽略。默认空值不写表、不写 `LOSSREF`，12 格默认 `.dat` 黄金哈希保持
+     `fbd10208e5a52f96`（grillage3d）。
+
+     验证：`verify_stage_tension_3d.py` 扩至 **106/106**（原 86 + 20）：离线
+     `*PRESTRESS_LOSS` + `LOSSREF=1` + 互斥/负例，ModelDoc `stage_loss_json` 合法/
+     六类非法中文校验，live 9 束 `RATIO` 与闭式一致、`Pe=P·RATIO`、成桥态纵梁轴力
+     `−P·RATIO`，以及 `SolveResult.prestress_loss_table` 与高级结果视图同源。
+     `verify_prestress_loss_2d.py` 扩至 **317/317**（原 313 + 4）：新增 app 开关与
+     过期判断源码接线，以及 2D 三跨阶段束 `LOSSREF=1` 真跑 `stage_ok`/`force_ok`、
+     `Pe=P·(σpe/σcon)` 闭式对拍。既有 `verify_stage_tension_2d.py` 27/27、
+     `verify_workbench_ui.py` 63/63、`verify_capability_matrix.py` 393/393（覆盖表
+     `grillage3d` 更新为 16/17/0）保持通过。
+
+     边界：本批仍是等效荷载法（`EQUIV`）加同一批 JTG 3362-2018 §6.2 分项损失表；
+     没有实现逐阶段时变损失演化、真实钢束单元—混凝土协同/次内力、截面形成与钢束
+     重新激活，也不做承载力或裂缝合格判定。默认不勾选/留空时既有模型、命令行、
+     结果段与报告逐字节不变。

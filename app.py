@@ -915,6 +915,19 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 _tendon_profile_obj = None
                 st.error(f"束线控制点无效：{_tpe}")
     _loss2d_supported = hasattr(doc.model, "prestress_losses")
+    _stage_lossref2d_on = False
+    _stage_prestress2d = [
+        ps for st in (getattr(doc.model, "stages", None) or [])
+        for ps in (getattr(st, "prestresses", None) or [])
+    ]
+    if _loss2d_on and _loss2d_supported and _stage_prestress2d:
+        _stage_lossref2d_on = st.checkbox(
+            "将分项损失表同时应用到逐跨施工阶段束（LOSSREF=1）",
+            value=False, key="stage_lossref2d_on",
+            help="把上方同一张 *PRESTRESS_LOSS 表挂到每个已有阶段束，按 "
+                 "σpe/σcon 替代总损失系数；需同时勾选下方「2D 阶段分项预应力"
+                 "损失明细」查看阶段表。仅对已开启逐跨施工且张拉力 > 0 的模型"
+                 "出现；默认不勾，既有 .dat 与结果不变。")
     if _loss2d_supported:
         # build() 每次 rerun 重建 model，清空后再按本次控件值重挂。
         doc.model.prestress_losses = {}
@@ -946,6 +959,11 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                     apply_geometry_to_loss(_tendon_profile_obj, _loss_obj)
             doc.model.prestress_losses = {1: _loss_obj}
             doc.model.prestresses = [_tendon]
+            if _stage_lossref2d_on:
+                for _st in (getattr(doc.model, "stages", None) or []):
+                    for _ps in (getattr(_st, "prestresses", None) or []):
+                        _ps.loss_ref = 1
+                        _ps.loss = 1.0
             _loss_errs = [e for e in doc.model.validate_model()
                           if "PRESTRESS" in e]
             if _loss_errs:
@@ -962,7 +980,9 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         value=False, key="stage_loss2ddetail_opt",
         help="只对带施工阶段且阶段束引用 *PRESTRESS_LOSS 表（*STAGE_PRESTRESS ... "
              "LOSSREF=）的模型追加 --stage-loss-detail，读取 BASIS=2d_stage 段；"
-             "Python 只解析 σl1~σl6/σpe，不重算、不补零。与非阶段损失表不同文件。")
+             "可在上方 2D 分项损失面板勾选「应用到逐跨施工阶段束」写入 "
+             "LOSSREF=1。Python 只解析 σl1~σl6/σpe，不重算、不补零。"
+             "与非阶段损失表不同文件。")
     _stage_force2d_on = st.checkbox(
         "同时输出 2D 阶段有效预加力明细（默认关闭，需阶段预应力）",
         value=False, key="stage_force2ddetail_opt",
@@ -1206,6 +1226,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                             "strength2d": _strength2d_on,
                                             "loss2ddetail": _loss2d_on,
                                             "loss2dcfg": _loss2d_cfg,
+                                            "stagelossref2d": _stage_lossref2d_on,
                                             "stageloss2ddetail": _stage_loss2d_on,
                                             "stageforce2ddetail": _stage_force2d_on,
                                             "profile2d": _tendon_profile_text,
@@ -1237,6 +1258,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  or bool(_s2d.get("strength2d", False)) != _strength2d_on
                  or bool(_s2d.get("loss2ddetail", False)) != _loss2d_on
                  or str(_s2d.get("loss2dcfg", "")) != _loss2d_cfg
+                 or bool(_s2d.get("stagelossref2d", False)) != _stage_lossref2d_on
                  or bool(_s2d.get("stageloss2ddetail", False)) != _stage_loss2d_on
                  or bool(_s2d.get("stageforce2ddetail", False)) != _stage_force2d_on
                  or str(_s2d.get("profile2d", "")) != _tendon_profile_text

@@ -45,6 +45,7 @@ from model_spec_3d import (
     Node3D,
     NodalLoad3D,
     Prestress3D,
+    PrestressLoss3D,
     RealConst3D,
     RebarSpec3D,
     Stage3D,
@@ -136,6 +137,9 @@ def build_box_grillage_3d(
     stage_tension_kN: float = 0.0,      # 逐跨张拉力 kN/跨（全宽），0=不张拉
     stage_tension_e: float = 0.0,       # 钢束端部偏心 m（形心上方为正）
     stage_tension_loss: float = 1.0,    # 总损失系数 Pe=P·loss
+    # opt-in 分项损失表：给出时写 *PRESTRESS_LOSS 并用 LOSSREF=1 取代总损失
+    # 系数，与 stage_tension_loss 互斥（后者必须保持 1.0）。默认 None 零污染。
+    stage_tension_loss_table: PrestressLoss3D | dict | None = None,
     stage_tension_s: float = 0.0,       # 曲线筋矢高 m（0=直线筋）
     lane_code: str = "",                 # "JTG_D60"=中线车道自动荷载 + 跨中影响线
     lane_ys: Sequence[float] | None = None,
@@ -160,13 +164,31 @@ def build_box_grillage_3d(
       仍等于 P·loss，与 2D 单梁线的 ``*STAGE_PRESTRESS`` 同量级；
     * ``e`` 为端部偏心（m，形心上方为正）、``s`` 为曲线筋矢高（m，
       0 = 直线筋）、``loss`` 是**总**损失系数，不是 JTG 3362 分项损失
-      （分项要走 ``Prestress3D.loss_ref`` / ``LOSSREF=``）；
+       （分项走独立的 ``stage_tension_loss_table`` / ``*PRESTRESS_LOSS`` +
+       ``LOSSREF=1``；两者互斥）；
     * 必须 ``staged=True``；参数非法一律硬报错，不静默忽略，也不拿
       「一次成桥」兜底。默认全 0 时完全不写 ``PRESTRESS=``，既有 ``.dat``
       逐位不变。
     """
     if n_lines < 3 or n_lines % 2 == 0:
         raise ValueError("n_lines 必须为 ≥3 的奇数（含中梁线，对称）")
+    loss_table = stage_tension_loss_table
+    if loss_table is not None and not isinstance(loss_table, PrestressLoss3D):
+        if isinstance(loss_table, dict):
+            loss_table = PrestressLoss3D(**loss_table)
+        else:
+            raise ValueError(
+                "stage_tension_loss_table 必须是 PrestressLoss3D 或 dict")
+    if loss_table is not None:
+        if not staged:
+            raise ValueError("3D 梁格分项损失表要求 staged=True")
+        if stage_tension_kN <= 0.0:
+            raise ValueError(
+                "3D 梁格分项损失表要求 stage_tension_kN > 0（没有阶段束时不会应用）")
+        if abs(stage_tension_loss - 1.0) > 1e-12:
+            raise ValueError(
+                "启用分项损失表时，stage_tension_loss 必须留 1.0"
+                "（LOSS 与 LOSSREF 互斥）")
     if stage_tension_kN > 0.0:
         if not staged:
             raise ValueError("3D 梁格逐跨张拉要求 staged=True")
@@ -362,7 +384,9 @@ def build_box_grillage_3d(
                         P=stage_tension_kN * 1e3 / n_lines,
                         e=stage_tension_e,
                         s=stage_tension_s,
-                        loss=stage_tension_loss,
+                        loss=1.0 if loss_table is not None
+                        else stage_tension_loss,
+                        loss_ref=1 if loss_table is not None else 0,
                     ))
             stages.append(Stage3D(id=k + 1, activate=act,
                                   loads=loads_k, prestress=ps_list))
@@ -456,6 +480,7 @@ def build_box_grillage_3d(
         elements=elements,
         boundaries=boundaries,
         stages=stages,
+        prestress_losses={1: loss_table} if loss_table is not None else {},
         influences=influences,
         lanes=lanes,
     )

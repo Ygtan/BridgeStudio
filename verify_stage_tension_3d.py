@@ -33,6 +33,7 @@ from console_utf8 import setup_console
 setup_console()
 
 import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -42,7 +43,8 @@ from block_numbering import BlockNumbering
 from fem_eigen_3d import fem_eigen_3d_available, solve_3d
 from grillage_3d import build_box_grillage_3d
 from model_doc import BUILDERS, DEFAULTS, ModelDoc
-from model_spec_3d import validate_model_3d
+from model_spec_3d import PrestressLoss3D, validate_model_3d
+import workbench_config as wc
 
 OUT = Path(__file__).parent / "out" / "verify_stage_tension_3d"
 RESULTS: list[tuple[bool, str, str]] = []
@@ -64,6 +66,19 @@ S_M = -0.2
 # 无外荷载：成桥态轴力只由预应力产生，oracle 才能写成干净闭式解。
 BASE = dict(spans=SPANS, n_lines=N_LINES, q_deck=0.0, dens=0.0,
             lane_code="", staged=True)
+
+
+def _loss3d() -> PrestressLoss3D:
+    """与 verify_stage_prestress 同一组 JTG 3362-2018 §6.2 参数（SI 单位）。"""
+    return PrestressLoss3D(
+        sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+        mu=0.25, k=0.0015, theta=0.2, x=10.0, delta_l=0.006, l=10.0,
+        t1=15.0, t2=35.0, sigma_pc4=8e6, sigma_pc6=8e6, psi=1.0,
+        zeta=0.3, eps_cs=2e-4, phi=2.0, rho=0.005, rho_ps=1.0,
+        post=True, rebar=False)
+
+
+LOSS_RATIO = 1144991720.11 / 1395e6
 
 
 def stage_tokens(dat: str, sid: int) -> list[str]:
@@ -140,6 +155,42 @@ def offline() -> None:
     check("引用完整性校验通过",
           not validate_model_3d(m)[0], str(validate_model_3d(m)[0])[:80])
 
+    # opt-in 分项损失表：写 *PRESTRESS_LOSS + LOSSREF=1，与总损失系数互斥
+    loss_tab = _loss3d()
+    ml = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
+        stage_tension_loss_table=loss_tab)
+    datl = ml.to_dat()
+    check("分项损失表写 *PRESTRESS_LOSS + LOSSREF=1 且不写 LOSS=",
+          "*PRESTRESS_LOSS" in datl
+          and all("LOSSREF=1" in t
+                  for k in (1, 2, 3) for t in prestress_tokens(datl, k))
+          and all(":LOSS=" not in t
+                  for k in (1, 2, 3) for t in prestress_tokens(datl, k)),
+          prestress_tokens(datl, 1)[0] if prestress_tokens(datl, 1) else "")
+    check("分项损失表阶段束引用完整性通过",
+          ml.prestress_losses.get(1) is not None
+          and all(ps.loss_ref == 1 and ps.loss == 1.0
+                  for s in ml.stages for ps in s.prestress)
+          and not validate_model_3d(ml)[0], str(validate_model_3d(ml)[0])[:80])
+    loss_bad = [
+        (dict(stage_tension_loss_table=loss_tab, stage_tension_kN=P_TOTAL_KN,
+              stage_tension_loss=0.85),
+         "互斥"),
+        (dict(stage_tension_loss_table=loss_tab, stage_tension_kN=0.0),
+         "stage_tension_kN"),
+        (dict(stage_tension_loss_table=loss_tab, staged=False),
+         "staged=True"),
+        (dict(stage_tension_loss_table="bad"), "PrestressLoss3D"),
+    ]
+    for kw, needle in loss_bad:
+        try:
+            build_box_grillage_3d(**{**BASE, **kw})
+            check(f"分项损失表非法参数硬报错：{needle}", False, "静默通过了")
+        except ValueError as e:
+            check(f"分项损失表非法参数硬报错：{needle}",
+                  needle in str(e), str(e)[:46])
+
     curved = build_box_grillage_3d(**BASE, stage_tension_kN=P_TOTAL_KN,
                                    stage_tension_s=S_M)
     check("曲线筋走关键字模式且写 S=",
@@ -194,7 +245,8 @@ def doc_chain() -> None:
     doc.params["staged"] = True
     check("开了逐跨施工后四个控件齐全",
           all(k in keys(doc) for k in ("stage_tension_kN", "stage_tension_e",
-                                       "stage_tension_loss", "stage_tension_s")))
+                                       "stage_tension_loss", "stage_tension_s"))
+          and "stage_loss_json" in keys(doc))
 
     doc.params.update(stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
                       stage_tension_e=E_M, stage_tension_s=0.0)
@@ -209,6 +261,47 @@ def doc_chain() -> None:
         stage_tension_loss=LOSS, stage_tension_s=0.0)
     check("ModelDoc.to_dat 与建造器同源",
           doc.to_dat() == direct.to_dat())
+
+    # 3D 梁格主桥的 PrestressLoss3D 入口：JSON 落模型，写表 + LOSSREF=1。
+    loss_tab = _loss3d()
+    doc_l = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+    doc_l.params.update(
+        staged=True, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
+        stage_tension_loss=1.0, stage_loss_json=json.dumps(loss_tab.model_dump()))
+    check("stage_loss_json validate 通过",
+          doc_l.validate() == [], str(doc_l.validate())[:80])
+    txt_l = doc_l.to_dat()
+    check("ModelDoc stage_loss_json 写 *PRESTRESS_LOSS + LOSSREF=1",
+          "*PRESTRESS_LOSS" in txt_l and "LOSSREF=1" in txt_l
+          and ":LOSS=" not in txt_l, "")
+    bad_loss_cases = [
+        ("{bad", "解析失败"),
+        ("[]", "键值对象"),
+        (json.dumps({"sigma_con": 1395e6, "oops": 1}), "未知键"),
+        (json.dumps({"mu": 0.25}), "sigma_con"),
+        (json.dumps({"sigma_con": -1.0}), "不合法"),
+    ]
+    for raw, needle in bad_loss_cases:
+        d = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+        d.params.update(staged=True, stage_tension_kN=P_TOTAL_KN,
+                        stage_tension_loss=1.0, stage_loss_json=raw)
+        errs = d.validate()
+        check(f"3D 梁格 stage_loss_json 中文校验：{needle}",
+              any(needle in e for e in errs), "；".join(errs)[:70])
+    d_conf = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+    d_conf.params.update(
+        staged=True, stage_tension_kN=P_TOTAL_KN, stage_tension_loss=0.85,
+        stage_loss_json=json.dumps(loss_tab.model_dump()))
+    check("stage_loss_json 与总损失系数互斥给中文提示",
+          any("互斥" in e for e in d_conf.validate()),
+          "；".join(d_conf.validate())[:70])
+    d_zero = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+    d_zero.params.update(
+        staged=True, stage_tension_kN=0.0,
+        stage_loss_json=json.dumps(loss_tab.model_dump()))
+    check("stage_loss_json 无张拉力被中文拦下",
+          any("逐跨张拉力" in e for e in d_zero.validate()),
+          "；".join(d_zero.validate())[:70])
 
     for key, val, word in [
         ("stage_tension_e", 2.0, "钢束偏心"),
@@ -307,6 +400,32 @@ def live() -> None:
     check("曲线筋不破坏轴压闭式解",
           all(abs(r3["final_beam"][(e, "i")]["N"] + P_LINE) < 1e-6 * P_LINE
               for e in lon))
+
+    # opt-in 分项损失表：3D 梁格每跨每线束走 LOSSREF=1，Pe 与闭环轴力同源。
+    loss_tab = _loss3d()
+    model_l = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
+        stage_tension_loss_table=loss_tab)
+    try:
+        rl = solve_3d(model_l, out_dir=OUT / "lossref", dat_name="lossref.dat")
+    except Exception as e:                       # noqa: BLE001
+        check("分项损失表 live 求解不抛异常", False,
+              f"{type(e).__name__}: {str(e)[:160]}")
+        return
+    check("分项损失表 live 求解不抛异常", True)
+    sll = rl.get("stage_prestress_loss", {})
+    spl = rl.get("stage_prestress", {})
+    check("分项损失表回传 9 束·阶段明细",
+          len(sll) == 9 and set(sll) == set(spl), str(sorted(sll))[:80])
+    check("分项损失表 RATIO 与闭式一致且 Pe=P·RATIO",
+          bool(sll) and all(abs(v.get("RATIO", 0.0) - LOSS_RATIO) < 1e-8
+                            for v in sll.values())
+          and all(abs(spl[k]["Pe"] - P_LINE * LOSS_RATIO) < 1e-5 * P_LINE
+                  for k in spl), str(spl.get((1, 1))))
+    n_l = [rl["final_beam"][(e, "i")]["N"] for e in lon]
+    check("分项损失表 → 成桥态纵梁轴力 = −P·RATIO",
+          bool(n_l) and max(abs(x + LOSS_RATIO * P_LINE) for x in n_l)
+          < 1e-4 * P_LINE, f"N∈[{min(n_l, default=0):.0f}, {max(n_l, default=0):.0f}] N")
     check("横向对称：边线与中线跨中上拱一致",
           abs(r3["final_disp"].get((7, 3), 0.0)
               - r3["final_disp"].get((107, 3), 0.0)) < 1e-8)
@@ -330,6 +449,17 @@ def live() -> None:
     check("明细表 Pe 列与内核同源",
           tab is not None and all(float(row[-1]) == LOSS * P_LINE / 1e3
                                   for row in tab["rows"]))
+    model_lr = report_model(stage_tension_kN=P_TOTAL_KN,
+                            stage_tension_e=E_M,
+                            stage_tension_loss_table=_loss3d())
+    res_lr = solver_3d.solve(model_lr, out_dir=OUT / "report_lossref",
+                             kind="grillage3d")
+    tab_lr = res_lr.tables(model_lr).get("prestress_loss_table")
+    check("分项损失表进 SolveResult 与高级结果视图",
+          len(res_lr.stage_prestress_loss) == 9
+          and tab_lr is not None and len(tab_lr["rows"]) == 9
+          and "prestress_loss_table" in wc.collect_advanced_tables(
+              res_lr, model_lr, is_3d=True), "" if tab_lr is None else "")
     names = [c.name for c in res.checks(model_t)]
     check("校核出「有效预加力为正」",
           any("有效预加力为正" in n for n in names))
