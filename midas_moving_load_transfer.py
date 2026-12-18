@@ -320,12 +320,19 @@ def build_surface_case(vehicle: MidasVehicle, lane: MidasSurfaceLane,
                        direction: str | None = None, step_x_m: float = 0.5,
                        step_y_m: float = 0.5, speed_mps: float = 0.0,
                        split_wheels: bool = True,
-                       name: str | None = None) -> SurfaceVehicleCase:
+                       name: str | None = None,
+                       scan_y: bool | None = None) -> SurfaceVehicleCase:
     """把 Midas 车辆×车面×工况映射成可扫描的二维车队工况。
 
     车道横向折减用 ``ITEMS[lane_index]``；``BOTH`` 方向必须由调用方显式指定
-    ``direction``。轮距非零时把每根轴等分为左右两个轮载（Midas 常见口径），
-    否则单轮作用在车道中心。横向扫描范围取车道宽度的一半。
+    ``direction``。车道 ``OFFSET`` 是车道中心绝对横向坐标；轴的 ``dy_m``
+    保存**相对车辆中心**的轮位，不混入车道中心。轮距非零且 ``split_wheels``
+    时把每根轴等分为左右两个轮载（Midas 常见口径），否则轮载位于车辆中心。
+
+    ``scan_y=None`` 时沿用既有口径：``scan_y=split_wheels``；显式布尔值可
+    固定或开启横向扫描。开启时扫描车辆中心，范围按车道宽度扣除轮距后对称
+    收缩，保证左右轮都在车道条带 ``[lane_y−width/2, lane_y+width/2]`` 内；
+    关闭时车辆中心固定在 ``lane_y``。轮距大于车道宽度显式拒绝。
     """
     if vehicle.name != mcase.vehicle_name:
         raise ValueError(f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
@@ -344,25 +351,35 @@ def build_surface_case(vehicle: MidasVehicle, lane: MidasSurfaceLane,
     chosen = (direction.upper() if direction is not None else lane.mv_dir)
     if chosen not in ("FORWARD", "BACKWARD"):
         raise ValueError("direction 必须是 FORWARD/BACKWARD")
+    if not math.isfinite(float(lane.width_m)) or lane.width_m <= 0.0:
+        raise ValueError(f"车面 WIDTH 必须为正有限数：{lane.width_m!r}")
+    wheel_span = (lane.wheel_space_m
+                  if split_wheels and lane.wheel_space_m > 0.0 else 0.0)
+    if wheel_span > lane.width_m + 1e-12:
+        raise ValueError(
+            f"轮距 {wheel_span:g} m 大于车面宽度 {lane.width_m:g} m，"
+            "轮位会越出车道条带")
     axles: list[SurfaceAxle] = []
     for a in vehicle.axles:
         load = a.load_N * scale
         if split_wheels and lane.wheel_space_m > 0.0:
             half = lane.wheel_space_m / 2.0
             axles.append(SurfaceAxle(load_N=load / 2.0, dx_m=a.offset_m,
-                                     dy_m=lane.lane_y_m - half))
+                                     dy_m=-half))
             axles.append(SurfaceAxle(load_N=load / 2.0, dx_m=a.offset_m,
-                                     dy_m=lane.lane_y_m + half))
+                                     dy_m=half))
         else:
             axles.append(SurfaceAxle(load_N=load, dx_m=a.offset_m,
-                                     dy_m=lane.lane_y_m))
+                                     dy_m=0.0))
+    center_half = max(0.0, (lane.width_m - wheel_span) / 2.0)
+    use_scan_y = bool(split_wheels) if scan_y is None else bool(scan_y)
     return SurfaceVehicleCase(
         name=name or mcase.name, axles=axles,
         step_x_m=step_x_m, step_y_m=step_y_m,
-        y_lo_m=lane.lane_y_m - lane.width_m / 2.0,
-        y_hi_m=lane.lane_y_m + lane.width_m / 2.0,
+        y_lo_m=lane.lane_y_m - center_half,
+        y_hi_m=lane.lane_y_m + center_half,
         y_fixed_m=lane.lane_y_m,
-        scan_y=split_wheels, speed_mps=speed_mps, direction=chosen)
+        scan_y=use_scan_y, speed_mps=speed_mps, direction=chosen)
 
 
 def plate_surface_from_sinf(sinf: MidasInfluenceSurface, plate_spec: Any,

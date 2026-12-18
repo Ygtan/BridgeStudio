@@ -24,12 +24,22 @@
    车辆轴距/车长限制——短跨时偏安全。
 3. η 的基准态是模型当前状态（成桥态/无阶段线性态），与内核活载包络的
    基准一致才可比；施工阶段模型的影响面基准要另行说明。
+
+本模块另有 ``surface_from_nodes()`` / ``vehicle_effects()`` /
+``merge_lane_cases()``：把 3D ``*LANE_SURFACE_3D`` 的节点编号影响面还原成
+真实坐标网格，按 ``SurfaceVehicleCase`` 的实际轴距/轮距在不同轮位做双线性
+插值扫描，并支持显式横向偏移的多车道并排列车。该路径不乘任何隐藏的
+``lane_count/reduction`` 横向分布系数，仍不等于轮迹面接触积分、车桥耦合或
+Midas 对拍。
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Mapping, Sequence
+
+from influence_surface_2d import (InfluenceSurface2D, SurfaceAxle,
+                                  SurfaceVehicleCase, scan_surface)
 
 
 def _series(values: dict[tuple[int, int], float], y_node: int,
@@ -148,6 +158,187 @@ def jtg_d60_peak(span: float) -> tuple[float, float]:
     else:
         p = 270.0e3 + (360.0e3 - 270.0e3) * (span - 5.0) / 45.0
     return q, p
+
+
+def _node_xy(node_xy: Mapping[Any, Any], node: int) -> tuple[float, float]:
+    if node not in node_xy:
+        raise ValueError(f"影响面网格节点 {node} 缺少坐标")
+    raw = node_xy[node]
+    if hasattr(raw, "x") and hasattr(raw, "y"):
+        x, y = float(raw.x), float(raw.y)
+    else:
+        try:
+            x, y = raw
+            x, y = float(x), float(y)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"节点 {node} 坐标必须是 (x,y) 或含 .x/.y 的对象") from exc
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError(f"节点 {node} 坐标必须为有限数")
+    return x, y
+
+
+def surface_from_nodes(
+    values: Mapping[tuple[int, int], float],
+    x_nodes: Sequence[int], y_nodes: Sequence[int],
+    node_xy: Mapping[Any, Any], *, label: str = "SURFACE_3D",
+) -> InfluenceSurface2D:
+    """把 ``(x_node,y_node)->eta`` 还原成真实坐标上的规则二维影响面。
+
+    ``x_nodes`` 提供纵向坐标（取各节点的 ``x``），``y_nodes`` 提供横向坐标
+    （取各节点的 ``y``）。必须存在完整笛卡尔积分点；缺交点、额外点、重复/
+    非递增网格、未知节点或非有限值均拒绝，不插值补点。
+    """
+    if not isinstance(values, Mapping) or not values:
+        raise ValueError("影响面 values 不能为空")
+    xs_in = [int(x) for x in x_nodes]
+    ys_in = [int(y) for y in y_nodes]
+    if len(xs_in) < 2 or len(ys_in) < 1:
+        raise ValueError("影响面网格至少需要 2 个纵向节点与 1 个横向节点")
+    if len(set(xs_in)) != len(xs_in) or len(set(ys_in)) != len(ys_in):
+        raise ValueError("影响面 x_nodes/y_nodes 不能有重复节点")
+    xs_pairs = sorted((_node_xy(node_xy, n)[0], n) for n in xs_in)
+    ys_pairs = sorted((_node_xy(node_xy, n)[1], n) for n in ys_in)
+    xs = [p[0] for p in xs_pairs]
+    ys = [p[0] for p in ys_pairs]
+    if any(b <= a for a, b in zip(xs, xs[1:])):
+        raise ValueError("影响面纵向节点坐标必须互异且递增（排序后仍重叠）")
+    if len(ys) > 1 and any(b <= a for a, b in zip(ys, ys[1:])):
+        raise ValueError("影响面横向节点坐标必须互异且递增（排序后仍重叠）")
+    x_ids = [p[1] for p in xs_pairs]
+    y_ids = [p[1] for p in ys_pairs]
+    expected = {(xn, yn) for xn in x_ids for yn in y_ids}
+    actual = set(values)
+    missing = sorted(expected - actual)
+    extra = sorted(actual - expected)
+    if missing or extra:
+        raise ValueError(
+            f"影响面网格点不完整：缺少 {len(missing)} 个，额外 {len(extra)} 个"
+            + (f"；缺例 {missing[:3]}" if missing else "")
+            + (f"；多例 {extra[:3]}" if extra else ""))
+    eta = [[float(values[(xn, yn)]) for yn in y_ids] for xn in x_ids]
+    return InfluenceSurface2D(label=label, x=xs, y=ys, eta=eta)
+
+
+def vehicle_effects(
+    values: Mapping[tuple[int, int], float],
+    x_nodes: Sequence[int], y_nodes: Sequence[int],
+    node_xy: Mapping[Any, Any], case: SurfaceVehicleCase | Mapping[str, Any],
+    *, label: str = "SURFACE_3D", include_grid: bool = False,
+) -> dict[str, Any]:
+    """在 3D 车行道面影响面上按实际轴距/轮位逐位置扫描并返回 Tracer。"""
+    if isinstance(case, SurfaceVehicleCase):
+        obj = case
+    else:
+        try:
+            obj = SurfaceVehicleCase.model_validate(case)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"车辆工况格式非法：{exc}") from exc
+    surf = surface_from_nodes(values, x_nodes, y_nodes, node_xy, label=label)
+    res = scan_surface(surf, obj, include_grid=include_grid)
+    res["surface_grid"] = {
+        "x": list(surf.x), "y": list(surf.y), "points": len(values),
+    }
+    res["interpolation"] = "bilinear_on_3d_lane_surface_eta"
+    res["scope"] = "actual_axle_wheel_point_loads_no_lateral_distribution_factor"
+    return res
+
+
+def merge_lane_cases(
+    cases: Sequence[SurfaceVehicleCase | Mapping[str, Any]], *,
+    lateral_offsets_m: Sequence[float] | None = None,
+    name: str = "MULTI_LANE",
+    step_x_m: float | None = None,
+    step_y_m: float | None = None,
+    speed_mps: float | None = None,
+) -> SurfaceVehicleCase:
+    """把多条固定横向位置的车道并列为同一纵向车头基准的联合车队。
+
+    各输入工况必须是 ``scan_y=False``（横向位置固定），其 ``y_fixed_m`` 与
+    ``lateral_offsets_m`` 都显式写入每个实际轮位的 ``dy_m``；不再乘以
+    ``lane_count/reduction``。当前只支持各车道共用纵向车头基准，不支持各车道
+    独立纵向最不利位置优化。
+    """
+    seq = list(cases)
+    if not seq:
+        raise ValueError("merge_lane_cases 至少需要一条车道工况")
+    objs: list[SurfaceVehicleCase] = []
+    for i, c in enumerate(seq):
+        if isinstance(c, SurfaceVehicleCase):
+            objs.append(c)
+        else:
+            try:
+                objs.append(SurfaceVehicleCase.model_validate(c))
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(f"cases[{i}] 车辆工况非法：{exc}") from exc
+    if lateral_offsets_m is None:
+        shifts = [0.0] * len(objs)
+    else:
+        shifts = [float(x) for x in lateral_offsets_m]
+        if len(shifts) != len(objs):
+            raise ValueError("lateral_offsets_m 数量必须与 cases 一致")
+        if any(not math.isfinite(x) for x in shifts):
+            raise ValueError("lateral_offsets_m 必须全部为有限数")
+    for i, c in enumerate(objs):
+        if c.scan_y:
+            raise ValueError(
+                f"cases[{i}] 仍是横向扫描工况；并排列车请先固定 scan_y=False "
+                "并用车道中心/横向偏移显式定位")
+        if c.direction != objs[0].direction:
+            raise ValueError("并排列车各工况 direction 必须一致")
+    if step_x_m is None:
+        if any(not math.isclose(c.step_x_m, objs[0].step_x_m,
+                                rel_tol=1e-12, abs_tol=1e-12) for c in objs[1:]):
+            raise ValueError("各车道 step_x_m 不一致，请显式给统一 step_x_m")
+        sx = objs[0].step_x_m
+    else:
+        sx = float(step_x_m)
+        if not math.isfinite(sx) or sx <= 0.0:
+            raise ValueError("step_x_m 必须为正有限数")
+    sy = float(step_y_m) if step_y_m is not None else float(objs[0].step_y_m)
+    if not math.isfinite(sy) or sy <= 0.0:
+        raise ValueError("step_y_m 必须为正有限数")
+    if speed_mps is None:
+        if any(not math.isclose(c.speed_mps, objs[0].speed_mps,
+                                rel_tol=1e-12, abs_tol=1e-12) for c in objs[1:]):
+            raise ValueError("各车道 speed_mps 不一致，请显式给统一 speed_mps")
+        speed = objs[0].speed_mps
+    else:
+        speed = float(speed_mps)
+        if not math.isfinite(speed) or speed < 0.0:
+            raise ValueError("speed_mps 必须为非负有限数")
+    axles: list[SurfaceAxle] = []
+    for c, shift in zip(objs, shifts):
+        base_y = float(c.y_fixed_m) + shift
+        for a in c.axles:
+            axles.append(SurfaceAxle(
+                load_N=a.load_N, dx_m=a.dx_m, dy_m=a.dy_m + base_y))
+    return SurfaceVehicleCase(
+        name=name, axles=axles, step_x_m=sx, step_y_m=sy,
+        y_lo_m=0.0, y_hi_m=0.0, scan_y=False, y_fixed_m=0.0,
+        speed_mps=speed, direction=objs[0].direction)
+
+
+def vehicle_table(eff: dict[str, Any]) -> dict[str, Any]:
+    """实际轴列/轮位影响面扫描的极值与位置表物料。"""
+    if not eff or "max_N" not in eff:
+        return {}
+    rows = [
+        ["最大", f"{float(eff['max_N']):.6g}",
+         f"{float(eff['x_max']):.3f}", f"{float(eff['y_max']):.3f}"],
+        ["最小", f"{float(eff['min_N']):.6g}",
+         f"{float(eff['x_min']):.3f}", f"{float(eff['y_min']):.3f}"],
+    ]
+    return {
+        "title": "实际轴列/轮位影响面扫描",
+        "headers": ["极值", "响应", "车头 x (m)", "车头 y (m)"],
+        "rows": rows,
+        "note": (
+            f"车轴数 {eff.get('axles', '?')}、总轴重 {eff.get('total_load_N', 0):g} N；"
+            f"方向 {eff.get('direction', '')}，纵向步长 {eff.get('step_x_m', 0):g} m，"
+            f"横向{'扫描步长 ' + format(float(eff.get('step_y_m', 0)), '.3g') + ' m' if eff.get('scan_y') else '位置固定'}；"
+            "按实际轴距/轮距在 3D 影响面网格上双线性插值，峰值取决于扫描步长，"
+            "不乘隐藏横向分布系数；不含轮迹面接触积分、车桥耦合，不等同 Midas 对拍。"),
+    }
 
 
 def table(eff: dict[str, Any]) -> dict[str, Any]:

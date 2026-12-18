@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""3D 车行道面影响面：真实轴列/轮位扫描、并排列车与横向定位修正守卫。"""
+from __future__ import annotations
+
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from console_utf8 import setup_console  # noqa: E402
+setup_console()
+
+import fem_eigen_3d  # noqa: E402
+import midas_moving_load_transfer as mm  # noqa: E402
+import surface_load_3d as SL  # noqa: E402
+from grillage_3d import build_box_grillage_3d  # noqa: E402
+from influence_surface_2d import SurfaceAxle, SurfaceVehicleCase  # noqa: E402
+from model_spec_3d import Influence3D, LaneSurface3D  # noqa: E402
+
+CHECKS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    CHECKS.append((name, bool(ok), detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+
+
+def close(a: float, b: float, rel: float = 1e-8, abs_tol: float = 1e-6) -> bool:
+    return abs(float(a) - float(b)) <= max(abs_tol, rel * max(abs(float(a)), abs(float(b))))
+
+
+def raises(fn, needle: str = "") -> bool:
+    try:
+        fn()
+    except (ValueError, TypeError) as exc:
+        return needle in str(exc)
+    return False
+
+
+def grid_data():
+    x_nodes = [102, 101, 103]
+    y_nodes = [201, 203, 202]
+    node_xy = {
+        101: (0.0, 0.0), 102: (2.0, 0.0), 103: (4.0, 0.0),
+        201: (0.0, -2.0), 202: (0.0, 0.0), 203: (0.0, 2.0),
+    }
+    ex = {101: 0.0, 102: 1.0, 103: 0.0}
+    ey = {201: 0.0, 202: 1.0, 203: 0.0}
+    values = {(xn, yn): ex[xn] * ey[yn] for xn in x_nodes for yn in y_nodes}
+    return values, x_nodes, y_nodes, node_xy
+
+
+def offline_checks() -> None:
+    print("[1] 3D 节点编号影响面 → 真实坐标网格")
+    values, x_nodes, y_nodes, node_xy = grid_data()
+    surf = SL.surface_from_nodes(values, x_nodes, y_nodes, node_xy, label="TEST")
+    check("乱序节点链按真实坐标还原为规则影响面",
+          surf.x == [0.0, 2.0, 4.0] and surf.y == [-2.0, 0.0, 2.0]
+          and surf.eta_at(2.0, 1.0) == 0.5 and surf.label == "TEST")
+    missing = dict(values); missing.pop((101, 201))
+    extra = dict(values); extra[(999, 201)] = 1.0
+    dup_xy = dict(node_xy); dup_xy[103] = (2.0, 0.0)
+    miss_xy = dict(node_xy); miss_xy.pop(103)
+    bad_nan = dict(values); bad_nan[(102, 202)] = float("nan")
+    check("缺交点/额外点/重复坐标/缺节点/非有限 eta 均拒绝",
+          raises(lambda: SL.surface_from_nodes(missing, x_nodes, y_nodes, node_xy), "缺少")
+          and raises(lambda: SL.surface_from_nodes(extra, x_nodes, y_nodes, node_xy), "额外")
+          and raises(lambda: SL.surface_from_nodes(values, x_nodes, y_nodes, dup_xy), "互异")
+          and raises(lambda: SL.surface_from_nodes(values, x_nodes, y_nodes, miss_xy), "缺少坐标")
+          and raises(lambda: SL.surface_from_nodes(bad_nan, x_nodes, y_nodes, node_xy)))
+
+    print("[2] 实际轴列/轮位双线性扫描与 Tracer")
+    single = SurfaceVehicleCase(
+        name="W1", axles=[SurfaceAxle(load_N=100e3)],
+        step_x_m=0.5, step_y_m=0.5, scan_y=False, y_fixed_m=1.0,
+        direction="FORWARD")
+    eff = SL.vehicle_effects(values, x_nodes, y_nodes, node_xy, single)
+    check("单轴在网格间 y=1.0 处插值：峰值 0.5×P 且非最近节点 0/1",
+          close(eff["max_N"], 50e3) and close(eff["x_max"], 2.0)
+          and close(eff["y_max"], 1.0) and len(eff["tracer"]) == 9
+          and eff["scope"] == "actual_axle_wheel_point_loads_no_lateral_distribution_factor")
+
+    truck = SurfaceVehicleCase(
+        name="TRUCK",
+        axles=[
+            SurfaceAxle(load_N=60e3, dx_m=0.0, dy_m=-0.5),
+            SurfaceAxle(load_N=60e3, dx_m=0.0, dy_m=0.5),
+            SurfaceAxle(load_N=40e3, dx_m=1.0, dy_m=-0.5),
+            SurfaceAxle(load_N=40e3, dx_m=1.0, dy_m=0.5),
+        ],
+        step_x_m=0.5, step_y_m=0.5, scan_y=False, y_fixed_m=0.0,
+        direction="FORWARD")
+    eff_t = SL.vehicle_effects(values, x_nodes, y_nodes, node_xy, truck)
+    manual_t = sum(
+        axle.load_N * surf.eta_at(eff_t["x_max"] - axle.dx_m,
+                                  eff_t["y_max"] + axle.dy_m)
+        for axle in truck.axles)
+    tr = eff_t["tracer"]
+    check("双轴四轮联合扫描与手算逐值一致，Tracer 纵向递增",
+          close(eff_t["max_N"], manual_t, 1e-10, 1e-6)
+          and len(tr) == 9
+          and all(tr[i + 1][0] > tr[i][0] for i in range(len(tr) - 1)))
+    vtab = SL.vehicle_table(eff_t)
+    check("vehicle_table 给极值/车头位置并声明实际轮位边界",
+          len(vtab.get("rows") or []) == 2
+          and "不乘隐藏横向分布系数" in vtab.get("note", "")
+          and "不含轮迹面接触积分" in vtab.get("note", ""))
+
+    print("[3] 显式多车道并排列车（无隐藏横向分布系数）")
+    def lane_case(name: str, y: float, load: float = 100e3) -> SurfaceVehicleCase:
+        return SurfaceVehicleCase(
+            name=name, axles=[SurfaceAxle(load_N=load)],
+            step_x_m=0.5, step_y_m=0.5, scan_y=False, y_fixed_m=y,
+            direction="FORWARD")
+
+    l1, l2 = lane_case("L1", -1.0), lane_case("L2", 1.0)
+    merged = SL.merge_lane_cases([l1, l2], lateral_offsets_m=(0.0, 0.0), name="ML")
+    eff_m = SL.vehicle_effects(values, x_nodes, y_nodes, node_xy, merged)
+    merged_shift = SL.merge_lane_cases(
+        [l1, l2], lateral_offsets_m=(0.5, -0.5), name="ML_SHIFT")
+    eff_shift = SL.vehicle_effects(values, x_nodes, y_nodes, node_xy, merged_shift)
+    check("两车道并排为同一车队：2 个轮载、dy=-1/+1、总响应 100 kN×eta 不乘 2",
+          len(merged.axles) == 2 and not merged.scan_y
+          and [a.dy_m for a in merged.axles] == [-1.0, 1.0]
+          and close(eff_m["max_N"], 100e3) and close(eff_m["y_max"], 0.0))
+    check("显式 lateral_offsets 改变实际轮位并按插值重算（100→150 kN）",
+          [a.dy_m for a in merged_shift.axles] == [-0.5, 0.5]
+          and close(eff_shift["max_N"], 150e3))
+    check("并排列车拒绝未固定横向位置/方向或步长不一致/偏移长度非法",
+          raises(lambda: SL.merge_lane_cases([
+              lane_case("S", 0.0).model_copy(update={"scan_y": True}), l2]), "scan_y")
+          and raises(lambda: SL.merge_lane_cases([
+              l1, lane_case("B", 1.0).model_copy(update={"direction": "BACKWARD"})]), "direction")
+          and raises(lambda: SL.merge_lane_cases([
+              l1, l2.model_copy(update={"step_x_m": 1.0})]), "step_x_m")
+          and raises(lambda: SL.merge_lane_cases([l1, l2], lateral_offsets_m=(0.0,)), "数量")
+          and raises(lambda: SL.merge_lane_cases([l1, l2], lateral_offsets_m=(0.0, math.inf)), "有限"))
+
+    print("[4] Midas 车面中心/轮距定位修正")
+    veh = mm.MidasVehicle(
+        name="V", code=3, load_num=1, vehicle_type="T",
+        user_load_type="Truck/Lane", truck_type=6,
+        axles=[mm.MidasAxle(load_N=100e3, offset_m=0.0)])
+    lane_w = mm.MidasSurfaceLane(
+        name="L", width_m=3.0, wheel_space_m=1.8, mv_dir="FORWARD",
+        lane_y_m=1.0, node_ids=[1, 2])
+    mcase = mm.MidasMovingLoadCase(
+        name="C", vehicle_name="V", lane_name="L", scale=1.0,
+        factors=[1.0, 1.0])
+    fixed = mm.build_surface_case(
+        veh, lane_w, mcase, split_wheels=True, scan_y=False)
+    scanned = mm.build_surface_case(
+        veh, lane_w, mcase, split_wheels=True, scan_y=True)
+    actual_fixed = [fixed.y_fixed_m + a.dy_m for a in fixed.axles]
+    strip_lo = lane_w.lane_y_m - lane_w.width_m / 2.0
+    strip_hi = lane_w.lane_y_m + lane_w.width_m / 2.0
+    check("轮位 dy 相对车辆中心；固定/扫描后实际车轮均在车道条带内",
+          [a.dy_m for a in fixed.axles] == [-0.9, 0.9]
+          and not fixed.scan_y and close(fixed.y_fixed_m, 1.0)
+          and all(strip_lo - 1e-12 <= y <= strip_hi + 1e-12 for y in actual_fixed)
+          and scanned.scan_y
+          and all(strip_lo - 1e-12 <= scanned.y_lo_m + a.dy_m
+                  and scanned.y_hi_m + a.dy_m <= strip_hi + 1e-12
+                  for a in scanned.axles))
+    lane_center = mm.MidasSurfaceLane(
+        name="L", width_m=2.0, wheel_space_m=0.0, mv_dir="FORWARD",
+        lane_y_m=1.0, node_ids=[1, 2])
+    one = mm.build_surface_case(
+        veh, lane_center, mcase, split_wheels=False, scan_y=False)
+    check("不拆轮时轮位=车道中心 1.0 而非重复相加的 2.0",
+          len(one.axles) == 1 and one.axles[0].dy_m == 0.0
+          and one.y_fixed_m == 1.0 and not one.scan_y
+          and close(one.y_fixed_m + one.axles[0].dy_m, 1.0))
+    narrow = lane_w.model_copy(update={"width_m": 1.5})
+    check("轮距大于车面宽度显式拒绝",
+          raises(lambda: mm.build_surface_case(
+              veh, narrow, mcase, split_wheels=True), "大于车面宽度"))
+
+
+def kernel_checks() -> None:
+    print("[5] FEM-Eigen 真跑：3D 车行道面影响面 → 非网格轮位扫描")
+    if not fem_eigen_3d.fem_eigen_3d_available():
+        print("  SKIP 未找到 example_3d_influence_surface.exe（CI 源码检出环境不计为通过）")
+        return
+    model = build_box_grillage_3d(
+        spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
+        q_deck=0.0, staged=False)
+    xline = sorted((n for n in model.nodes if abs(n.y) < 1e-9), key=lambda n: n.x)
+    yline = sorted((n for n in model.nodes if abs(n.x) < 1e-9), key=lambda n: n.y)
+    target = next(n for n in model.nodes
+                  if abs(n.x - 15.0) < 1e-9 and abs(n.y) < 1e-9)
+    model.lane_surface = LaneSurface3D(
+        x_nodes=[n.id for n in xline], y_nodes=[n.id for n in yline],
+        q=0.0, p=0.0, dof=3, impact=1.0)
+    model.influences = [Influence3D(node=target.id, dof=3)]
+    with tempfile.TemporaryDirectory(prefix="bs_surfveh3d_") as td:
+        sf = fem_eigen_3d.solve_influence_surface(model, Path(td) / "surf")
+        vals = sf["values"]
+        x_ids = [n.id for n in sorted(xline, key=lambda n: n.x)]
+        y_ids = [n.id for n in sorted(yline, key=lambda n: n.y)]
+        node_xy = {n.id: (float(n.x), float(n.y)) for n in model.nodes}
+        surf = SL.surface_from_nodes(vals, x_ids, y_ids, node_xy, label="MID")
+        check("真实内核 7×5 网格影响面按坐标还原且无缺交点",
+              len(vals) == len(x_ids) * len(y_ids) == 35
+              and len(surf.x) == 7 and len(surf.y) == 5
+              and surf.x[0] == 0.0 and surf.x[-1] == 30.0
+              and surf.y == [-6.0, -3.0, 0.0, 3.0, 6.0])
+        case = SurfaceVehicleCase(
+            name="MID_AXLE", axles=[SurfaceAxle(load_N=100e3, dx_m=0.0, dy_m=0.0)],
+            step_x_m=1.0, step_y_m=1.0, scan_y=False, y_fixed_m=1.5,
+            direction="FORWARD")
+        eff = SL.vehicle_effects(vals, x_ids, y_ids, node_xy, case)
+        manual = 100e3 * surf.eta_at(eff["x_max"], 1.5)
+        check("真实影响面上 y=1.5 m（非网格线）轮位扫描与手算一致且给 Tracer",
+              close(eff["max_N"], manual)
+              and close(eff["y_max"], 1.5)
+              and len(eff["tracer"]) == 31
+              and all(eff["tracer"][i + 1][0] > eff["tracer"][i][0]
+                      for i in range(len(eff["tracer"]) - 1)))
+
+
+def main() -> int:
+    print("3D 车行道面实际轮位扫描守卫")
+    offline_checks()
+    kernel_checks()
+    bad = [n for n, ok, _ in CHECKS if not ok]
+    print(f"\n汇总: {len(CHECKS) - len(bad)}/{len(CHECKS)} 通过"
+          + (f"；失败: {bad}" if bad else ""))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
