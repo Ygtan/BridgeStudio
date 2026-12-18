@@ -265,6 +265,11 @@ def main() -> int:
                                                "headers": ["x"],
                                                "rows": [["0"]]}}
 
+        def prestress_stage_psc_tables(self):
+            return {"prestress_stage_psc_table": {"title": "PSC 信息",
+                                                  "headers": ["x"],
+                                                  "rows": [["0"]]}}
+
     tabs2d = wc.collect_advanced_tables(Fake2D(), b2, is_3d=False)
     checks.append(("2D 高级表取车辆", "vehicle_envelope_table" in tabs2d))
     checks.append(("2D 高级表取 σl2(x) 沿程表",
@@ -273,7 +278,10 @@ def main() -> int:
                        "7DOF / 预应力", [])
                    and "l2_stage_profile_table" in tabs2d
                    and "l2_stage_profile_table" in wc.group_tables(tabs2d).get(
-                       "7DOF / 预应力", [])))
+                       "7DOF / 预应力", [])
+                   and "prestress_stage_psc_table" in tabs2d
+                   and "prestress_stage_psc_table" in wc.group_tables(
+                       tabs2d).get("7DOF / 预应力", [])))
 
     # ---- 真实结果对象：3D 钢束几何审计 + 分项损失 ----
     m3t = _model3d()

@@ -112,6 +112,7 @@ import live_state_concurrent
 import modal_2d
 import newton_2d
 import opt_2d
+import psc_stage_2d
 import psc_tendon_2d
 import prestress_loss_2d as loss2d
 import prestress_loss_profile_2d as l2prof
@@ -256,6 +257,11 @@ class Solve2DResult:
     prestress_stage_force: dict[str, Any] = field(
         default_factory=lambda: {"status": "force_not_requested",
                                  "source": loss2d.FORCE_SOURCE})
+    # 2D 阶段 PSC 应力/伸长量信息表（opt-in 设计辅助）：只在 stage_force_detail
+    # 产生 force_ok 后由 psc_stage_2d.evaluate 只读整理；默认 not_requested。
+    prestress_stage_psc: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": psc_stage_2d.SOURCE})
     # 2D 线性静力 METHOD=TENDON：内核自动生成的筋单元力（只读）。默认未请求，
     # 不进报告；有结果时与原始 BEAM 梁内力分离保管，不污染 final_beam。
     tendon: dict[str, Any] = field(
@@ -368,6 +374,11 @@ class Solve2DResult:
         """2D 阶段有效预加力表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
         t = loss2d.stage_force_table(self.prestress_stage_force)
         return {"prestress_stage_force_table": t} if t else {}
+
+    def prestress_stage_psc_tables(self) -> dict[str, dict[str, Any]]:
+        """2D 阶段 PSC 应力/伸长量信息表：状态非 ok 时为空 dict。"""
+        t = psc_stage_2d.table(self.prestress_stage_psc)
+        return {"prestress_stage_psc_table": t} if t else {}
 
     def tendon_tables(self) -> dict[str, dict[str, Any]]:
         if (self.tendon or {}).get("status") != "ok":
@@ -1047,6 +1058,10 @@ def solve_2d(
                                                 errors="replace"))
             res.diagnostics.append(
                 loss2d.force_status_text(res.prestress_stage_force))
+            res.prestress_stage_psc = psc_stage_2d.evaluate(
+                spec, res.prestress_stage_force)
+            res.diagnostics.append(psc_stage_2d.status_text(
+                res.prestress_stage_psc))
         # 迭代/反算模式下内核写的是另一个文件名，不能再去读 _stages.txt。
         if camber_iterate:
             stages_path = out / (dat_path.stem + "_stages_camber_iterated.txt")

@@ -4758,3 +4758,40 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      3D 梁格逐跨张拉仍是 `EQUIV` 等效荷载法，不建立真实钢束单元、不含次内力/
      时变损失，也不把工作台「钢束 / PSC」生成器里的任意 `TendonDef` 自动
      映射为阶段张拉（需显式给出 `stage_tension_*` 参数）。
+
+111. **【阶段 2 第三十三批：2D 阶段张拉接入 Ap/Ep/fpk 与 PSC 应力/伸长量信息表（2026-12-19）】**
+
+     承接第三十二批 3D 能力，本轮对称补齐 2D 阶段张拉的 PSC 信息链。
+     `bridge_spec.StagePrestressDef` 新增 Python-only 字段 `Ap`（m²，默认 0）、
+     `Ep`（Pa，默认 1.95e11）、`fpk`（Pa，默认 0），`to_dat()` 一字不改，
+     `.dat` 逐字节不变。`build_beam_bridge` 新增 `stage_tension_Ap_mm2`、
+     `stage_tension_Ep_GPa`、`stage_tension_fpk_MPa`（默认 0 / 195 / 1860）及
+     非负/正值有限校验，构造 `StagePrestressDef` 时换算为 SI 写入；
+     `ModelDoc.DEFAULTS/FIELDS["beam_bridge"]` 与 `_bridge_param_checks` 增加
+     对应控件/中文校验，`_build_beam_bridge` 透传。
+
+     新增 `psc_stage_2d.py`（`evaluate` / `table` / `status_text`）：在
+     `solve_2d(..., stage_force_detail=True)` 得到 `force_ok` 后，只读
+     `res.prestress_stage_force` 同批 Pe 与模型阶段束 Ap/Ep/fpk（fpk 缺省回退），
+     计算 σpe=Pe/Ap、0.75fpk 上限、ELEM 梁链几何长度 L 与平均力弹性伸长量粗估
+     `(P+Pe)·L/(2·Ap·Ep)`，给出「信息性通过/信息性超限/未做：未给 Ap/未做：
+     无同阶段有效预加力结果」状态；不反算 Pe、不重算损失、不建立真实筋单元。
+     `Solve2DResult` 新增 `prestress_stage_psc` 与
+     `prestress_stage_psc_tables()`（表键 `prestress_stage_psc_table`）；
+     `report_2d` 自动生成「2D 阶段 PSC 应力/伸长量信息表（信息性）」章，
+     `workbench_config` 白名单/「7DOF / 预应力」分组/2D 取表口接通，
+     `app.py` 结果区显示中文状态并统一由专业结果视图展示 CSV。
+
+     验证：`verify_stage_tension_2d.py` 扩至 **43/43**（原 27 + 16）：离线
+     StagePrestressDef Ap/Ep/fpk、不改 `.dat`、Ap=0 / 无 force_ok 负例、
+     Ap/Ep/fpk 非法值中文拒绝；ModelDoc 默认值/控件/校验/不改 `.dat`；
+     真实三跨阶段束 `force_ok` → PSC 表 3 行（σpe=607.14 MPa、0.75fpk=1395.0 MPa、
+     L=30.000 m、伸长量 101.65 mm、信息性通过）、`report_2d` 自动章与工作台
+     高级结果同源；默认不请求 stage force 不生成 PSC 表。
+     `verify_capability_matrix.py` 覆盖表 `beam_bridge` 更新为 18/18/0，
+     393/393 保持通过；`cases/verify_workbench_ui.py` 67/67、
+     `verify_stage_tension_3d.py` 122/122 等既有守卫不受影响。
+
+     边界：PSC 表是信息性设计辅助，只消费已算出的阶段 Pe 与模型显式录入的
+     Ap/Ep/fpk；伸长量按 ELEM 梁链几何长度粗估，不含曲线矢高、孔道摩阻、锚具
+     回缩、松弛收缩徐变、真实钢束单元协同、次内力或设计承载力/裂缝合格判定。

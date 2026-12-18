@@ -37,6 +37,7 @@ import capacity_2d
 import capacity_axial_2d
 import length_2d
 import opt_2d
+import psc_stage_2d
 import psc_tendon_2d
 import report_3d as R
 import vehicle_load_2d
@@ -570,6 +571,21 @@ def build_2d_document(res: Any, spec: Any,
                                "只给 LOSS= 的束未登记控制应力，σcon 记 0 而不反造。"
                                "组织键 (阶段号, 束号) 与 3D stage prestress force "
                                "段一致，2D 的 PE= 即 3D 的 Pe=。"})
+
+    # ⑦d 2D 阶段 PSC 应力/伸长量信息表（第三十三次 opt-in）：只消费同批
+    #     stage force 的 Pe 与模型阶段束 Ap/Ep/fpk，不反算、不作规范判定。
+    psp = getattr(res, "prestress_stage_psc", None) or {}
+    if psp.get("status") not in ("not_requested", None):
+        blocks.append({"type": "h1",
+                       "text": "2D 阶段 PSC 应力/伸长量信息表（信息性）"})
+        ptab = (res.prestress_stage_psc_tables()
+                if hasattr(res, "prestress_stage_psc_tables") else {})
+        for key, tb in ptab.items():
+            add(key, tb)
+        if not ptab:
+            blocks.append({"type": "note",
+                           "text": str(psc_stage_2d.status_text(psp))})
+        blocks.append({"type": "note", "text": psc_stage_2d.BOUNDARY_NOTE})
 
     # ⑧ 2D 内层 Newton 逐迭代过程量（第十一次 opt-in）：只覆盖内层 Newton，
     #    3D 的 [LENGTH] / [OPT] 两层力学（三层迭代）仍没有移植、不造占位、

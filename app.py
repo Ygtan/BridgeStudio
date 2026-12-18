@@ -988,7 +988,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         value=False, key="stage_force2ddetail_opt",
         help="对带施工阶段预应力的模型追加 --stage-prestress-force，读取 "
              "[PRESTRESSFORCE2D]（STAGE<n> P<id> PE=P·loss）；Python 只解析、"
-             "不反推索力、不补零；与阶段损失段不同文件，可同时开启。")
+             "不反推索力、不补零；若阶段束填有 Ap/Ep/fpk 还会派生 2D PSC "
+             "应力/伸长量信息表。与阶段损失段不同文件，可同时开启。")
 
     # 2D 内层 Newton 逐迭代过程量（第十一次 opt-in）：不需要新模型参数，
     # 但必须模型本身显式声明 *ANALYSIS TYPE=NONLINEAR；线性模型只给中文
@@ -1397,6 +1398,16 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 st.caption("2D 阶段有效预加力："
                            + stage_force2d_status_text(_psf2)
                            + " 明细表见下方「专业结果视图」。")
+            _psp2 = getattr(_r2d, "prestress_stage_psc", None) or {}
+            if _psp2.get("status") not in (None, "not_requested"):
+                from psc_stage_2d import status_text as stage_psc2d_status_text
+
+                if _psp2.get("status") != "ok":
+                    st.warning(stage_psc2d_status_text(_psp2))
+                else:
+                    st.caption("2D 阶段 PSC 应力/伸长量："
+                               + stage_psc2d_status_text(_psp2)
+                               + " 明细表见下方「专业结果视图」。")
         if _newton2d_on:
             from newton_2d import status_text as newton2d_status_text
 

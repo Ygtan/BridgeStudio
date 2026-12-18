@@ -400,6 +400,11 @@ class StagePrestressDef(BaseModel):
     # 内核要求 LOSS / LOSSREF 二选一；>0 时写 LOSSREF、忽略上面的 loss，
     # =0（默认）时写 LOSS，历史 .dat 逐位不变。
     loss_ref: int = 0
+    # 信息性 PSC 参数（Python-only，不写 .dat；阶段 EQUIV 力学不用）：
+    # Ap 为单束面积 m²、Ep 为筋弹模 Pa、fpk 为抗拉强度标准值 Pa。
+    Ap: float = Field(default=0.0, ge=0.0)
+    Ep: float = Field(default=1.95e11, gt=0.0)
+    fpk: float = Field(default=0.0, ge=0.0)
 
     def to_dat(self, stage_id: int) -> str:
         """输出一行 `*STAGE_PRESTRESS`；默认 loss_ref=0 时与历史逐位一致。"""
@@ -2182,6 +2187,9 @@ def build_beam_bridge(
     stage_tension_kN: float = 0.0,
     stage_tension_e: float = 0.0,
     stage_tension_loss: float = 1.0,
+    stage_tension_Ap_mm2: float = 0.0,
+    stage_tension_Ep_GPa: float = 195.0,
+    stage_tension_fpk_MPa: float = 1860.0,
     lane: bool = False,
     creep_rh: float = 0.0,
     creep_h: float = 0.0,
@@ -2200,7 +2208,15 @@ def build_beam_bridge(
     （等效荷载法）。`stage_tension_e` 是钢束端部偏心（m，向下为正），
     `stage_tension_loss` 是**总**损失系数（Pe = P·loss，默认 1.0 不扣损失）。
     默认 0 时完全不写该段，既有 `.dat` 逐位不变。
+    `stage_tension_Ap_mm2` / `stage_tension_Ep_GPa` / `stage_tension_fpk_MPa`
+    只写入 Python 侧 `StagePrestressDef` 供阶段 PSC 辅助表使用，不写 `.dat`。
     """
+    if not math.isfinite(stage_tension_Ap_mm2) or stage_tension_Ap_mm2 < 0.0:
+        raise ValueError("stage_tension_Ap_mm2 必须为非负有限数")
+    if not math.isfinite(stage_tension_Ep_GPa) or stage_tension_Ep_GPa <= 0.0:
+        raise ValueError("stage_tension_Ep_GPa 必须为正有限数")
+    if not math.isfinite(stage_tension_fpk_MPa) or stage_tension_fpk_MPa <= 0.0:
+        raise ValueError("stage_tension_fpk_MPa 必须为正有限数")
     if stage_tension_kN > 0.0:
         if not staged or n_spans < 2:
             raise ValueError("逐跨张拉要求 staged=True 且 n_spans>=2")
@@ -2253,7 +2269,10 @@ def build_beam_bridge(
                 s.prestresses.append(StagePrestressDef(
                     elems=seg, P=abs(stage_tension_kN) * 1000.0,
                     E1=stage_tension_e, E2=stage_tension_e,
-                    loss=stage_tension_loss))
+                    loss=stage_tension_loss,
+                    Ap=stage_tension_Ap_mm2 * 1e-6,
+                    Ep=stage_tension_Ep_GPa * 1e9,
+                    fpk=stage_tension_fpk_MPa * 1e6))
             stages.append(s)
         if q2_kN:
             stages.append(Stage2D(

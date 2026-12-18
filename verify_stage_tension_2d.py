@@ -29,6 +29,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import psc_stage_2d
+import report_2d
+import workbench_config as wc
 from bridge_spec import build_beam_bridge
 from model_doc import DEFAULTS, ModelDoc
 from solve_2d import solve_2d, solve_2d_available
@@ -90,6 +93,38 @@ def offline() -> None:
     check("有效系数进数据类",
           all(abs(s.prestresses[0].loss - 0.85) < 1e-12 for s in spec.stages))
 
+    # 信息性 PSC 参数：只进 StagePrestressDef，不写 .dat。
+    spec_psc = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_e=0.4, stage_tension_loss=0.85,
+        stage_tension_Ap_mm2=1400.0, stage_tension_Ep_GPa=195.0,
+        stage_tension_fpk_MPa=1860.0)
+    check("Ap/Ep/fpk 进入 StagePrestressDef",
+          all(abs(s.prestresses[0].Ap - 0.0014) < 1e-12
+              and abs(s.prestresses[0].Ep - 1.95e11) < 1.0
+              and abs(s.prestresses[0].fpk - 1.86e9) < 1.0
+              for s in spec_psc.stages))
+    check("Ap/Ep/fpk 不改变 2D .dat", spec_psc.to_dat() == spec.to_dat())
+    noap_psc = psc_stage_2d.evaluate(
+        spec, {"status": "force_ok", "rows": [
+            {"stage": k + 1, "id": 1, "P": 1.0e6, "PE": 0.85e6}
+            for k in range(3)]})
+    check("Ap=0 时 2D 阶段 PSC 表写未给 Ap",
+          noap_psc.get("status") == "ok"
+          and all(r[-1] == "未做：未给 Ap" for r in noap_psc["rows"]))
+    check("无 force_ok 时不生成 2D PSC 表",
+          psc_stage_2d.table(psc_stage_2d.evaluate(
+              spec_psc, {"status": "force_no_output"})) is None)
+    for kw, needle in [("stage_tension_Ap_mm2", -1.0),
+                       ("stage_tension_Ep_GPa", 0.0),
+                       ("stage_tension_fpk_MPa", 0.0)]:
+        try:
+            build_beam_bridge(**{**BASE, "staged": True, "n_spans": 3,
+                                 "stage_tension_kN": 1000.0, kw: needle})
+            check(f"PSC 非法参数硬报错：{kw}", False, "静默通过了")
+        except ValueError as e:
+            check(f"PSC 非法参数硬报错：{kw}", True, str(e)[:40])
+
     bad = [
         (dict(staged=False, n_spans=3, stage_tension_kN=1000.0), "未开逐跨施工"),
         (dict(staged=True, n_spans=1, stage_tension_kN=1000.0), "单跨"),
@@ -112,7 +147,10 @@ def doc_chain() -> None:
     check("DEFAULTS 三个张拉键且默认不改口径",
           d.get("stage_tension_kN") == 0.0
           and d.get("stage_tension_e") == 0.0
-          and d.get("stage_tension_loss") == 1.0)
+          and d.get("stage_tension_loss") == 1.0
+          and d.get("stage_tension_Ap_mm2") == 0.0
+          and d.get("stage_tension_Ep_GPa") == 195.0
+          and d.get("stage_tension_fpk_MPa") == 1860.0)
 
     doc = ModelDoc("beam_bridge", dimension="2d")
     keys = lambda x: [f["key"] for row in x.param_rows() for f in row]
@@ -122,13 +160,33 @@ def doc_chain() -> None:
     doc.params["n_spans"] = 3
     check("开了逐跨施工后三个控件齐全",
           all(k in keys(doc) for k in ("stage_tension_kN", "stage_tension_e",
-                                       "stage_tension_loss")))
+                                       "stage_tension_loss",
+                                       "stage_tension_Ap_mm2",
+                                       "stage_tension_Ep_GPa",
+                                       "stage_tension_fpk_MPa")))
 
     doc.params.update(stage_tension_kN=1000.0, stage_tension_loss=0.85,
                       stage_tension_e=0.4)
     check("validate 通过", not doc.validate(), str(doc.validate())[:60])
     check("ModelDoc.to_dat 写出同一段",
           len(_prestress_block(doc.to_dat())) == 3)
+    dat_before_psc = doc.to_dat()
+    doc.params.update(stage_tension_Ap_mm2=1400.0,
+                      stage_tension_Ep_GPa=195.0,
+                      stage_tension_fpk_MPa=1860.0)
+    check("ModelDoc PSC 参数 validate 通过且不改 .dat",
+          doc.validate() == [] and doc.to_dat() == dat_before_psc,
+          str(doc.validate())[:60])
+    for key, val, needle in [("stage_tension_Ap_mm2", -1.0, "Ap"),
+                             ("stage_tension_Ep_GPa", 0.0, "Ep"),
+                             ("stage_tension_fpk_MPa", 0.0, "fpk")]:
+        d_bad = ModelDoc("beam_bridge", dict(DEFAULTS["beam_bridge"]),
+                         dimension="2d")
+        d_bad.params.update(staged=True, n_spans=3,
+                            stage_tension_kN=1000.0, **{key: val})
+        check(f"ModelDoc PSC 参数中文校验：{needle}",
+              any(needle in e for e in d_bad.validate()),
+              "；".join(d_bad.validate())[:60])
 
     doc.params["h"] = 2.0
     doc.params["stage_tension_e"] = 2.0
@@ -192,6 +250,42 @@ def live() -> None:
     check("偏心束 e=0.4 m 产生非零端弯矩",
           bool(m2) and max(m2) > 1.0e3,
           f"max|My|={max(m2, default=0):.3g} N·m")
+
+    spec_psc = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_loss=0.85, stage_tension_e=0.4,
+        stage_tension_Ap_mm2=1400.0, stage_tension_Ep_GPa=195.0,
+        stage_tension_fpk_MPa=1860.0)
+    r_psc = solve_2d(
+        spec_psc, out_dir=OUT / "psc", dat_name="psc.dat",
+        stage_force_detail=True)
+    tb_psc = r_psc.prestress_stage_psc_tables().get(
+        "prestress_stage_psc_table")
+    sig_want = 0.85 * PE / 0.0014 / 1e6
+    check("真实 2D 阶段 force_ok 派生 PSC 信息表",
+          r_psc.prestress_stage_force.get("status") == "force_ok"
+          and r_psc.prestress_stage_psc.get("status") == "ok"
+          and tb_psc is not None and len(tb_psc["rows"]) == 3,
+          str(r_psc.prestress_stage_psc.get("status")))
+    check("2D PSC 表 σpe/0.75fpk 与伸长量同源",
+          tb_psc is not None
+          and abs(float(tb_psc["rows"][0][4]) - sig_want) < 0.02
+          and tb_psc["rows"][0][5] == "1395.0"
+          and tb_psc["rows"][0][-1] == "信息性通过"
+          and abs(float(tb_psc["rows"][0][7]) - 101.65) < 0.05,
+          str(tb_psc["rows"][0] if tb_psc else None)[:130])
+    rep_psc = report_2d.build_2d_document(r_psc, spec_psc)
+    check("2D 报告自动消费阶段 PSC 信息表",
+          "prestress_stage_psc_table" in rep_psc.tables
+          and any(b.get("type") == "h1"
+                  and b.get("text") == "2D 阶段 PSC 应力/伸长量信息表（信息性）"
+                  for b in rep_psc.blocks))
+    check("2D 阶段 PSC 表进入工作台高级结果视图",
+          "prestress_stage_psc_table" in wc.collect_advanced_tables(
+              r_psc, spec_psc, is_3d=False))
+    check("默认不请求 stage_force 时不生成 PSC 表",
+          r1.prestress_stage_psc.get("status") == "not_requested"
+          and not r1.prestress_stage_psc_tables())
 
 
 def main() -> int:

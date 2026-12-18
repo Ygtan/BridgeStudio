@@ -1,0 +1,153 @@
+"""psc_stage_2d.py —— 2D 阶段束 PSC 应力/伸长量信息表（opt-in，设计辅助）。
+
+只把同一次 ``example_stage.exe --stage-prestress-force`` 写出的 Pe 与模型
+阶段束的 Ap/Ep/fpk 整理成信息表：
+
+* σpe = Pe / Ap；
+* 0.75·fpk 上限比较（与 3D ``tendon_geometry.psc_check_table`` 同口径）；
+* 平均力弹性伸长量粗估 Δl ≈ (P+Pe)·L / (2·Ap·Ep)。
+
+不反算 Pe、不重算损失、不建立真实筋单元、不改变任何求解结果，也不构成
+规范承载力/裂缝或正常使用合格判定。L 取 ELEM 链按模型节点坐标求和的
+梁链长度（直梁链近似；曲线矢高、摩阻与锚固回缩不另加）。
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+SOURCE = ("BridgeSpec.stages[].prestresses(Ap/Ep/fpk) + "
+          "Solve2DResult.prestress_stage_force")
+DEFAULT_FPK = 1.86e9
+CONTROL_RATIO = 0.75
+BOUNDARY_NOTE = (
+    "本表为 2D 阶段等效荷载束的 PSC 信息性辅助表：Pe 取自内核同一次 "
+    "stage prestress force 段，σpe=Pe/Ap 与 0.75fpk 仅作张拉控制应力层面的"
+    "信息性比较；伸长量按 P/Pe 平均力与 ELEM 梁链长度粗估，未计曲线矢高、"
+    "孔道摩阻、锚具回缩、松弛收缩徐变与真实筋—混凝土协同，也不是 Midas PSC "
+    "验算或规范合格判定。Ap=0 时写「未做：未给 Ap」，不猜面积。"
+)
+
+STATUS_TEXT: dict[str, str] = {
+    "not_requested": "本次未请求 2D 阶段 PSC 应力/伸长量信息表（默认关闭），不出表。",
+    "no_force": "本次没有可用的阶段有效预加力明细；需开启「2D 阶段有效预加力明细」并产生 force_ok，才出 PSC 信息表。",
+    "no_stage_prestress": "模型没有施工阶段预应力束，无法生成 2D 阶段 PSC 信息表。",
+    "ok": "2D 阶段 PSC 信息表：{n} 束，σpe=Pe/Ap 与 0.75fpk 仅作信息性比较。",
+}
+
+
+def _fmt(v: float | None, digits: int = 2) -> str:
+    if v is None or not math.isfinite(float(v)):
+        return "—"
+    return f"{float(v):.{digits}f}"
+
+
+def status_text(d: dict[str, Any] | None) -> str:
+    d = d or {}
+    st = str(d.get("status") or "not_requested")
+    text = STATUS_TEXT.get(st, "2D 阶段 PSC 信息表状态未知，不出表、不补零。")
+    if st == "ok":
+        return text.format(n=len(d.get("rows") or []))
+    reason = d.get("reason")
+    return text + (" 信息：" + str(reason)[-160:] if reason else "")
+
+
+def _chain_length(spec: Any, elems: list[int] | None) -> float | None:
+    """ELEM 链按模型节点坐标求和；缺节点/单元或长度非正返回 None。"""
+    nodes = {int(getattr(n, "id", 0)): (
+        float(getattr(n, "x", 0.0) or 0.0),
+        float(getattr(n, "y", 0.0) or 0.0))
+        for n in (getattr(spec, "nodes", None) or [])}
+    by_id = {int(getattr(e, "id", 0)): e
+             for e in (getattr(spec, "elements", None) or [])}
+    total = 0.0
+    found = False
+    for eid in elems or []:
+        e = by_id.get(int(eid))
+        if e is None:
+            continue
+        a = nodes.get(int(getattr(e, "n1", 0) or 0))
+        b = nodes.get(int(getattr(e, "n2", 0) or 0))
+        if a is None or b is None:
+            continue
+        total += math.hypot(b[0] - a[0], b[1] - a[1])
+        found = True
+    return total if found and total > 0.0 else None
+
+
+def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
+    """从模型阶段束 + 已解析 stage force 生成信息表状态与行。"""
+    force = stage_force or {}
+    fst = str(force.get("status") or "force_not_requested")
+    if fst in ("force_not_requested", "not_requested"):
+        return {"status": "not_requested", "source": SOURCE, "rows": []}
+    if fst == "force_no_model":
+        return {"status": "no_stage_prestress", "source": SOURCE, "rows": []}
+    if fst != "force_ok":
+        return {"status": "no_force", "source": SOURCE, "rows": [],
+                "reason": fst + (": " + str(force.get("reason"))
+                                 if force.get("reason") else "")}
+    force_rows = force.get("rows") or []
+    if not force_rows:
+        return {"status": "no_force", "source": SOURCE, "rows": [],
+                "reason": "force_ok 但无数据行"}
+    force_map = {(int(r["stage"]), int(r["id"])): r for r in force_rows}
+    tables = getattr(spec, "prestress_losses", None) or {}
+    rows: list[list[str]] = []
+    for st in getattr(spec, "stages", None) or []:
+        sid = int(getattr(st, "id", 0) or 0)
+        for idx, ps in enumerate(getattr(st, "prestresses", None) or [], 1):
+            f = force_map.get((sid, idx))
+            ap = float(getattr(ps, "Ap", 0.0) or 0.0)
+            ep = float(getattr(ps, "Ep", 0.0) or 0.0) or 1.95e11
+            fpk = float(getattr(ps, "fpk", 0.0) or 0.0)
+            if fpk <= 0.0:
+                lref = int(getattr(ps, "loss_ref", 0) or 0)
+                lt = tables.get(lref)
+                fpk = float(getattr(lt, "fpk", 0.0) or 0.0) if lt is not None else 0.0
+            if fpk <= 0.0:
+                fpk = DEFAULT_FPK
+            p_val = float(f["P"]) if (f is not None and f.get("P") is not None) else None
+            pe_val = float(f["PE"]) if (f is not None and f.get("PE") is not None) else None
+            chain_len = _chain_length(spec, getattr(ps, "elems", None) or [])
+            sig = lim = elong = None
+            if ap <= 0.0:
+                status = "未做：未给 Ap"
+            elif p_val is None or pe_val is None:
+                status = "未做：无同阶段有效预加力结果"
+            else:
+                sig = pe_val / ap
+                lim = CONTROL_RATIO * fpk
+                if chain_len is not None and ep > 0.0:
+                    elong = 0.5 * (p_val + pe_val) * chain_len / (ap * ep)
+                status = ("信息性通过" if sig <= lim * (1.0 + 1e-9)
+                          else "信息性超限")
+            rows.append([
+                f"{sid} / {idx}",
+                _fmt(ap * 1e6, 0),
+                _fmt(p_val / 1e3 if p_val is not None else None, 1),
+                _fmt(pe_val / 1e3 if pe_val is not None else None, 1),
+                _fmt(sig / 1e6 if sig is not None else None, 2),
+                _fmt(lim / 1e6 if lim is not None else None, 1),
+                _fmt(chain_len, 3),
+                _fmt(elong * 1000.0 if elong is not None else None, 2),
+                status,
+            ])
+    if not rows:
+        return {"status": "no_stage_prestress", "source": SOURCE, "rows": []}
+    return {"status": "ok", "source": SOURCE, "rows": rows}
+
+
+def table(d: dict[str, Any] | None) -> dict[str, Any] | None:
+    """信息表字典；状态非 ok 返回 None，不摆空表。"""
+    if not d or d.get("status") != "ok" or not d.get("rows"):
+        return None
+    return {
+        "title": "2D 阶段 PSC 应力/伸长量辅助表（信息性）",
+        "headers": ["阶段 / 束", "Ap (mm²)", "P (kN)", "Pe (kN)",
+                    "σpe (MPa)", "0.75fpk (MPa)", "梁链长 L (m)",
+                    "弹性伸长量 (mm)", "状态"],
+        "rows": d["rows"],
+        "note": BOUNDARY_NOTE + " 来源：" + SOURCE + "。",
+    }

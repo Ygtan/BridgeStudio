@@ -124,6 +124,7 @@ ADVANCED_TABLE_KEYS: tuple[str, ...] = (
     "beam7_warping_dof", "beam7_bimoment",
     "stage_prestress_table", "prestress_loss_table",
     "prestress_stage_loss_table", "prestress_stage_force_table",
+    "prestress_stage_psc_table",
 )
 
 TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -139,7 +140,7 @@ TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
                        "stage_prestress_table", "prestress_loss_table",
                        "prestress_stage_loss_table",
                        "prestress_stage_force_table", "l2_profile_table",
-                       "l2_stage_profile_table")),
+                       "l2_stage_profile_table", "prestress_stage_psc_table")),
 )
 
 
@@ -692,6 +693,7 @@ _TABLE_METHODS_2D: tuple[str, ...] = (
     "prestress_stage_loss_tables",
     "prestress_stage_loss_profile_tables",
     "prestress_stage_force_tables",
+    "prestress_stage_psc_tables",
 )
 
 

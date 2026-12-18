@@ -261,6 +261,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "stage_tension_kN": 0.0,
         "stage_tension_e": 0.0,
         "stage_tension_loss": 1.0,
+        # 信息性 PSC 参数（不写 .dat）：单束面积 mm² / 弹模 GPa / fpk MPa。
+        "stage_tension_Ap_mm2": 0.0,
+        "stage_tension_Ep_GPa": 195.0,
+        "stage_tension_fpk_MPa": 1860.0,
         "lane": False,            # JTG D60 车道活载 + 影响线最不利布载包络
     },
     # ---- 三维：参数名沿用建造器（sp1/sp2 而不是 span/n_spans）----
@@ -613,6 +617,23 @@ FIELDS: dict[str, list[list[Field]]] = {
             {"key": "stage_tension_loss", "label": "总损失系数 loss", "type": "float",
              "min": 0.1, "max": 1.0, "step": 0.05,
              "when": lambda p: p.get("staged")},
+        ],
+        [
+            {"key": "stage_tension_Ap_mm2",
+             "label": "单束面积 Ap (mm²，信息性)",
+             "type": "float", "min": 0.0, "max": 10000.0, "step": 50.0,
+             "when": lambda p: p.get("staged"),
+             "help": "每跨阶段束面积，只供 2D 阶段 PSC 应力/伸长量辅助表；"
+                     "不写 .dat；0=未给面积。"},
+            {"key": "stage_tension_Ep_GPa",
+             "label": "钢束 Ep (GPa，信息性)",
+             "type": "float", "min": 50.0, "max": 300.0, "step": 5.0,
+             "when": lambda p: p.get("staged")},
+            {"key": "stage_tension_fpk_MPa",
+             "label": "钢束 fpk (MPa，信息性)",
+             "type": "float", "min": 1000.0, "max": 2200.0, "step": 10.0,
+             "when": lambda p: p.get("staged"),
+             "help": "仅在给出 Ap 后参与 0.75fpk 上限比较；不写 .dat。"},
         ],
     ],
     "grillage3d": [
@@ -1840,6 +1861,13 @@ class ModelDoc:
             stage_tension_kN=float(p.get("stage_tension_kN", 0.0) or 0.0),
             stage_tension_e=float(p.get("stage_tension_e", 0.0) or 0.0),
             stage_tension_loss=float(p.get("stage_tension_loss", 1.0) or 1.0),
+            stage_tension_Ap_mm2=float(p.get("stage_tension_Ap_mm2") or 0.0),
+            stage_tension_Ep_GPa=(
+                195.0 if p.get("stage_tension_Ep_GPa") is None
+                else float(p.get("stage_tension_Ep_GPa"))),
+            stage_tension_fpk_MPa=(
+                1860.0 if p.get("stage_tension_fpk_MPa") is None
+                else float(p.get("stage_tension_fpk_MPa"))),
             lane=bool(p.get("lane", False)),
             creep_rh=float(p.get("creep_rh") or 0.0),
             creep_h=float(p.get("creep_h") or 0.0),
@@ -2595,6 +2623,17 @@ class ModelDoc:
                 loss = float(p.get("stage_tension_loss") or 0.0)
                 if not 0.0 < loss <= 1.0:
                     errs.append("预应力总损失系数必须在 (0, 1]")
+                ap = float(p.get("stage_tension_Ap_mm2") or 0.0)
+                ep = (195.0 if p.get("stage_tension_Ep_GPa") is None
+                      else float(p.get("stage_tension_Ep_GPa")))
+                fpk = (1860.0 if p.get("stage_tension_fpk_MPa") is None
+                       else float(p.get("stage_tension_fpk_MPa")))
+                if not math.isfinite(ap) or ap < 0.0:
+                    errs.append("钢束面积 Ap 必须为非负有限数")
+                if not math.isfinite(ep) or ep <= 0.0:
+                    errs.append("钢束 Ep 必须为正有限数")
+                if not math.isfinite(fpk) or fpk <= 0.0:
+                    errs.append("钢束 fpk 必须为正有限数")
                 h = float(p.get("h") or 0.0)
                 e = float(p.get("stage_tension_e") or 0.0)
                 if h > 0 and abs(e) > h / 2:
