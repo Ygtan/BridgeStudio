@@ -82,6 +82,13 @@ def main() -> int:
     checks.append(("默认配置不写 .dat", b0.to_dat() == dat0))
     checks.append(("solve_options 默认关闭",
                    wc.solve_options(wc.default_config()) == {"diagram_tables": False}))
+    cfg_prof = wc.default_config()
+    checks.append(("loss_profile_detail 默认关闭",
+                   cfg_prof["solver"].get("loss_profile_detail") is False))
+    cfg_prof["solver"]["loss_profile_detail"] = True
+    checks.append(("solve_options 透传沿程开关",
+                   wc.solve_options(cfg_prof) == {
+                       "diagram_tables": False, "loss_profile_detail": True}))
     checks.append(("坏 JSON 显式拒绝",
                    _raises(lambda: wc.normalize_config("{"), "JSON 解析失败")))
     checks.append(("未知字段显式拒绝",
@@ -215,6 +222,8 @@ def main() -> int:
                                           "rows": [["P1"]]},
                 "stage_prestress_table": {"title": "阶段预应力", "headers": ["s"],
                                             "rows": [["1 / 1"]]},
+                "l2_profile_table": {"title": "沿程", "headers": ["x"],
+                                     "rows": [["0"]]},
                 "sfd_table": {"title": "SFD", "headers": ["c"], "rows": [["0"]]},
                 "combo_summary": {"title": "组合", "headers": ["d"],
                                   "rows": [["x"]]},
@@ -226,14 +235,16 @@ def main() -> int:
                                  "tendon_schedule_table",
                                  "tendon_geometry_table",
                                  "prestress_loss_table",
-                                 "stage_prestress_table", "sfd_table"}))
+                                 "stage_prestress_table",
+                                 "l2_profile_table", "sfd_table"}))
     grouped = wc.group_tables(tabs)
     checks.append(("结果分组完整", set(grouped) == {"动力工况", "钢束 / PSC",
                                                 "SFD / BMD", "7DOF / 预应力"}))
     checks.append(("3D 几何审计/分项损失进对应分组",
                    "tendon_geometry_table" in grouped["钢束 / PSC"]
                    and "prestress_loss_table" in grouped["7DOF / 预应力"]
-                   and "stage_prestress_table" in grouped["7DOF / 预应力"]))
+                   and "stage_prestress_table" in grouped["7DOF / 预应力"]
+                   and "l2_profile_table" in grouped["7DOF / 预应力"]))
     checks.append(("高级表白名单不含无产出的旧占位键",
                    "stage_prestress_loss_table" not in wc.ADVANCED_TABLE_KEYS
                    and "stage_prestress_force_table" not in wc.ADVANCED_TABLE_KEYS))
@@ -245,8 +256,16 @@ def main() -> int:
             return {"vehicle_envelope_table": {"title": "包络",
                                                "headers": ["x"], "rows": [["1"]]}}
 
+        def prestress_loss_profile_tables(self):
+            return {"l2_profile_table": {"title": "沿程", "headers": ["x"],
+                                        "rows": [["0"]]}}
+
     tabs2d = wc.collect_advanced_tables(Fake2D(), b2, is_3d=False)
     checks.append(("2D 高级表取车辆", "vehicle_envelope_table" in tabs2d))
+    checks.append(("2D 高级表取 σl2(x) 沿程表",
+                   "l2_profile_table" in tabs2d
+                   and "l2_profile_table" in wc.group_tables(tabs2d).get(
+                       "7DOF / 预应力", [])))
 
     # ---- 真实结果对象：3D 钢束几何审计 + 分项损失 ----
     m3t = _model3d()
@@ -373,9 +392,16 @@ def main() -> int:
     checks.append(("3D 跳过重复表", "wc.ADVANCED_TABLE_KEYS" in ui3_txt))
     checks.append(("3D 专业结果视图",
                    "ui_workbench.render_advanced_results(doc, res, cfg)" in ui3_txt))
+    checks.append(("工作台/界面接通 σl2(x) 沿程表",
+                   "wb_solver_loss_profile" in uw_txt
+                   and "l2_profile_table" in wc.ADVANCED_TABLE_KEYS
+                   and "loss_profile_detail=" in app_txt
+                   and "**_opts" in ui3_txt
+                   and "_expected_opts = dict(wc.solve_options(cfg))" in ui3_txt))
     checks.append(("solve 接收图表开关", "diagram_tables: bool = False" in md_txt))
     checks.append(("solve 传给 3D", "diagram_tables=bool(diagram_tables)" in md_txt))
-    checks.append(("solve 传给 2D", "diagram_tables=bool(diagram_tables))" in md_txt))
+    checks.append(("solve 传给 2D", "diagram_tables=bool(diagram_tables)," in md_txt
+                   and "loss_profile_detail=bool(loss_profile_detail))" in md_txt))
     from model_doc import ModelDoc
     from solve_2d import solve_2d
     from solver_3d import solve as solve_3d

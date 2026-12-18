@@ -31,7 +31,7 @@
       "dynamic": {"spectrum_cases": [], "time_history_cases": []},
       "moving_load": {"cases": []},
       "tendons": {"items": [], "generator": {...}},
-      "solver": {"diagram_tables": false},
+      "solver": {"diagram_tables": false, "loss_profile_detail": false},
       "construction": {"method": "SPAN_2D"},
       "performance": {"real_run": false}
     }
@@ -102,7 +102,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "Ep_GPa": 195.0,
         },
     },
-    "solver": {"diagram_tables": False},
+    "solver": {"diagram_tables": False, "loss_profile_detail": False},
     "construction": {"method": "SPAN_2D"},
     "performance": {"real_run": False},
 }
@@ -118,6 +118,7 @@ ADVANCED_TABLE_KEYS: tuple[str, ...] = (
     "tendon_profile_table", "tendon_equivalence_table",
     "tendon_psc_table", "psc_tendon_table",
     "prestress_loss_geometry_table",
+    "l2_profile_table",
     "sfd_table", "bmd_table", "live_sfd_table", "live_bmd_table",
     "beam7_warping_dof", "beam7_bimoment",
     "stage_prestress_table", "prestress_loss_table",
@@ -136,7 +137,7 @@ TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("7DOF / 预应力", ("beam7_warping_dof", "beam7_bimoment",
                        "stage_prestress_table", "prestress_loss_table",
                        "prestress_stage_loss_table",
-                       "prestress_stage_force_table")),
+                       "prestress_stage_force_table", "l2_profile_table")),
 )
 
 
@@ -241,14 +242,19 @@ def has_any_input(cfg: dict[str, Any]) -> bool:
         return True
     if cfg["moving_load"]["cases"] or cfg["tendons"]["items"]:
         return True
-    if cfg["solver"]["diagram_tables"]:
+    if (cfg["solver"]["diagram_tables"]
+            or cfg["solver"].get("loss_profile_detail")):
         return True
     return False
 
 
 def solve_options(cfg: dict[str, Any]) -> dict[str, bool]:
     cfg = normalize_config(cfg)
-    return {"diagram_tables": bool(cfg["solver"].get("diagram_tables"))}
+    opts: dict[str, bool] = {
+        "diagram_tables": bool(cfg["solver"].get("diagram_tables"))}
+    if cfg["solver"].get("loss_profile_detail"):
+        opts["loss_profile_detail"] = True
+    return opts
 
 
 # ---------------------------------------------------------------- CSV 小工具
@@ -680,6 +686,7 @@ _TABLE_METHODS_2D: tuple[str, ...] = (
     "moving_load_tables",
     "tendon_tables",
     "prestress_loss_tables",
+    "prestress_loss_profile_tables",
     "prestress_stage_loss_tables",
     "prestress_stage_force_tables",
 )

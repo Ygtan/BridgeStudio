@@ -2692,7 +2692,8 @@ class ModelDoc:
               newton_2d_detail: bool = False, capacity_2d: bool = False,
               axial_capacity_2d: bool = False,
               length_2d_detail: bool = False, opt_2d_detail: bool = False,
-              compact_2d_dat: bool = False, diagram_tables: bool = False):
+               compact_2d_dat: bool = False, diagram_tables: bool = False,
+               loss_profile_detail: bool = False):
         """求解的唯一入口，按维度路由到对应内核。
 
         三维 → `solver_3d.solve`（SolveResult）；二维桥型 → `solve_2d.solve_2d`
@@ -2774,6 +2775,11 @@ class ModelDoc:
         `diagram_tables`（P1-UI 工作台 opt-in，默认 False）把 SFD/BMD 统一
         明细表开关传给 `solve_2d` / `solver_3d`。它只整理内核已输出的单元
         端值或包络，不做单元内插值、不写 `.dat`、不改默认报告与黄金哈希。
+
+        `loss_profile_detail` 是 σl2(x) 沿程分布设计辅助表 opt-in（默认
+        False）：2D 非阶段从 `<stem>.loss.txt` 的同批 LF/DSL2D/DSL2PEAK/
+        BRANCH 与模型 L 展开；3D 从 `stage_prestress_loss` 同源解析。
+        只读解析、不重算、不接 σpe/Pe，默认不写 diagnostics、报告无痕。
         """
         # 即使调用方绕过界面校验，也不允许把未知组合体系偷偷送进单一体系
         # 内核。两类已放行：斜拉-悬索协作走 detect_kind → combo 第 5 键；
@@ -2810,12 +2816,14 @@ class ModelDoc:
                 return solve_3d_model(
                     self.model, out_dir=out, kind="stage_nl",
                     dat_name=dat_name or "stage_nl.dat",
-                    diagram_tables=bool(diagram_tables))
+                    diagram_tables=bool(diagram_tables),
+                    loss_profile_detail=bool(loss_profile_detail))
             # 不硬传 kind：悬臂施工的斜拉桥（staged）摘掉了 cable_bridge，按
             # detect_kind 该走线性阶段内核（grillage3d），而不是成桥态内核
             # （cable_stayed）。内核键由模型自述决定，不靠 self.kind 猜。
             return solve_3d_model(self.model, out_dir=out, dat_name=dat_name,
-                                  diagram_tables=bool(diagram_tables))
+                                  diagram_tables=bool(diagram_tables),
+                                  loss_profile_detail=bool(loss_profile_detail))
 
         if self.kind == "beam":
             raise ValueError(
@@ -2837,7 +2845,8 @@ class ModelDoc:
                         length_detail=bool(length_2d_detail),
                         opt_detail=bool(opt_2d_detail),
                         compact_dat=bool(compact_2d_dat),
-                        diagram_tables=bool(diagram_tables))
+                        diagram_tables=bool(diagram_tables),
+                        loss_profile_detail=bool(loss_profile_detail))
 
     # ------------------------------------------------------------ 展示
 

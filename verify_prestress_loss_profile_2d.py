@@ -19,7 +19,9 @@ from console_utf8 import setup_console
 setup_console()
 
 import inspect
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -27,9 +29,13 @@ sys.path.insert(0, str(ROOT))
 
 import prestress_loss_profile_2d as P
 import report_2d
-from solve_2d import Solve2DResult, _fem_eigen_dir
+from bridge_spec import Prestress2D, PrestressLoss2D, build_beam_bridge
+from export_html import write_2d_html
+from solve_2d import (Solve2DResult, _fem_eigen_dir, solve_2d,
+                      static_solver_available)
 
 FE = _fem_eigen_dir() or Path("D:/AI-work/FEM-Eigen")
+OUT_ROOT = Path(os.environ.get("BRIDGESTUDIO_VERIFY_OUT", str(ROOT / "out")))
 ANTI = FE / "tests" / "benchmark" / "prestress_loss_anti_2d" / "cases"
 PASS: list[tuple[str, bool, str]] = []
 
@@ -207,7 +213,7 @@ repb = report_2d.build_2d_document(
 check("非 ok 章内只有状态、无表", "l2_profile_table" not in repb.tables
       and any("未提供" in str(b.get("text", "")) for b in repb.blocks))
 
-out = ROOT / "out" / "verify_prestress_loss_profile_2d"
+out = OUT_ROOT / "verify_prestress_loss_profile_2d"
 out.mkdir(parents=True, exist_ok=True)
 paths = report_2d.write_2d_all(rep1, out, stem="l2_profile", pdf=False)
 check("报告出口落盘", all(
@@ -215,6 +221,85 @@ check("报告出口落盘", all(
 html = read(paths["html"])
 check("HTML 含沿程表标题与数值", "沿程分布" in html
       and "87.965" in html)
+
+# ---------------------------------------------------------------- 主链 / 工作台接线
+
+print("\n[5b] 求解结果 / 四出口 / 工作台主链接线")
+sig2 = inspect.signature(solve_2d)
+check("solve_2d 有 loss_profile_detail 且默认 False",
+      "loss_profile_detail" in sig2.parameters
+      and sig2.parameters["loss_profile_detail"].default is False)
+check("Solve2DResult 继承 profile 字段与只读取表口",
+      Solve2DResult().prestress_loss_profile.get("status") == "profile_not_requested"
+      and Solve2DResult().prestress_loss_profile_tables() == {})
+s2 = read(ROOT / "solve_2d.py")
+md = read(ROOT / "model_doc.py")
+app = read(ROOT / "app.py")
+wc = read(ROOT / "workbench_config.py")
+uw = read(ROOT / "ui_workbench.py")
+check("solve_2d 复用同一次 loss 运行并调用 lengths_from_spec/parse_profile",
+      "loss_profile_detail" in s2 and "l2prof.lengths_from_spec(spec)" in s2
+      and "l2prof.parse_profile" in s2
+      and "def lengths_from_spec" in read(ROOT / "prestress_loss_profile_2d.py"))
+check("ModelDoc.solve 透传 loss_profile_detail 给 2D/3D",
+      "loss_profile_detail: bool = False" in md
+      and md.count("loss_profile_detail=bool(loss_profile_detail)") >= 3)
+check("工作台与 2D app 接通沿程表开关",
+      'wb_solver_loss_profile' in uw and 'loss_profile_detail' in wc
+      and 'l2_profile_table' in wc and 'prestress_loss_profile_tables' in wc
+      and 'loss_profile_detail=' in app)
+
+res_prof = Solve2DResult(prestress_loss_profile=d_le)
+rep_auto = report_2d.build_2d_document(res_prof, spec)
+check("report_2d 自动消费结果中的沿程表",
+      "l2_profile_table" in rep_auto.tables
+      and rep_auto.tables["l2_profile_table"]["rows"] == t_le["rows"])
+with tempfile.TemporaryDirectory(prefix="bs_l2prof2d_") as td:
+    h0 = write_2d_html(Solve2DResult(), spec, Path(td) / "d0.html").read_text(encoding="utf-8")
+    h1 = write_2d_html(Solve2DResult(), spec, Path(td) / "d1.html").read_text(encoding="utf-8")
+    check("默认 write_2d_html 无沿程章且逐字节不变",
+          h0 == h1 and "σl2(x) 沿程分布" not in h0)
+    hp = write_2d_html(res_prof, spec, Path(td) / "p.html").read_text(encoding="utf-8")
+    check("write_2d_html 请求时按结果渲染沿程表",
+          "σl2(x) 沿程分布" in hp and "87.965" in hp)
+    res_bad = Solve2DResult(
+        prestress_loss_profile=P.parse_profile(TXT_LE, {}, n_samples=21))
+    rep_bad_auto = report_2d.build_2d_document(res_bad, spec)
+    hb = write_2d_html(res_bad, spec, Path(td) / "b.html").read_text(encoding="utf-8")
+    check("非 ok 沿程状态自动给中文说明且不摆空表",
+          "l2_profile_table" not in rep_bad_auto.tables
+          and "本次不出沿程表" not in hb and "未提供" in hb)
+
+if static_solver_available():
+    cfg_l2 = {
+        "sigma_con": 1395e6, "Ep": 1.95e11, "Ec": 3.45e10,
+        "fpk": 1860e6, "mu": 0.25, "k": 0.0015, "theta": 0.2,
+        "x": 10.0, "delta_l": 0.018, "l": 10.0, "t1": 15.0,
+        "t2": 35.0, "sigma_pc4": 8e6, "sigma_pc6": 8e6, "psi": 1.0,
+        "zeta": 0.3, "eps_cs": 2e-4, "phi": 2.0, "rho": 0.005,
+        "rho_ps": 1.0, "post": True, "rebar": False, "l2_anti": 1,
+    }
+    spec_p = build_beam_bridge(
+        span=10.0, n_spans=1, n_elem=4, material="混凝土 C50",
+        udl_kN=0.0, gravity=0.0)
+    spec_p.prestress_losses = {1: PrestressLoss2D(**cfg_l2)}
+    spec_p.prestresses = [Prestress2D(
+        id=1, elems=list(range(1, len(spec_p.elements) + 1)),
+        P=1500e3, F=0.2, E1=0.0, E2=0.0, loss_ref=1, method="EQUIV")]
+    r_p = solve_2d(
+        spec_p, out_dir=OUT_ROOT / "profile2d_live", dat_name="l2prof.dat",
+        loss_profile_detail=True)
+    tb_p = r_p.prestress_loss_profile_tables().get("l2_profile_table")
+    check("真实 2D solve_2d(loss_profile_detail=True) 产出 profile_ok",
+          r_p.prestress_loss_profile.get("status") == "profile_ok"
+          and tb_p is not None and len(tb_p["rows"]) == 21,
+          str(r_p.prestress_loss_profile.get("status")))
+    check("loss_profile_detail 独立于 loss_detail 且不污染主损失表",
+          r_p.prestress_loss.get("status") == "not_requested")
+    rep_p = report_2d.build_2d_document(r_p, spec_p)
+    check("真实 2D 结果 → report_2d 自动沿程表同源",
+          "l2_profile_table" in rep_p.tables
+          and rep_p.tables["l2_profile_table"]["rows"] == tb_p["rows"])
 
 # ---------------------------------------------------------------- 文档口径
 

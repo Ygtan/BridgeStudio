@@ -465,6 +465,14 @@ def _tab_build_perf(cfg: dict[str, Any], doc: Any) -> None:
         key="wb_solver_diagram",
         help="只整理内核已输出的单元端值/包络，不做单元内插值；"
              "不写 .dat，不改变既有算例逐位结果。")
+    cfg["solver"]["loss_profile_detail"] = st.checkbox(
+        "结果中生成 σl2(x) 沿程分布（opt-in，默认关闭）",
+        value=bool(cfg["solver"].get("loss_profile_detail")),
+        key="wb_solver_loss_profile",
+        help="只对启用 L2ANTI=1 且存在摩擦的 *PRESTRESS_LOSS 表，从同批 "
+             "LF/DSL2D/DSL2PEAK/BRANCH 与模型束长 L 按 JTG 3362 附录 G "
+             "展开沿程设计辅助表（2D 非阶段 / 3D 阶段束）；不重算、不接 "
+             "σpe/Pe，不写 .dat，默认不出表。")
 
     st.markdown("**施工工法向导（阶段计划预览）**")
     labels = {k: v["label"] for k, v in cw.METHODS.items()}
@@ -582,6 +590,17 @@ def render_advanced_results(doc: Any, res: Any, cfg: dict[str, Any]) -> None:
     tables = wc.collect_advanced_tables(
         res, doc.model, is_3d=bool(getattr(doc, "is_3d", False)))
     st.markdown("### 专业结果视图（opt-in）")
+    _prof = getattr(res, "prestress_loss_profile", None) or {}
+    _pst = str(_prof.get("status") or "profile_not_requested")
+    if _pst not in ("profile_not_requested", "profile_ok"):
+        if getattr(doc, "is_3d", False):
+            from prestress_loss_profile_3d import status_text as _p3_txt
+
+            st.warning(_p3_txt(_prof))
+        else:
+            from prestress_loss_profile_2d import status_text as _p2_txt
+
+            st.warning(_p2_txt(_prof))
     if not tables:
         st.info("本次没有可展示的高级结果表，或对应工况未产出结果。"
                 "请检查「②B 高级输入工作台」或 2D 专项开关后重新求解。")

@@ -114,6 +114,7 @@ import newton_2d
 import opt_2d
 import psc_tendon_2d
 import prestress_loss_2d as loss2d
+import prestress_loss_profile_2d as l2prof
 import strength_2d
 import vehicle_load_2d
 import diagram_tables as dg_tables
@@ -233,6 +234,11 @@ class Solve2DResult:
     prestress_loss: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": loss2d.SOURCE})
+    # 2D σl2(x) 沿程分布（opt-in 设计辅助）：只读 <stem>.loss.txt 同批
+    # LF/DSL2D/DSL2PEAK/BRANCH 与模型 L，按附录 G 展开；不接 σpe/Pe。
+    prestress_loss_profile: dict[str, Any] = field(
+        default_factory=lambda: {"status": "profile_not_requested",
+                                 "source": l2prof.SOURCE})
     # 2D 阶段分项预应力损失明细（第二十五次 opt-in）：
     # loss2d.parse_stage_loss_txt 的结果，读 <stem>.stage.loss.txt。
     # 默认 "not_requested"；与上面的非阶段段不同文件、不同 BASIS，不互相污染。
@@ -337,6 +343,11 @@ class Solve2DResult:
         """2D 分项损失明细表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
         t = loss2d.loss_table(self.prestress_loss)
         return {"prestress_loss_table": t} if t else {}
+
+    def prestress_loss_profile_tables(self) -> dict[str, dict[str, Any]]:
+        """2D σl2(x) 沿程分布表：状态非 profile_ok 时为空 dict。"""
+        t = l2prof.profile_table(self.prestress_loss_profile)
+        return {"l2_profile_table": t} if t else {}
 
     def prestress_stage_loss_tables(self) -> dict[str, dict[str, Any]]:
         """2D 阶段分项损失表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
@@ -738,6 +749,7 @@ def solve_2d(
     feedback: bool = False,
     stage_iterate: bool = False,
     backward_stages: bool = False,
+    loss_profile_detail: bool = False,
 ) -> Solve2DResult:
     """求解一个 BridgeSpec，返回 `Solve2DResult`。
 
@@ -764,6 +776,14 @@ def solve_2d(
     Python 只解析 `[PRESTRESSLOSS2D]` 段，不重算 σl1~σl6 / σpe / RATIO。
     默认 False：不调该 exe、不写新 diagnostics、计算书一字不变；模型没有
     LOSSREF 束时写中文「不做」，不补零。
+
+    `loss_profile_detail=True` 时，复用同一次 `--loss-detail-only` 写出的
+    `<stem>.loss.txt`，只读内核同批 `LF/DSL2D/DSL2PEAK/BRANCH` 与模型
+    `*PRESTRESS_LOSS` 的束长 L，按 JTG 3362-2018 附录 G 展开 σl2(x)
+    沿程分布设计辅助表（`res.prestress_loss_profile_tables()` 取表）。
+    不重算 lf/Δσd/峰值、不反推 L、不接入 σpe/Pe；默认 False 时不跑该
+    exe、不写 diagnostics、报告/HTML 逐字节不变。仅覆盖 2D 非阶段
+    `[PRESTRESSLOSS2D]`（`BASIS=2d_global`）。
 
     `stage_loss_detail=True` 时，对有施工阶段的模型给 `example_stage.exe`
     追加 `--stage-loss-detail`，只读它写出的 `<stem>.stage.loss.txt`
@@ -1334,18 +1354,31 @@ def solve_2d(
         res.strength = strength_2d.evaluate(res, spec)
         res.diagnostics.append(strength_2d.status_text(res.strength))
 
-    # ⑤ 2D 分项预应力损失明细（opt-in）：只读内核写出的
-    #    <stem>.loss.txt，不重算 σl、不补零、不改 .dat / .result。
-    if loss_detail:
+    # ⑤ 2D 分项预应力损失明细 + σl2(x) 沿程分布（两个相邻 opt-in）：
+    #    共用一次内核写出的 <stem>.loss.txt，不重算 σl、不补零、不改 .dat。
+    if loss_detail or loss_profile_detail:
         _loss_src = loss2d.SOURCE
-        if not (getattr(spec, "prestress_losses", None)
-                and getattr(spec, "prestresses", None)):
-            res.prestress_loss = {"status": "no_model", "source": _loss_src}
+        _has_loss_model = bool(getattr(spec, "prestress_losses", None)
+                               and getattr(spec, "prestresses", None))
+        if not _has_loss_model:
+            if loss_detail:
+                res.prestress_loss = {"status": "no_model",
+                                      "source": _loss_src}
+            if loss_profile_detail:
+                res.prestress_loss_profile = {
+                    "status": "profile_no_section", "source": l2prof.SOURCE,
+                    "profiles": [],
+                    "reason": "模型没有 *PRESTRESS_LOSS 表或非阶段 LOSSREF 束"}
         else:
             exe = _find_exe("example_mixed.exe")
             if exe is None:
-                res.prestress_loss = {"status": "unavailable",
-                                      "source": _loss_src}
+                if loss_detail:
+                    res.prestress_loss = {"status": "unavailable",
+                                          "source": _loss_src}
+                if loss_profile_detail:
+                    res.prestress_loss_profile = {
+                        "status": "profile_unavailable",
+                        "source": l2prof.SOURCE, "profiles": []}
             else:
                 loss_path = out / (dat_path.stem + ".loss.txt")
                 if loss_path.exists():
@@ -1354,18 +1387,39 @@ def solve_2d(
                     stdout = _run(exe, dat_name, out, timeout,
                                   extra_args=["--loss-detail-only"])
                     if not loss_path.is_file():
-                        res.prestress_loss = {
-                            "status": "no_output", "source": _loss_src,
-                            "stdout": (stdout or "")[-500:]}
+                        if loss_detail:
+                            res.prestress_loss = {
+                                "status": "no_output", "source": _loss_src,
+                                "stdout": (stdout or "")[-500:]}
+                        if loss_profile_detail:
+                            res.prestress_loss_profile = {
+                                "status": "profile_no_section",
+                                "source": l2prof.SOURCE, "profiles": [],
+                                "reason": f"内核未写出 {loss_path.name}"}
                     else:
-                        res.prestress_loss = loss2d.parse_loss_txt(
-                            loss_path.read_text(encoding="utf-8",
-                                                errors="replace"))
+                        loss_txt = loss_path.read_text(
+                            encoding="utf-8", errors="replace")
+                        if loss_detail:
+                            res.prestress_loss = loss2d.parse_loss_txt(loss_txt)
+                        if loss_profile_detail:
+                            res.prestress_loss_profile = l2prof.parse_profile(
+                                loss_txt, l2prof.lengths_from_spec(spec),
+                                n_samples=21)
                 except SolverUnavailable2D as e:
-                    res.prestress_loss = {
-                        "status": "solver_error", "source": _loss_src,
-                        "reason": str(e)}
-        res.diagnostics.append(loss2d.status_text(res.prestress_loss))
+                    if loss_detail:
+                        res.prestress_loss = {
+                            "status": "solver_error", "source": _loss_src,
+                            "reason": str(e)}
+                    if loss_profile_detail:
+                        res.prestress_loss_profile = {
+                            "status": "profile_unavailable",
+                            "source": l2prof.SOURCE, "profiles": [],
+                            "reason": str(e)}
+        if loss_detail:
+            res.diagnostics.append(loss2d.status_text(res.prestress_loss))
+        if loss_profile_detail:
+            res.diagnostics.append(l2prof.status_text(
+                res.prestress_loss_profile))
 
     # ⑥ 2D 内层 Newton 逐迭代过程量（opt-in）：只读内核写出的
     #    <stem>.newton.txt，不解 K·ΔU=R、不由位移反推残差、不改 .dat / .result。
@@ -1499,6 +1553,7 @@ def solve_2d(
                     "capacity": bool(capacity),
                     "axial_capacity": bool(axial_capacity),
                     "loss_detail": bool(loss_detail),
+                    "loss_profile_detail": bool(loss_profile_detail),
                     "stage_loss_detail": bool(stage_loss_detail),
                     "stage_force_detail": bool(stage_force_detail),
                     "newton_detail": bool(newton_detail),

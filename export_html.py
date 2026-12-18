@@ -215,6 +215,33 @@ def write_2d_html(res, spec, out_path: str | Path) -> Path:
             _chunks.append(
                 f"<div class=\"note\">{html.escape(loss_status_text(_l))}</div>")
         loss_html = "".join(_chunks)
+    # 2D σl2(x) 沿程分布（opt-in 设计辅助）：默认 profile_not_requested 时
+    # 整章不出现；非 ok 只给中文状态，不摆空表、不补零。
+    profile_html = ""
+    _prof2 = getattr(res, "prestress_loss_profile", None) or {}
+    if _prof2.get("status") not in (None, "profile_not_requested"):
+        from prestress_loss_profile_2d import (
+            profile_table as _l2_profile_table,
+            status_text as _l2_profile_status)
+
+        _chunks = ["<h2>σl2(x) 沿程分布（附录 G，设计辅助）</h2>"]
+        _pt = _l2_profile_table(_prof2)
+        if _pt:
+            _chunks.append(f"<h3>{html.escape(str(_pt['title']))}</h3>")
+            _chunks.append("<table><tr>" + "".join(
+                f"<th>{html.escape(str(h))}</th>" for h in _pt["headers"])
+                + "</tr>")
+            for _row in _pt["rows"]:
+                _chunks.append("<tr>" + "".join(
+                    f"<td>{html.escape(str(c))}</td>" for c in _row)
+                    + "</tr>")
+            _chunks.append("</table>")
+            _chunks.append(
+                f"<div class=\"note\">{html.escape(str(_pt['note']))}</div>")
+        else:
+            _chunks.append(
+                f"<div class=\"note\">{html.escape(_l2_profile_status(_prof2))}</div>")
+        profile_html = "".join(_chunks)
     # 2D 内层 Newton 逐迭代过程量（第十一次 opt-in）：默认 not_requested 时
     # 整章不出现，请求了却没结果也照出章节 + 中文说明，不摆空表、不补零。
     newton_html = ""
@@ -469,6 +496,7 @@ def write_2d_html(res, spec, out_path: str | Path) -> Path:
 {modal_html}
 {strength_html}
 {loss_html}
+{profile_html}
 {newton_html}
 {capacity_html}{axial_html}
 {length_html}{opt_html}

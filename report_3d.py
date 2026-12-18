@@ -2308,9 +2308,10 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
 
     `l2_profile` 是 3D σl2(x) 沿程分布的 opt-in 入参（由
     ``prestress_loss_profile_3d.parse_stage_profile()`` 从
-    `res.stage_prestress_loss` 与模型束长解析）。默认 ``None``
-    时无任何块/表，既有报告逐位不变；传入后只展开内核同批中间量，
-    不重算、不接进 σpe / Pe，状态非 ok 显式写中文。
+    `res.stage_prestress_loss` 与模型束长解析）。显式传入优先；为 ``None``
+    时只有 ``res.prestress_loss_profile`` 已请求才自动消费，默认仍无任何
+    块/表、既有报告逐位不变。只展开内核同批中间量，不重算、不接进
+    σpe / Pe，状态非 ok 显式写中文。
     """
     out_dir = Path(out_dir or "out") / f"report_{res.kind}"
     figs = figures(res, model, out_dir)
@@ -2661,6 +2662,12 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             blocks.append({"type": "table", "key": _key})
             if tabs[_key].get("note"):
                 blocks.append({"type": "note", "text": tabs[_key]["note"]})
+
+    if l2_profile is None:
+        _res_prof = getattr(res, "prestress_loss_profile", None)
+        if (_res_prof
+                and _res_prof.get("status") not in (None, "profile_not_requested")):
+            l2_profile = _res_prof
 
     # 预应力分项损失单列一章：只在 LOSSREF 路径有结果时出现。
     # 只给 LOSS= 的束内核没有算过分项，不给空表也不给一章空话。

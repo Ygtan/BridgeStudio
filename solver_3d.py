@@ -936,6 +936,7 @@ def solve(
     out_dir: str | Path = "out/solve3d",
     dat_name: str | None = None,
     diagram_tables: bool = False,
+    loss_profile_detail: bool = False,
 ) -> SolveResult:
     """求解一个 ModelSpec3D，返回统一的 SolveResult。
 
@@ -968,17 +969,26 @@ def solve(
         dat_path=str(dat),
     )
     spec.adapt(model, raw, res)
+    # σl2(x) 沿程分布（opt-in 设计辅助）：只消费已解析的
+    # stage_prestress_loss（同批 LF/DSL2D/DSL2PEAK/BRANCH）与模型 L，
+    # 不重算损失、不接 σpe/Pe；默认 False 时完全不碰、不写 diagnostics。
+    if loss_profile_detail:
+        import prestress_loss_profile_3d as _l2prof
+
+        res.prestress_loss_profile = _l2prof.parse_stage_profile(res, model)
+        res.diagnostics.append(_l2prof.status_text(res.prestress_loss_profile))
     # 本次求解的不可变血缘：模型文本和求解器二进制一起定位结果版本。
     # 另存清单，不改 SolveResult 数值字段或既有报告哈希。
     try:
         exe_path = spec.find()
+        _options: dict[str, Any] = {"diagram_tables": bool(diagram_tables)}
+        if loss_profile_detail:
+            _options["loss_profile_detail"] = True
         manifest = build_run_manifest(
             status="success", input_path=dat, solver_path=exe_path,
             result_path=res.result_path or None,
             fields={"solver_key": k, "raw_result_path": res.result_path,
-                    "analysis_options": {
-                        "diagram_tables": bool(diagram_tables),
-                    }},
+                    "analysis_options": _options},
         )
         write_run_manifest(out, manifest)
     except OSError as exc:

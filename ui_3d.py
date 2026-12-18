@@ -1117,8 +1117,7 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
             try:
                 _opts = wc.solve_options(cfg)
                 _run_dir = RUNS_ROOT / uuid.uuid4().hex / doc.kind
-                _res = doc.solve(out_dir=str(_run_dir),
-                                 diagram_tables=_opts["diagram_tables"])
+                _res = doc.solve(out_dir=str(_run_dir), **_opts)
                 st.session_state[SS_RESULT] = _res
                 st.session_state[SS_WORKBENCH_FP] = wc.dump_config(cfg)
             except Exception as e:                  # noqa: BLE001
@@ -1141,7 +1140,7 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
     if str(st.session_state.get(SS_WORKBENCH_FP, "")) != wc.dump_config(cfg):
         st.warning("高级输入配置已修改，结果来自上一次求解，已隐藏。请重新点求解。")
         return
-    _expected_opts = {"diagram_tables": bool(wc.solve_options(cfg)["diagram_tables"])}
+    _expected_opts = dict(wc.solve_options(cfg))
     _lineage = res.lineage_status(expected_analysis_options=_expected_opts)
     if _lineage is not None and not _lineage.get("verified"):
         st.warning("求解器二进制、产物或分析选项与本次运行清单不一致，旧结果已隐藏。"

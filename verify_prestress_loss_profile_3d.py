@@ -30,7 +30,11 @@ sys.path.insert(0, str(HERE))
 import prestress_loss_profile_2d as P2
 import prestress_loss_profile_3d as P3
 import report_3d
+import solver_3d
+import workbench_config as wc
+from fem_eigen_3d import fem_eigen_3d_available
 from fem_eigen_export import FEM_EIGEN_DIR
+from grillage_3d import build_box_grillage_3d
 from result_3d import SolveResult
 
 FE = FEM_EIGEN_DIR or Path("D:/AI-work/FEM-Eigen")
@@ -229,6 +233,75 @@ with tempfile.TemporaryDirectory() as td:
     html_bad = report_3d.render_html(rep_bad)
     check("非 ok 章内只有中文状态", "l2_profile_table" not in rep_bad.tables
           and "本次不出沿程表" in html_bad)
+
+# ---------------------------------------------------------------- 主链 / 工作台接线
+
+print("\n[4b] SolveResult / solver_3d / 工作台 / report_3d 自动消费")
+check("SolveResult 有 profile 默认字段与只读取表口",
+      SolveResult(kind="grillage3d").prestress_loss_profile.get("status")
+      == "profile_not_requested"
+      and SolveResult(kind="grillage3d").prestress_loss_profile_tables() == {})
+sig3 = inspect.signature(solver_3d.solve)
+check("solver_3d.solve 有 loss_profile_detail 且默认 False",
+      "loss_profile_detail" in sig3.parameters
+      and sig3.parameters["loss_profile_detail"].default is False)
+res_auto = SolveResult(kind="grillage3d", title="2A 自动沿程",
+                       stage_prestress_loss={(1, 1): dict(KV_3D)})
+res_auto.prestress_loss_profile = d_report
+check("result_3d.tables 提供 l2_profile_table",
+      "l2_profile_table" in res_auto.tables(mini_model)
+      and res_auto.tables(mini_model)["l2_profile_table"]["rows"]
+      == P3.profile_table_3d(d_report)["rows"])
+with tempfile.TemporaryDirectory(prefix="bs_l2prof3d_auto_") as td:
+    rep_auto = report_3d.build_document(res_auto, mini_model, out_dir=td)
+    html_auto = report_3d.render_html(rep_auto)
+    check("report_3d 自动消费结果中的沿程表",
+          "l2_profile_table" in rep_auto.tables
+          and "σl2(x) 沿程分布（附录 G，设计辅助）" in html_auto
+          and "87.965" in html_auto)
+    rep_def = report_3d.build_document(
+        SolveResult(kind="grillage3d", title="默认无沿程"),
+        mini_model, out_dir=td)
+    check("默认 SolveResult 报告无沿程章",
+          "l2_profile_table" not in rep_def.tables)
+
+check("workbench 白名单/分组/取表口接通 3D 沿程表",
+      "l2_profile_table" in wc.ADVANCED_TABLE_KEYS
+      and any("l2_profile_table" in keys for _, keys in wc.TABLE_GROUPS)
+      and "prestress_loss_profile_tables" in wc._TABLE_METHODS_2D)
+ui3_src = read(HERE / "ui_3d.py")
+check("ui_3d 透传 solve_options 并纳入 lineage 对拍",
+      "doc.solve(out_dir=str(_run_dir), **_opts)" in ui3_src
+      and "_expected_opts = dict(wc.solve_options(cfg))" in ui3_src)
+
+if fem_eigen_3d_available():
+    loss3_l2 = PrestressLoss3D(
+        sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+        mu=0.25, k=0.0015, theta=0.2, x=10.0, delta_l=0.018, l=10.0,
+        t1=15.0, t2=35.0, sigma_pc4=8e6, sigma_pc6=8e6, psi=1.0,
+        zeta=0.3, eps_cs=2e-4, phi=2.0, rho=0.005, rho_ps=1.0,
+        post=True, rebar=False, l2_anti=1)
+    m_l2 = build_box_grillage_3d(
+        staged=True, stage_tension_kN=3000.0,
+        stage_tension_loss_table=loss3_l2, q_deck=0.0, dens=0.0,
+        lane_code="")
+    with tempfile.TemporaryDirectory(prefix="bs_l2prof3d_live_") as td:
+        r_l2 = solver_3d.solve(m_l2, out_dir=td, loss_profile_detail=True)
+        tb_l2 = r_l2.tables(m_l2).get("l2_profile_table")
+        check("真实 3D grillage3d 产出 profile_ok 与 9×21 行沿程表",
+              r_l2.prestress_loss_profile.get("status") == "profile_ok"
+              and tb_l2 is not None and len(tb_l2["rows"]) == 189,
+              str(r_l2.prestress_loss_profile.get("status")))
+        check("真实 3D 沿程表进入工作台高级结果",
+              "l2_profile_table" in wc.collect_advanced_tables(
+                  r_l2, m_l2, is_3d=True))
+        rep_l2 = report_3d.build_document(r_l2, m_l2, out_dir=td)
+        check("真实 3D 结果 → report_3d 自动沿程表",
+              "l2_profile_table" in rep_l2.tables)
+        r_def = solver_3d.solve(m_l2, out_dir=td, loss_profile_detail=False)
+        check("3D 默认关闭时不生成沿程表",
+              r_def.prestress_loss_profile.get("status") == "profile_not_requested"
+              and "l2_profile_table" not in r_def.tables(m_l2))
 
 # ---------------------------------------------------------------- 文档口径
 

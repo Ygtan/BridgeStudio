@@ -485,6 +485,11 @@ def build_2d_document(res: Any, spec: Any,
 
     # ⑦a σl2(x) 沿程分布（阶段 C opt-in）：设计辅助表，不接 σpe/Pe。
     #     默认不传 l2_profile → 整章不出现；非 ok 只给中文状态。
+    if l2_profile is None:
+        _res_prof = getattr(res, "prestress_loss_profile", None)
+        if (_res_prof
+                and _res_prof.get("status") not in (None, "profile_not_requested")):
+            l2_profile = _res_prof
     if l2_profile is not None:
         from prestress_loss_profile_2d import (
             profile_table, status_text as profile_status_text)

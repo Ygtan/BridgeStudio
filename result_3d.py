@@ -52,6 +52,7 @@ import dynamic_3d
 import envelope_3d
 import modal_3d
 import newton_3d
+import prestress_loss_profile_3d
 import section_strength
 import tendon_geometry
 
@@ -344,6 +345,12 @@ class SolveResult:
     # LOSSREF 路径的分项损失明细：{(阶段号, 束号): {SIGMA_CON, SL1..SL6, SPE, RATIO}}。
     # 只给 LOSS= 的束没有这份数据；内核也不会输出零值冒充「各项损失为 0」。
     stage_prestress_loss: dict[tuple[int, int], dict[str, float]] = field(default_factory=dict)
+    # σl2(x) 沿程分布（opt-in 设计辅助）：solver_3d 显式请求时由
+    # prestress_loss_profile_3d.parse_stage_profile 从同批中间量展开；
+    # 不接 σpe/Pe，默认 profile_not_requested 时报告/界面完全无痕。
+    prestress_loss_profile: dict[str, Any] = field(
+        default_factory=lambda: {"status": "profile_not_requested",
+                                 "source": prestress_loss_profile_3d.SOURCE})
     # 成桥态专用
     cables: list[dict[str, Any]] = field(default_factory=list)
     camber: dict[int, tuple[float, float, float]] = field(default_factory=dict)
@@ -2344,6 +2351,14 @@ class SolveResult:
         out["capacity_calculation_sheet"] = \
             section_strength.capacity_calculation_sheet(calc_cases)
 
+    def prestress_loss_profile_tables(self) -> dict[str, dict[str, Any]]:
+        """σl2(x) 沿程分布表：只在 profile_ok 时给表，不重算、不改写损失。"""
+        if (self.prestress_loss_profile or {}).get("status") != "profile_ok":
+            return {}
+        t = prestress_loss_profile_3d.profile_table_3d(
+            self.prestress_loss_profile)
+        return {"l2_profile_table": t} if t else {}
+
     def tables(self, model: Any = None) -> dict[str, dict[str, Any]]:
         """CSV / Word / HTML 共用的明细表。键名固定，缺数据就不给这张表。"""
         out: dict[str, dict[str, Any]] = {}
@@ -2708,6 +2723,13 @@ class SolveResult:
                             "σl4", "σl5", "σl6", "σpe (MPa)", "σpe/σcon", "Pe (kN)"],
                 "rows": rows,
             }
+            if ((self.prestress_loss_profile or {}).get("status")
+                    == "profile_ok"):
+                out["prestress_loss_table"]["note"] = \
+                    out["prestress_loss_table"]["note"].replace(
+                        "不输出沿程分布",
+                        "默认不出沿程分布；本次已按同批中间量另列 σl2(x) 设计辅助表")
+        out.update(self.prestress_loss_profile_tables())
 
         # ---- 施工阶段预应力（等效荷载法）--------------------------------
         # 只有内核确实写了 stage prestress force 段才给表。模型声明了束、

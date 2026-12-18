@@ -4620,3 +4620,53 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      没有实现逐阶段时变损失演化、真实钢束单元—混凝土协同/次内力、截面形成与钢束
      重新激活，也不做承载力或裂缝合格判定。默认不勾选/留空时既有模型、命令行、
      结果段与报告逐字节不变。
+
+108. **【阶段 2 第三十批：σl2(x) 沿程分布接入求解主链、工作台与 UI（2026-12-18）】**
+
+     此前 `prestress_loss_profile_2d.py` / `prestress_loss_profile_3d.py` 与
+     `report_2d` / `report_3d` 的 `l2_profile` 参数虽已存在并通过独立守卫，但
+     真实求解从不生成、工作台无入口、报告调用方亦不传该参数。本轮把这条链接通：
+     `Solve2DResult` / `SolveResult` 新增 `prestress_loss_profile`
+     （默认 `profile_not_requested`）和唯一取表口 `prestress_loss_profile_tables()`；
+     `prestress_loss_profile_2d.lengths_from_spec()` 从 `BridgeSpec.prestresses` +
+     `prestress_losses[loss_ref].l` 取束长 L，不由 LF/BRANCH 反算。
+
+     `solve_2d(..., loss_profile_detail=True)` 复用同一次
+     `example_mixed.exe --loss-detail-only` 写出的 `<stem>.loss.txt`，从同批
+     `LF/DSL2D/DSL2PEAK/BRANCH` 按 JTG 3362-2018 附录 G 展开 2D 非阶段 σl2(x)
+     并做峰值/锚点/面积三项互核；不重算 lf/Δσd/峰值、不接入 σpe/Pe，独立于
+     `loss_detail`（单独打开也能取沿程表，`prestress_loss` 保持 `not_requested`）。
+     `solver_3d.solve(..., loss_profile_detail=True)` 从已解析的
+     `stage_prestress_loss` 与模型 L 调用 `prestress_loss_profile_3d.parse_stage_profile`
+     生成 3D 阶段沿程表，并在 `diagnostics` 写入中文状态。
+
+     `ModelDoc.solve` 增加 `loss_profile_detail` 并同时透传 2D/3D；
+     `workbench_config.solver.loss_profile_detail` 默认 False，工作台「施工与性能」页
+     新增 `wb_solver_loss_profile` 复选框，`solve_options()` 仅在开启时返回该键
+     （默认返回值仍逐键不变）；`ui_3d` 用 `**_opts` 调 `doc.solve` 并把
+     `solve_options(cfg)` 原样纳入 `lineage_status` 对拍；2D `app.py` 将同一开关
+     传给 `doc.solve`。`report_2d` / `report_3d` 在 `l2_profile=None` 时自动消费
+     `res.prestress_loss_profile`（显式实参优先），`export_html.write_2d_html` 同步
+     渲染沿程章；`l2_profile_table` 进入 `workbench_config.ADVANCED_TABLE_KEYS` 与
+     「7DOF / 预应力」分组，专业结果视图可直接显示并下载 CSV。非 ok 状态只给
+     中文说明、不摆空表；默认关闭时无额外 exe、无 diagnostics、`.dat` 与默认报告
+     逐字节不变。
+
+     验证：`verify_prestress_loss_profile_2d.py` 扩至 **84/84**（原 72 + 12：
+     `solve_2d` 签名/Result 字段/ModelDoc 透传/工作台与 app 接线、report_2d 自动
+     消费、`write_2d_html` 默认不变与 opt-in 渲染、非 ok 中文状态，以及真实 2D
+     `solve_2d(loss_profile_detail=True)` 产出 profile_ok、21 行表与报告同源）；
+     `verify_prestress_loss_profile_3d.py` 扩至 **71/71**（原 60 + 11：SolveResult
+     默认字段、`result_3d.tables`、report_3d 自动消费、默认报告无痕、工作台
+     白名单/分组/取表口、ui_3d 透传与 lineage，以及真实 3D 9×21 行沿程表、
+     工作台/报告同源和默认关闭零污染）；`cases/verify_workbench_ui.py` 扩至
+     **67/67**（原 63 + 4：默认/开启 `solve_options`、白名单分组与 UI 接线）。
+     既有 `verify_prestress_loss_2d.py` 317/317、`verify_stage_tension_3d.py`
+     106/106、`verify_stage_tension_2d.py` 27/27、`verify_report_2d.py`
+     151/151、`verify_report_3d.py` 149/149、`verify_capability_matrix.py`
+     393/393 保持通过。
+
+     边界：沿程表仍是设计辅助（只读同批中间量与模型 L），不接 σpe/Pe、不参与
+     求解；2D 仅覆盖非阶段 `[PRESTRESSLOSS2D]`（`BASIS=2d_global`），3D 覆盖
+     阶段 `stage prestress loss`，不替代逐阶段时变损失、真实钢束单元协同、次内力
+     或设计承载力/裂缝验算；不据此提高能力矩阵 B4 等级。

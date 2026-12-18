@@ -1217,7 +1217,10 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                    length_2d_detail=_length2d_on,
                                    opt_2d_detail=_opt2d_on,
                                    compact_2d_dat=_compact2d_on,
-                                   diagram_tables=wc.solve_options(wb_cfg)["diagram_tables"])
+                                   diagram_tables=wc.solve_options(wb_cfg)["diagram_tables"],
+                                   loss_profile_detail=bool(
+                                       wc.solve_options(wb_cfg).get(
+                                           "loss_profile_detail", False)))
                 st.session_state.solve2d = {"dat_text": _dat_now_2d,
                                             "workbench_cfg": wc.dump_config(wb_cfg),
                                             "workdir": str(_outdir),

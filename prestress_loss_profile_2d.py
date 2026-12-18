@@ -53,6 +53,7 @@ _KV_RE = re.compile(r"([A-Z][A-Z0-9_]*)=([^\s]+)")
 
 STATUS_TEXT: dict[str, str] = {
     "profile_not_requested": "本次未请求 σl2(x) 沿程分布（默认关闭），不出表、不补零。",
+    "profile_unavailable": "未找到 example_mixed.exe；本次不做 σl2(x) 沿程分布，不出表、不补零。",
     "profile_no_section": "结果文件没有 [PRESTRESSLOSS2D] 段，无法展开沿程分布，不出表。",
     "profile_kernel_error": "内核段写出 ERROR=，无反摩擦中间量，不出表。",
     "profile_no_l2anti": "本束未启用 L2ANTI 或摩擦退化为 BRANCH=0，内核没有反摩擦中间量；直线筋全跨均匀，无沿程形状可展开，不出表、不套零。",
@@ -81,6 +82,28 @@ def _fail(status: str, reason: str = "",
     out: dict[str, Any] = {"status": status, "source": source, "profiles": []}
     if reason:
         out["reason"] = reason
+    return out
+
+
+def lengths_from_spec(spec: Any) -> dict[int, float]:
+    """从 ``BridgeSpec`` 的非阶段 ``LOSSREF`` 束取 ``{束号: L(m)}``。
+
+    内核 ``[PRESTRESSLOSS2D]`` 段不写束长 L；这里只读模型
+    ``prestress_losses[loss_ref].l``，不由 LF/BRANCH 反推。缺失或非正 L
+    不写入，交给 ``parse_profile`` 给显式中文状态。
+    """
+    out: dict[int, float] = {}
+    tables = getattr(spec, "prestress_losses", None) or {}
+    for ps in getattr(spec, "prestresses", None) or []:
+        lref = int(getattr(ps, "loss_ref", 0) or 0)
+        if lref <= 0 or lref not in tables:
+            continue
+        try:
+            length = float(getattr(tables[lref], "l", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if length > 0.0:
+            out[int(getattr(ps, "id", 0) or 0)] = length
     return out
 
 
