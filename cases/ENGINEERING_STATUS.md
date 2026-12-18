@@ -4356,3 +4356,29 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     边界：Tracer 图是给定步长下离散扫描位置响应的折线连接，不是连续移动
     轨迹积分、有限轮迹面接触积分、车桥耦合或 Midas 移动荷载逐值对拍；
     独立纵向分组合计仅为同一响应目标的线性包络，不是同步车队或多分量并发。
+
+99. **【阶段 2 第二十一批：3D 实际轮位扫描工作台入口（2026-12-18）】**
+
+    `optin_spec.py` 的「车行道面影响面」专项面板新增 `vehicles` 文本框字段
+    （`type=text`、`height=150`、默认空串），`ui_optins._field` 的 `text_area`
+    支持字段自定义高度。新增 `_surface_vehicle_cases_from_text(v)`：留空返回 `[]`；
+    否则解析 JSON 数组，每项为单车况（`SurfaceVehicleCase`）或含 `lanes` 的
+    多车道独立纵向分组（`SurfaceLaneGroup`，要求 `scan_y=False`、车道名不重复、
+    不允许未知字段）；JSON 语法错误、非数组、非对象项或非法字段均转成中文
+    `ValueError`。`_surface_vehicle_counts()` 统计单工况数、分组数、总车道数与名称。
+
+    `_apply_surface()` 先校验再写入 `model.surface_vehicle_cases`（Python-only，
+    不写 `.dat`；留空会清除旧工况），返回摘要含车辆项数与车道数；`_check_surface()`
+    把非法车辆工况作为预检错误返回，`apply_all()` 在写入模型前拦截；`describe()`
+    从模型反推并登记「实际轮位扫描：N 项工况/分组（单工况 x、多车道独立分组 y，
+    共 z 条车道；名称…）；按已算 3D 车行道面 η 逐目标扫描，不写 .dat」。
+
+    验证：`cases/verify_surface_vehicle_pipeline_3d.py` 扩至离线 **35/35**、
+    本机真跑 **42/42**（在原有 28/35 基础上新增 7 项：字段登记与高度、留空可应用、
+    单车况+独立分组 JSON 落模型、`.dat` 与留空逐字节一致、describe 摘要、JSON
+    语法/非数组/非法分组三类预检错误、`apply_all` 预检拦截且不写入模型）。
+    `cases/verify_optin_reachability.py` 保持 **153/153**；既有报告 149/149、
+    求解器 72/72、能力矩阵 393/393 继续通过。
+
+    边界：工作台 JSON 入口只完成配置落地与校验，不改变扫描/插值算法，
+    不自动判定承载力、裂缝或正常使用合格，也不替代 Midas 逐值对拍。

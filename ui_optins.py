@@ -87,7 +87,8 @@ def _field(col: Any, f: dict[str, Any], item: dict[str, Any], wkey: str) -> None
                                 help=f.get("help", ""))
     else:
         item[k] = col.text_area(f["label"], value=str(item.get(k) or ""),
-                                key=wkey, height=90, help=f.get("help", ""))
+                                key=wkey, height=int(f.get("height", 90)),
+                                help=f.get("help", ""))
 
 
 def render_inputs(doc: Any) -> dict[str, Any]:

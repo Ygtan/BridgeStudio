@@ -3,9 +3,11 @@
 """3D 车行道面实际轮位扫描主链守卫：solver_3d → SolveResult → report_3d。"""
 from __future__ import annotations
 
+import json
 import math
 import sys
 import tempfile
+from types import SimpleNamespace
 import zipfile
 from pathlib import Path
 
@@ -403,6 +405,112 @@ def offline_checks() -> None:
               and any(b.get("type") == "table"
                       and b.get("key") == "surface_vehicle_table"
                       for b in rep_part.blocks))
+
+    print("[5b] 工作台/专项入口（optin_spec lane_surface.vehicles）")
+    import optin_spec as O
+
+    m_opt, _x, _y, ox_ids, oy_ids, _nxy = _grid_model()
+    target_id = next(n.id for n in m_opt.nodes
+                     if abs(n.x - 15.0) < 1e-9 and abs(n.y) < 1e-9)
+    doc = SimpleNamespace(kind="beam_bridge", is_3d=True, model=m_opt)
+    check("专项面板登记 vehicles 文本字段且默认空、高度可配",
+          any(f["key"] == "vehicles" and f["type"] == "text"
+              and f["default"] == "" and f.get("height") == 150
+              for f in O.BY_KEY["lane_surface"].fields)
+          and 'f.get("height"' in (ROOT / "ui_optins.py").read_text(encoding="utf-8"))
+    cfg_a = O.default_config()
+    cfg_a["items"]["lane_surface"].update({
+        "enabled": True,
+        "x_nodes": ",".join(map(str, ox_ids)),
+        "y_nodes": ",".join(map(str, oy_ids)),
+        "target": f"{target_id}:3", "code": "JTG_D60",
+    })
+    rep_a = O.apply_all(doc, cfg_a)
+    dat_a = m_opt.to_dat()
+    check("勾选车行道面但 vehicles 留空：可应用且 surface_vehicle_cases=[]",
+          not rep_a["errors"] and m_opt.lane_surface is not None
+          and m_opt.surface_vehicle_cases == [])
+    single_json = {
+        "name": "TRUCK",
+        "axles": [{"load_N": 100e3, "dx_m": 0.0, "dy_m": -0.9},
+                  {"load_N": 100e3, "dx_m": 0.0, "dy_m": 0.9}],
+        "step_x_m": 1.0, "step_y_m": 1.0, "scan_y": False,
+        "y_fixed_m": 1.5, "speed_mps": 10.0, "direction": "FORWARD",
+    }
+    group_json = {
+        "name": "ML_INDEP", "lanes": [
+            {"name": "L1", "axles": [{"load_N": 100e3}],
+             "step_x_m": 1.0, "step_y_m": 1.0, "scan_y": False,
+             "y_fixed_m": -1.5, "direction": "FORWARD"},
+            {"name": "L2", "axles": [{"load_N": 100e3}],
+             "step_x_m": 1.0, "step_y_m": 1.0, "scan_y": False,
+             "y_fixed_m": 1.5, "direction": "FORWARD"},
+        ],
+    }
+    m_opt2, *_ = _grid_model()
+    doc2 = SimpleNamespace(kind="beam_bridge", is_3d=True, model=m_opt2)
+    cfg_b = O.default_config()
+    cfg_b["items"]["lane_surface"].update({
+        "enabled": True,
+        "x_nodes": ",".join(map(str, ox_ids)),
+        "y_nodes": ",".join(map(str, oy_ids)),
+        "target": f"{target_id}:3", "code": "JTG_D60",
+        "vehicles": json.dumps([single_json, group_json], ensure_ascii=False),
+    })
+    rep_b = O.apply_all(doc2, cfg_b)
+    cases_b = m_opt2.surface_vehicle_cases
+    check("面板 JSON 同时接受单车况与多车道独立分组并落到模型",
+          not rep_b["errors"] and len(cases_b) == 2
+          and cases_b[0].__class__.__name__ == "SurfaceVehicleCase"
+          and cases_b[1].__class__.__name__ == "SurfaceLaneGroup"
+          and cases_b[1].name == "ML_INDEP" and len(cases_b[1].lanes) == 2,
+          str(rep_b["errors"])[:120])
+    check("登记实际轮位工况不改变 .dat（与 vehicles 留空逐字节一致）",
+          m_opt2.to_dat() == dat_a
+          and "TRUCK" not in m_opt2.to_dat()
+          and "ML_INDEP" not in m_opt2.to_dat())
+    lines_opt = O.describe(m_opt2)
+    check("describe() 从模型反推实际轮位扫描登记（单工况/独立分组/总车道数）",
+          any("实际轮位扫描" in x and "TRUCK" in x and "ML_INDEP" in x
+              and "单工况 1" in x and "多车道独立分组 1" in x
+              and "共 3 条车道" in x for x in lines_opt),
+          str(lines_opt)[:160])
+    item_ok = dict(cfg_b["items"]["lane_surface"])
+    err_bad_json = O.BY_KEY["lane_surface"].check(
+        m_opt2, {**item_ok, "vehicles": "[{bad"})
+    err_not_list = O.BY_KEY["lane_surface"].check(
+        m_opt2, {**item_ok, "vehicles": '{"name":"X"}'})
+    err_bad_group = O.BY_KEY["lane_surface"].check(m_opt2, {
+        **item_ok, "vehicles": json.dumps([{
+            "name": "BAD_GRP", "lanes": [{
+                "name": "S", "axles": [{"load_N": 1.0}],
+                "step_x_m": 1.0, "step_y_m": 1.0,
+                "scan_y": True, "y_fixed_m": 0.0}]}])})
+    check("车辆 JSON 语法/非数组/非法分组均给出中文预检错误",
+          any("JSON" in e for e in err_bad_json)
+          and any("数组" in e for e in err_not_list)
+          and any("scan_y" in e for e in err_bad_group),
+          f"{err_bad_json[:1]}{err_not_list[:1]}{err_bad_group[:1]}"[:160])
+    m_bad, *_ = _grid_model()
+    doc_bad = SimpleNamespace(kind="beam_bridge", is_3d=True, model=m_bad)
+    cfg_bad = O.default_config()
+    cfg_bad["items"]["lane_surface"].update({
+        "enabled": True,
+        "x_nodes": ",".join(map(str, ox_ids)),
+        "y_nodes": ",".join(map(str, oy_ids)),
+        "target": f"{target_id}:3", "code": "JTG_D60",
+        "vehicles": json.dumps([{
+            "name": "BAD_GRP", "lanes": [{
+                "name": "S", "axles": [{"load_N": 1.0}],
+                "step_x_m": 1.0, "step_y_m": 1.0,
+                "scan_y": True, "y_fixed_m": 0.0}]}]),
+    })
+    rep_bad = O.apply_all(doc_bad, cfg_bad)
+    check("非法分组在 apply_all 预检阶段即拦截且不写入模型",
+          any("scan_y" in e for e in rep_bad["errors"])
+          and not rep_bad["applied"]
+          and getattr(m_bad, "surface_vehicle_cases", []) == [],
+          str(rep_bad["errors"])[:140])
 
 
 def kernel_checks() -> None:

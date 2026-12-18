@@ -31,6 +31,7 @@
 """
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass, field as dc_field
 from typing import Any, Callable
@@ -821,6 +822,13 @@ _SURF_FIELDS = (
      "min": 1, "max": 12, "step": 1, "default": 1},
     {"key": "impact", "label": "冲击放大倍数 1+μ（1=内核按基频自动取）", "type": "float",
      "min": 0.5, "max": 3.0, "step": 0.01, "default": 1.0},
+    {"key": "vehicles", "label": "实际轮位扫描工况 JSON（可选）", "type": "text",
+     "default": "", "height": 150,
+     "help": "留空 = 不扫描。JSON 数组，每项为一个 SurfaceVehicleCase 单工况，"
+             "或 {\"name\":\"ML\",\"lanes\":[...]} 多车道独立纵向分组。"
+             "单工况字段：name、axles[{load_N,dx_m,dy_m}]、step_x_m、step_y_m、"
+             "scan_y、y_fixed_m/y_lo_m/y_hi_m、speed_mps、direction；"
+             "只登记 Python 侧工况，不写 .dat。"},
 )
 
 
@@ -849,6 +857,69 @@ def _parse_targets(text: Any) -> list[Any]:
     return out
 
 
+def _surface_vehicle_cases_from_text(v: dict[str, Any]) -> list[Any]:
+    """把 `vehicles` JSON 文本解析为 SurfaceVehicleCase / SurfaceLaneGroup 列表。
+
+    只接受 JSON 数组，逐项校验；空串 / 空白 = 未请求（返回 []）。"""
+    from influence_surface_2d import SurfaceVehicleCase
+    import surface_load_3d as SL
+
+    raw = v.get("vehicles")
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            obj = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"实际轮位工况 JSON 解析失败：{exc}") from exc
+    else:
+        obj = raw
+    if not isinstance(obj, list):
+        raise ValueError(
+            "实际轮位工况必须是 JSON 数组（项为单工况对象或含 lanes 的多车道分组）")
+    out: list[Any] = []
+    for i, rec in enumerate(obj):
+        if not isinstance(rec, dict):
+            raise ValueError(f"实际轮位工况第 {i + 1} 项必须是 JSON 对象")
+        try:
+            if "lanes" in rec:
+                out.append(SL.SurfaceLaneGroup.model_validate(rec))
+            else:
+                out.append(SurfaceVehicleCase.model_validate(rec))
+        except Exception as exc:  # noqa: BLE001
+            kind = "车道分组" if "lanes" in rec else "车辆工况"
+            raise ValueError(f"实际轮位{kind}第 {i + 1} 项非法：{exc}") from exc
+    return out
+
+
+def _surface_vehicle_counts(cases: list[Any]) -> tuple[int, int, int, list[str]]:
+    """(单工况数, 多车道分组数, 总车道数, 名称列表)，兼容对象和原始 dict。"""
+    n_single = n_group = n_lanes = 0
+    names: list[str] = []
+    for c in cases:
+        if isinstance(c, dict):
+            name = str(c.get("name") or "?")
+            lanes = c.get("lanes") if "lanes" in c else None
+        else:
+            name = str(getattr(c, "name", "?") or "?")
+            lanes = getattr(c, "lanes", None)
+        if lanes is not None:
+            n_group += 1
+            try:
+                n_lanes += len(lanes)
+            except TypeError:
+                pass
+        else:
+            n_single += 1
+            n_lanes += 1
+        if name not in names:
+            names.append(name)
+    return n_single, n_group, n_lanes, names
+
+
 def _build_surface(v: dict[str, Any]) -> Any:
     """按字段拼一个 `LaneSurface3D`（不挂模型；`apply` 与 `check` 共用）。"""
     from model_spec_3d import LaneSurface3D
@@ -869,6 +940,7 @@ def _build_surface(v: dict[str, Any]) -> Any:
 def _apply_surface(model: Any, v: dict[str, Any]) -> str:
     surf = _build_surface(v)
     tgts = _parse_targets(v.get("target"))
+    vehicles = _surface_vehicle_cases_from_text(v)
     model.lane_surface = surf
     # `*INFLUENCE_3D` 是**影响线与影响面共用的响应目标表**：梁格建造器默认
     # 就带一条（给活载包络用）。直接 `model.influences = tgts` 会把它顶掉，
@@ -879,14 +951,22 @@ def _apply_surface(model: Any, v: dict[str, Any]) -> str:
     seen = {(t.node, t.dof) for t in old}
     added = [t for t in tgts if (t.node, t.dof) not in seen]
     model.influences = old + added
+    # 实际轮位扫描工况（Python-only，不写 .dat）；留空会清掉旧工况。
+    model.surface_vehicle_cases = vehicles
     load = ("JTG D60 车道荷载" if surf.code
             else f"q={surf.q:g} N/m、P={surf.p:g} N")
-    return (f"网格 {len(surf.x_nodes)} 纵向 × {len(surf.y_nodes)} 横向 = "
-            f"{len(surf.x_nodes) * len(surf.y_nodes)} 个格点；{load}；"
-            f"加载 DOF{surf.dof}；响应目标 原 {len(old)} 个"
-            + (f" + 追加 {len(added)} 个" if added else "（未填新目标，沿用原有）")
-            + (f"；共 {len(old) + len(added)} 个目标逐个各跑一次、全部取得"
-               if len(old) + len(added) > 1 else ""))
+    txt = (f"网格 {len(surf.x_nodes)} 纵向 × {len(surf.y_nodes)} 横向 = "
+           f"{len(surf.x_nodes) * len(surf.y_nodes)} 个格点；{load}；"
+           f"加载 DOF{surf.dof}；响应目标 原 {len(old)} 个"
+           + (f" + 追加 {len(added)} 个" if added else "（未填新目标，沿用原有）")
+           + (f"；共 {len(old) + len(added)} 个目标逐个各跑一次、全部取得"
+              if len(old) + len(added) > 1 else ""))
+    if vehicles:
+        n_s, n_g, n_l, names = _surface_vehicle_counts(vehicles)
+        txt += (f"；实际轮位扫描 {len(vehicles)} 项（单工况 {n_s}、独立车道分组 "
+                f"{n_g}，共 {n_l} 条车道；" + "、".join(names[:4])
+                + (" 等" if len(names) > 4 else "") + "；不写 .dat）")
+    return txt
 
 
 def _check_surface(model: Any, v: dict[str, Any]) -> list[str]:
@@ -896,6 +976,10 @@ def _check_surface(model: Any, v: dict[str, Any]) -> list[str]:
         tgts = _parse_targets(v.get("target"))
     except ValueError as e:
         return [f"车行道面：{e}"]
+    try:
+        _surface_vehicle_cases_from_text(v)
+    except ValueError as e:
+        errs.append(f"实际轮位扫描：{e}")
     if len(surf.x_nodes) < 2:
         errs.append("车行道面：纵向节点至少 2 个（只有一个纵向位置的"
                     "「影响面」没有纵向维度）")
@@ -996,7 +1080,8 @@ SPECS: tuple[OptIn, ...] = (
                    "两种模式的迭代控制量与判据不同，不能混读"),
     OptIn(key="lane_surface", label="车行道面影响面", group="荷载",
           summary="`*LANE_SURFACE_3D` 纵向×横向规则网格 + `*INFLUENCE_3D` 响应"
-                  "目标：每个纵向位置取横向最不利，出影响面控制值表",
+                  "目标：每个纵向位置取横向最不利，出影响面控制值表；可选填"
+                  "实际轮位车辆 JSON（单工况或多车道独立纵向分组）",
           fields=_SURF_FIELDS, apply=_apply_surface, check=_check_surface,
           switch=("*LANE_SURFACE_3D", "*INFLUENCE_3D"),
           outputs=("influence_surface",), report="车行道面影响面",
@@ -1004,7 +1089,9 @@ SPECS: tuple[OptIn, ...] = (
                    "要乘实际车道荷载才是内力/位移），不是设计包络；多目标时"
                    "逐个目标各跑一次（内核每目标写同一个 surface CSV），结果"
                    "各自成表、模板与单目标相同；网格交点必须真实存在"
-                   "节点（内核按坐标定位，不会插值）"),
+                   "节点（内核按坐标定位，不会插值）；实际轮位车辆工况只存"
+                   "Python 模型、不写 .dat，按已算 η 逐目标扫描（点轮位双线性"
+                   "插值），不含轮迹面积分/车桥耦合，不自动判定承载力或裂缝"),
 )
 
 BY_KEY: dict[str, OptIn] = {s.key: s for s in SPECS}
@@ -1221,6 +1308,15 @@ def describe(model: Any) -> list[str]:
             + ("；多目标逐个各跑一次（内核每目标写同一个 surface CSV），"
                "每个目标各自成表" if n_inf > 1 else "")
             + "；η 是单位荷载引起的响应增量（柔度量纲）")
+
+    vcases = list(getattr(model, "surface_vehicle_cases", []) or [])
+    if vcases:
+        n_s, n_g, n_l, names = _surface_vehicle_counts(vcases)
+        out.append(
+            f"实际轮位扫描：{len(vcases)} 项工况/分组（单工况 {n_s}、多车道独立分组 "
+            f"{n_g}，共 {n_l} 条车道；" + "、".join(names[:4])
+            + (" 等" if len(names) > 4 else "")
+            + "）；按已算 3D 车行道面 η 逐目标扫描，不写 .dat")
 
     if cb is not None:
         if getattr(cb, "stability", False):
