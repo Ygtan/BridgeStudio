@@ -279,6 +279,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "stage_tension_e": 0.0,             # 端部偏心 m，形心上方为正
         "stage_tension_loss": 1.0,          # 总损失系数（非规范分项损失）
         "stage_tension_s": 0.0,             # 曲线筋矢高 m，0 = 直线筋
+        # 信息性 PSC 参数：单束面积 / 抗拉强度标准值，不写 .dat。
+        "stage_tension_Ap_mm2": 0.0,
+        "stage_tension_fpk_MPa": 1860.0,
         # 空 = 用 stage_tension_loss。非空 = PrestressLoss3D JSON（*PRESTRESS_LOSS
         # + LOSSREF=1，JTG 3362 §6.2 分项损失）；与总损失系数互斥。
         "stage_loss_json": "",
@@ -670,6 +673,19 @@ FIELDS: dict[str, list[list[Field]]] = {
              "help": "JTG 3362-2018 §6.2 的 σl1~σl6 参数（键名同 "
                      "PrestressLoss3D）；填了就把「总损失系数」留 1.0，"
                      "两者互斥；只作用于逐跨张拉阶段束。"},
+        ],
+        [
+            {"key": "stage_tension_Ap_mm2",
+             "label": "单束面积 Ap (mm²，信息性)",
+             "type": "float", "min": 0.0, "max": 10000.0, "step": 50.0,
+             "when": lambda p: p.get("staged"),
+             "help": "逐跨张拉每根纵梁线束的面积，只供 PSC 辅助表与 "
+                     "σpe=Pe/Ap ≤ 0.75fpk 信息性比较；不写 .dat；0=未给面积。"},
+            {"key": "stage_tension_fpk_MPa",
+             "label": "钢束 fpk (MPa，信息性)",
+             "type": "float", "min": 1000.0, "max": 2200.0, "step": 10.0,
+             "when": lambda p: p.get("staged"),
+             "help": "仅在给出 Ap 后参与 0.75fpk 上限比较；不写 .dat。"},
         ],
     ],
     "cable_stayed": [
@@ -1863,6 +1879,10 @@ class ModelDoc:
             stage_tension_loss=float(p.get("stage_tension_loss") or 1.0),
             stage_tension_loss_table=loss_table,
             stage_tension_s=float(p.get("stage_tension_s") or 0.0),
+            stage_tension_Ap_mm2=float(p.get("stage_tension_Ap_mm2") or 0.0),
+            stage_tension_fpk_MPa=(
+                1860.0 if p.get("stage_tension_fpk_MPa") is None
+                else float(p.get("stage_tension_fpk_MPa"))),
             lane_code="JTG_D60" if p.get("lane", True) else "",
             lane_ys=lane_ys if lane_ys else None,
         )
@@ -2482,6 +2502,13 @@ class ModelDoc:
         loss = float(p.get("stage_tension_loss") or 0.0)
         if not 0.0 < loss <= 1.0:
             errs.append("预应力总损失系数必须在 (0, 1]")
+        ap = float(p.get("stage_tension_Ap_mm2") or 0.0)
+        fpk = (1860.0 if p.get("stage_tension_fpk_MPa") is None
+               else float(p.get("stage_tension_fpk_MPa")))
+        if not math.isfinite(ap) or ap < 0.0:
+            errs.append("钢束面积 Ap 必须为非负有限数")
+        if not math.isfinite(fpk) or fpk <= 0.0:
+            errs.append("钢束 fpk 必须为正有限数")
         if raw_loss:
             if abs(loss - 1.0) > 1e-12:
                 errs.append("启用分项损失表时，「总损失系数」必须留 1.0"

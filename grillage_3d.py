@@ -141,6 +141,8 @@ def build_box_grillage_3d(
     # 系数，与 stage_tension_loss 互斥（后者必须保持 1.0）。默认 None 零污染。
     stage_tension_loss_table: PrestressLoss3D | dict | None = None,
     stage_tension_s: float = 0.0,       # 曲线筋矢高 m（0=直线筋）
+    stage_tension_Ap_mm2: float = 0.0,  # 单束面积 mm²（信息性，不写 .dat）
+    stage_tension_fpk_MPa: float = 1860.0,  # 单束 fpk MPa（信息性，不写 .dat）
     lane_code: str = "",                 # "JTG_D60"=中线车道自动荷载 + 跨中影响线
     lane_ys: Sequence[float] | None = None,
     # 显式车道中心线横向 y（m）。None=沿用既有中梁单车道；非空时每条车道
@@ -166,6 +168,9 @@ def build_box_grillage_3d(
       0 = 直线筋）、``loss`` 是**总**损失系数，不是 JTG 3362 分项损失
        （分项走独立的 ``stage_tension_loss_table`` / ``*PRESTRESS_LOSS`` +
        ``LOSSREF=1``；两者互斥）；
+    * ``stage_tension_Ap_mm2`` / ``stage_tension_fpk_MPa`` 只进 Python 侧
+       的钢束几何与 PSC 辅助表及 σpe≤0.75fpk 信息性比较，不写 ``.dat``；
+       ``Ap=0`` 时 PSC 表写「未做：未给 Ap」，不猜面积；
     * 必须 ``staged=True``；参数非法一律硬报错，不静默忽略，也不拿
       「一次成桥」兜底。默认全 0 时完全不写 ``PRESTRESS=``，既有 ``.dat``
       逐位不变。
@@ -189,6 +194,10 @@ def build_box_grillage_3d(
             raise ValueError(
                 "启用分项损失表时，stage_tension_loss 必须留 1.0"
                 "（LOSS 与 LOSSREF 互斥）")
+    if not math.isfinite(stage_tension_Ap_mm2) or stage_tension_Ap_mm2 < 0.0:
+        raise ValueError("stage_tension_Ap_mm2 必须为非负有限数")
+    if not math.isfinite(stage_tension_fpk_MPa) or stage_tension_fpk_MPa <= 0.0:
+        raise ValueError("stage_tension_fpk_MPa 必须为正有限数")
     if stage_tension_kN > 0.0:
         if not staged:
             raise ValueError("3D 梁格逐跨张拉要求 staged=True")
@@ -326,6 +335,7 @@ def build_box_grillage_3d(
         trib.append(left + right)
 
     # ---- 施工阶段 ----
+    tendon_defs = []
     if staged:
         # 逐跨浇筑：阶段 k 激活第 k 跨内全部构件，荷载只挂本跨
         # （单元按跨度分段：纵梁按段中点、横梁按节点归属）
@@ -371,22 +381,39 @@ def build_box_grillage_3d(
             # 内核的 PRESTRESS= 链校验才过。
             ps_list = []
             if stage_tension_kN > 0.0:
+                from tendon_geometry import TendonDef
+
                 act_set = set(act)
                 i0, i1 = support_idx[k], support_idx[k + 1]
+                ap_m2 = stage_tension_Ap_mm2 * 1e-6
+                fpk_pa = stage_tension_fpk_MPa * 1e6
                 for li in range(n_lines):
                     chain = [girder_id(li, i) for i in range(i0, i1)]
                     missing = [eid for eid in chain if eid not in act_set]
                     if missing or len(chain) < 1:
                         raise ValueError(
                             f"第 {k + 1} 跨纵梁线 {li} 的张拉链未全部激活：{missing}")
+                    p_line = stage_tension_kN * 1e3 / n_lines
+                    loss_value = (1.0 if loss_table is not None
+                                  else stage_tension_loss)
+                    loss_ref = 1 if loss_table is not None else 0
                     ps_list.append(Prestress3D(
                         elems=chain,
-                        P=stage_tension_kN * 1e3 / n_lines,
+                        P=p_line,
                         e=stage_tension_e,
                         s=stage_tension_s,
-                        loss=1.0 if loss_table is not None
-                        else stage_tension_loss,
-                        loss_ref=1 if loss_table is not None else 0,
+                        loss=loss_value,
+                        loss_ref=loss_ref,
+                        Ap=ap_m2,
+                        fpk=fpk_pa,
+                    ))
+                    tendon_defs.append(TendonDef(
+                        id=f"G{k + 1}-{li + 1}", stage=k + 1, ordinal=li + 1,
+                        x0=x_lo, x1=x_hi, y=float(ys[li]),
+                        z0=stage_tension_e, z1=stage_tension_e,
+                        sag=stage_tension_s, elems=chain, P=p_line,
+                        e=stage_tension_e, loss=loss_value,
+                        loss_ref=loss_ref, Ap=ap_m2, fpk=fpk_pa,
                     ))
             stages.append(Stage3D(id=k + 1, activate=act,
                                   loads=loads_k, prestress=ps_list))
@@ -480,6 +507,7 @@ def build_box_grillage_3d(
         elements=elements,
         boundaries=boundaries,
         stages=stages,
+        tendons=tendon_defs,
         prestress_losses={1: loss_table} if loss_table is not None else {},
         influences=influences,
         lanes=lanes,

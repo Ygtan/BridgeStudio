@@ -4715,3 +4715,46 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：2D 阶段沿程表仍只是附录 G 反摩擦形状的只读设计辅助，不重算
      lf/Δσd/峰值、不反推 L、不接 σpe/Pe、不参与求解；不实现逐阶段时变损失演化、
      真实钢束单元—混凝土协同、次内力或设计承载力/裂缝判定。
+
+110. **【阶段 2 第三十二批：3D 梁格阶段张拉接入 Ap/fpk 与自动 PSC 钢束辅助表（2026-12-19）】**
+
+     此前 3D `Prestress3D` 已有 `Ap`/`fpk` 字段、`result_3d.checks()` 已有
+     σpe = Pe/Ap ≤ 0.75fpk 的信息性比较、`tendon_geometry.tables()` 已有
+     清单/几何审计/线形采样/等效候选/PSC 应力伸长量表，但 `grillage_3d`
+     主桥建造器既不写入 `Ap/fpk`、也不生成 `model.tendons`，因此真实 3D
+     梁格主桥的 PSC 表与张拉控制应力校核一直显示「未做」。
+
+     `grillage_3d.build_box_grillage_3d()` 新增 `stage_tension_Ap_mm2`（默认 0）
+     与 `stage_tension_fpk_MPa`（默认 1860）两个信息性参数：
+     * 逐跨张拉力 > 0 时，按「阶段 × 纵梁线」为每束生成与 `Stage3D.prestress`
+       同序的 `TendonDef`（`id=G<阶段>-<线号>`，`(stage, ordinal)` 一一对应，
+       `x0/x1` 取本跨支承断面、`y` 取纵梁线坐标、`z0=z1=e`、`sag=s`、
+       `elems=本跨纵梁链`），并同步把 `Ap/fpk` 写入每个 `Prestress3D`；
+     * `Ap=0` 时仍生成钢束对象（供几何审计与等效候选），但 PSC 表写
+       「未做：未给 Ap」，`checks()` 写「未给钢束面积 Ap，不做 σpe ≤ 0.75 fpk
+       校核」；负 Ap / 非正 fpk 在建造器与 `ModelDoc` 均中文拒绝；
+     * `tendons` / `Ap` / `fpk` 全为 Python-only：`.dat` 不写、默认 `grillage3d`
+       黄金哈希 `fbd10208e5a52f96` 逐位不变；`ModelDoc` 参数面板新增
+       `stage_tension_Ap_mm2`、`stage_tension_fpk_MPa` 两个控件（`when=staged`）。
+
+     结果/报告/工作台无需另写取数口：`result_3d.tables(model)` 自动输出
+     `tendon_schedule_table`、`tendon_geometry_table`、`tendon_profile_table`、
+     `tendon_equivalence_table`、`tendon_psc_table`，`result_3d.checks()` 出现
+     「有效预应力未超过 0.75 fpk」，`report_3d` 自动生成「钢束几何与 PSC
+     辅助表（设计辅助）」章，工作台「专业结果视图」按白名单分组展示并可下载 CSV。
+
+     验证：`verify_stage_tension_3d.py` 扩至 **122/122**（原 106 + 16）：离线
+     自动 9 条 `TendonDef` 与阶段束组织键同序、Ap/fpk 写入两类模型对象、
+     Ap/fpk 不改变 `.dat`、Ap=0「未给 Ap」、负参数中文拒绝，ModelDoc 控件/
+     校验/不改 `.dat`，以及真实 9 束 live PSC 表（σpe=607.14 MPa、上限
+     1395.0 MPa、信息性通过）、`有效预应力未超过 0.75 fpk` 通过、报告章与
+     工作台高级结果视图同源。`verify_capability_matrix.py` 覆盖表 `grillage3d`
+     更新为 18/19/0，393/393 保持通过；`verify_workbench_ui.py` 67/67、
+     `verify_prestress_loss_profile_3d.py` 71/71、`verify_report_3d.py` 149/149
+     等既有守卫不受影响。
+
+     边界：`stage_tension_Ap_mm2` / `stage_tension_fpk_MPa` 仅供 Python 侧
+     PSC 信息表与 σpe≤0.75fpk 信息性比较，不是规范承载力/裂缝合格判定；
+     3D 梁格逐跨张拉仍是 `EQUIV` 等效荷载法，不建立真实钢束单元、不含次内力/
+     时变损失，也不把工作台「钢束 / PSC」生成器里的任意 `TendonDef` 自动
+     映射为阶段张拉（需显式给出 `stage_tension_*` 参数）。

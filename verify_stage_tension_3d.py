@@ -155,6 +155,42 @@ def offline() -> None:
     check("引用完整性校验通过",
           not validate_model_3d(m)[0], str(validate_model_3d(m)[0])[:80])
 
+    # 信息性 PSC 参数：自动生成 TendonDef，只进 Python 辅助表/校核，不写 .dat。
+    m_psc = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
+        stage_tension_loss=LOSS, stage_tension_Ap_mm2=1400.0,
+        stage_tension_fpk_MPa=1860.0)
+    check("阶段张拉自动生成 9 条 TendonDef 且组织键同序",
+          len(m_psc.tendons) == 9
+          and [(t.stage, t.ordinal) for t in m_psc.tendons]
+          == [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3),
+              (3, 1), (3, 2), (3, 3)]
+          and not validate_model_3d(m_psc)[0],
+          str([(t.stage, t.ordinal) for t in m_psc.tendons]))
+    check("Ap / fpk 进入 TendonDef 与 Prestress3D",
+          all(abs(t.Ap - 0.0014) < 1e-12
+              and abs(t.fpk - 1.86e9) < 1.0 for t in m_psc.tendons)
+          and all(abs(ps.Ap - 0.0014) < 1e-12
+                  and abs(ps.fpk - 1.86e9) < 1.0
+                  for s in m_psc.stages for ps in s.prestress))
+    check("Ap / fpk 不改变 .dat", m_psc.to_dat() == m.to_dat())
+    from tendon_geometry import psc_check_table
+    m_noap = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
+        stage_tension_loss=LOSS)
+    tab_noap = psc_check_table(m_noap.tendons, {})
+    check("Ap=0 时 PSC 表写未给 Ap",
+          len(tab_noap["rows"]) == 9
+          and all("未给 Ap" in row[-1] for row in tab_noap["rows"]))
+    for kw, val, needle in [("stage_tension_Ap_mm2", -1.0, "Ap"),
+                            ("stage_tension_fpk_MPa", 0.0, "fpk")]:
+        try:
+            build_box_grillage_3d(**{**BASE, "stage_tension_kN": P_TOTAL_KN,
+                                     kw: val})
+            check(f"PSC 非法参数硬报错：{kw}", False, "静默通过了")
+        except ValueError as e:
+            check(f"PSC 非法参数硬报错：{kw}", needle in str(e), str(e)[:46])
+
     # opt-in 分项损失表：写 *PRESTRESS_LOSS + LOSSREF=1，与总损失系数互斥
     loss_tab = _loss3d()
     ml = build_box_grillage_3d(
@@ -246,7 +282,9 @@ def doc_chain() -> None:
     check("开了逐跨施工后四个控件齐全",
           all(k in keys(doc) for k in ("stage_tension_kN", "stage_tension_e",
                                        "stage_tension_loss", "stage_tension_s"))
-          and "stage_loss_json" in keys(doc))
+          and "stage_loss_json" in keys(doc)
+          and all(k in keys(doc) for k in ("stage_tension_Ap_mm2",
+                                           "stage_tension_fpk_MPa")))
 
     doc.params.update(stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
                       stage_tension_e=E_M, stage_tension_s=0.0)
@@ -261,6 +299,24 @@ def doc_chain() -> None:
         stage_tension_loss=LOSS, stage_tension_s=0.0)
     check("ModelDoc.to_dat 与建造器同源",
           doc.to_dat() == direct.to_dat())
+
+    doc_psc = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+    doc_psc.params.update(stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
+                          stage_tension_e=E_M, stage_tension_s=0.0,
+                          stage_tension_Ap_mm2=1400.0,
+                          stage_tension_fpk_MPa=1860.0)
+    check("ModelDoc PSC 参数 validate 通过且生成 9 条钢束",
+          doc_psc.validate() == [] and len(doc_psc.model.tendons) == 9,
+          str(doc_psc.validate())[:70])
+    check("ModelDoc PSC 参数不改变 .dat", doc_psc.to_dat() == direct.to_dat())
+    for key, val, needle in [("stage_tension_Ap_mm2", -1.0, "Ap"),
+                             ("stage_tension_fpk_MPa", 0.0, "fpk")]:
+        d_bad = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]),
+                         dimension="3d")
+        d_bad.params.update(stage_tension_kN=P_TOTAL_KN, **{key: val})
+        check(f"ModelDoc PSC 参数中文校验：{needle}",
+              any(needle in e for e in d_bad.validate()),
+              "；".join(d_bad.validate())[:70])
 
     # 3D 梁格主桥的 PrestressLoss3D 入口：JSON 落模型，写表 + LOSSREF=1。
     loss_tab = _loss3d()
@@ -460,6 +516,44 @@ def live() -> None:
           and tab_lr is not None and len(tab_lr["rows"]) == 9
           and "prestress_loss_table" in wc.collect_advanced_tables(
               res_lr, model_lr, is_3d=True), "" if tab_lr is None else "")
+    model_psc = report_model(stage_tension_kN=P_TOTAL_KN,
+                             stage_tension_loss=LOSS, stage_tension_e=E_M,
+                             stage_tension_Ap_mm2=1400.0,
+                             stage_tension_fpk_MPa=1860.0)
+    res_psc = solver_3d.solve(model_psc, out_dir=OUT / "report_psc",
+                              kind="grillage3d")
+    tabs_psc = res_psc.tables(model_psc)
+    psc_tab = tabs_psc.get("tendon_psc_table")
+    want_sig = LOSS * P_LINE / 0.0014 / 1e6
+    check("3D 梁格主桥自动出 PSC / 几何 / 候选表",
+          all(k in tabs_psc for k in (
+              "tendon_schedule_table", "tendon_geometry_table",
+              "tendon_profile_table", "tendon_equivalence_table",
+              "tendon_psc_table"))
+          and psc_tab is not None and len(psc_tab["rows"]) == 9,
+          "" if psc_tab is None else str(len(psc_tab["rows"])))
+    check("PSC 表 σpe=Pe/Ap 与上限同源",
+          psc_tab is not None
+          and abs(float(psc_tab["rows"][0][4]) - want_sig) < 0.02
+          and psc_tab["rows"][0][5] == "1395.0"
+          and psc_tab["rows"][0][-1] == "信息性通过",
+          str(psc_tab["rows"][0] if psc_tab else None)[:120])
+    psc_checks = [c for c in res_psc.checks(model_psc)
+                  if "0.75 fpk" in c.name]
+    check("有效预应力未超过 0.75 fpk 校核出现且通过",
+          bool(psc_checks) and all(c.passed for c in psc_checks),
+          str([(c.name, c.passed) for c in psc_checks])[:100])
+    check("Ap/fpk 不改变 3D 梁格 .dat", model_psc.to_dat() == model_t.to_dat())
+    rep_psc = build_document(res_psc, model_psc,
+                             out_dir=OUT / "report_psc_doc")
+    check("报告出钢束几何与 PSC 辅助表章",
+          any(b.get("type") == "h1"
+              and b.get("text") == "钢束几何与 PSC 辅助表（设计辅助）"
+              for b in rep_psc.blocks)
+          and "tendon_psc_table" in rep_psc.tables)
+    check("PSC 表进入工作台高级结果视图",
+          {"tendon_geometry_table", "tendon_psc_table"}
+          <= set(wc.collect_advanced_tables(res_psc, model_psc, is_3d=True)))
     names = [c.name for c in res.checks(model_t)]
     check("校核出「有效预加力为正」",
           any("有效预加力为正" in n for n in names))
