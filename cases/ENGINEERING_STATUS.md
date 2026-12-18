@@ -4414,3 +4414,31 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：本批只把控制点线形几何转换为损失表的 `THETA/X/L` 输入，不重算
      `σl1~σl6`、不做逐阶段时变损失、徐变收缩/松弛耦合或预应力混凝土设计闭环；
      摩擦系数 `μ`、偏差系数 `k`、锚具回缩 `DELTA_L` 等仍由工程师显式填写。
+
+101. **【阶段 2 第二十三批：3D 钢束几何转角/弧长与 3D 损失参数联动（2026-12-18）】**
+
+     `tendon_geometry.py` 新增 `TendonGeometry3D` 数据类与 `TendonDef`
+     方法 `kinks()`、`arc_length(x)`、`turning_angle(x)`、
+     `geometry(x, tension_from="start"|"end")`、`loss_geometry(x=None, ...)`，
+     以及模块级 `apply_geometry_to_loss(tendon, loss)`。PARABOLIC 束用与 2D
+     同源的解析闭式弧长 `∫√(1+z'²)dx` 和竖平面切线角；POLYLINE 按三维逐段
+     `math.dist` 求和弧长，在控制点按相邻段单位方向夹角
+     `atan2(|u×v|, u·v)` 计算三维折角（支持中间控制点 y 横向变化）；
+     `turning_angle(x)` 累计从 x0 至 x 的绝对转角，`tension_from="end"` 对称
+     计算。`loss_geometry()` 默认取张拉端至远端全长截面（σl1 最大、保守），
+     返回 `theta(rad)`、`x(m)`、`l(m)`、`kink_count` 等；只覆盖
+     `PrestressLoss3D` 或 dict 的 `theta/x/l`，不触碰 `mu/k/delta_l/sigma_con`
+     等其余损失参数，`computePrestressLosses` 仍是内核唯一损失公式。
+
+     验证：`cases/verify_tendon_geometry.py` 扩至 **48/48**（原 40 项 + 8 项）：
+     抛物线三维弧长与 `length(2000)` 一致且总转角 `2atan(0.08)`、中点/末端
+     张拉对称；平面折线 `2atan(0.1)` 与空间折线 `2atan(0.2)` 三维折角、
+     三维弧长闭式一致；`loss_geometry` 全长/中间 x；覆盖 `PrestressLoss3D`
+     后保留 `mu/k/delta_l` 并写入 `.dat`；dict 输入覆盖/缺字段对象拒绝；
+     越界与非法 `tension_from` 拒绝。既有 `verify_tendon_profile.py`
+     （离线 18/18、本机真跑 31/31）、能力矩阵 393/393、可选项可达性 153/153 与
+     TENDON 主链 18/18 继续通过。
+
+     边界：本批只把 3D 钢束几何转换为 `PrestressLoss3D` 的 `THETA/X/L` 输入，
+     不重算 σl1~σl6、不做逐阶段时变损失/徐变收缩松弛耦合或 3D PSC 设计闭环；
+     POLYLINE 只做几何/转角/弧长供损失输入，不因此升级其等效荷载候选能力。

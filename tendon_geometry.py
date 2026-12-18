@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -65,6 +66,21 @@ class TendonPoint3D(BaseModel):
     x: float
     y: float = 0.0
     z: float = 0.0
+
+
+@dataclass(frozen=True)
+class TendonGeometry3D:
+    """3D 钢束线形在某 x 的几何量（长度 m，角度 rad）。"""
+
+    x: float
+    y: float
+    z: float
+    slope: float                 # dz/dx（与 sample() 的 slope 同口径）
+    arc_length_m: float          # 张拉端至该 x 的真实弧长
+    turning_angle_rad: float     # 张拉端至该 x 的累计绝对转角
+    total_arc_length_m: float
+    total_turning_angle_rad: float
+    tension_from: str = "start"
 
 
 class TendonDef(BaseModel):
@@ -203,6 +219,141 @@ class TendonDef(BaseModel):
         return math.dist((self.x0, self.y, self.z0),
                          (self.x1, self.y, self.z1))
 
+    # ------------------------------------------------------ 三维几何/转角/弧长
+    def _poly_dirs(self) -> list[tuple[float, float, float]]:
+        dirs: list[tuple[float, float, float]] = []
+        for a, b in zip(self.points, self.points[1:]):
+            d = (b.x - a.x, b.y - a.y, b.z - a.z)
+            n = math.sqrt(d[0] ** 2 + d[1] ** 2 + d[2] ** 2)
+            if n <= 0.0:
+                raise ValueError(f"折线钢束 {self.id} 存在零长度段")
+            dirs.append((d[0] / n, d[1] / n, d[2] / n))
+        return dirs
+
+    @staticmethod
+    def _vec_angle(a: tuple[float, float, float],
+                   b: tuple[float, float, float]) -> float:
+        cx = a[1] * b[2] - a[2] * b[1]
+        cy = a[2] * b[0] - a[0] * b[2]
+        cz = a[0] * b[1] - a[1] * b[0]
+        cross_n = math.sqrt(cx * cx + cy * cy + cz * cz)
+        dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+        return math.atan2(cross_n, dot)
+
+    def _locate_x(self, x: float) -> tuple[float, int, float]:
+        tol = 1e-9 * max(1.0, self.x1 - self.x0)
+        if x < self.x0 - tol or x > self.x1 + tol:
+            raise ValueError(f"钢束 {self.id} 的 x={x:g} 超出范围 "
+                             f"[{self.x0:g}, {self.x1:g}]")
+        x = min(self.x1, max(self.x0, float(x)))
+        if self.profile == "PARABOLIC":
+            return x, 0, (x - self.x0) / (self.x1 - self.x0)
+        pts = self.points
+        for i in range(len(pts) - 1):
+            if x <= pts[i + 1].x + tol:
+                dx = pts[i + 1].x - pts[i].x
+                t = min(1.0, max(0.0, (x - pts[i].x) / dx))
+                return x, i, t
+        return x, len(pts) - 2, 1.0
+
+    def kinks(self, tol: float = 1e-9) -> list[tuple[float, float]]:
+        """折线束控制点处的三维折角：[(x_vertex, 角度 rad), ...]；抛物线返回 []。"""
+        if self.profile != "POLYLINE":
+            return []
+        dirs = self._poly_dirs()
+        out: list[tuple[float, float]] = []
+        for i in range(1, len(dirs)):
+            ang = self._vec_angle(dirs[i - 1], dirs[i])
+            if ang > tol:
+                out.append((float(self.points[i].x), float(ang)))
+        return out
+
+    def arc_length(self, x: float) -> float:
+        """从 x0 到 x 的真实三维弧长（m）：抛物线解析闭式，折线逐段求和。"""
+        x, i, t = self._locate_x(x)
+        if self.profile == "PARABOLIC":
+            L = self.x1 - self.x0
+            if t <= 0.0:
+                return 0.0
+            m0 = (self.z1 - self.z0 + 4.0 * self.sag) / L
+            B = -8.0 * self.sag / L
+            if abs(B) < 1e-15:
+                return L * t * math.hypot(1.0, m0)
+
+            def _F(u: float) -> float:
+                return 0.5 * (u * math.hypot(1.0, u) + math.asinh(u))
+
+            return L * (_F(m0 + B * t) - _F(m0)) / B
+        total = 0.0
+        for j, (a, b) in enumerate(zip(self.points, self.points[1:])):
+            seg = math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
+            if j < i:
+                total += seg
+            elif j == i:
+                total += seg * t
+                break
+        return total
+
+    def turning_angle(self, x: float) -> float:
+        """从 x0 到 x 的累计绝对转角（rad）；抛物线按竖平面切线角，折线按三维折角之和。"""
+        x, i, t = self._locate_x(x)
+        if self.profile == "PARABOLIC":
+            m0 = self._par_slope(self.x0)
+            return abs(math.atan(self._par_slope(x)) - math.atan(m0))
+        dirs = self._poly_dirs()
+        total = 0.0
+        for j in range(1, i + 1):
+            total += self._vec_angle(dirs[j - 1], dirs[j])
+        return total
+
+    def geometry(self, x: float, *, tension_from: str = "start") -> TendonGeometry3D:
+        """返回 x 处三维几何；arc_length_m/turning_angle_rad 从张拉端计到 x。"""
+        tf = str(tension_from).strip().lower()
+        if tf not in ("start", "end"):
+            raise ValueError("tension_from 只能是 'start' 或 'end'")
+        xv, i, t = self._locate_x(x)
+        if self.profile == "PARABOLIC":
+            y = self.y
+            z = self._par_z(xv)
+            slope = self._par_slope(xv)
+        else:
+            a, b = self.points[i], self.points[i + 1]
+            y = a.y + (b.y - a.y) * t
+            z = a.z + (b.z - a.z) * t
+            slope = (b.z - a.z) / (b.x - a.x)
+        arc_from = self.arc_length(xv)
+        total_arc = self.arc_length(self.x1)
+        turn_from = self.turning_angle(xv)
+        total_turn = self.turning_angle(self.x1)
+        if tf == "start":
+            arc, turn = arc_from, turn_from
+        else:
+            arc = max(0.0, total_arc - arc_from)
+            turn = max(0.0, total_turn - turn_from)
+        return TendonGeometry3D(
+            x=float(xv), y=float(y), z=float(z), slope=float(slope),
+            arc_length_m=float(arc), turning_angle_rad=float(turn),
+            total_arc_length_m=float(total_arc),
+            total_turning_angle_rad=float(total_turn), tension_from=tf)
+
+    def loss_geometry(self, x: float | None = None, *,
+                      tension_from: str = "start") -> dict[str, float]:
+        """3D 损失表的几何输入 theta(rad)、x(m)、l(m)；默认张拉端→远端全长（保守）。"""
+        tf = str(tension_from).strip().lower()
+        if tf not in ("start", "end"):
+            raise ValueError("tension_from 只能是 'start' 或 'end'")
+        if x is None:
+            x = self.x1 if tf == "start" else self.x0
+        g = self.geometry(x, tension_from=tf)
+        return {
+            "x_coord": g.x, "y": g.y, "z": g.z, "slope": g.slope,
+            "theta": g.turning_angle_rad,
+            "theta_deg": math.degrees(g.turning_angle_rad),
+            "x": g.arc_length_m, "l": g.total_arc_length_m,
+            "total_turning_angle_rad": g.total_turning_angle_rad,
+            "kink_count": len(self.kinks()),
+        }
+
     # -------------------------------------------------------- 等价候选
     def prestress_kwargs(self) -> dict[str, Any]:
         """生成 ``Prestress3D`` 的构造参数；不写任何文件，不修改模型。
@@ -248,6 +399,23 @@ class TendonDef(BaseModel):
             _r(float(kw["s"]), 3), loss,
             "候选仅作人工核对；需调用方显式构造 Prestress3D 才进入求解",
         ]
+
+
+def apply_geometry_to_loss(tendon: TendonDef, loss: Any, *,
+                           x: float | None = None,
+                           tension_from: str = "start") -> dict[str, float]:
+    """用 3D 钢束几何覆盖损失表的 theta/x/l（不触碰其余损失参数）。"""
+    geo = tendon.loss_geometry(x=x, tension_from=tension_from)
+    updates = {"theta": geo["theta"], "x": geo["x"], "l": geo["l"]}
+    if isinstance(loss, dict):
+        loss.update(updates)
+    else:
+        for k in updates:
+            if not hasattr(loss, k):
+                raise ValueError(f"损失参数对象缺少字段 {k}")
+        for k, v in updates.items():
+            setattr(loss, k, v)
+    return geo
 
 
 def generate_tendons(

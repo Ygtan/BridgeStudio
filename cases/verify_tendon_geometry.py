@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 import tendon_geometry as tg  # noqa: E402
 from model_spec_3d import (  # noqa: E402
     Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
-    Node3D, Prestress3D, RealConst3D,
+    Node3D, Prestress3D, PrestressLoss3D, RealConst3D,
 )
 from result_3d import SolveResult  # noqa: E402
 
@@ -92,6 +92,79 @@ def main() -> int:
     want_len = 2.0 * math.sqrt(25.0 + 0.25)
     checks.append(("折线束长解析锚点", abs(poly.length() - want_len) < 1e-10))
     checks.append(("折线中点采样", abs(poly.sample(3)[1]["z"] - 0.5) < 1e-12))
+
+    # --- 1b. 三维几何转角/弧长与损失参数联动 ------------------------------
+    g_cv = cv.geometry(20.0)
+    g_cv_mid = cv.geometry(10.0)
+    exp_turn = 2.0 * math.atan(0.08)
+    checks.append(("抛物线三维解析弧长/累计转角与束长一致",
+                   abs(g_cv.arc_length_m - cv.length(2000)) < 1e-9
+                   and abs(g_cv.turning_angle_rad - exp_turn) < 1e-12
+                   and abs(g_cv_mid.turning_angle_rad - math.atan(0.08)) < 1e-12
+                   and abs(g_cv_mid.arc_length_m - 0.5 * g_cv.arc_length_m) < 1e-12))
+    g_end = cv.geometry(0.0, tension_from="end")
+    g_end_mid = cv.geometry(10.0, tension_from="end")
+    checks.append(("三维抛物线从末端张拉对称",
+                   abs(g_end.arc_length_m - g_cv.arc_length_m) < 1e-12
+                   and abs(g_end.turning_angle_rad - g_cv.turning_angle_rad) < 1e-12
+                   and abs(g_end_mid.arc_length_m - g_cv_mid.arc_length_m) < 1e-12
+                   and abs(g_end_mid.turning_angle_rad - g_cv_mid.turning_angle_rad) < 1e-12))
+    pk = poly.kinks()
+    g_poly = poly.geometry(10.0)
+    g_poly_mid = poly.geometry(7.5)
+    exp_pang = 2.0 * math.atan(0.1)
+    checks.append(("折线束 kinks/累计转角/三维弧长闭式一致",
+                   len(pk) == 1 and abs(pk[0][0] - 5.0) < 1e-12
+                   and abs(pk[0][1] - exp_pang) < 1e-12
+                   and abs(g_poly.turning_angle_rad - exp_pang) < 1e-12
+                   and abs(g_poly.arc_length_m - want_len) < 1e-10
+                   and abs(g_poly_mid.turning_angle_rad - exp_pang) < 1e-12
+                   and abs(g_poly_mid.arc_length_m
+                           - (math.sqrt(25.25) + 0.5 * math.sqrt(25.25))) < 1e-10))
+    spatial = tg.TendonDef(
+        id="SP1", profile="POLYLINE", x0=0.0, x1=20.0, y=0.0,
+        points=[tg.TendonPoint3D(x=0.0, y=0.0, z=0.0),
+                tg.TendonPoint3D(x=10.0, y=2.0, z=0.0),
+                tg.TendonPoint3D(x=20.0, y=0.0, z=0.0)],
+        P=1e6)
+    g_sp = spatial.geometry(20.0)
+    checks.append(("空间折线按三维方向夹角计转角与弧长",
+                   len(spatial.kinks()) == 1
+                   and abs(spatial.kinks()[0][1] - 2.0 * math.atan(0.2)) < 1e-12
+                   and abs(g_sp.turning_angle_rad - 2.0 * math.atan(0.2)) < 1e-12
+                   and abs(g_sp.arc_length_m - 2.0 * math.sqrt(104.0)) < 1e-10))
+    lg = cv.loss_geometry()
+    lg_mid = cv.loss_geometry(10.0)
+    checks.append(("3D loss_geometry 默认远端全长、指定 x 取中间截面",
+                   abs(lg["theta"] - g_cv.turning_angle_rad) < 1e-12
+                   and abs(lg["x"] - g_cv.arc_length_m) < 1e-12
+                   and abs(lg["l"] - g_cv.total_arc_length_m) < 1e-12
+                   and abs(lg_mid["theta"] - g_cv_mid.turning_angle_rad) < 1e-12
+                   and abs(lg_mid["x"] - g_cv_mid.arc_length_m) < 1e-12
+                   and lg_mid["kink_count"] == 0))
+    loss3 = PrestressLoss3D(sigma_con=1395e6, mu=0.25, k=0.0015,
+                            theta=0.1, x=5.0, l=10.0, delta_l=0.006)
+    tg.apply_geometry_to_loss(cv, loss3)
+    dat_loss = loss3.to_dat(1)
+    checks.append(("apply_geometry_to_loss 覆盖 3D 损失 theta/x/l 并保留其余参数",
+                   abs(loss3.theta - lg["theta"]) < 1e-12
+                   and abs(loss3.x - lg["x"]) < 1e-12
+                   and abs(loss3.l - lg["l"]) < 1e-12
+                   and loss3.mu == 0.25 and loss3.k == 0.0015
+                   and loss3.delta_l == 0.006
+                   and "THETA=0.159659" in dat_loss))
+    loss_dict = {"theta": 0.0, "x": 0.0, "l": 4.0, "delta_l": 0.006}
+    tg.apply_geometry_to_loss(spatial, loss_dict)
+    checks.append(("3D dict 损失参数覆盖且拒绝缺字段对象",
+                   abs(loss_dict["theta"] - 2.0 * math.atan(0.2)) < 1e-12
+                   and abs(loss_dict["x"] - 2.0 * math.sqrt(104.0)) < 1e-10
+                   and loss_dict["delta_l"] == 0.006
+                   and _raises(lambda: tg.apply_geometry_to_loss(
+                       cv, object()), "缺少字段")))
+    checks.append(("3D 几何越界/非法 tension_from 拒绝",
+                   _raises(lambda: cv.geometry(20.1), "超出")
+                   and _raises(lambda: cv.geometry(0.0, tension_from="mid"),
+                               "tension_from")))
 
     # --- 2. 批量生成 ------------------------------------------------------
     kw = dict(P=1.2e6, e=-0.2, sag=-0.4,
