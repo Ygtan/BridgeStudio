@@ -4498,3 +4498,31 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：审计表只读模型输入与几何对象，不重算任何损失项、不修改
      `prestress_losses`，也不将信息性核对写成规范合格判定；仅覆盖 3D
      `TendonDef`+`PrestressLoss3D` 的几何输入核对，不替代 Midas/ANSYS 对拍。
+
+104. **【阶段 2 第二十六批：2D 控制点束线几何与损失输入只读审计表（2026-12-18）】**
+
+     `bridge_spec.Prestress2D` 新增 Python-only 字段 `tendon_profile`
+     （`Field(default=None, exclude=True)`），`apply_to_tendon()` 把原始
+     `TendonProfile.to_dict()` 同步写入；该字段不写 `.dat`、不进入默认
+     `model_dump()`，E1/E2/F 快捷束保持无痕。`tendon_profile.py` 新增
+     `geometry_table_2d(prestresses, loss_tables=None)`，只列带控制点束线的
+     `Prestress2D`：列出线形段组成、真实弧长 l、累计转角 θ（rad/°）、折角数、
+     投影弦长、关联损失表与表内 THETA/X/L；与 3D 同口径给出只读核对结论
+     （一致（全长）/ x/θ 非全长或手填 / l 不一致（需核对）/ 未关联 LOSSREF /
+     LOSSREF 表缺失 / 表内非有限缺字段 / 轮廓定义非法）。不重算 σl1~σl6、
+     不改写损失表，E1/E2/F 快捷束不由本表近似反推。
+
+     `report_2d.build_2d_document()` 在「2D 分项预应力损失明细」章内挂出
+     `prestress_loss_geometry_table`（仅在模型有控制点束线时出现）；即使内核
+     明细不可用，该只读几何审计仍可展示。默认模型无字段、不出表、报告不变。
+
+     验证：`verify_tendon_profile.py` 离线 **19/19**、本机真跑 **34/34**
+     （原 31 项 + 3 项）：2D 几何核对表与几何覆盖后的 THETA/X/L 判一致（全长）、
+     中间截面/l 不一致/缺表/快捷束不出表；原始控制点束线仅 Python 保存、不写
+     .dat/默认序列化；真实内核 `geo_spec`+`r_geo` 生成的
+     `report_2d` 报告含 `prestress_loss_geometry_table` 且结论一致（全长）。
+     `verify_report_2d.py` **151/151**、能力矩阵 **393/393** 保持通过。
+
+     边界：只读比对 2D 控制点线形几何与损失表 THETA/X/L，不重算任何损失项、
+     不修改损失表、不构成规范合格判定；未把 E1/E2/F 快捷束近似反推成控制点
+     线形，也不替代 Midas/ANSYS 对拍。

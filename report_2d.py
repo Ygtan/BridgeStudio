@@ -451,6 +451,18 @@ def build_2d_document(res: Any, spec: Any,
               if hasattr(res, "prestress_loss_tables") else {})
         for key, tb in pt.items():
             add(key, tb)
+        # 2D 控制点束线几何与 *PRESTRESS_LOSS 表内 THETA/X/L 只读核对；
+        # 没有显式控制点束线时不出表，不近似反推 E1/E2/F 快捷束。
+        try:
+            from tendon_profile import geometry_table_2d
+
+            gt2 = geometry_table_2d(
+                getattr(spec, "prestresses", None) or [],
+                getattr(spec, "prestress_losses", None))
+        except Exception:                              # noqa: BLE001
+            gt2 = {}
+        if gt2:
+            add("prestress_loss_geometry_table", gt2)
         if not pt:
             from prestress_loss_2d import status_text as loss_status_text
 

@@ -17,7 +17,7 @@ import solve_2d as S2
 from tendon_profile import (TENDON_PROFILE_SCHEMA, TendonPoint, TendonProfile,
                             TendonSegment, TendonGeometry,
                             apply_geometry_to_loss, apply_to_tendon,
-                            points_csv, preview_figure)
+                            geometry_table_2d, points_csv, preview_figure)
 
 PASS: list[tuple[str, bool, str]] = []
 
@@ -223,6 +223,22 @@ def main() -> int:
           and loss_dict["delta_l"] == 0.006
           and raises(lambda: apply_geometry_to_loss(
               par, object()), "缺少字段"))
+    ps_tmp = Prestress2D(id=1, elems=[], loss_ref=1, method="TENDON",
+                         tendon_profile=par.to_dict())
+    gt2 = geometry_table_2d([ps_tmp], {1: loss_obj})
+    mid_loss = loss_obj.model_copy(update={"theta": loss_obj.theta / 2.0,
+                                           "x": loss_obj.x / 2.0})
+    bad_l = loss_obj.model_copy(update={"l": loss_obj.l + 1.0})
+    check("2D 几何核对表：一致（全长）/中间截面/l 不一致/缺表/快捷束不出表",
+          bool(gt2) and gt2["rows"][0][-1] == "一致（全长）"
+          and abs(float(gt2["rows"][0][2]) - lg["l"]) < 5e-4
+          and abs(float(gt2["rows"][0][3]) - lg["theta"]) < 5e-6
+          and geometry_table_2d([ps_tmp], {1: mid_loss})["rows"][0][-1]
+          == "x/θ 非全长或手填"
+          and geometry_table_2d([ps_tmp], {1: bad_l})["rows"][0][-1]
+          == "l 不一致（需核对）"
+          and geometry_table_2d([ps_tmp], {})["rows"][0][-1] == "LOSSREF 表缺失"
+          and geometry_table_2d([Prestress2D(id=2, loss_ref=1)], {1: loss_obj}) == {})
     _app_src = (Path(__file__).resolve().parent / "app.py").read_text(encoding="utf-8")
     check("工作台提供束线几何→损失 THETA/X/L 显式勾选与过期判断",
           "tendon_profile2d_auto_loss" in _app_src
@@ -248,6 +264,10 @@ def main() -> int:
         prof_spec, prof_ps = make_model(1, 20, profile=legacy_profile)
         check("旧快捷参数不写 PROFILE，新线形写满 21 个梁节点",
               legacy_ps.profile == [] and len(prof_ps.profile) == 21)
+        check("原始控制点束线仅 Python 侧保存，不写 .dat/默认序列化",
+              prof_ps.tendon_profile is not None
+              and "tendon_profile" not in prof_ps.model_dump()
+              and "tendon_profile" not in prof_spec.to_dat())
         # 独立按旧公式求值，与写回 kernel 的 profile（向下为正）逐点相同。
         expected_nodes = []
         for k in range(21):
@@ -284,6 +304,15 @@ def main() -> int:
               r_geo.prestress_loss.get("status") == "ok"
               and abs(float(grow.get("SL1") or 0.0) - exp_sl1) / exp_sl1 < 1e-6,
               f"SL1={grow.get('SL1')} vs {exp_sl1:.6g}")
+        import report_2d
+
+        rep2d = report_2d.build_2d_document(r_geo, geo_spec)
+        gtab2 = rep2d.tables.get("prestress_loss_geometry_table") or {}
+        check("2D 报告损失章挂出控制点束线几何核对表（只读，一致全长）",
+              bool(gtab2) and gtab2["rows"][0][-1] == "一致（全长）"
+              and any(b.get("type") == "table"
+                      and b.get("key") == "prestress_loss_geometry_table"
+                      for b in rep2d.blocks))
 
         print("\n[3] 多段反弯束真实 TENDON 求解与非法输入拒绝")
         # 三跨 90m、90 单元，一条贯穿全桥的 7 点反弯束；结构梁仍是 90 根。

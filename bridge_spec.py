@@ -26,7 +26,7 @@ from __future__ import annotations
 import math
 import re
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -521,6 +521,9 @@ class Prestress2D(BaseModel):
     # 通用分段束线的逐梁节点偏心（m，内核约定向下为正）。默认空，不改变
     # 历史 *PRESTRESS 输出；非空时长度须为 len(elems)+1，且只支持 TENDON。
     profile: list[float] = Field(default_factory=list)
+    # Python-only：原始分段控制点束线（TendonProfile.to_dict()），只供报告/
+    # 审计核对几何；exclude=True 不进入 model_dump()，也绝不写入 .dat。
+    tendon_profile: dict[str, Any] | None = Field(default=None, exclude=True)
 
     def to_dat(self) -> str:
         tail = ""

@@ -11,7 +11,7 @@ import csv
 import io
 import math
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Iterable, Literal, Mapping
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -414,6 +414,8 @@ def apply_to_tendon(profile: TendonProfile, tendon: Any, spec: Any) -> list[floa
     tendon.E1 = kernel_profile[0]
     tendon.E2 = kernel_profile[-1]
     tendon.profile = kernel_profile
+    if hasattr(tendon, "tendon_profile"):
+        tendon.tendon_profile = profile.to_dict()
     return kernel_profile
 
 
@@ -438,6 +440,100 @@ def apply_geometry_to_loss(profile: TendonProfile, loss: Any, *,
         for k, v in updates.items():
             setattr(loss, k, v)
     return geo
+
+
+def _loss_value(loss: Any, key: str) -> float | None:
+    raw = loss.get(key) if isinstance(loss, dict) else getattr(loss, key, None)
+    if raw is None:
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def geometry_table_2d(prestresses: Iterable[Any],
+                      loss_tables: Mapping[int, Any] | None = None
+                      ) -> dict[str, Any]:
+    """2D 控制点束线几何与 *PRESTRESS_LOSS 几何输入核对表（只读）。
+
+    只列显式带 tendon_profile 的 Prestress2D；E1/E2/F 快捷束不由本表近似反推。
+    不重算 σl1~σl6，也不改写损失表。
+    """
+    rows: list[list[Any]] = []
+    for ps in prestresses:
+        raw = getattr(ps, "tendon_profile", None)
+        if not raw:
+            continue
+        pid = getattr(ps, "id", "?")
+        try:
+            prof = (raw if isinstance(raw, TendonProfile)
+                    else TendonProfile.from_dict(raw))
+            g = prof.loss_geometry()
+        except Exception:  # noqa: BLE001
+            rows.append([str(pid), "—", "—", "—", "—", "—", "—",
+                         "—", "—", "—", "—", "轮廓定义非法"])
+            continue
+        counts: dict[str, int] = {}
+        for seg in prof.segments:
+            counts[seg.shape] = counts.get(seg.shape, 0) + 1
+        shape_txt = "+".join(f"{k}×{v}" for k, v in sorted(counts.items()))
+        lref = int(getattr(ps, "loss_ref", 0) or 0)
+        status = "未关联 LOSSREF"
+        vals: tuple[float | None, float | None, float | None] = (None, None, None)
+        if lref > 0:
+            if loss_tables is None:
+                status = "未提供损失表"
+            else:
+                lt = loss_tables.get(lref)
+                if lt is None:
+                    status = "LOSSREF 表缺失"
+                else:
+                    vals = (_loss_value(lt, "theta"), _loss_value(lt, "x"),
+                            _loss_value(lt, "l"))
+                    if any(v is None for v in vals):
+                        status = "表内非有限/缺字段"
+                    else:
+                        vt, vx, vl = (float(vals[0]), float(vals[1]),
+                                      float(vals[2]))
+
+                        def _eq(a: float, b: float) -> bool:
+                            return abs(a - b) <= max(1e-5, 1e-5 * max(abs(a), abs(b)))
+
+                        if (_eq(vt, g["theta"]) and _eq(vx, g["x"])
+                                and _eq(vl, g["l"])):
+                            status = "一致（全长）"
+                        elif _eq(vl, g["l"]):
+                            status = "x/θ 非全长或手填"
+                        else:
+                            status = "l 不一致（需核对）"
+        rows.append([
+            str(pid), shape_txt,
+            f"{g['l']:.4f}", f"{g['theta']:.6f}", f"{g['theta_deg']:.3f}",
+            str(g["kink_count"]), f"{prof.length:.3f}",
+            str(lref) if lref > 0 else "—",
+            f"{vals[0]:.6f}" if vals[0] is not None else "—",
+            f"{vals[1]:.4f}" if vals[1] is not None else "—",
+            f"{vals[2]:.4f}" if vals[2] is not None else "—",
+            status,
+        ])
+    if not rows:
+        return {}
+    return {
+        "title": "2D 控制点束线几何与损失表几何输入核对（只读）",
+        "headers": ["束号", "线形段", "弧长 l (m)", "累计转角 θ (rad)",
+                    "θ (°)", "折角数", "投影弦长 (m)", "关联损失表",
+                    "表内 THETA (rad)", "表内 X (m)", "表内 L (m)",
+                    "与几何核对"],
+        "rows": rows,
+        "note": (
+            "2D 控制点束线（LINE/PARABOLA）按解析几何计算真实弧长 l、累计转角 θ"
+            "（含控制点折角）与折角数（张拉端起点→远端全长）；表内 THETA/X/L 来自"
+            "*PRESTRESS_LOSS 输入。本表只比对几何量、不重算 σl1~σl6，也不改写损失表；"
+            "中间截面或手填值显示“x/θ 非全长或手填”，l 不同提示核对。E1/E2/F 快捷"
+            "束不由本表近似反推。"),
+    }
 
 
 def preview_figure(profile: TendonProfile, title: str | None = None):
