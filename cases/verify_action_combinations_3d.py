@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import copy
+import contextlib
+import io
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -55,6 +58,31 @@ def make_model(*, staged: bool = False):
         staged=staged, lane_code="JTG_D60",
         lane_ys=None if staged else (-3.0, 3.0),
         lane_impacts=None if staged else (1.25, 1.25))
+
+
+def make_actions(model):
+    mid = next(n for n in model.nodes
+               if abs(n.x - 15.0) < 1e-9 and abs(n.y) < 1e-9)
+    settle_node = next(b.node for b in model.boundaries if b.dofs == (2, 3))
+    actions = [
+        A3.TemperatureAction3D("T", (
+            A3.TemperatureProfileCase3D("T_pos", TEMPERATURE),
+            A3.TemperatureProfileCase3D(
+                "T_neg", {**TEMPERATURE, "T1": -7.0, "T2": -2.75}),
+        )),
+        A3.SettlementAction3D("S", (
+            A3.SettlementCase3D("S1", {(settle_node, 3): 0.001}),
+        )),
+        A3.LoadDeltaAction3D("L", (
+            A3.NodalLoadCase3D("L1", (
+                NodalLoad3D(node=mid.id, dof=3, value=-100e3),)),
+        )),
+        A3.LiveLoadAction3D("Q", joint_lane_ids=(0, 1), lane_group_factor=0.78),
+    ]
+    rule = CombinationRule(
+        "ALL", "四类作用完整状态组合", 1.2, 1.0,
+        {"T": 0.8, "S": 0.5, "L": 1.0, "Q": 1.4}, "验证用显式系数")
+    return actions, rule
 
 
 def offline_checks() -> None:
@@ -124,6 +152,102 @@ def offline_checks() -> None:
           env.concurrent_states and not env.marginal_component_corners
           and close(env.max_values["My"], 1.2 * 100.0 + 1.4 * 50.0, 1e-12, 1e-12))
 
+    print("[4] 3D 作用工程 JSON：可审计往返、严格拒绝与非法 CLI")
+    actions, project_rule = make_actions(base)
+    project = A3.action_project_to_dict(base, actions, [project_rule])
+    project_text = json.dumps(project, ensure_ascii=False, allow_nan=False)
+    spec2, actions2, rules2 = A3.load_action_project_3d(json.loads(project_text))
+    roundtrip_ok = (
+        project.get("schema") == A3.ACTION_PROJECT_SCHEMA
+        and project.get("schema_version") == A3.ACTION_PROJECT_VERSION
+        and spec2.to_dat() == base.to_dat()
+        and isinstance(actions2[0], A3.TemperatureAction3D)
+        and actions2[0].cases[0].elements is None
+        and isinstance(actions2[1], A3.SettlementAction3D)
+        and actions2[1].cases[0].boundary_values == {(sn, 3): 0.001}
+        and isinstance(actions2[2], A3.LoadDeltaAction3D)
+        and isinstance(actions2[2].cases[0].nodal_loads[0], NodalLoad3D)
+        and isinstance(actions2[3], A3.LiveLoadAction3D)
+        and actions2[3].joint_lane_ids == (0, 1)
+        and close(actions2[3].lane_group_factor, 0.78, 1e-12, 1e-12)
+        and rules2[0].variable_coefficients == project_rule.variable_coefficients
+        and rules2[0].basis == project_rule.basis
+    )
+    with tempfile.TemporaryDirectory(prefix="bs_action3d_json_") as td:
+        jp = Path(td) / "project.json"
+        jp.write_text(project_text, encoding="utf-8")
+        spec3, actions3, rules3 = A3.load_action_project_3d(jp)
+        roundtrip_ok &= (spec3.to_dat() == base.to_dat()
+                         and len(actions3) == 4 and len(rules3) == 1)
+    check("基准 ModelSpec3D、四类作用与规则 JSON 往返且 DAT 逐字节一致",
+          roundtrip_ok)
+
+    def bad_project(mutate, needle: str) -> bool:
+        obj = copy.deepcopy(project)
+        mutate(obj)
+        try:
+            A3.load_action_project_3d(obj)
+        except (A3.ActionCombination3DError, ValueError) as exc:
+            return needle in str(exc)
+        return False
+
+    negs = [
+        bad_project(lambda o: o.__setitem__("schema", "bad"), "不是"),
+        bad_project(lambda o: o.__setitem__("schema_version", 2), "版本"),
+        bad_project(lambda o: o.__setitem__("extra", 1), "未知字段"),
+        bad_project(lambda o: o["actions"][1].__setitem__("key", "T"), "重复"),
+        bad_project(lambda o: o["actions"][0].__setitem__("kind", "bogus"), "未知作用"),
+        bad_project(lambda o: o["actions"][0]["cases"][0]["values"].pop("T2"), "缺少字段"),
+        bad_project(lambda o: o["actions"][0]["cases"][0]["values"].__setitem__("T1", float("inf")), "非有限"),
+        bad_project(lambda o: o["actions"][1]["cases"][0]["boundary_values"][0].__setitem__("dof", 7), "dof/value"),
+        bad_project(lambda o: o["actions"][1]["cases"][0]["boundary_values"].append(
+            {"node": sn, "dof": 3, "value": 0.001}), "重复"),
+        bad_project(lambda o: o["actions"][2]["cases"][0].__setitem__("elem_loads", []), "未知字段"),
+        bad_project(lambda o: o["actions"][3].__setitem__("impact_mode", "bad"), "include/exclude"),
+        bad_project(lambda o: o["actions"][3].__setitem__("joint_lane_ids", None), "仅能配合"),
+        bad_project(lambda o: o["actions"][3].__setitem__("joint_lane_ids", [0, 0]), "重复"),
+        bad_project(lambda o: o["rules"][0]["variable_coefficients"].pop("L"), "不匹配"),
+        bad_project(lambda o: o["rules"].append(copy.deepcopy(o["rules"][0])), "重复"),
+        bad_project(lambda o: o.__setitem__(
+            "permanent_spec", make_model(staged=True).model_dump(mode="json")), "恰好 1 个"),
+    ]
+    check("错误 schema/版本/字段/作用/温度/沉降/荷载/活载/规则/多阶段均拒绝",
+          all(negs), f"{sum(negs)}/{len(negs)}")
+
+    ser_bad: list[bool] = []
+    try:
+        A3.action_project_to_dict(
+            base, actions, [CombinationRule("BAD", "x", 1.0, 1.0,
+                                            {"Q": 1.0}, "x")])
+        ser_bad.append(False)
+    except A3.ActionCombination3DError as exc:
+        ser_bad.append("不匹配" in str(exc))
+    bad_cat_actions = [A3.TemperatureAction3D(
+        "T", actions[0].cases, category="bogus"), *actions[1:]]
+    try:
+        A3.action_project_to_dict(base, bad_cat_actions, [project_rule])
+        ser_bad.append(False)
+    except A3.ActionCombination3DError as exc:
+        ser_bad.append("不受支持" in str(exc))
+    bad_temp_actions = [A3.TemperatureAction3D(
+        "T", (A3.TemperatureProfileCase3D("T_pos", {"T1": 1.0}),)), *actions[1:]]
+    try:
+        A3.action_project_to_dict(base, bad_temp_actions, [project_rule])
+        ser_bad.append(False)
+    except A3.ActionCombination3DError as exc:
+        ser_bad.append("缺少字段" in str(exc))
+    check("序列化入口同样核对规则作用集合/类别/温度字段",
+          all(ser_bad), f"{sum(ser_bad)}/3")
+
+    with tempfile.TemporaryDirectory(prefix="bs_action3d_badcli_") as td:
+        bad_path = Path(td) / "bad.json"
+        bad_out = Path(td) / "out.json"
+        bad_path.write_text('{"schema":"bad"}', encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc_bad = A3._cli([str(bad_path), "-o", str(bad_out)])
+        check("CLI 遇到非法工程返回非零且不落半成品输出",
+              rc_bad != 0 and not bad_out.exists())
+
 
 def _with_temperature(base):
     m = copy.deepcopy(base)
@@ -163,7 +287,7 @@ def _with_k0(base):
 
 
 def kernel_checks() -> None:
-    print("[4] FEM-Eigen 真跑：四类作用 → 完整状态组合 → 直接静力叠加对拍")
+    print("[5] FEM-Eigen 真跑：四类作用 → 完整状态组合 → 直接静力叠加对拍")
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 未找到 example_3d_grillage.exe（CI 源码检出环境不计为通过）")
         return
@@ -172,24 +296,7 @@ def kernel_checks() -> None:
     mid = next(n for n in model.nodes
                if abs(n.x - 15.0) < 1e-9 and abs(n.y) < 1e-9)
     settle_node = next(b.node for b in model.boundaries if b.dofs == (2, 3))
-    actions = [
-        A3.TemperatureAction3D("T", (
-            A3.TemperatureProfileCase3D("T_pos", TEMPERATURE),
-            A3.TemperatureProfileCase3D(
-                "T_neg", {**TEMPERATURE, "T1": -7.0, "T2": -2.75}),
-        )),
-        A3.SettlementAction3D("S", (
-            A3.SettlementCase3D("S1", {(settle_node, 3): 0.001}),
-        )),
-        A3.LoadDeltaAction3D("L", (
-            A3.NodalLoadCase3D("L1", (
-                NodalLoad3D(node=mid.id, dof=3, value=-100e3),)),
-        )),
-        A3.LiveLoadAction3D("Q", joint_lane_ids=(0, 1), lane_group_factor=0.78),
-    ]
-    rule = CombinationRule(
-        "ALL", "四类作用完整状态组合", 1.2, 1.0,
-        {"T": 0.8, "S": 0.5, "L": 1.0, "Q": 1.4}, "验证用显式系数")
+    actions, rule = make_actions(model)
 
     with tempfile.TemporaryDirectory(prefix="bs_actions3d_") as td:
         tmp = Path(td)
@@ -348,6 +455,41 @@ def kernel_checks() -> None:
               and saved.get("rule_details", [{}])[0].get("basis") == "验证用显式系数"
               and set(saved.get("sections", {})) == set(doc["sections"])
               and len(saved.get("actions", [])) == 4)
+
+        # 工程 JSON 路径与内存调用同源：CLI 独立读工程、重跑并写审计 JSON。
+        proj_doc = A3.action_project_to_dict(model, actions, [rule])
+        proj_path = tmp / "action_cases_3d.json"
+        proj_path.write_text(json.dumps(
+            proj_doc, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+        cli_out = tmp / "cli_result.json"
+        rc_cli = A3._cli([
+            str(proj_path), "-o", str(cli_out),
+            "--work-dir", str(tmp / "cli_work"), "--max-states", "200000",
+        ])
+        cli_doc = (json.loads(cli_out.read_text(encoding="utf-8"))
+                   if cli_out.is_file() else {})
+        key_sec = f"E{sec[0]}_{sec[1]}"
+        cli_env = cli_doc.get("sections", {}).get(key_sec, {}).get("ALL", {})
+        mem_env = result.envelopes[sec]["ALL"]
+        same_env = (
+            cli_env.get("concurrent_states") is True
+            and cli_env.get("marginal_component_corners") is False
+            and cli_env.get("components") == list(mem_env.components)
+            and all(close(float(cli_env.get("min_values", {}).get(c, math.nan)),
+                          mem_env.min_values[c])
+                    and close(float(cli_env.get("max_values", {}).get(c, math.nan)),
+                              mem_env.max_values[c])
+                    and cli_env.get("min_states", {}).get(c) == mem_env.min_states[c]
+                    and cli_env.get("max_states", {}).get(c) == mem_env.max_states[c]
+                    for c in mem_env.components)
+        )
+        check("3D 作用工程 CLI 真跑与内存结果同源且输出审计字段完整",
+              rc_cli == 0
+              and cli_doc.get("schema") == A3.ACTION_COMBINATION_SCHEMA
+              and len(cli_doc.get("sections", {})) == len(result.envelopes)
+              and cli_doc.get("rule_details", [{}])[0].get("basis") == "验证用显式系数"
+              and same_env,
+              f"{key_sec} 6 分量 min/max/state ID")
 
 
 def main() -> int:

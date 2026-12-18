@@ -9,6 +9,9 @@
 不含多阶段时变/徐变/收缩/预应力/索张拉、CABLE/STRUT、K0 或非线性路径。
 3D 阶段求解目前不消费 *ELEMENT_LOAD / *GRAVITY / *SELF_WEIGHT，附加荷载
 仅接受已折算的 ``NodalLoad3D``。组合系数仍由调用方显式给出并填写 basis。
+
+支持 ``bridgestudio.action_cases_3d`` v1 JSON 工程（含完整 ModelSpec3D、
+命名作用与显式组合规则）及命令行入口；本版不含自动 JTG 规则模板。
 """
 from __future__ import annotations
 
@@ -26,7 +29,13 @@ from load_combination import (CombinationRule, CombinedEnvelope, EffectState,
 ACTION_COMBINATION_SCHEMA = "bridgestudio.action_combination_3d"
 ACTION_COMBINATION_VERSION = 1
 ACTION_BASIS = "linear_elastic_3d_action_superposition"
+ACTION_PROJECT_SCHEMA = "bridgestudio.action_cases_3d"
+ACTION_PROJECT_VERSION = 1
 LIVE_IMPACT_MODES = frozenset({"include", "exclude"})
+ACTION_CATEGORIES_3D = frozenset({
+    "vehicle", "temperature", "crowd", "wind", "other",
+    "settlement_concrete", "settlement_steel",
+})
 
 
 class ActionCombination3DError(ValueError):
@@ -378,24 +387,29 @@ def _apply_settlement_deltas(spec: Any,
     spec.boundaries = new_bounds
 
 
-def _add_nodal_loads(spec: Any, loads: Sequence[Any]) -> None:
+def _normalize_nodal_load(raw: Any) -> Any:
     from model_spec_3d import ElemLoad3D, NodalLoad3D
 
+    if isinstance(raw, ElemLoad3D):
+        raise ActionCombination3DError(
+            "3D 阶段求解不支持 *ELEMENT_LOAD；请先把分布荷载折算成 NodalLoad3D")
+    try:
+        ld = raw if isinstance(raw, NodalLoad3D) else NodalLoad3D.model_validate(raw)
+    except Exception as exc:  # noqa: BLE001 - 统一转成领域错误
+        raise ActionCombination3DError(f"附加节点荷载格式非法：{exc}") from exc
+    if not (1 <= int(ld.dof) <= 6):
+        raise ActionCombination3DError(f"附加节点荷载 dof={ld.dof} 越界（应为 1~6）")
+    if not math.isfinite(float(ld.value)):
+        raise ActionCombination3DError(f"附加节点荷载 {ld.node}/{ld.dof} 非有限")
+    return ld
+
+
+def _add_nodal_loads(spec: Any, loads: Sequence[Any]) -> None:
     node_ids = {int(n.id) for n in getattr(spec, "nodes", []) or []}
     for raw in loads:
-        if isinstance(raw, ElemLoad3D):
-            raise ActionCombination3DError(
-                "3D 阶段求解不支持 *ELEMENT_LOAD；请先把分布荷载折算成 NodalLoad3D")
-        try:
-            ld = raw if isinstance(raw, NodalLoad3D) else NodalLoad3D.model_validate(raw)
-        except Exception as exc:  # noqa: BLE001 - 统一转成领域错误
-            raise ActionCombination3DError(f"附加节点荷载格式非法：{exc}") from exc
+        ld = _normalize_nodal_load(raw)
         if int(ld.node) not in node_ids:
             raise ActionCombination3DError(f"附加节点荷载引用不存在节点 {ld.node}")
-        if not (1 <= int(ld.dof) <= 6):
-            raise ActionCombination3DError(f"附加节点荷载 dof={ld.dof} 越界（应为 1~6）")
-        if not math.isfinite(float(ld.value)):
-            raise ActionCombination3DError(f"附加节点荷载 {ld.node}/{ld.dof} 非有限")
         spec.stages[0].loads.append(ld)
 
 
@@ -648,3 +662,469 @@ def write_action_combination_3d_json(path: str | Path,
     atomic_write_text(p, json.dumps(result.to_dict(), ensure_ascii=False,
                                     indent=2, allow_nan=False) + "\n")
     return p
+
+
+# ------------------------------------------------------------------ JSON 工程
+_TEMP_KEYS = ("T1", "T2", "A", "B", "H")
+
+
+def _exact_keys(obj: Any, required: set[str], optional: set[str], label: str) -> None:
+    if not isinstance(obj, dict):
+        raise ActionCombination3DError(f"{label} 必须是对象")
+    missing = sorted(required - set(obj))
+    unknown = sorted(set(obj) - required - optional)
+    if missing:
+        raise ActionCombination3DError(f"{label} 缺少字段：{missing}")
+    if unknown:
+        raise ActionCombination3DError(f"{label} 含未知字段：{unknown}")
+
+
+def _normalize_temperature_values(values: Any, label: str) -> dict[str, float]:
+    if not isinstance(values, Mapping):
+        raise ActionCombination3DError(f"{label} 必须是对象")
+    _exact_keys(dict(values), set(_TEMP_KEYS), set(), label)
+    try:
+        nums = {k: float(values[k]) for k in _TEMP_KEYS}
+    except (TypeError, ValueError) as exc:
+        raise ActionCombination3DError(f"{label} 的 T1/T2/A/B/H 必须为数值") from exc
+    if not all(math.isfinite(v) for v in nums.values()):
+        raise ActionCombination3DError(f"{label} 含非有限值")
+    if nums["A"] <= 0.0 or nums["H"] <= 0.0:
+        raise ActionCombination3DError(f"{label} 需要 A>0 且 H>0")
+    if nums["B"] < 0.0 or (nums["B"] > 0.0 and nums["B"] < nums["A"]):
+        raise ActionCombination3DError(f"{label} 的 B 必须为 0 或不小于 A")
+    return nums
+
+
+def _normalize_settlement_values(boundary_values: Any, label: str) -> dict[tuple[int, int], float]:
+    if not isinstance(boundary_values, Mapping) or not boundary_values:
+        raise ActionCombination3DError(f"{label} 不能为空")
+    out: dict[tuple[int, int], float] = {}
+    for raw_key, raw_val in boundary_values.items():
+        try:
+            if not isinstance(raw_key, (tuple, list)) or len(raw_key) != 2:
+                raise ValueError
+            node, dof = raw_key
+            if isinstance(node, bool) or isinstance(dof, bool):
+                raise ValueError
+            node, dof = int(node), int(dof)
+            val = float(raw_val)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError(
+                f"{label} 的键必须为 (node, dof)，值为数值：{raw_key!r}") from exc
+        if not (1 <= dof <= 6):
+            raise ActionCombination3DError(f"{label} 的 dof={dof} 越界（应为 1~6）")
+        if not math.isfinite(val):
+            raise ActionCombination3DError(f"{label} 的 ({node}, dof={dof}) 非有限")
+        if (node, dof) in out:
+            raise ActionCombination3DError(f"{label} 重复定义 ({node}, dof={dof})")
+        out[(node, dof)] = val
+    return out
+
+
+def _normalize_live_fields(impact_mode: Any, joint_lane_ids: Any,
+                           lane_group_factor: Any, label: str
+                           ) -> tuple[str, tuple[int, ...] | None, float]:
+    mode = str(impact_mode or "include").strip().lower()
+    if mode not in LIVE_IMPACT_MODES:
+        raise ActionCombination3DError(f"{label} 的 impact_mode 只能是 include/exclude")
+    try:
+        group = float(lane_group_factor)
+    except (TypeError, ValueError) as exc:
+        raise ActionCombination3DError(f"{label} 的 lane_group_factor 必须为数值") from exc
+    if not math.isfinite(group) or group <= 0.0:
+        raise ActionCombination3DError(f"{label} 的 lane_group_factor 必须为正有限数")
+    ids: tuple[int, ...] | None
+    if joint_lane_ids is None:
+        ids = None
+    else:
+        if not isinstance(joint_lane_ids, (list, tuple)) or not joint_lane_ids:
+            raise ActionCombination3DError(
+                f"{label} 的 joint_lane_ids 必须是非空整数数组或 null")
+        parsed: list[int] = []
+        for i, raw in enumerate(joint_lane_ids):
+            if isinstance(raw, bool) or not isinstance(raw, int):
+                raise ActionCombination3DError(
+                    f"{label} 的 joint_lane_ids[{i}] 必须为整数")
+            if raw < 0:
+                raise ActionCombination3DError(
+                    f"{label} 的 joint_lane_ids[{i}] 不能为负")
+            parsed.append(raw)
+        if len(parsed) != len(set(parsed)):
+            raise ActionCombination3DError(f"{label} 的 joint_lane_ids 重复")
+        ids = tuple(parsed)
+    if ids is None and abs(group - 1.0) > 1e-15:
+        raise ActionCombination3DError(
+            f"{label} 的 lane_group_factor 仅能配合 joint_lane_ids 使用")
+    return mode, ids, group
+
+
+def _parse_action_category_3d(a: Mapping[str, Any], default: str, label: str) -> str:
+    cat = str(a.get("category", default) or "").strip().lower()
+    if cat not in ACTION_CATEGORIES_3D:
+        raise ActionCombination3DError(
+            f"{label} 的 category {cat!r} 不受支持；可选："
+            + "/".join(sorted(ACTION_CATEGORIES_3D)))
+    return cat
+
+
+def _rule_dict(r: CombinationRule) -> dict[str, Any]:
+    return {
+        "key": r.key, "name": r.name,
+        "permanent_unfavorable": float(r.permanent_unfavorable),
+        "permanent_favorable": float(r.permanent_favorable),
+        "variable_coefficients": {str(k): float(v)
+                                  for k, v in r.variable_coefficients.items()},
+        "basis": r.basis, "use": r.use,
+    }
+
+
+def _validate_rule_action_keys(rules: Sequence[CombinationRule], keys: set[str]) -> None:
+    if not rules:
+        raise ActionCombination3DError("至少需要一个 CombinationRule")
+    seen: set[str] = set()
+    for i, r in enumerate(rules):
+        if not isinstance(r, CombinationRule):
+            raise ActionCombination3DError(f"rules[{i}] 不是 CombinationRule")
+        if r.key in seen:
+            raise ActionCombination3DError(f"规则 key 重复：{r.key}")
+        seen.add(r.key)
+        coeffs = set(r.variable_coefficients)
+        if coeffs != keys:
+            raise ActionCombination3DError(
+                f"规则 {r.key} 的可变作用集合不匹配：缺少 {sorted(keys - coeffs)}，"
+                f"多余 {sorted(coeffs - keys)}；不使用的作用必须显式给 0 系数")
+
+
+def action_project_to_dict(
+    permanent_spec: Any,
+    actions: Sequence[VariableAction3D],
+    rules: Sequence[CombinationRule],
+) -> dict[str, Any]:
+    """把 3D 基准模型、命名作用和显式组合规则序列化为审计 JSON 工程。"""
+    from model_spec_3d import Lane3D, ModelSpec3D
+
+    if not isinstance(permanent_spec, ModelSpec3D):
+        raise ActionCombination3DError("permanent_spec 必须是 ModelSpec3D")
+    _validate_base_spec(permanent_spec)
+    if not actions:
+        raise ActionCombination3DError("actions 必须是非空数组")
+    keys: set[str] = set()
+    for a in actions:
+        key = str(getattr(a, "key", "")).strip()
+        if not key:
+            raise ActionCombination3DError("可变作用 key 不能为空")
+        if key == "G":
+            raise ActionCombination3DError("可变作用 key 不能使用保留名 G")
+        if key in keys:
+            raise ActionCombination3DError(f"作用 key 重复：{key}")
+        keys.add(key)
+    _validate_rule_action_keys(rules, keys)
+
+    acts: list[dict[str, Any]] = []
+    for action in actions:
+        key = str(action.key).strip()
+        cat = _action_category(action)
+        if cat not in ACTION_CATEGORIES_3D:
+            raise ActionCombination3DError(
+                f"作用 {key} 的 category {cat!r} 不受支持")
+        if isinstance(action, TemperatureAction3D):
+            _validate_case_ids(action.cases, f"温度作用 {key}")
+            cases = []
+            for c in action.cases:
+                vals = _normalize_temperature_values(
+                    c.values, f"温度状态 {c.state_id}.values")
+                els = c.elements
+                if els is not None:
+                    if not isinstance(els, str):
+                        raise ActionCombination3DError(
+                            f"温度状态 {c.state_id} 的 elements 必须是字符串或 null")
+                    els = els.strip() or None
+                cases.append({"state_id": str(c.state_id), "elements": els, "values": vals})
+            acts.append({"kind": "temperature", "key": key,
+                         "description": action.description, "category": cat,
+                         "cases": cases})
+        elif isinstance(action, SettlementAction3D):
+            _validate_case_ids(action.cases, f"沉降作用 {key}")
+            cases = []
+            for c in action.cases:
+                vals = _normalize_settlement_values(
+                    c.boundary_values, f"沉降状态 {c.state_id}")
+                cases.append({
+                    "state_id": str(c.state_id),
+                    "boundary_values": [
+                        {"node": nd, "dof": dof, "value": val}
+                        for (nd, dof), val in sorted(vals.items())],
+                })
+            acts.append({"kind": "settlement", "key": key,
+                         "description": action.description, "category": cat,
+                         "cases": cases})
+        elif isinstance(action, LoadDeltaAction3D):
+            _validate_case_ids(action.cases, f"附加荷载作用 {key}")
+            cases = []
+            for c in action.cases:
+                if not c.nodal_loads:
+                    raise ActionCombination3DError(
+                        f"荷载状态 {c.state_id} 至少需要一个节点荷载")
+                loads = [_normalize_nodal_load(x).model_dump(mode="json")
+                         for x in c.nodal_loads]
+                cases.append({"state_id": str(c.state_id), "nodal_loads": loads})
+            acts.append({"kind": "load_delta", "key": key,
+                         "description": action.description, "category": cat,
+                         "cases": cases})
+        elif isinstance(action, LiveLoadAction3D):
+            lanes = [Lane3D.model_validate(x).model_dump(mode="json")
+                     for x in action.lanes]
+            mode, ids, group = _normalize_live_fields(
+                action.impact_mode, action.joint_lane_ids,
+                action.lane_group_factor, f"活载作用 {key}")
+            acts.append({
+                "kind": "live", "key": key, "description": action.description,
+                "category": cat, "impact_mode": mode, "lanes": lanes,
+                "joint_lane_ids": None if ids is None else list(ids),
+                "lane_group_factor": group,
+            })
+        else:
+            raise ActionCombination3DError(
+                f"无法序列化作用类型：{type(action).__name__}")
+
+    return {
+        "schema": ACTION_PROJECT_SCHEMA,
+        "schema_version": ACTION_PROJECT_VERSION,
+        "permanent_spec": permanent_spec.model_dump(mode="json"),
+        "actions": acts,
+        "rules": [_rule_dict(r) for r in rules],
+    }
+
+
+def _load_temperature_case_3d(obj: Any, label: str) -> TemperatureProfileCase3D:
+    _exact_keys(obj, {"state_id", "values"}, {"elements"}, label)
+    sid = str(obj["state_id"]).strip()
+    if not sid:
+        raise ActionCombination3DError(f"{label} 的 state_id 不能为空")
+    vals = _normalize_temperature_values(obj["values"], f"{label}.values")
+    raw_els = obj.get("elements")
+    if raw_els is not None and not isinstance(raw_els, str):
+        raise ActionCombination3DError(f"{label} 的 elements 必须是字符串或 null")
+    els = (raw_els.strip() or None) if isinstance(raw_els, str) else None
+    return TemperatureProfileCase3D(sid, vals, els)
+
+
+def _load_settlement_case_3d(obj: Any, label: str) -> SettlementCase3D:
+    _exact_keys(obj, {"state_id", "boundary_values"}, set(), label)
+    sid = str(obj["state_id"]).strip()
+    if not sid:
+        raise ActionCombination3DError(f"{label} 的 state_id 不能为空")
+    raw = obj["boundary_values"]
+    if not isinstance(raw, list) or not raw:
+        raise ActionCombination3DError(f"{label} 的 boundary_values 必须是非空数组")
+    vals: dict[tuple[int, int], float] = {}
+    for i, item in enumerate(raw):
+        ilab = f"{label}.boundary_values[{i}]"
+        _exact_keys(item, {"node", "dof", "value"}, set(), ilab)
+        try:
+            if isinstance(item["node"], bool) or isinstance(item["dof"], bool):
+                raise ValueError
+            nd, dof = int(item["node"]), int(item["dof"])
+            val = float(item["value"])
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError(f"{ilab} 的 node/dof/value 非法") from exc
+        if not (1 <= dof <= 6) or not math.isfinite(val):
+            raise ActionCombination3DError(f"{ilab} 的 dof/value 非法")
+        if (nd, dof) in vals:
+            raise ActionCombination3DError(f"{label} 重复定义 ({nd}, dof={dof})")
+        vals[(nd, dof)] = val
+    return SettlementCase3D(sid, vals)
+
+
+def _load_action_project_obj_3d(obj: Any
+                                ) -> tuple[Any, list[VariableAction3D], list[CombinationRule]]:
+    from model_spec_3d import Lane3D, ModelSpec3D
+
+    _exact_keys(obj, {"schema", "schema_version", "permanent_spec",
+                      "actions", "rules"}, set(), "3D 作用组合工程")
+    if obj["schema"] != ACTION_PROJECT_SCHEMA:
+        raise ActionCombination3DError(
+            f"不是 {ACTION_PROJECT_SCHEMA} 工程：{obj['schema']!r}")
+    if isinstance(obj["schema_version"], bool) or obj["schema_version"] != ACTION_PROJECT_VERSION:
+        raise ActionCombination3DError(
+            f"不支持的作用组合工程版本：{obj['schema_version']!r}")
+    try:
+        spec = ModelSpec3D.model_validate(obj["permanent_spec"])
+    except Exception as exc:  # noqa: BLE001 - pydantic 错误统一转成领域错误
+        raise ActionCombination3DError(f"permanent_spec 校验失败：{exc}") from exc
+    _validate_base_spec(spec)
+    node_ids = {int(n.id) for n in spec.nodes}
+
+    raw_actions = obj["actions"]
+    if not isinstance(raw_actions, list) or not raw_actions:
+        raise ActionCombination3DError("actions 必须是非空数组")
+    actions: list[VariableAction3D] = []
+    seen_keys: set[str] = set()
+    for i, a in enumerate(raw_actions):
+        if not isinstance(a, dict):
+            raise ActionCombination3DError(f"actions[{i}] 必须是对象")
+        kind = str(a.get("kind", "")).strip().lower()
+        key = str(a.get("key", "")).strip()
+        if not key:
+            raise ActionCombination3DError(f"actions[{i}] 缺少 key")
+        if key == "G":
+            raise ActionCombination3DError(f"actions[{i}] 不能使用保留名 G")
+        if key in seen_keys:
+            raise ActionCombination3DError(f"作用 key 重复：{key}")
+        seen_keys.add(key)
+        desc = str(a.get("description", ""))
+        label = f"作用 {key}"
+        if kind == "temperature":
+            _exact_keys(a, {"kind", "key", "cases"}, {"description", "category"}, label)
+            cases = a["cases"]
+            if not isinstance(cases, list) or not cases:
+                raise ActionCombination3DError(f"{label} 的 cases 必须是非空数组")
+            parsed_t = tuple(_load_temperature_case_3d(c, f"{label}.cases[{j}]")
+                             for j, c in enumerate(cases))
+            _validate_case_ids(parsed_t, label)
+            actions.append(TemperatureAction3D(
+                key, parsed_t, desc, _parse_action_category_3d(a, "temperature", label)))
+        elif kind == "settlement":
+            _exact_keys(a, {"kind", "key", "cases"}, {"description", "category"}, label)
+            cases = a["cases"]
+            if not isinstance(cases, list) or not cases:
+                raise ActionCombination3DError(f"{label} 的 cases 必须是非空数组")
+            parsed_s = tuple(_load_settlement_case_3d(c, f"{label}.cases[{j}]")
+                             for j, c in enumerate(cases))
+            _validate_case_ids(parsed_s, label)
+            actions.append(SettlementAction3D(
+                key, parsed_s, desc,
+                _parse_action_category_3d(a, "settlement_concrete", label)))
+        elif kind == "load_delta":
+            _exact_keys(a, {"kind", "key", "cases"}, {"description", "category"}, label)
+            cases = a["cases"]
+            if not isinstance(cases, list) or not cases:
+                raise ActionCombination3DError(f"{label} 的 cases 必须是非空数组")
+            parsed_l: list[NodalLoadCase3D] = []
+            for j, c in enumerate(cases):
+                clab = f"{label}.cases[{j}]"
+                _exact_keys(c, {"state_id", "nodal_loads"}, set(), clab)
+                sid = str(c["state_id"]).strip()
+                if not sid:
+                    raise ActionCombination3DError(f"{clab} 的 state_id 不能为空")
+                raw_loads = c["nodal_loads"]
+                if not isinstance(raw_loads, list) or not raw_loads:
+                    raise ActionCombination3DError(f"{clab} 的 nodal_loads 必须是非空数组")
+                loads = tuple(_normalize_nodal_load(x) for x in raw_loads)
+                for ld in loads:
+                    if int(ld.node) not in node_ids:
+                        raise ActionCombination3DError(
+                            f"{clab} 的节点荷载引用不存在节点 {ld.node}")
+                parsed_l.append(NodalLoadCase3D(sid, loads))
+            _validate_case_ids(parsed_l, label)
+            actions.append(LoadDeltaAction3D(
+                key, tuple(parsed_l), desc,
+                _parse_action_category_3d(a, "other", label)))
+        elif kind == "live":
+            _exact_keys(a, {"kind", "key"},
+                        {"description", "lanes", "category", "impact_mode",
+                         "joint_lane_ids", "lane_group_factor"}, label)
+            raw_lanes = a.get("lanes", [])
+            if not isinstance(raw_lanes, list):
+                raise ActionCombination3DError(f"{label} 的 lanes 必须是数组")
+            try:
+                lanes = tuple(Lane3D.model_validate(x) for x in raw_lanes)
+            except Exception as exc:  # noqa: BLE001
+                raise ActionCombination3DError(f"{label} 的 lanes 格式非法：{exc}") from exc
+            mode, ids, group = _normalize_live_fields(
+                a.get("impact_mode", "include"), a.get("joint_lane_ids"),
+                a.get("lane_group_factor", 1.0), label)
+            actions.append(LiveLoadAction3D(
+                key=key, lanes=lanes, description=desc,
+                category=_parse_action_category_3d(a, "vehicle", label),
+                impact_mode=mode, joint_lane_ids=ids, lane_group_factor=group))
+        else:
+            raise ActionCombination3DError(f"未知作用 kind：{kind!r}")
+
+    raw_rules = obj["rules"]
+    if not isinstance(raw_rules, list) or not raw_rules:
+        raise ActionCombination3DError("rules 必须是非空数组")
+    rules: list[CombinationRule] = []
+    seen_rules: set[str] = set()
+    for i, r in enumerate(raw_rules):
+        rlab = f"rules[{i}]"
+        _exact_keys(r, {"key", "name", "permanent_unfavorable",
+                        "permanent_favorable", "variable_coefficients", "basis"},
+                    {"use"}, rlab)
+        rk = str(r["key"]).strip()
+        if not rk or rk in seen_rules:
+            raise ActionCombination3DError(f"{rlab} 的 key 为空或重复：{rk!r}")
+        seen_rules.add(rk)
+        vc = r["variable_coefficients"]
+        if not isinstance(vc, dict):
+            raise ActionCombination3DError(f"{rlab} 的 variable_coefficients 必须是对象")
+        try:
+            rule = CombinationRule(
+                key=rk, name=str(r["name"]),
+                permanent_unfavorable=float(r["permanent_unfavorable"]),
+                permanent_favorable=float(r["permanent_favorable"]),
+                variable_coefficients={str(k): float(v) for k, v in vc.items()},
+                basis=str(r["basis"]), use=str(r.get("use", "")))
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError(f"{rlab} 规则非法：{exc}") from exc
+        rules.append(rule)
+    _validate_rule_action_keys(rules, seen_keys)
+    return spec, actions, rules
+
+
+def load_action_project_3d(
+    source: str | Path | Mapping[str, Any],
+) -> tuple[Any, list[VariableAction3D], list[CombinationRule]]:
+    """读取 bridgestudio.action_cases_3d v1 JSON/对象，返回 (ModelSpec3D, actions, rules)。"""
+    if isinstance(source, Mapping):
+        obj = copy.deepcopy(dict(source))
+    else:
+        obj = json.loads(Path(source).read_text(encoding="utf-8"))
+    return _load_action_project_obj_3d(obj)
+
+
+def run_action_project_3d(
+    project: str | Path | Mapping[str, Any],
+    out_dir: str | Path,
+    output_path: str | Path | None = None,
+    *,
+    timeout: float = 120.0,
+    max_states: int = 200_000,
+) -> ActionCombination3DResult:
+    """一键运行 3D 命名作用工程；可选原子写审计 JSON。"""
+    spec, actions, rules = load_action_project_3d(project)
+    result = solve_action_combinations_3d(
+        spec, actions, rules, out_dir, timeout=timeout, max_states=max_states)
+    if output_path is not None:
+        write_action_combination_3d_json(output_path, result)
+    return result
+
+
+def _cli(argv: Sequence[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="BridgeStudio 3D 命名作用与完整状态组合")
+    ap.add_argument("project", help="bridgestudio.action_cases_3d v1 JSON")
+    ap.add_argument("-o", "--output", required=True, help="输出 3D 组合包络审计 JSON")
+    ap.add_argument("--work-dir", default=None,
+                    help="各作用求解工作目录（默认输出旁 _work）")
+    ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--max-states", type=int, default=200_000)
+    args = ap.parse_args(argv)
+    out = Path(args.output)
+    work = (Path(args.work_dir) if args.work_dir else
+            out.resolve().parent / (out.stem + "_work"))
+    try:
+        result = run_action_project_3d(
+            args.project, work, out, timeout=args.timeout, max_states=args.max_states)
+    except (OSError, UnicodeError, json.JSONDecodeError, RuntimeError,
+            ActionCombination3DError, ValueError) as exc:
+        print(f"失败：{type(exc).__name__}: {exc}")
+        return 1
+    print(f"OK：{len(result.data['sections'])} 个梁端 × "
+          f"{len(result.data['rules'])} 条规则 -> {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())

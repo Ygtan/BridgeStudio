@@ -4147,3 +4147,26 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     **(d) 边界。** 当前不覆盖多阶段施工/时变、徐变收缩、预应力、索单元、
     非线性、板壳或 3D `ELEMENT_LOAD`；尚未提供 3D 作用工程 JSON/CLI、自动
     JTG 规则模板与 3D 作用组合计算书四出口；组合系数由调用方显式给出。
+
+92. **【阶段 2 第十四批：3D 作用工程 JSON 与 CLI 审计（2026-12-18）】**
+
+    新增 `bridgestudio.action_cases_3d` v1 工程契约：`action_project_to_dict()`
+    把完整 `ModelSpec3D`（含节点、BEAM 单元、实常数、边界与永久阶段荷载）、
+    四类命名作用（温度/沉降/节点荷载/活载）与显式 `CombinationRule` 序列化；
+    `load_action_project_3d()` 严格校验后恢复同类型对象，模型回读导出 `.dat`
+    与内存基准逐字节一致。温度 T1/T2/A/B/H、`elements`、沉降 node/dof/value、
+    节点荷载、活载 lanes/joint_lane_ids/lane_group_factor/impact_mode 逐项
+    校验；拒绝未知字段、未来版本、重复作用/规则 key、未知作用 kind、规则
+    缺少或多出作用系数、温度缺项/非有限、沉降重复/DOF 越界、附加荷载夹带
+    elem_loads、非法活载联合配置以及多阶段/非 BEAM 基准。
+
+    `run_action_project_3d()` 与 CLI
+    `python action_combinations_3d.py project.json -o result.json --work-dir work`
+    可独立读工程、求解并原子写出逐梁端审计 JSON；非法工程返回非零且不落
+    半成品。守卫 `cases/verify_action_combinations_3d.py` 扩至离线 **11/11**、
+    本机真跑 **21/21**：16 项工程契约负例全拒绝，CLI 真跑与内存组合在同一
+    梁端的 6 个分量 min/max 值及控制状态 ID 全部一致，规则系数与 basis 原样
+    保留。既有 2D 组合链、能力矩阵 389/389、模型/工作台回归保持通过。
+
+    边界：本版仅支持显式 `rules`，不提供 JTG 自动规则模板；没有 3D 组合
+    计算书四出口；固定单阶段线性 BEAM、附加荷载仅节点力等上批边界保持不变。

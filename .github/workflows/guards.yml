@@ -197,7 +197,7 @@ jobs:
       - name: 8d7/9 3D 梁格显式多车道完整状态守卫（真实节点链 + 静力对拍；无内核时离线锚点）
         run: python cases/verify_grillage_multilane.py
 
-      - name: 8d8/9 3D 命名作用完整状态组合守卫（四类作用 + 直接静力叠加对拍；无内核时离线锚点）
+      - name: 8d8/9 3D 命名作用组合与 JSON 工程守卫（四类作用 + 直接静力对拍 + CLI 同源；无内核时离线锚点）
         run: python cases/verify_action_combinations_3d.py
 
       - name: 8e/9 梁端释放 2D 守卫（FEM 真跑锚点）
