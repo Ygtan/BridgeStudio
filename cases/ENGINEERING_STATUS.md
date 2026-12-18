@@ -4382,3 +4382,35 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
     边界：工作台 JSON 入口只完成配置落地与校验，不改变扫描/插值算法，
     不自动判定承载力、裂缝或正常使用合格，也不替代 Midas 逐值对拍。
+
+100. **【阶段 2 第二十二批：预应力束几何转角/弧长与损失参数联动（2026-12-18）】**
+
+     `tendon_profile.py` 新增 `TendonGeometry` 数据类与解析几何接口：
+     `slope(s)` / `tangent_angle(s)` / `arc_length(s)` / `turning_angle(s)` /
+     `kinks()` / `geometry(s, tension_from="start"|"end")`。对 `LINE` 与
+     `PARABOLA` 段给出精确斜率、切线角、解析闭式弧长
+     `∫√(1+(de/ds)²)ds`（抛物线用 `F(u)=0.5(u√(1+u²)+asinh u)` 闭式），
+     累计绝对切线转角计入段内弯曲与控制点处非相切折角；`kinks()` 显式列出
+     折角里程与角度。新增 `loss_geometry(s=None, tension_from=...)` 返回
+     `theta(rad)`、`x(m)`（张拉端至截面真实弧长）、`l(m)`（束线总弧长），
+     默认 `s=None` 取张拉端至远端全截面（`σl1` 最大、保守）；新增
+     `apply_geometry_to_loss(profile, loss)` 只覆盖 `theta/x/l` 三项，支持
+     `PrestressLoss2D` 或 dict，不触碰 `mu/k/delta_l/sigma_con` 等其余参数，
+     内核 `computePrestressLosses` 仍是唯一损失公式。
+
+     `app.py` 2D 分项损失/控制点束线面板现在显示总弧长 `l`、累计转角 `θ`
+     （rad/°）与折角状态，并新增默认不勾的复选框「用束线几何覆盖损失表
+     THETA / X / L（保留其余损失参数）」；勾选时在构造 `PrestressLoss2D` 后
+     调用 `apply_geometry_to_loss`，并把 `profile2dautoloss` 纳入结果过期判断。
+
+     验证：`verify_tendon_profile.py` 离线 **18/18**、本机真跑 **31/31**。
+     新增覆盖零矢高直线（弧长=投影、θ=0）、对称抛物线解析弧长与 20000 段
+     Simpson 数值积分一致（`30.127512919 m`）、`θ=2atan(0.16)`、中点/末端
+     张拉对称、两根直线 `45°` 折角与闭式弧长、越界/非法 `tension_from` 拒绝、
+     `loss_geometry` 全长/中间截面、`apply_geometry_to_loss` 保留 `mu/k/delta_l`
+     并写入 `.dat`、dict 输入拒绝缺字段对象，以及真实内核 `loss_detail` 回读
+     `SL1` 与 `σcon(1-exp(-(μθ+kx)))` 闭式一致。
+
+     边界：本批只把控制点线形几何转换为损失表的 `THETA/X/L` 输入，不重算
+     `σl1~σl6`、不做逐阶段时变损失、徐变收缩/松弛耦合或预应力混凝土设计闭环；
+     摩擦系数 `μ`、偏差系数 `k`、锚具回缩 `DELTA_L` 等仍由工程师显式填写。

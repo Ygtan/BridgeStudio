@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import subprocess
 import tempfile
 from pathlib import Path
@@ -14,8 +15,9 @@ from bridge_spec import Prestress2D, PrestressLoss2D, build_beam_bridge
 from solve_2d import solve_2d
 import solve_2d as S2
 from tendon_profile import (TENDON_PROFILE_SCHEMA, TendonPoint, TendonProfile,
-                            TendonSegment, apply_to_tendon, points_csv,
-                            preview_figure)
+                            TendonSegment, TendonGeometry,
+                            apply_geometry_to_loss, apply_to_tendon,
+                            points_csv, preview_figure)
 
 PASS: list[tuple[str, bool, str]] = []
 
@@ -131,6 +133,103 @@ def main() -> int:
                                                             shape="LINE", sag=0.2), "必须为 0"))
     check("未知段型拒绝", raises(lambda: TendonSegment(start=0, end=1, shape="ARC", sag=0), "PARABOLA"))
 
+    print("\n[1b] 解析几何：斜率/切线角/累计转角/真实弧长与损失参数联动")
+    line_p = TendonProfile.from_kernel_legacy(
+        length=30.0, e1_down=0.0, e2_down=0.0, sag_down=0.0)
+    g_line = line_p.geometry(30.0)
+    check("零矢高直线束：弧长=投影长、切线角与累计转角为 0",
+          isinstance(g_line, TendonGeometry)
+          and abs(g_line.arc_length_m - 30.0) < 1e-12
+          and abs(g_line.slope) < 1e-12
+          and abs(g_line.tangent_angle_rad) < 1e-12
+          and abs(g_line.turning_angle_rad) < 1e-12)
+    par = TendonProfile.from_kernel_legacy(
+        length=30.0, e1_down=0.0, e2_down=0.0, sag_down=1.2)
+    g_full = par.geometry(30.0)
+    g_mid = par.geometry(15.0)
+    expected_turn = 2.0 * math.atan(0.16)
+    # 独立数值积分（Simpson）与解析弧长闭式对拍。
+    _n = 20000
+    _h = 30.0 / _n
+    _num_arc = 0.0
+    for _k in range(_n):
+        _a = _k * _h
+        _b = _a + _h
+        _m = 0.5 * (_a + _b)
+        _num_arc += _h / 6.0 * (
+            math.sqrt(1.0 + par.slope(_a) ** 2)
+            + 4.0 * math.sqrt(1.0 + par.slope(_m) ** 2)
+            + math.sqrt(1.0 + par.slope(_b) ** 2))
+    check("对称抛物线：解析弧长与数值积分一致、累计转角=2·atan(0.16)",
+          abs(g_full.arc_length_m - _num_arc) < 1e-9
+          and abs(g_full.turning_angle_rad - expected_turn) < 1e-12
+          and abs(g_mid.turning_angle_rad - math.atan(0.16)) < 1e-12
+          and abs(g_mid.arc_length_m - 0.5 * g_full.arc_length_m) < 1e-12,
+          f"arc={g_full.arc_length_m:.9f} vs {_num_arc:.9f}")
+    g_end = par.geometry(0.0, tension_from="end")
+    g_end_mid = par.geometry(15.0, tension_from="end")
+    check("从末端张拉：远端/中段弧长与转角对称",
+          abs(g_end.arc_length_m - g_full.arc_length_m) < 1e-12
+          and abs(g_end.turning_angle_rad - g_full.turning_angle_rad) < 1e-12
+          and abs(g_end_mid.arc_length_m - g_mid.arc_length_m) < 1e-12
+          and abs(g_end_mid.turning_angle_rad - g_mid.turning_angle_rad) < 1e-12)
+    kink_p = TendonProfile(
+        points=[TendonPoint(s=0.0, e=0.0), TendonPoint(s=10.0, e=0.0),
+                TendonPoint(s=20.0, e=10.0)],
+        segments=[TendonSegment(start=0, end=1, shape="LINE", sag=0.0),
+                  TendonSegment(start=1, end=2, shape="LINE", sag=0.0)])
+    ks = kink_p.kinks()
+    g_k = kink_p.geometry(20.0)
+    g_km = kink_p.geometry(15.0)
+    check("两根直线折角：kinks 识别 45° 折角，累计转角/弧长闭式一致",
+          len(ks) == 1 and abs(ks[0][0] - 10.0) < 1e-12
+          and abs(ks[0][1] - math.pi / 4.0) < 1e-12
+          and abs(g_k.turning_angle_rad - math.pi / 4.0) < 1e-12
+          and abs(g_k.arc_length_m - (10.0 + 10.0 * math.sqrt(2.0))) < 1e-10
+          and abs(g_km.turning_angle_rad - math.pi / 4.0) < 1e-12
+          and abs(g_km.arc_length_m - (10.0 + 5.0 * math.sqrt(2.0))) < 1e-10
+          and par.kinks() == [])
+    check("几何范围外与非法 tension_from 显式拒绝",
+          raises(lambda: par.geometry(30.1), "超出")
+          and raises(lambda: par.geometry(0.0, tension_from="mid"), "tension_from"))
+    lg = par.loss_geometry()
+    lg_mid = par.loss_geometry(15.0)
+    check("loss_geometry 默认远端全长（保守），指定 s 取中间截面",
+          abs(lg["theta"] - g_full.turning_angle_rad) < 1e-12
+          and abs(lg["x"] - g_full.arc_length_m) < 1e-12
+          and abs(lg["l"] - g_full.total_arc_length_m) < 1e-12
+          and abs(lg_mid["theta"] - g_mid.turning_angle_rad) < 1e-12
+          and abs(lg_mid["x"] - g_mid.arc_length_m) < 1e-12
+          and lg["kink_count"] == 0)
+    loss_obj = PrestressLoss2D(**{**LOSS, "mu": 0.25, "k": 0.0015,
+                                  "theta": 0.123, "x": 7.0, "l": 10.0,
+                                  "delta_l": 0.006})
+    geo_applied = apply_geometry_to_loss(par, loss_obj)
+    dat_loss = loss_obj.to_dat(1)
+    check("apply_geometry_to_loss 只覆盖 theta/x/l，保留 mu/k/delta_l 并写入 .dat",
+          abs(loss_obj.theta - lg["theta"]) < 1e-12
+          and abs(loss_obj.x - lg["x"]) < 1e-12
+          and abs(loss_obj.l - lg["l"]) < 1e-12
+          and loss_obj.mu == 0.25 and loss_obj.k == 0.0015
+          and loss_obj.delta_l == 0.006
+          and geo_applied["theta"] == lg["theta"]
+          and "THETA=0.317311" in dat_loss and "X=30.1275" in dat_loss,
+          dat_loss[:160])
+    loss_dict = {"theta": 0.0, "x": 0.0, "l": 5.0, "delta_l": 0.006}
+    apply_geometry_to_loss(kink_p, loss_dict)
+    check("dict 损失参数同样覆盖且保留 delta_l",
+          abs(loss_dict["theta"] - math.pi / 4.0) < 1e-12
+          and abs(loss_dict["x"] - (10.0 + 10.0 * math.sqrt(2.0))) < 1e-10
+          and loss_dict["delta_l"] == 0.006
+          and raises(lambda: apply_geometry_to_loss(
+              par, object()), "缺少字段"))
+    _app_src = (Path(__file__).resolve().parent / "app.py").read_text(encoding="utf-8")
+    check("工作台提供束线几何→损失 THETA/X/L 显式勾选与过期判断",
+          "tendon_profile2d_auto_loss" in _app_src
+          and "apply_geometry_to_loss" in _app_src
+          and "profile2dautoloss" in _app_src
+          and "累计转角" in _app_src)
+
     probe = S2._find_exe("example_mixed.exe")
     if probe is None or not _kernel_supports_profile(probe):
         print("  [跳过] 当前 example_mixed.exe 尚未包含完整 PROFILE 语义或构建已过期；"
@@ -169,6 +268,22 @@ def main() -> int:
               " PROFILE=" in prof_spec.to_dat()
               and abs(r_legacy.tendon["force_median_N"]
                       - r_profile.tendon["force_median_N"]) < 1e-2)
+        geo_loss = PrestressLoss2D(**{**LOSS, "mu": 0.25, "k": 0.0015,
+                                      "delta_l": 0.006, "psi": 0.0})
+        g_geo = apply_geometry_to_loss(par, geo_loss)
+        geo_spec, _geo_ps = make_model(1, 20, profile=par)
+        geo_spec.prestress_losses = {1: geo_loss}
+        r_geo = solve_2d(geo_spec, out_dir=td + "/geo_loss", dat_name="geo_loss.dat",
+                         loss_detail=True)
+        grow = (r_geo.prestress_loss.get("rows") or [{}])[0] if isinstance(
+            r_geo.prestress_loss, dict) else {}
+        exp_sl1 = geo_loss.sigma_con * (
+            1.0 - math.exp(-(geo_loss.mu * g_geo["theta"]
+                             + geo_loss.k * g_geo["x"])))
+        check("几何 theta/x 真正进入内核 σl1 公式（loss_detail 回读）",
+              r_geo.prestress_loss.get("status") == "ok"
+              and abs(float(grow.get("SL1") or 0.0) - exp_sl1) / exp_sl1 < 1e-6,
+              f"SL1={grow.get('SL1')} vs {exp_sl1:.6g}")
 
         print("\n[3] 多段反弯束真实 TENDON 求解与非法输入拒绝")
         # 三跨 90m、90 单元，一条贯穿全桥的 7 点反弯束；结构梁仍是 90 根。

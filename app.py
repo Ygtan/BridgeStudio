@@ -855,6 +855,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
     _tendon_profile_on = False
     _tendon_profile_obj = None
     _tendon_profile_text = ""
+    _tendon_profile_auto_loss = False
     if (_loss2d_on and hasattr(doc.model, "prestress_losses")
             and hasattr(doc.model, "nodes")):
         _tendon_profile_on = st.checkbox(
@@ -895,6 +896,21 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                            "当前不在梁单元内部自动追加独立筋节点。")
                 _fig = preview_figure(_tendon_profile_obj, title="束线预览")
                 st.pyplot(_fig, clear_figure=True)
+                _geo = _tendon_profile_obj.loss_geometry()
+                _kink_note = (
+                    f"控制点折角 {int(_geo['kink_count'])} 处（已计入累计转角）"
+                    if int(_geo["kink_count"]) > 0 else "控制点切线连续")
+                st.caption(
+                    f"束线几何（张拉端起点→远端）：总弧长 l={_geo['l']:.3f} m，"
+                    f"累计转角 θ={_geo['theta']:.4f} rad（{_geo['theta_deg']:.2f}°）；"
+                    f"{_kink_note}。")
+                _tendon_profile_auto_loss = st.checkbox(
+                    "用束线几何覆盖损失表 THETA / X / L（保留其余损失参数）",
+                    value=False, key="tendon_profile2d_auto_loss",
+                    help="勾选后按当前控制点束线计算：theta=张拉端到远端的累计绝对"
+                         "切线转角（含控制点折角，rad），x=真实曲线弧长（默认全长截面，"
+                         "σl1 最大、保守），l=束线总弧长；MU/K/DELTA_L/SIGMA_CON 等仍"
+                         "按上方 loss JSON 原值。不勾选时保留 JSON 中手填的 THETA/X/L。")
             except Exception as _tpe:              # noqa: BLE001
                 _tendon_profile_obj = None
                 st.error(f"束线控制点无效：{_tpe}")
@@ -919,12 +935,16 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 raise ValueError("JSON 必须含 loss 与 tendon 两个对象")
             _tendon = Prestress2D(**_cfg["tendon"])
             _tendon.loss_ref = 1
+            _loss_obj = PrestressLoss2D(**_cfg["loss"])
             if _tendon_profile_on:
                 if _tendon_profile_obj is None:
                     raise ValueError("束线控制点表尚未通过校验")
-                from tendon_profile import apply_to_tendon
+                from tendon_profile import (apply_geometry_to_loss,
+                                            apply_to_tendon)
                 apply_to_tendon(_tendon_profile_obj, _tendon, doc.model)
-            doc.model.prestress_losses = {1: PrestressLoss2D(**_cfg["loss"])}
+                if _tendon_profile_auto_loss:
+                    apply_geometry_to_loss(_tendon_profile_obj, _loss_obj)
+            doc.model.prestress_losses = {1: _loss_obj}
             doc.model.prestresses = [_tendon]
             _loss_errs = [e for e in doc.model.validate_model()
                           if "PRESTRESS" in e]
@@ -1170,6 +1190,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                             "loss2ddetail": _loss2d_on,
                                             "loss2dcfg": _loss2d_cfg,
                                             "profile2d": _tendon_profile_text,
+                                            "profile2dautoloss": _tendon_profile_auto_loss,
                                             "newton2ddetail": _newton2d_on,
                                             "capacity2d": _capacity2d_on,
                                             "capacity2dcfg": _capacity2d_cfg,
@@ -1198,6 +1219,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  or bool(_s2d.get("loss2ddetail", False)) != _loss2d_on
                  or str(_s2d.get("loss2dcfg", "")) != _loss2d_cfg
                  or str(_s2d.get("profile2d", "")) != _tendon_profile_text
+                 or bool(_s2d.get("profile2dautoloss", False)) != _tendon_profile_auto_loss
                  or bool(_s2d.get("newton2ddetail", False)) != _newton2d_on
                  or bool(_s2d.get("capacity2d", False)) != _capacity2d_on
                  or str(_s2d.get("capacity2dcfg", "")) != _capacity2d_cfg
