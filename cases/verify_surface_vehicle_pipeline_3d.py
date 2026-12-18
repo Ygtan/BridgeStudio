@@ -138,6 +138,10 @@ def offline_checks() -> None:
           and not [k for k in r_none.tables(m_none) if k.startswith("surface_vehicle_table")])
     check("默认模型不触发出章判定（修复 not_requested 误出章）",
           not R._surface_requested(r_none, m_none))
+    with tempfile.TemporaryDirectory(prefix="bs_no_sv_") as _td0:
+        _f0 = R.figures(r_none, m_none, _td0)
+        check("未请求模型不生成实际轮位 Tracer 图（零污染）",
+              not [k for k in _f0 if "surface_vehicle_tracer" in str(k)])
 
     print("[2] 车辆工况非法 / 无影响面")
     r_bad = SolveResult(kind="grillage3d")
@@ -336,6 +340,22 @@ def offline_checks() -> None:
               len(vcsv) == 4
               and csv_body.count("最大") == 4 and csv_body.count("最小") == 4
               and "车头 x (m)" in csv_body and "车头 y (m)" in csv_body)
+        tkeys = [f"surface_vehicle_tracer{'' if i == 1 else '_' + str(i)}"
+                 for i in range(1, 5)]
+        check("2 目标 × 2 车型生成 4 张同号 Tracer 图并按表→图顺序挂接",
+              all(k in rep.figures and rep.figures[k].path.is_file()
+                  and rep.figures[k].path.stat().st_size > 8000 for k in tkeys)
+              and all(f"移动荷载 Tracer（{lab} · {case}）" in rep.figures[k].caption
+                      for k, (lab, case) in zip(tkeys, pairs))
+              and [b.get("key") for b in rep.blocks
+                   if b.get("type") == "figure"
+                   and "surface_vehicle_tracer" in str(b.get("key"))] == tkeys
+              and sum(1 for b in rep.blocks if b.get("type") == "figure"
+                      and b.get("key") == tkeys[0]) == 1
+              and "移动荷载 Tracer（T1:3 · MID_AXLE）" in html
+              and "移动荷载 Tracer（T1:3 · MID_AXLE）" in dx
+              and "折线连接离散扫描位置" in html
+              and "折线连接离散扫描位置" in dx)
 
         rep_grp = R.build_document(res4, m_grp, project="独立纵向叠加", out_dir=out)
         h2g = [b.get("text") for b in rep_grp.blocks if b.get("type") == "h2"]
@@ -364,6 +384,16 @@ def offline_checks() -> None:
                                          "不是同一纵向车头位置", "不自动判定承载力"))
               and "校核完成" not in ghtml and "验算通过" not in ghtml
               and "校核完成" not in gdx and "验算通过" not in gdx)
+        gtkeys = ["surface_vehicle_tracer", "surface_vehicle_tracer_2"]
+        check("独立纵向分组生成 2 张 Tracer 图：逐车道曲线与非同步说明",
+              all(k in rep_grp.figures and rep_grp.figures[k].path.is_file()
+                  and rep_grp.figures[k].path.stat().st_size > 8000 for k in gtkeys)
+              and all("多车道独立纵向 Tracer" in rep_grp.figures[k].caption
+                      for k in gtkeys)
+              and all("不是同一纵向车头位置的同步车队" in rep_grp.figures[k].note
+                      for k in gtkeys)
+              and "多车道独立纵向 Tracer（T1:3 · ML_INDEP）" in ghtml
+              and "多车道独立纵向 Tracer（T1:3 · ML_INDEP）" in gdx)
 
         rep_part = R.build_document(res3, m_part, project="部分失败", out_dir=out)
         ptext = " ".join(str(b.get("text")) for b in rep_part.blocks
@@ -464,6 +494,19 @@ def kernel_checks() -> None:
                                          "不自动判定承载力"))
               and all(s in sec_all for s in ("双线性插值", "不自动判定承载力"))
               and "校核完成" not in sec_all and "验算通过" not in sec_all)
+        rtkeys = [f"surface_vehicle_tracer{'' if i == 1 else '_' + str(i)}"
+                  for i in range(1, 7)]
+        check("真实报告生成 6 张 Tracer 图且独立分组图保留非同步边界",
+              all(k in rep.figures and rep.figures[k].path.is_file()
+                  and rep.figures[k].path.stat().st_size > 8000 for k in rtkeys)
+              and "多车道独立纵向 Tracer" in rep.figures["surface_vehicle_tracer_3"].caption
+              and "ML_REAL" in rep.figures["surface_vehicle_tracer_3"].caption
+              and "不是同一纵向车头位置的同步车队" in rep.figures["surface_vehicle_tracer_3"].note
+              and "多车道独立纵向 Tracer" in html and "ML_REAL" in html
+              and "多车道独立纵向 Tracer" in dx and "ML_REAL" in dx
+              and [b.get("key") for b in rep.blocks[sec0 + 1:]
+                   if b.get("type") == "figure"
+                   and "surface_vehicle_tracer" in str(b.get("key"))] == rtkeys)
 
 
 def main() -> int:

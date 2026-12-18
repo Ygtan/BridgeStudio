@@ -359,6 +359,99 @@ def figure_surface_envelope(res: SolveResult, model: Any, path: Path) -> Path:
     return _save(fig, path)
 
 
+def figure_surface_vehicle_tracer(eff: dict[str, Any], path: Path) -> Path:
+    """3D 实际轮位扫描 Tracer：车头纵向位置 x 与响应的关系。
+
+    单工况画一条逐位置响应曲线；多车道独立纵向分组画每条车道自己的
+    Tracer，并用水平虚线标出逐车道 max/min 线性叠加后的合计包络——
+    不伪造一条“同一纵向车头位置”的合计曲线。只消费已算出的 `effects`，
+    不重新扫描、不插值补点。
+    """
+    plt = _plt()
+    indep = eff.get("mode") == "independent_longitudinal_lanes"
+    fig, ax = plt.subplots(figsize=(7.4, 3.2))
+    palette = ("#185FA5", "#A32D2D", "#2E7D32", "#7B4FA0", "#B26A00",
+               "#00838F", "#AD1457", "#4E342E")
+    if indep:
+        for i, lane in enumerate(eff.get("lanes") or []):
+            tr = lane.get("tracer") or []
+            if len(tr) < 2:
+                continue
+            xs = [float(r[0]) for r in tr]
+            ys = [float(r[2]) for r in tr]
+            color = palette[i % len(palette)]
+            y0 = float(lane.get("y_fixed_m", 0.0))
+            ax.plot(xs, ys, "-", color=color, lw=1.6,
+                    label=f"{lane.get('name', '?')}（y={y0:g} m）")
+            rmax = max(tr, key=lambda r: float(r[2]))
+            ax.plot([float(rmax[0])], [float(rmax[2])], "o", color=color, ms=5)
+            ax.annotate(f"max={float(rmax[2]):.4g}\n(x={float(rmax[0]):g})",
+                        xy=(float(rmax[0]), float(rmax[2])), xytext=(5, 5),
+                        textcoords="offset points", fontsize=7.2, color=color)
+        ax.axhline(float(eff["max_N"]), color=C_RED, ls="--", lw=1.0,
+                   label=f"独立叠加 max={float(eff['max_N']):.4g}")
+        ax.axhline(float(eff["min_N"]), color=C_BLUE, ls=":", lw=1.0,
+                   label=f"独立叠加 min={float(eff['min_N']):.4g}")
+    else:
+        tr = eff.get("tracer") or []
+        xs = [float(r[0]) for r in tr]
+        ys = [float(r[2]) for r in tr]
+        ax.plot(xs, ys, "-", color=C_BLUE, lw=1.7, label="响应")
+        if tr:
+            rmax = max(tr, key=lambda r: float(r[2]))
+            rmin = min(tr, key=lambda r: float(r[2]))
+            ax.plot([float(rmax[0])], [float(rmax[2])], "o", color=C_RED, ms=6,
+                    label=(f"最大 {float(rmax[2]):.4g} @ x={float(rmax[0]):g}, "
+                           f"y={float(rmax[1]):g}"))
+            ax.plot([float(rmin[0])], [float(rmin[2])], "v", color=C_BLUE, ms=6,
+                    label=(f"最小 {float(rmin[2]):.4g} @ x={float(rmin[0]):g}, "
+                           f"y={float(rmin[1]):g}"))
+            ax.annotate(f"max={float(rmax[2]):.4g}",
+                        xy=(float(rmax[0]), float(rmax[2])), xytext=(6, 6),
+                        textcoords="offset points", fontsize=7.5, color=C_RED)
+        v = float(eff.get("speed_mps") or 0.0)
+        if v > 0.0:
+            lo, hi = ax.get_xlim()
+            ax2 = ax.twiny()
+            ax2.set_xlim(lo / v, hi / v)
+            ax2.set_xlabel(f"时间 t = x / v (s)，v={v:g} m/s")
+            for s in ("top", "right"):
+                ax2.spines[s].set_visible(False)
+    ax.axhline(0.0, color="0.6", lw=0.8)
+    ax.set_xlabel("车头纵向位置 x (m)")
+    ax.set_ylabel("响应（与同源表一致，内核单位）")
+    ax.grid(alpha=0.25, lw=0.5)
+    ax.legend(frameon=False, fontsize=7.5, loc="best")
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    fig.tight_layout()
+    return _save(fig, path)
+
+
+def _surface_vehicle_tracer_key(index: int) -> str:
+    return (SURFACE_VEHICLE_TRACER_FIGURE_PREFIX if index == 1
+            else f"{SURFACE_VEHICLE_TRACER_FIGURE_PREFIX}_{index}")
+
+
+def _surface_vehicle_result_entries(
+        res: SolveResult) -> list[tuple[dict[str, Any], dict[str, Any],
+                                      dict[str, Any], bool]]:
+    """按与 `result_3d.tables()` 相同的目标×结果顺序列出可画图的扫描项。"""
+    sv = res.surface_vehicle or {}
+    out: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any], bool]] = []
+    if sv.get("status") not in ("ok", "partial"):
+        return out
+    for t in (sv.get("targets") or []):
+        for r in (t.get("results") or []):
+            if r.get("status") != "ok" or not r.get("effects"):
+                continue
+            eff = r["effects"]
+            indep = (eff.get("mode") == "independent_longitudinal_lanes"
+                     or r.get("kind") == "independent_lanes")
+            out.append((t, r, eff, indep))
+    return out
+
+
 def figure_cable_length(res: SolveResult, model: Any, path: Path) -> Path:
     """索长迭代 / 几何闭合的逐轮收敛曲线。
 
@@ -1250,6 +1343,11 @@ SURFACE_LOAD_TABLE_KEY = "surface_lane_table"
 #: `surface_vehicle_table` / `_2` / `_3`…，与 `result_3d.tables()` 同名。
 SURFACE_VEHICLE_TABLE_KEY = "surface_vehicle_table"
 
+#: 实际轴列/轮位扫描的 Tracer 曲线图（`solver_3d` 已在 effects 里算出逐位置
+#: tracer，这里只画图、不重扫）。逐「响应目标 × 车辆工况/分组」各一张：
+#: `surface_vehicle_tracer` / `_2` / `_3`…，与同号表一一对应。
+SURFACE_VEHICLE_TRACER_FIGURE_PREFIX = "surface_vehicle_tracer"
+
 #: 索长迭代章：逐轮收敛表与收敛图跟着章节走；逐索终值表（几十行）
 #: 归文末明细表。收敛图必须从通用图循环里排除，否则一图两处出现。
 LENGTH_TABLE_KEY = "cable_length_table"
@@ -1361,6 +1459,40 @@ def figures(res: SolveResult, model: Any, out_dir: str | Path,
                 figure_surface_envelope(res, model, d / "surface.png"),
                 note="纵向每个位置取横向所有格点的最大/最小 η，填充带为两者之间；"
                      "横向逐格点明细见控制值表。" + _tag)
+    for _i, (_svt, _svr, _eff, _indep) in enumerate(
+            _surface_vehicle_result_entries(res), 1):
+        if _indep:
+            if not any(len(l.get("tracer") or []) >= 2
+                       for l in (_eff.get("lanes") or [])):
+                continue
+        elif len(_eff.get("tracer") or []) < 2:
+            continue
+        _key = _surface_vehicle_tracer_key(_i)
+        if _indep:
+            _cap = (f"多车道独立纵向 Tracer（{_svt.get('label', '?')} · "
+                    f"{_svr.get('case', '?')}）")
+            _note = (
+                "每条车道固定横向位置独立扫描的逐车道 Tracer；水平虚线为逐车道 "
+                "max/min 线性叠加后的合计包络，不是同一纵向车头位置的同步车队，"
+                "也不保证不同响应分量并发；折线连接离散扫描位置，不是连续轨迹积分。")
+        else:
+            _cap = (f"移动荷载 Tracer（{_svt.get('label', '?')} · "
+                    f"{_svr.get('case', '?')}）")
+            if _eff.get("scan_y"):
+                _lat = (f"横向扫描步长 {float(_eff.get('step_y_m') or 0.0):g} m，"
+                        "各点 y 为该 x 下使响应最大的横向位置")
+            else:
+                _tr0 = (_eff.get("tracer") or [[0.0, 0.0]])
+                _lat = f"横向固定 y={float(_tr0[0][1]):g} m"
+            _note = (
+                f"横轴为车头纵向位置 x（方向 {_eff.get('direction', '')}，"
+                f"纵向步长 {float(_eff.get('step_x_m') or 0.0):g} m，{_lat}）；"
+                "标记点为离散扫描极值，折线连接离散扫描位置，不是连续轨迹积分、"
+                "轮迹面接触积分或车桥耦合。")
+        out[_key] = Figure(
+            _key, _cap,
+            figure_surface_vehicle_tracer(_eff, d / f"{_key}.png"),
+            note=_note)
     if res.girder_ends:
         # 索承体系的梁内力：与上面 `res.beam`（梁格包络）是**两条不同的链**，
         # 各自数据源不同，不能合并成一张图——一个是 min/max 两条线（有活载
@@ -1929,7 +2061,9 @@ def _surface_vehicle_paragraph(res: SolveResult, n_tabs: int = 1) -> str:
         txt += " 本次车辆工况：" + "；".join(parts) + "。"
     if n_tabs > 1:
         txt += (f" 按「响应目标 × 车辆工况/分组」共给出 {n_tabs} 张同源表，"
-                "逐表极值与逐车道控制位置见各表。")
+                "逐表极值与逐车道控制位置见各表，各表附同号 Tracer 曲线（若有扫描轨迹）。")
+    else:
+        txt += " 表后附同号 Tracer 曲线（若有扫描轨迹）。"
     return txt
 
 
@@ -2271,6 +2405,10 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     # 车行道面影响面包络图跟着「车行道面影响面」章走，通用循环里不重复。
     if _surface_requested(res, model):
         skip_fig.add(SURFACE_FIGURE_KEY)
+        for _k in figs:
+            if (_k == SURFACE_VEHICLE_TRACER_FIGURE_PREFIX
+                    or _k.startswith(SURFACE_VEHICLE_TRACER_FIGURE_PREFIX + "_")):
+                skip_fig.add(_k)
     # 索长迭代章只要内核给了段就出：连 ERROR 段（STATIC / 悬索桥找形）
     # 也要写明"本路径本来就没有外层迭代"，不能整章消失让人以为没算过。
     length_chapter = bool(res.cable_length)
@@ -2718,9 +2856,12 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             blocks.append({"type": "h2", "text": "实际轴列/轮位影响面扫描"})
             blocks.append({"type": "p", "text": (
                 _surface_vehicle_paragraph(res, len(_veh_keys)))})
-            for _k in _veh_keys:
+            for _i, _k in enumerate(_veh_keys, 1):
                 blocks.append({"type": "table", "key": _k})
                 blocks.append({"type": "note", "text": tabs[_k].get("note", "")})
+                _fk = _surface_vehicle_tracer_key(_i)
+                if _fk in figs:
+                    blocks.append({"type": "figure", "key": _fk})
             blocks.append({"type": "note", "text": (
                 "扫描边界（本程序做到哪一步、没做到哪一步）："
                 "① **点轮位双线性插值**——轮载按实际轴距/轮距落在车行道面 η "
@@ -2733,7 +2874,8 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                 "③ **不含**有限尺寸轮迹面接触积分、悬架/轮胎接触、车桥耦合"
                 "与动力放大；"
                 "④ 未与 Midas 移动荷载逐值对拍；"
-                "⑤ 本节只展示已算出的移动荷载响应包络、逐车道控制位置与 Tracer，"
+                "⑤ 本节只展示已算出的移动荷载响应包络、逐车道控制位置与 Tracer 曲线"
+                "（折线连接离散扫描位置，不是连续轨迹积分）；"
                 "**不自动判定承载力、裂缝或正常使用是否合格**。")})
         _veh_err = _surface_vehicle_error_text(_sv)
         if _veh_err:
