@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping, Sequence
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -380,6 +380,169 @@ def build_surface_case(vehicle: MidasVehicle, lane: MidasSurfaceLane,
         y_hi_m=lane.lane_y_m + center_half,
         y_fixed_m=lane.lane_y_m,
         scan_y=use_scan_y, speed_mps=speed_mps, direction=chosen)
+
+
+def build_surface_cases(
+    vehicle: MidasVehicle, lane: MidasSurfaceLane,
+    mcase: MidasMovingLoadCase, *,
+    lane_indices: Sequence[int] = (0,),
+    lane_centers_y_m: Sequence[float] | None = None,
+    layout: str = "independent_group",
+    direction: str | None = None,
+    expand_both: bool = True,
+    step_x_m: float = 0.5,
+    step_y_m: float = 0.5,
+    speed_mps: float = 0.0,
+    split_wheels: bool = True,
+    scan_y: bool | None = None,
+    name: str | None = None,
+) -> list[Any]:
+    """把一条 Midas 车辆×车面×工况映射为 3D 实际轮位工况（一个或多个）。
+
+    ``layout``：
+      - ``independent_group``：返回 ``SurfaceLaneGroup``，各车道固定横向位置、
+        独立取纵向最不利后叠加；
+      - ``synchronous_convoy``：返回同一纵向车头基准的并排 ``SurfaceVehicleCase``
+        （由 ``surface_load_3d.merge_lane_cases`` 合并）；
+      - ``per_lane``：逐车道返回独立 ``SurfaceVehicleCase``（保留原单车道口径）。
+
+    Midas ``SLAN`` 只给车面基准偏移 ``lane_y_m`` 与宽度，**不猜**多车道中心
+    布置：``len(lane_indices)>1`` 时必须显式给 ``lane_centers_y_m``（每个中心须
+    使左右轮留在车面条带内）。``MV_DIR=BOTH`` 且未给 ``direction`` 时默认按
+    ``expand_both=True`` 展开 FORWARD/BACKWARD 两个工况并加后缀，避免静默漏向。
+    """
+    from surface_load_3d import SurfaceLaneGroup, merge_lane_cases
+
+    lay = str(layout).strip().lower()
+    if lay not in ("independent_group", "synchronous_convoy", "per_lane"):
+        raise ValueError(
+            f"未知 layout={layout!r}；可用：independent_group / "
+            "synchronous_convoy / per_lane")
+    idxs = [int(i) for i in lane_indices]
+    if not idxs:
+        raise ValueError("lane_indices 至少需要一个车道系数下标")
+    if len(set(idxs)) != len(idxs):
+        raise ValueError("lane_indices 不能包含重复下标")
+    if any(i < 0 or i >= len(mcase.factors) for i in idxs):
+        raise ValueError("lane_indices 越界（须在 0..len(ITEMS)-1 内）")
+    if lay in ("independent_group", "synchronous_convoy") and scan_y is True:
+        raise ValueError(
+            "independent_group / synchronous_convoy 要求每条车道固定横向位置，"
+            "scan_y 不能为 True")
+    wheel_span = (lane.wheel_space_m
+                  if split_wheels and lane.wheel_space_m > 0.0 else 0.0)
+    if wheel_span > lane.width_m + 1e-12:
+        raise ValueError(
+            f"轮距 {wheel_span:g} m 大于车面宽度 {lane.width_m:g} m，"
+            "轮位会越出车道条带")
+    if lane_centers_y_m is None:
+        if len(idxs) > 1:
+            raise ValueError(
+                "多车道工况必须显式给 lane_centers_y_m（Midas SLAN 只有车面"
+                "基准偏移与宽度，本层不猜车道中心布置）")
+        centers = [float(lane.lane_y_m)]
+    else:
+        centers = [float(c) for c in lane_centers_y_m]
+        if len(centers) != len(idxs):
+            raise ValueError("lane_centers_y_m 数量必须与 lane_indices 一致")
+        if any(not math.isfinite(c) for c in centers):
+            raise ValueError("lane_centers_y_m 必须全部为有限数")
+        center_half = max(0.0, (lane.width_m - wheel_span) / 2.0)
+        for idx, c in zip(idxs, centers):
+            if abs(c - lane.lane_y_m) > center_half + 1e-9:
+                raise ValueError(
+                    f"lane_index={idx} 的中心 y={c:g} m 越出车面条带 "
+                    f"[{lane.lane_y_m - center_half:g}, {lane.lane_y_m + center_half:g}]")
+    if lane.mv_dir == "BOTH" and direction is None:
+        if not expand_both:
+            raise ValueError(
+                "车道 MV_DIR=BOTH，必须显式指定 direction 或保持 expand_both=True")
+        dirs = [("FORWARD", "_FWD"), ("BACKWARD", "_BWD")]
+    else:
+        d = direction.upper() if direction is not None else lane.mv_dir
+        dirs = [(d, "")]
+    base = str(name or mcase.name).strip()
+    if not base:
+        raise ValueError("工况名称不能为空")
+    fixed_scan = False if lay in ("independent_group", "synchronous_convoy") else scan_y
+    out: list[Any] = []
+    for d, suffix in dirs:
+        cases: list[SurfaceVehicleCase] = []
+        for idx, center in zip(idxs, centers):
+            if lay == "per_lane":
+                cname = f"{base}{suffix}" if len(idxs) == 1 else f"{base}{suffix}_L{idx}"
+            else:
+                cname = f"{base}{suffix}_L{idx}"
+            lane_i = lane.model_copy(update={"lane_y_m": center})
+            cases.append(build_surface_case(
+                vehicle, lane_i, mcase, lane_index=idx, direction=d,
+                step_x_m=step_x_m, step_y_m=step_y_m, speed_mps=speed_mps,
+                split_wheels=split_wheels, name=cname, scan_y=fixed_scan))
+        if lay == "per_lane":
+            out.extend(cases)
+        elif lay == "independent_group":
+            out.append(SurfaceLaneGroup(name=f"{base}{suffix}", lanes=cases))
+        elif len(cases) == 1:
+            out.append(cases[0].model_copy(update={"name": f"{base}{suffix}"}))
+        else:
+            out.append(merge_lane_cases(cases, name=f"{base}{suffix}"))
+    return out
+
+
+def _index_unique(items: Iterable[Any], what: str) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for x in items:
+        nm = str(getattr(x, "name", "") or "")
+        if not nm:
+            raise ValueError(f"{what}名称不能为空")
+        if nm in out:
+            raise ValueError(f"{what}名称重复：{nm!r}")
+        out[nm] = x
+    return out
+
+
+def build_moving_load_surface_cases(
+    vehicles: Sequence[MidasVehicle], lanes: Sequence[MidasSurfaceLane],
+    mcases: Sequence[MidasMovingLoadCase], *,
+    lane_indices: Sequence[int] = (0,),
+    lane_centers_by_case: Mapping[str, Sequence[float]] | None = None,
+    layout: str = "independent_group",
+    expand_both: bool = True,
+    **kwargs: Any,
+) -> list[Any]:
+    """按名称解析车辆/车面，把多条 Midas 移动荷载工况批量转为 3D 实际轮位工况。"""
+    cases = list(mcases)
+    if not cases:
+        raise ValueError("mcases 至少需要一个 MidasMovingLoadCase")
+    vmap = _index_unique(vehicles, "车辆")
+    lmap = _index_unique(lanes, "车面")
+    cmap = _index_unique(cases, "移动荷载工况")
+    if lane_centers_by_case is not None:
+        if not isinstance(lane_centers_by_case, Mapping):
+            raise ValueError("lane_centers_by_case 必须是 {工况名: [车道中心 y, ...]}")
+        unknown = sorted(set(lane_centers_by_case) - set(cmap))
+        if unknown:
+            raise ValueError(f"lane_centers_by_case 引用了不存在的工况：{unknown}")
+    out: list[Any] = []
+    for mcase in cases:
+        veh = vmap.get(mcase.vehicle_name)
+        if veh is None:
+            raise ValueError(
+                f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
+        lane = lmap.get(mcase.lane_name)
+        if lane is None:
+            raise ValueError(
+                f"工况 {mcase.name!r} 引用了不存在的车面 {mcase.lane_name!r}")
+        centers = (None if lane_centers_by_case is None
+                   else lane_centers_by_case.get(mcase.name))
+        out.extend(build_surface_cases(
+            veh, lane, mcase, lane_indices=lane_indices,
+            lane_centers_y_m=centers, layout=layout,
+            expand_both=expand_both, **kwargs))
+    names = [str(getattr(x, "name", "") or "") for x in out]
+    if len(names) != len(set(names)):
+        raise ValueError(f"生成的实际轮位工况名称重复：{sorted(names)}")
+    return out
 
 
 def plate_surface_from_sinf(sinf: MidasInfluenceSurface, plate_spec: Any,

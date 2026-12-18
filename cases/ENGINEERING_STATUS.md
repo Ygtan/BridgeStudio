@@ -4442,3 +4442,33 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：本批只把 3D 钢束几何转换为 `PrestressLoss3D` 的 `THETA/X/L` 输入，
      不重算 σl1~σl6、不做逐阶段时变损失/徐变收缩松弛耦合或 3D PSC 设计闭环；
      POLYLINE 只做几何/转角/弧长供损失输入，不因此升级其等效荷载候选能力。
+
+102. **【阶段 2 第二十四批：Midas 移动荷载批量转换为 3D 实际轮位工况（2026-12-18）】**
+
+     `midas_moving_load_transfer.py` 新增 `build_surface_cases()` 与
+     `build_moving_load_surface_cases()`。单个工况构造器把
+     `MidasVehicle`×`MidasSurfaceLane`×`MidasMovingLoadCase` 按
+     `lane_indices`（ITEMS 折减系数下标）和显式 `lane_centers_y_m` 映射为
+     3D 实际轮位工况：`layout="independent_group"` 返回 `SurfaceLaneGroup`
+     （各车道固定横向位置、独立纵向最不利叠加）；`"synchronous_convoy"` 用
+     `merge_lane_cases` 合并为同一纵向车头基准的并排 `SurfaceVehicleCase`；
+     `"per_lane"` 返回逐车道工况列表。多车道未给 `lane_centers_y_m` 显式
+     拒绝（Midas SLAN 只有车面基准偏移/宽度，不猜车道中心）；车道中心必须满足
+     `|center-lane_y_m| ≤ (width-wheel_span)/2`，轮距大于车宽提前拒绝；
+     `MV_DIR=BOTH` 且未给 `direction` 时按 `expand_both=True` 展开
+     FORWARD/BACKWARD（`_FWD/_BWD` 后缀）；固定车道布局拒绝 `scan_y=True`。
+     批量入口按名称解析车辆/车面/工况，拒绝重复名称、未知引用、未知
+     `lane_centers_by_case` 键及生成名称重复。
+
+     验证：`cases/verify_midas_moving_load.py` 扩至 **58/58**（原 49 项 + 9 项）：
+     BOTH 展开 2 个独立分组（`C_FWD/C_BWD`）；显式中心 -0.8/+0.8 m、折减
+     1.0/0.9、固定扫描与唯一名称；同步并排 4 轴/总载 380 N；`per_lane` 显式
+     BACKWARD 2 工况；中心未给/数量不符/越出条带/重复下标/未知 layout/
+     `scan_y=True` 六类负例；批量入口名称解析与未知车辆/未知中心映射/空工况/
+     重名拒绝；Midas 独立分组在解析 3D 影响面上端到端实际轮位扫描 max=190 N
+     （单车道 100 N + 折减 90 N）。既有 3D 实际轮位守卫 18/18 与主链 42/42、
+     能力矩阵 393/393 保持通过。
+
+     边界：本层只做 Midas 数据口径到 3D 实际轮位工况的显式映射，不调用 Midas
+     API，不代表 Midas 本体移动荷载逐值对拍；车道中心布置必须由调用方显式提供，
+     不推断横向优化或斜交车道。

@@ -21,6 +21,7 @@ for p in (ROOT, HERE):
 
 import influence_surface_2d as is2  # noqa: E402
 import midas_moving_load_transfer as mm  # noqa: E402
+import surface_load_3d as SL  # noqa: E402
 import vehicle_load_2d as vl  # noqa: E402
 
 EVIDENCE = ROOT / "out" / "midas_moving_load_result.json"
@@ -115,6 +116,103 @@ def main() -> int:
         veh, mm.parse_surface_lanes({"SLAN": {"Assign": {"1": {
             **lp["SLAN"]["Assign"]["1"], "WHEEL_SPACE": 1.8}}}})[0],
         mcase, direction="FORWARD").axles) == 4))
+
+    # ---- Midas 多工况 → 3D 实际轮位/独立车道分组 -------------------------
+    groups = mm.build_surface_cases(
+        veh, lane, mcase, lane_indices=(0, 1),
+        lane_centers_y_m=(-0.8, 0.8), layout="independent_group")
+    checks.append(("批量独立分组：BOTH 展开 FORWARD/BACKWARD 两个分组",
+                   len(groups) == 2
+                   and all(g.__class__.__name__ == "SurfaceLaneGroup" for g in groups)
+                   and [g.name for g in groups] == ["C_FWD", "C_BWD"]
+                   and [g.lanes[0].direction for g in groups]
+                   == ["FORWARD", "BACKWARD"]))
+    g0 = groups[0] if groups else None
+    checks.append(("独立分组：显式车道中心/ITEMS折减/固定横向/唯一名称",
+                   g0 is not None
+                   and [c.y_fixed_m for c in g0.lanes] == [-0.8, 0.8]
+                   and [sum(a.load_N for a in c.axles) for c in g0.lanes]
+                   == [200.0, 180.0]
+                   and all(not c.scan_y for c in g0.lanes)
+                   and [c.name for c in g0.lanes] == ["C_FWD_L0", "C_FWD_L1"]))
+    convoys = mm.build_surface_cases(
+        veh, lane, mcase, lane_indices=(0, 1),
+        lane_centers_y_m=(-0.8, 0.8), layout="synchronous_convoy",
+        direction="FORWARD")
+    checks.append(("同步并排：合并为 1 个 SurfaceVehicleCase（4 轴、总载 380 N）",
+                   len(convoys) == 1
+                   and convoys[0].__class__.__name__ == "SurfaceVehicleCase"
+                   and convoys[0].name == "C" and len(convoys[0].axles) == 4
+                   and sorted(round(a.dy_m, 9) for a in convoys[0].axles)
+                   == [-0.8, -0.8, 0.8, 0.8]
+                   and close(sum(a.load_N for a in convoys[0].axles), 380.0)))
+    per = mm.build_surface_cases(
+        veh, lane, mcase, lane_indices=(0, 1),
+        lane_centers_y_m=(-0.8, 0.8), layout="per_lane",
+        direction="BACKWARD")
+    checks.append(("per_lane 显式方向：逐车道 2 个固定横向工况、无方向后缀",
+                   len(per) == 2
+                   and all(c.__class__.__name__ == "SurfaceVehicleCase" for c in per)
+                   and [c.name for c in per] == ["C_L0", "C_L1"]
+                   and all(c.direction == "BACKWARD" for c in per)
+                   and [c.y_fixed_m for c in per] == [-0.8, 0.8]))
+    checks.append(("多车道未给车道中心拒绝（不猜车道中心布置）",
+                   rejects(lambda: mm.build_surface_cases(
+                       veh, lane, mcase, lane_indices=(0, 1)))))
+    checks.append(("车道中心数量不符/越出车面条带/重复下标/未知layout/scan_y=True 拒绝",
+                   rejects(lambda: mm.build_surface_cases(
+                       veh, lane, mcase, lane_indices=(0, 1),
+                       lane_centers_y_m=(-0.5,)))
+                   and rejects(lambda: mm.build_surface_cases(
+                       veh, lane, mcase, lane_indices=(0, 1),
+                       lane_centers_y_m=(-2.0, 0.0)))
+                   and rejects(lambda: mm.build_surface_cases(
+                       veh, lane, mcase, lane_indices=(0, 0),
+                       lane_centers_y_m=(-0.5, 0.5)))
+                   and rejects(lambda: mm.build_surface_cases(
+                       veh, lane, mcase, layout="nope"))
+                   and rejects(lambda: mm.build_surface_cases(
+                       veh, lane, mcase, lane_indices=(0, 1),
+                       lane_centers_y_m=(-0.5, 0.5), scan_y=True))))
+    batch = mm.build_moving_load_surface_cases(
+        [veh], [lane], [mcase], lane_indices=(0, 1),
+        lane_centers_by_case={"C": (-0.8, 0.8)}, layout="independent_group")
+    checks.append(("批量入口按名称解析并生成独立分组（BOTH→2）",
+                   len(batch) == 2 and all(
+                       g.__class__.__name__ == "SurfaceLaneGroup" for g in batch)))
+    checks.append(("批量入口拒绝未知车辆/未知工况中心映射/空工况/重名",
+                   rejects(lambda: mm.build_moving_load_surface_cases(
+                       [veh], [lane], [mcase], lane_indices=(0, 1),
+                       lane_centers_by_case={"NO": (-0.8, 0.8)}))
+                   and rejects(lambda: mm.build_moving_load_surface_cases(
+                       [veh], [lane], []))
+                   and rejects(lambda: mm.build_moving_load_surface_cases(
+                       [veh, veh], [lane], [mcase]))
+                   and rejects(lambda: mm.build_moving_load_surface_cases(
+                       [veh], [lane], [mcase, mcase]))))
+    # 端到端：Midas 独立分组 → 3D 车行道面实际轮位扫描（解析面，不调用内核）
+    nx = [1, 2, 3]
+    ny = [11, 12, 13]
+    nxy = {1: (0.0, 0.0), 2: (1.0, 0.0), 3: (2.0, 0.0),
+           11: (0.0, -2.0), 12: (0.0, 0.0), 13: (0.0, 2.0)}
+    fx = {1: 0.0, 2: 1.0, 3: 0.0}
+    fy = {11: 1.0, 12: 1.0, 13: 1.0}
+    vals2 = {(x, y): fx[x] * fy[y] for x in nx for y in ny}
+    eff_m = SL.vehicle_effects(
+        vals2, nx, ny, nxy,
+        mm.build_surface_case(veh, lane, mcase, lane_index=0,
+                              direction="FORWARD", split_wheels=False))
+    ind_m = SL.independent_lane_effects(
+        vals2, nx, ny, nxy,
+        mm.build_surface_cases(veh, lane, mcase, lane_indices=(0, 1),
+                               lane_centers_y_m=(-0.8, 0.8),
+                               layout="independent_group",
+                               direction="FORWARD", split_wheels=False)[0])
+    checks.append(("Midas 独立分组端到端扫描：max=单车道 100 N + 折减 90 N",
+                   ind_m.get("n_lanes") == 2
+                   and ind_m.get("simultaneous_positions") is False
+                   and close(ind_m["max_N"], 190.0)
+                   and close(eff_m["max_N"], 100.0)))
 
     # ---- 负例 ----
     checks.append(("标准车辆拒绝", rejects(lambda: mm.parse_vehicles({
