@@ -2761,7 +2761,8 @@ class SolveResult:
             tendons = list(getattr(model, "tendons", []) or [])
             if tendons:
                 out.update(tendon_geometry.tables(
-                    tendons, self.stage_prestress))
+                    tendons, self.stage_prestress,
+                    loss_tables=getattr(model, "prestress_losses", None)))
 
         # ---- 施工阶段：索力全过程 ----------------------------------------
         # 行 = 索，列 = 各阶段末索力。这个形状是刻意的：施工控制问的是

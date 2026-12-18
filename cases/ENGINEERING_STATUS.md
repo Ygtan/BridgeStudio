@@ -4472,3 +4472,29 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：本层只做 Midas 数据口径到 3D 实际轮位工况的显式映射，不调用 Midas
      API，不代表 Midas 本体移动荷载逐值对拍；车道中心布置必须由调用方显式提供，
      不推断横向优化或斜交车道。
+
+103. **【阶段 2 第二十五批：钢束几何与损失输入只读审计表（2026-12-18）】**
+
+     `tendon_geometry.py` 新增 `geometry_table(tendons, loss_tables=None)`，
+     并纳入 `tables(..., loss_tables=...)` 为 `tendon_geometry_table`。逐束
+     列出三维弧长 l、累计转角 θ（rad/°）、三维折角数、投影弦长、关联
+     `*PRESTRESS_LOSS` 表号与表内 THETA/X/L，并按几何计算值给出只读核对：
+     一致（全长）、x/θ 非全长或手填、l 不一致（需核对）、未关联 LOSSREF、
+     LOSSREF 表缺失、表内非有限/缺字段。表只比对几何量，不重算 σl1~σl6、
+     不改写损失表、不构成 PSC 规范合格判定。
+
+     `result_3d.tables(model)` 现在把 `model.prestress_losses` 传入
+     `tendon_geometry.tables(...)`；`report_3d` 在「钢束几何与 PSC 辅助表」
+     章按表循环挂出 `tendon_geometry_table` 并在章引言声明只读核对边界。默认
+     无 `model.tendons` 的模型仍不出表、不写 .dat，既有报告逐位不变。
+
+     验证：`cases/verify_tendon_geometry.py` 扩至 **52/52**（原 48 项 + 4 项）：
+     几何核对表值（C1 弧长/转角/折角数）与 `TendonDef` 同源且未关联损失表显示
+     未关联；几何覆盖后的 THETA/X/L 判“一致（全长）”；中间截面手填判
+     “x/θ 非全长或手填”；l 不一致判“l 不一致（需核对）”；缺表/未提供表不补零；
+     `result_3d.tables` 把 `prestress_losses` 传入并得到一致结论。既有能力
+     矩阵 393/393 保持通过。
+
+     边界：审计表只读模型输入与几何对象，不重算任何损失项、不修改
+     `prestress_losses`，也不将信息性核对写成规范合格判定；仅覆盖 3D
+     `TendonDef`+`PrestressLoss3D` 的几何输入核对，不替代 Midas/ANSYS 对拍。

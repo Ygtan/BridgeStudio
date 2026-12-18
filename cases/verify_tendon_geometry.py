@@ -209,6 +209,34 @@ def main() -> int:
     keys = ("tendon_schedule_table", "tendon_profile_table",
             "tendon_equivalence_table", "tendon_psc_table")
     checks.append(("四张辅助表齐全", all(k in tabs for k in keys)))
+    gt = tabs.get("tendon_geometry_table")
+    cv_row = next((r for r in (gt or {}).get("rows", []) if r[0] == "C1"), None)
+    checks.append(("几何核对表：三维弧长/累计转角/折角数与 TendonDef 同源",
+                   gt is not None and len(gt["rows"]) == 2 and cv_row is not None
+                   and cv_row[2] == "PARABOLIC"
+                   and abs(float(cv_row[3]) - cv.arc_length(20.0)) < 5e-4
+                   and abs(float(cv_row[4]) - 2.0 * math.atan(0.08)) < 5e-6
+                   and cv_row[6] == "0"
+                   and cv_row[-1] == "未关联 LOSSREF"))
+    cv_loss = cv.model_copy(update={"loss_ref": 1, "loss": 1.0})
+    loss3 = PrestressLoss3D(sigma_con=1395e6, mu=0.25, k=0.0015)
+    tg.apply_geometry_to_loss(cv_loss, loss3)
+    checks.append(("几何核对表：与几何覆盖后的 THETA/X/L 一致（全长）",
+                   tg.geometry_table([cv_loss], {1: loss3})["rows"][0][-1]
+                   == "一致（全长）"))
+    mid_loss = loss3.model_copy(update={"theta": loss3.theta / 2.0,
+                                        "x": loss3.x / 2.0})
+    bad_l = loss3.model_copy(update={"l": loss3.l + 1.0})
+    checks.append(("几何核对表：中间截面手填/ l 不一致分别提示，缺失表不补零",
+                   tg.geometry_table([cv_loss], {1: mid_loss})["rows"][0][-1]
+                   == "x/θ 非全长或手填"
+                   and tg.geometry_table([cv_loss], {1: bad_l})["rows"][0][-1]
+                   == "l 不一致（需核对）"
+                   and tg.geometry_table([cv_loss], {})["rows"][0][-1]
+                   == "LOSSREF 表缺失"
+                   and tg.geometry_table([cv_loss], None)["rows"][0][-1]
+                   == "未提供损失表"
+                   and loss3.theta == cv_loss.loss_geometry()["theta"]))
     checks.append(("采样表按 n_samples", len(tabs["tendon_profile_table"]["rows"]) == 10))
     psc = tabs["tendon_psc_table"]
     sigma_mpa = 9.0e5 / 1400e-6 / 1e6
@@ -243,6 +271,15 @@ def main() -> int:
     res2 = SolveResult(kind="grillage3d", stage_prestress=refs)
     tabs2 = res2.tables(model)
     checks.append(("有钢束出四表", all(k in tabs2 for k in keys)))
+    m_doc = _model()
+    m_doc.tendons = [cv_loss]
+    m_doc.prestress_losses = {1: loss3}
+    r_doc = SolveResult(kind="grillage3d", stage_prestress=refs)
+    t_doc = r_doc.tables(m_doc)
+    checks.append(("result_3d 将模型 prestress_losses 传入几何核对表",
+                   "tendon_geometry_table" in t_doc
+                   and t_doc["tendon_geometry_table"]["rows"][0][-1]
+                   == "一致（全长）"))
     dup = _model()
     dup.tendons = [st, tg.TendonDef(
         **{**st.model_dump(), "id": "S1B", "ordinal": 1})]

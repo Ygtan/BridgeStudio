@@ -2650,8 +2650,11 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             "FEM-Eigen Prestress3D 的等效荷载候选。折线/空间姿态或两端"
             "不同偏心的束会被显式拒绝，不静默拍平；候选表也不会自动写回 "
             ".dat。σpe=Pe/Ap 与平均力弹性伸长量只整理同批 Pe 与本批束参，"
-            "不是 Midas PSC 规范验算，不构成合格判定。")})
-        for _key in ("tendon_schedule_table", "tendon_profile_table",
+            "不是 Midas PSC 规范验算，不构成合格判定。三维弧长/累计转角/"
+            "折角与 *PRESTRESS_LOSS 表内 THETA/X/L 另列只读核对表：只比几何"
+            "量，不重算损失、不改写损失表。")})
+        for _key in ("tendon_schedule_table", "tendon_geometry_table",
+                     "tendon_profile_table",
                      "tendon_equivalence_table", "tendon_psc_table"):
             if _key not in tabs:
                 continue

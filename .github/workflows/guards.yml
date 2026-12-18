@@ -230,7 +230,7 @@ jobs:
       - name: 8k/9 施工工法向导守卫（既有阶段序列 + 负例 + 真跑）
         run: python cases/verify_construction_wizard.py
 
-      - name: 8l/9 钢束几何、三维转角/弧长损失联动与 PSC 辅助表守卫（线形锚点 + 候选映射 + 零污染）
+      - name: 8l/9 钢束几何、转角/弧长损失联动、几何损失审计与 PSC 辅助表守卫（线形锚点 + 候选映射 + 零污染）
         run: python cases/verify_tendon_geometry.py
 
       - name: 8m/9 FEM 内部性能基准守卫（三档规模 + 离线扫描 + 不比 Midas）

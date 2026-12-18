@@ -530,6 +530,75 @@ def equivalence_table(tendons: list[TendonDef]) -> dict[str, Any]:
     }
 
 
+def _loss_value(loss: Any, key: str) -> float | None:
+    raw = loss.get(key) if isinstance(loss, dict) else getattr(loss, key, None)
+    if raw is None:
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def geometry_table(
+    tendons: list[TendonDef],
+    loss_tables: Mapping[int, Any] | None = None,
+) -> dict[str, Any]:
+    """钢束几何与 ``*PRESTRESS_LOSS`` 几何输入对照表（只读，不重算损失）。"""
+    rows: list[list[Any]] = []
+    for t in sorted(tendons, key=lambda x: (x.stage, x.ordinal, x.id)):
+        g = t.loss_geometry()
+        status = "未关联 LOSSREF"
+        vals: tuple[float | None, float | None, float | None] = (None, None, None)
+        if t.loss_ref > 0:
+            if loss_tables is None:
+                status = "未提供损失表"
+            else:
+                lt = loss_tables.get(t.loss_ref)
+                if lt is None:
+                    status = "LOSSREF 表缺失"
+                else:
+                    vals = (_loss_value(lt, "theta"), _loss_value(lt, "x"),
+                            _loss_value(lt, "l"))
+                    if any(v is None for v in vals):
+                        status = "表内非有限/缺字段"
+                    else:
+                        vt, vx, vl = (float(vals[0]), float(vals[1]),
+                                      float(vals[2]))
+                        def _eq(a: float, b: float) -> bool:
+                            return abs(a - b) <= max(1e-5, 1e-5 * max(abs(a), abs(b)))
+                        if _eq(vt, g["theta"]) and _eq(vx, g["x"]) and _eq(vl, g["l"]):
+                            status = "一致（全长）"
+                        elif _eq(vl, g["l"]):
+                            status = "x/θ 非全长或手填"
+                        else:
+                            status = "l 不一致（需核对）"
+        rows.append([
+            t.id, f"{t.stage} / {t.ordinal}", t.profile,
+            _r(g["l"], 4), _r(g["theta"], 6), _r(g["theta_deg"], 3),
+            str(g["kink_count"]), _r(t.chord_length(), 3),
+            str(t.loss_ref) if t.loss_ref > 0 else "—",
+            _r(vals[0], 6) if vals[0] is not None else "—",
+            _r(vals[1], 4) if vals[1] is not None else "—",
+            _r(vals[2], 4) if vals[2] is not None else "—",
+            status,
+        ])
+    return {
+        "title": "钢束几何与损失表几何输入核对（只读）",
+        "headers": ["束号", "阶段/序号", "线形", "三维弧长 l (m)",
+                    "累计转角 θ (rad)", "θ (°)", "折角数", "投影弦长 (m)",
+                    "关联损失表", "表内 THETA (rad)", "表内 X (m)",
+                    "表内 L (m)", "与几何核对"],
+        "rows": rows,
+        "note": (
+            "三维弧长 l、累计转角 θ（含三维折角）与折角数按 TendonDef 解析"
+            "几何计算（张拉端起点→远端全长）；表内 THETA/X/L 来自模型 "
+            "*PRESTRESS_LOSS 输入。本表只比对几何量、不重算 σl1~σl6，也不改写"
+            "损失表；中间截面或手填值会显示“非全长或手填”，l 不同会提示核对。"),
+    }
+
+
 def psc_check_table(
     tendons: list[TendonDef],
     stage_prestress: dict[tuple[int, int], dict[str, Any]] | None = None,
@@ -581,12 +650,14 @@ def tables(
     stage_prestress: dict[tuple[int, int], dict[str, Any]] | None = None,
     *,
     n_samples: int = 21,
+    loss_tables: Mapping[int, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """统一结果表入口；空束列表返回空字典，保证默认零污染。"""
     if not tendons:
         return {}
     return {
         "tendon_schedule_table": schedule_table(tendons),
+        "tendon_geometry_table": geometry_table(tendons, loss_tables),
         "tendon_profile_table": profile_table(tendons, n_samples=n_samples),
         "tendon_equivalence_table": equivalence_table(tendons),
         "tendon_psc_table": psc_check_table(tendons, stage_prestress),
