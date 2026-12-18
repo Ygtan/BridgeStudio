@@ -4670,3 +4670,48 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      求解；2D 仅覆盖非阶段 `[PRESTRESSLOSS2D]`（`BASIS=2d_global`），3D 覆盖
      阶段 `stage prestress loss`，不替代逐阶段时变损失、真实钢束单元协同、次内力
      或设计承载力/裂缝验算；不据此提高能力矩阵 B4 等级。
+
+109. **【阶段 2 第三十一批：2D 阶段 σl2(x) 沿程分布闭环（2026-12-19）】**
+
+     承接第三十批：2D 阶段 `*STAGE_PRESTRESS LOSSREF=` 的
+     `<stem>.stage.loss.txt`（`BASIS=2d_stage`）早已在 `L2ANTI=1` 且有摩擦时写出
+     `LF/DSL2D/DSL2PEAK/BRANCH`，但此前沿程模块只认全局 `P<id>` 行。
+     `prestress_loss_profile_2d.py` 新增：`lengths_from_stage_spec(spec)` 按
+     `(阶段号, 束序号)` 读阶段束 L；`parse_stage_profile_2d(txt, lengths)` 只读
+     `STAGE<n> P<id>` 行（全局行混入即 `profile_bad_row`），复用 `_expand_rows`
+     做峰值/锚点/面积三项互核；`stage_profile_table(d)` 输出多「阶段」列的 21 点/束
+     表。`profile` 字典新增 `key=(阶段号, 束序号)`，`BRANCH` 非数值也走
+     `profile_bad_row` 不再抛异常。
+
+     `Solve2DResult` 新增 `prestress_stage_loss_profile`（默认
+     `profile_not_requested`）与 `prestress_stage_loss_profile_tables()`
+     （表键 `l2_stage_profile_table`）。`solve_2d(..., loss_profile_detail=True)`
+     对存在阶段束的模型追加 `--stage-loss-detail`，复用同一次 `example_stage.exe`
+     输出：有阶段束但无 LOSSREF/L2ANTI 时按显式中文状态拒绝；非阶段 / 阶段沿程
+     分别写入 `prestress_loss_profile` 与 `prestress_stage_loss_profile`，与
+     `loss_detail` / `stage_loss_detail` 相互独立；无阶段或无非阶段上下文只写
+     对应状态，不补零。`report_2d.build_2d_document` 新增 `l2_stage_profile` 参数
+     并在为 None 时自动消费结果，`export_html.write_2d_html` 同步输出「2D 阶段
+     σl2(x) 沿程分布」章；当一侧为 `profile_no_section` 而另一侧为 `profile_ok` 时
+     报告/HTML 不重复摆缺失上下文、也不因此冒全局章。
+
+     工作台：`l2_stage_profile_table` 纳入 `ADVANCED_TABLE_KEYS` / 「7DOF / 预应力」
+     分组，`collect_advanced_tables` 的 2D 取表口加入
+     `prestress_stage_loss_profile_tables`；`render_advanced_results` 只要有任一侧
+     `profile_ok` 就展示有效表，不因另一侧缺少上下文重复告警；两侧都失败时显示
+     去重后的中文状态。默认关闭时命令行、`.dat`、diagnostics 与报告逐字节不变。
+
+     验证：`verify_prestress_loss_profile_2d.py` 扩至 **98/98**（原 84 + 14）：
+     新增阶段模块 API / `lengths_from_stage_spec`、真样本 `profile_ok` 与阶段
+     7 列表 / 峰值 438.791 MPa、全局行不得冒充阶段行、缺 L 负例、
+     `Solve2DResult` 阶段字段/同源表、report_2d/HTML 自动成章且不冒全局章，
+     以及真实 2D 三跨阶段束 `loss_profile_detail=True` 产出 3×21=63 行、
+     独立于 `stage_loss_detail`、report_2d 自动表同源。既有
+     `verify_prestress_loss_profile_3d.py` 71/71、`cases/verify_workbench_ui.py`
+     67/67、`verify_prestress_loss_2d.py` 317/317、`verify_stage_tension_3d.py`
+     106/106、`verify_report_2d.py` 151/151、`verify_report_3d.py` 149/149、
+     `verify_capability_matrix.py` 393/393 保持通过。
+
+     边界：2D 阶段沿程表仍只是附录 G 反摩擦形状的只读设计辅助，不重算
+     lf/Δσd/峰值、不反推 L、不接 σpe/Pe、不参与求解；不实现逐阶段时变损失演化、
+     真实钢束单元—混凝土协同、次内力或设计承载力/裂缝判定。

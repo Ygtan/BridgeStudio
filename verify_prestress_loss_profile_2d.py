@@ -240,6 +240,8 @@ uw = read(ROOT / "ui_workbench.py")
 check("solve_2d 复用同一次 loss 运行并调用 lengths_from_spec/parse_profile",
       "loss_profile_detail" in s2 and "l2prof.lengths_from_spec(spec)" in s2
       and "l2prof.parse_profile" in s2
+      and "l2prof.lengths_from_stage_spec(spec)" in s2
+      and "l2prof.parse_stage_profile_2d" in s2
       and "def lengths_from_spec" in read(ROOT / "prestress_loss_profile_2d.py"))
 check("ModelDoc.solve 透传 loss_profile_detail 给 2D/3D",
       "loss_profile_detail: bool = False" in md
@@ -247,6 +249,8 @@ check("ModelDoc.solve 透传 loss_profile_detail 给 2D/3D",
 check("工作台与 2D app 接通沿程表开关",
       'wb_solver_loss_profile' in uw and 'loss_profile_detail' in wc
       and 'l2_profile_table' in wc and 'prestress_loss_profile_tables' in wc
+      and 'l2_stage_profile_table' in wc
+      and 'prestress_stage_loss_profile_tables' in wc
       and 'loss_profile_detail=' in app)
 
 res_prof = Solve2DResult(prestress_loss_profile=d_le)
@@ -300,6 +304,104 @@ if static_solver_available():
     check("真实 2D 结果 → report_2d 自动沿程表同源",
           "l2_profile_table" in rep_p.tables
           and rep_p.tables["l2_profile_table"]["rows"] == tb_p["rows"])
+
+# ---------------------------------------------------------------- 2D 阶段沿程分布
+
+print("\n[5c] 2D 阶段 σl2(x) 沿程分布（STAGE<n> P<id>）")
+_stage_lines = []
+for _ln in TXT_GT.splitlines():
+    if _ln.startswith("NPRESTRESS="):
+        _ln = _ln.replace("BASIS=2d_global", "BASIS=2d_stage")
+    elif _ln.startswith("P1 "):
+        _ln = "STAGE1 " + _ln
+    _stage_lines.append(_ln)
+TXT_STAGE = "\n".join(_stage_lines) + "\n"
+
+check("2D 阶段模块有 parse_stage_profile_2d / lengths_from_stage_spec",
+      hasattr(P, "parse_stage_profile_2d")
+      and hasattr(P, "lengths_from_stage_spec")
+      and hasattr(P, "stage_profile_table"))
+stage_len = type("S", (), {
+    "prestress_losses": {1: type("L", (), {"l": 10.0})()},
+    "stages": [type("St", (), {
+        "id": 2,
+        "prestresses": [type("Ps", (), {"loss_ref": 1})(),
+                       type("Ps", (), {"loss_ref": 0})()],
+    })()],
+})()
+check("阶段束长按 (阶段号, 束序号) 从模型读 L",
+      P.lengths_from_stage_spec(stage_len) == {(2, 1): 10.0},
+      str(P.lengths_from_stage_spec(stage_len)))
+
+d_stage = P.parse_stage_profile_2d(TXT_STAGE, {(1, 1): 10.0})
+st_tab = P.stage_profile_table(d_stage)
+check("2D 阶段真样本解析 profile_ok",
+      d_stage.get("status") == "profile_ok"
+      and d_stage["profiles"][0]["stage"] == 1
+      and d_stage["profiles"][0]["key"] == (1, 1),
+      str(d_stage.get("status")))
+check("2D 阶段表多一列阶段且 21 行",
+      st_tab is not None and len(st_tab["headers"]) == 7
+      and st_tab["headers"][0] == "阶段" and len(st_tab["rows"]) == 21,
+      "" if st_tab is None else str(st_tab["headers"]))
+check("2D 阶段表峰值与真实样本同源",
+      st_tab is not None and st_tab["rows"][0][-1] == "438.791",
+      "" if st_tab is None else st_tab["rows"][0][-1])
+check("全局 P<n> 行不得冒充阶段行",
+      P.parse_stage_profile_2d(TXT_GT, {(1, 1): 10.0}).get("status")
+      == "profile_bad_row")
+check("阶段缺 L → profile_no_length",
+      P.parse_stage_profile_2d(TXT_STAGE, {}).get("status")
+      == "profile_no_length")
+
+check("Solve2DResult 阶段沿程默认字段与只读取表口",
+      Solve2DResult().prestress_stage_loss_profile.get("status")
+      == "profile_not_requested"
+      and Solve2DResult().prestress_stage_loss_profile_tables() == {})
+res_st = Solve2DResult(prestress_stage_loss_profile=d_stage)
+check("Solve2DResult 阶段沿程表同源",
+      res_st.prestress_stage_loss_profile_tables().get(
+          "l2_stage_profile_table", {}).get("rows") == st_tab["rows"])
+rep_st = report_2d.build_2d_document(res_st, spec)
+_h1_st = [b.get("text") for b in rep_st.blocks if b.get("type") == "h1"]
+check("report_2d 自动消费 2D 阶段沿程表且不冒全局章",
+      "l2_stage_profile_table" in rep_st.tables
+      and "2D 阶段 σl2(x) 沿程分布（附录 G，设计辅助）" in _h1_st
+      and "σl2(x) 沿程分布（附录 G，设计辅助）" not in _h1_st)
+with tempfile.TemporaryDirectory(prefix="bs_l2prof2d_st_") as td:
+    hs = write_2d_html(res_st, spec, Path(td) / "st.html").read_text(
+        encoding="utf-8")
+    check("write_2d_html 请求时渲染 2D 阶段沿程章",
+          "<h2>2D 阶段 σl2(x) 沿程分布（附录 G，设计辅助）</h2>" in hs
+          and "<h2>σl2(x) 沿程分布（附录 G，设计辅助）</h2>" not in hs
+          and "438.791" in hs)
+
+if static_solver_available():
+    spec_sp = build_beam_bridge(
+        span=90.0, n_spans=3, n_elem=30, staged=True,
+        stage_tension_kN=1000.0, material="混凝土 C50",
+        udl_kN=0.0, gravity=0.0)
+    spec_sp.prestress_losses = {1: PrestressLoss2D(**cfg_l2)}
+    for _st in spec_sp.stages:
+        for _ps in _st.prestresses:
+            _ps.loss_ref = 1
+            _ps.loss = 1.0
+    r_sp = solve_2d(
+        spec_sp, out_dir=OUT_ROOT / "profile2d_stage_live",
+        dat_name="l2stageprof.dat", loss_profile_detail=True)
+    tb_sp = r_sp.prestress_stage_loss_profile_tables().get(
+        "l2_stage_profile_table")
+    check("真实 2D 阶段 solve_2d(loss_profile_detail=True) 产出 profile_ok",
+          r_sp.prestress_stage_loss_profile.get("status") == "profile_ok"
+          and tb_sp is not None and len(tb_sp["rows"]) == 63,
+          str(r_sp.prestress_stage_loss_profile.get("status")))
+    check("2D 阶段沿程独立于 stage_loss_detail",
+          r_sp.prestress_stage_loss.get("status") == "stage_not_requested")
+    rep_sp = report_2d.build_2d_document(r_sp, spec_sp)
+    check("真实 2D 阶段结果 → report_2d 阶段沿程表同源",
+          "l2_stage_profile_table" in rep_sp.tables
+          and rep_sp.tables["l2_stage_profile_table"]["rows"] == tb_sp["rows"]
+          and "l2_profile_table" not in rep_sp.tables)
 
 # ---------------------------------------------------------------- 文档口径
 

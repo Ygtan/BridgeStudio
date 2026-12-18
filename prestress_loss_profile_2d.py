@@ -3,7 +3,8 @@
 背景与铁律
 ----------
 2D 内核 `prestress_loss_output_2d.hpp` 在 opt-in `L2ANTI=1` 且存在摩擦时，
-在 `[PRESTRESSLOSS2D]` 行尾追加四个中间量：
+在全局 `[PRESTRESSLOSS2D]` 与阶段 `[PRESTRESSLOSS2D]`（`BASIS=2d_stage`）
+行尾都追加四个中间量：
 
     LF=         反向摩擦影响长度 lf (m)
     DSL2D=      Δσd = σl1(l)/l (Pa/m)，锚固端摩擦梯度
@@ -36,6 +37,9 @@ from typing import Any
 SECTION = "[PRESTRESSLOSS2D]"
 SOURCE = ("FEM-Eigen 2D [PRESTRESSLOSS2D] 段中间量 + 模型 *PRESTRESS_LOSS 的 L "
           "→ JTG 3362-2018 附录 G 两支展开")
+STAGE_SOURCE = ("FEM-Eigen 2D 阶段 [PRESTRESSLOSS2D] (<stem>.stage.loss.txt, "
+                "BASIS=2d_stage) 中间量 + 模型 *PRESTRESS_LOSS 的 L "
+                "→ JTG 3362-2018 附录 G 两支展开")
 
 NOTE = (
     "σl2(x) 沿程分布是附录 G 反摩擦（L2ANTI=1）的设计辅助表，供复核锚具回缩"
@@ -49,11 +53,13 @@ NOTE = (
 # 四个可选中间量；只在内核写出时才解析，缺一即拒绝（不补零）。
 L2_FIELDS = ("LF", "DSL2D", "DSL2PEAK", "BRANCH")
 _ROW_RE = re.compile(r"^P(\d+)\s+(.*)$")
+_STAGE_ROW_RE = re.compile(r"^STAGE(\d+)\s+P(\d+)\s+(.*)$")
 _KV_RE = re.compile(r"([A-Z][A-Z0-9_]*)=([^\s]+)")
 
 STATUS_TEXT: dict[str, str] = {
     "profile_not_requested": "本次未请求 σl2(x) 沿程分布（默认关闭），不出表、不补零。",
     "profile_unavailable": "未找到 example_mixed.exe；本次不做 σl2(x) 沿程分布，不出表、不补零。",
+    "stage_profile_unavailable": "未找到 example_stage.exe；本次不做 2D 阶段 σl2(x) 沿程分布，不出表、不补零。",
     "profile_no_section": "结果文件没有 [PRESTRESSLOSS2D] 段，无法展开沿程分布，不出表。",
     "profile_kernel_error": "内核段写出 ERROR=，无反摩擦中间量，不出表。",
     "profile_no_l2anti": "本束未启用 L2ANTI 或摩擦退化为 BRANCH=0，内核没有反摩擦中间量；直线筋全跨均匀，无沿程形状可展开，不出表、不套零。",
@@ -107,15 +113,38 @@ def lengths_from_spec(spec: Any) -> dict[int, float]:
     return out
 
 
+def lengths_from_stage_spec(spec: Any) -> dict[tuple[int, int], float]:
+    """从 ``BridgeSpec.stages[*].prestresses`` 取 ``{(阶段号, 束序号): L(m)}``。
+
+    只收 ``loss_ref>0`` 的阶段束；键与内核 ``STAGE<n> P<id>`` 行一致，
+    避免同束号跨阶段引用不同损失表时串值。
+    """
+    out: dict[tuple[int, int], float] = {}
+    tables = getattr(spec, "prestress_losses", None) or {}
+    for st in getattr(spec, "stages", None) or []:
+        sid = int(getattr(st, "id", 0) or 0)
+        for idx, ps in enumerate(getattr(st, "prestresses", None) or [], 1):
+            lref = int(getattr(ps, "loss_ref", 0) or 0)
+            if lref <= 0 or lref not in tables:
+                continue
+            try:
+                length = float(getattr(tables[lref], "l", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if length > 0.0:
+                out[(sid, idx)] = length
+    return out
+
+
 def _expand_rows(rows: list[dict[str, Any]],
                  lengths: dict[Any, float] | None,
                  n_samples: int,
                  source: str) -> dict[str, Any]:
     """把同批内核行展开为 σl2(x) 采样。
 
-    2D 入口按 ``id`` 查束长；3D 入口按 ``key=(阶段号, 束号)`` 查束长，
-    避免同束号跨阶段对应不同损失表时串值。其余口径（三项互核、采样、
-    状态文本）两维共用，公式仍只有附录 G 两支这一份。
+    2D 非阶段入口按 ``id`` 查束长；2D/3D 阶段入口按
+    ``key=(阶段号, 束号)`` 查束长，避免同束号跨阶段对应不同损失表时串值。
+    其余口径（三项互核、采样、状态文本）共用，公式仍只有附录 G 两支这一份。
     """
     profiles: list[dict[str, Any]] = []
     for r in rows:
@@ -167,7 +196,8 @@ def _expand_rows(rows: list[dict[str, Any]],
             return _fail("profile_bad_area",
                          f"P{pid} 积分={area} 与 Δσd·LF²={want_area} 不符", source)
         profiles.append({
-            "id": pid, "stage": r.get("stage"), "branch": int(branch),
+            "id": pid, "stage": r.get("stage"), "key": key,
+            "branch": int(branch),
             "lf": lf, "delta_sigma_d": dsd, "peak": peak, "length": L,
             "samples": [[x, sigma(x)] for x in xs],
         })
@@ -216,8 +246,13 @@ def parse_profile(txt: str | None, lengths: dict[int, float] | None,
         kv = dict(_KV_RE.findall(m.group(2)))
         pid = int(m.group(1))
         # 只有写了中间量的行才参与；BRANCH=0 明确拒绝。
-        if "BRANCH" in kv and float(kv["BRANCH"]) == 0.0:
-            return _fail("profile_no_l2anti", f"P{pid} BRANCH=0")
+        if "BRANCH" in kv:
+            try:
+                branch = float(kv["BRANCH"])
+            except (ValueError, TypeError):
+                return _fail("profile_bad_row", f"P{pid} BRANCH 非数值")
+            if branch == 0.0:
+                return _fail("profile_no_l2anti", f"P{pid} BRANCH=0")
         if not all(f in kv for f in L2_FIELDS):
             return _fail("profile_no_l2anti", f"P{pid} 无 L2ANTI 中间量")
         try:
@@ -231,6 +266,69 @@ def parse_profile(txt: str | None, lengths: dict[int, float] | None,
         return _fail("profile_no_l2anti", "段内没有带反摩擦中间量的束")
 
     return _expand_rows(rows, lengths, n_samples, SOURCE)
+
+
+def parse_stage_profile_2d(txt: str | None,
+                           lengths: dict[tuple[int, int], float] | None,
+                           *, n_samples: int = 21) -> dict[str, Any]:
+    """从 2D ``<stem>.stage.loss.txt`` 展开每阶段每束的 σl2(x)。
+
+    与全局 ``parse_profile`` 严格隔离：只认 ``STAGE<n> P<id>`` 行，
+    束长由 ``lengths_from_stage_spec`` 按 ``(阶段号, 束序号)`` 提供；
+    缺字段 / BRANCH=0 / 缺 L / 三项互核失败一律显式中文状态、不出表。
+    """
+    if not txt or SECTION not in txt:
+        return _fail("profile_no_section", source=STAGE_SOURCE)
+    if not lengths:
+        return _fail("profile_no_length", "阶段束长度为空", STAGE_SOURCE)
+    if not isinstance(n_samples, int) or n_samples < 2:
+        return _fail("profile_bad_row", f"n_samples={n_samples} 非法",
+                     STAGE_SOURCE)
+    lines = txt.splitlines()
+    try:
+        start = next(i for i, s in enumerate(lines) if s.strip() == SECTION)
+    except StopIteration:
+        return _fail("profile_no_section", source=STAGE_SOURCE)
+    rows: list[dict[str, Any]] = []
+    for raw in lines[start + 1:]:
+        s = raw.strip()
+        if not s:
+            continue
+        if s.startswith("["):
+            break
+        if s.startswith("ERROR="):
+            return _fail("profile_kernel_error", s[len("ERROR="):], STAGE_SOURCE)
+        if s.startswith(("NOTE=", "NPRESTRESS=")):
+            continue
+        m = _STAGE_ROW_RE.match(s)
+        if not m:
+            return _fail("profile_bad_row", s[:120], STAGE_SOURCE)
+        sid, pid = int(m.group(1)), int(m.group(2))
+        kv = dict(_KV_RE.findall(m.group(3)))
+        if "BRANCH" in kv:
+            try:
+                branch = float(kv["BRANCH"])
+            except (ValueError, TypeError):
+                return _fail("profile_bad_row",
+                             f"STAGE{sid} P{pid} BRANCH 非数值", STAGE_SOURCE)
+            if branch == 0.0:
+                return _fail("profile_no_l2anti",
+                             f"STAGE{sid} P{pid} BRANCH=0", STAGE_SOURCE)
+        if not all(f in kv for f in L2_FIELDS):
+            return _fail("profile_no_l2anti",
+                         f"STAGE{sid} P{pid} 无 L2ANTI 中间量", STAGE_SOURCE)
+        try:
+            vals = {f: float(kv[f]) for f in L2_FIELDS}
+            vals["SL2"] = float(kv["SL2"])
+        except (ValueError, TypeError):
+            return _fail("profile_bad_row",
+                         f"STAGE{sid} P{pid} 中间量非数值", STAGE_SOURCE)
+        vals.update({"id": pid, "stage": sid, "key": (sid, pid)})
+        rows.append(vals)
+    if not rows:
+        return _fail("profile_no_l2anti", "段内没有带反摩擦中间量的阶段束",
+                     STAGE_SOURCE)
+    return _expand_rows(rows, lengths, n_samples, STAGE_SOURCE)
 
 
 def profile_table(d: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -250,4 +348,26 @@ def profile_table(d: dict[str, Any] | None) -> dict[str, Any] | None:
         "headers": ["束号", "分支", "lf (m)", "L (m)", "x (m)", "σl2 (MPa)"],
         "rows": rows,
         "note": NOTE + " 来源：" + SOURCE + "。",
+    }
+
+
+def stage_profile_table(d: dict[str, Any] | None) -> dict[str, Any] | None:
+    """2D 阶段沿程表；比非阶段多一列「阶段」，状态非 profile_ok 返回 None。"""
+    if not d or d.get("status") != "profile_ok" or not d.get("profiles"):
+        return None
+    rows: list[list[str]] = []
+    for p in d["profiles"]:
+        shape = "三角形(lf≤l)" if p["branch"] == 1 else "等腰梯形(lf>l)"
+        for x, sig in p["samples"]:
+            rows.append([
+                str(p.get("stage", "—")), str(p["id"]), shape,
+                f'{p["lf"]:.3f}', f'{p["length"]:.3f}',
+                f"{x:.4f}", f"{sig / 1e6:.3f}",
+            ])
+    return {
+        "title": "2D 阶段 σl2(x) 沿程分布（JTG 3362-2018 附录 G，设计辅助）",
+        "headers": ["阶段", "束号", "分支", "lf (m)", "L (m)",
+                    "x (m)", "σl2 (MPa)"],
+        "rows": rows,
+        "note": NOTE + " 来源：" + STAGE_SOURCE + "。",
     }

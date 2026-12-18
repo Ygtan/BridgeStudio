@@ -239,6 +239,11 @@ class Solve2DResult:
     prestress_loss_profile: dict[str, Any] = field(
         default_factory=lambda: {"status": "profile_not_requested",
                                  "source": l2prof.SOURCE})
+    # 2D 阶段 σl2(x) 沿程分布（opt-in 设计辅助）：读 <stem>.stage.loss.txt 的
+    # STAGE<n> P<id> 同批中间量与阶段束 L；与非阶段沿程分布分开保管。
+    prestress_stage_loss_profile: dict[str, Any] = field(
+        default_factory=lambda: {"status": "profile_not_requested",
+                                 "source": l2prof.STAGE_SOURCE})
     # 2D 阶段分项预应力损失明细（第二十五次 opt-in）：
     # loss2d.parse_stage_loss_txt 的结果，读 <stem>.stage.loss.txt。
     # 默认 "not_requested"；与上面的非阶段段不同文件、不同 BASIS，不互相污染。
@@ -348,6 +353,11 @@ class Solve2DResult:
         """2D σl2(x) 沿程分布表：状态非 profile_ok 时为空 dict。"""
         t = l2prof.profile_table(self.prestress_loss_profile)
         return {"l2_profile_table": t} if t else {}
+
+    def prestress_stage_loss_profile_tables(self) -> dict[str, dict[str, Any]]:
+        """2D 阶段 σl2(x) 沿程分布表：状态非 profile_ok 时为空 dict。"""
+        t = l2prof.stage_profile_table(self.prestress_stage_loss_profile)
+        return {"l2_stage_profile_table": t} if t else {}
 
     def prestress_stage_loss_tables(self) -> dict[str, dict[str, Any]]:
         """2D 阶段分项损失表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
@@ -782,8 +792,11 @@ def solve_2d(
     `*PRESTRESS_LOSS` 的束长 L，按 JTG 3362-2018 附录 G 展开 σl2(x)
     沿程分布设计辅助表（`res.prestress_loss_profile_tables()` 取表）。
     不重算 lf/Δσd/峰值、不反推 L、不接入 σpe/Pe；默认 False 时不跑该
-    exe、不写 diagnostics、报告/HTML 逐字节不变。仅覆盖 2D 非阶段
-    `[PRESTRESSLOSS2D]`（`BASIS=2d_global`）。
+    exe、不写 diagnostics、报告/HTML 逐字节不变。同时覆盖 2D 非阶段
+    `[PRESTRESSLOSS2D]`（`BASIS=2d_global`）与 2D 阶段
+    `<stem>.stage.loss.txt`（`BASIS=2d_stage`，仅当存在阶段束），分别写入
+    `res.prestress_loss_profile` / `res.prestress_stage_loss_profile`，
+    两个上下文不混行、不互相补零。
 
     `stage_loss_detail=True` 时，对有施工阶段的模型给 `example_stage.exe`
     追加 `--stage-loss-detail`，只读它写出的 `<stem>.stage.loss.txt`
@@ -936,12 +949,18 @@ def solve_2d(
         # 默认同样不追加、不删除，两个开关互不依赖。
         _stage_loss_path = out / (dat_path.stem + ".stage.loss.txt")
         _stage_force_path = out / (dat_path.stem + ".stage.force.txt")
-        if stage_loss_detail and _stage_loss_path.exists():
+        _stage_has_prestresses = any(
+            getattr(st, "prestresses", None)
+            for st in (getattr(spec, "stages", None) or []))
+        _want_stage_loss = bool(
+            stage_loss_detail
+            or (loss_profile_detail and _stage_has_prestresses))
+        if _want_stage_loss and _stage_loss_path.exists():
             _stage_loss_path.unlink()   # 不读上一次求解的残留
         if stage_force_detail and _stage_force_path.exists():
             _stage_force_path.unlink()
         _flags: list[str] = []
-        if stage_loss_detail:
+        if _want_stage_loss:
             _flags.append("--stage-loss-detail")
         if stage_force_detail:
             _flags.append("--stage-prestress-force")
@@ -979,18 +998,43 @@ def solve_2d(
             _flags.append("--backward")
         _extra = (_flags or None)
         stdout = _run(exe, dat_name, out, timeout, extra_args=_extra)
-        if stage_loss_detail:
+        if _want_stage_loss:
             _src = loss2d.STAGE_SOURCE
             if not _stage_loss_path.is_file():
-                res.prestress_stage_loss = {
-                    "status": "stage_no_output", "source": _src,
-                    "stdout": (stdout or "")[-500:]}
+                if stage_loss_detail:
+                    res.prestress_stage_loss = {
+                        "status": "stage_no_output", "source": _src,
+                        "stdout": (stdout or "")[-500:]}
+                if loss_profile_detail:
+                    res.prestress_stage_loss_profile = {
+                        "status": "profile_no_section",
+                        "source": l2prof.STAGE_SOURCE, "profiles": [],
+                        "reason": f"内核未写出 {_stage_loss_path.name}"}
             else:
-                res.prestress_stage_loss = loss2d.parse_stage_loss_txt(
-                    _stage_loss_path.read_text(encoding="utf-8",
-                                               errors="replace"))
-            res.diagnostics.append(
-                loss2d.stage_status_text(res.prestress_stage_loss))
+                _stage_loss_txt = _stage_loss_path.read_text(
+                    encoding="utf-8", errors="replace")
+                if stage_loss_detail:
+                    res.prestress_stage_loss = loss2d.parse_stage_loss_txt(
+                        _stage_loss_txt)
+                if loss_profile_detail:
+                    res.prestress_stage_loss_profile = \
+                        l2prof.parse_stage_profile_2d(
+                            _stage_loss_txt,
+                            l2prof.lengths_from_stage_spec(spec),
+                            n_samples=21)
+            if stage_loss_detail:
+                res.diagnostics.append(
+                    loss2d.stage_status_text(res.prestress_stage_loss))
+            if loss_profile_detail:
+                res.diagnostics.append(l2prof.status_text(
+                    res.prestress_stage_loss_profile))
+        elif loss_profile_detail and getattr(spec, "stages", None):
+            res.prestress_stage_loss_profile = {
+                "status": "profile_no_section",
+                "source": l2prof.STAGE_SOURCE, "profiles": [],
+                "reason": "模型施工阶段没有预应力束"}
+            res.diagnostics.append(l2prof.status_text(
+                res.prestress_stage_loss_profile))
         if stage_force_detail:
             _fsrc = loss2d.FORCE_SOURCE
             if not _stage_force_path.is_file():

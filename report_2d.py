@@ -314,7 +314,8 @@ def _temperature_profile_table(spec: Any) -> dict[str, Any] | None:
 
 
 def build_2d_document(res: Any, spec: Any,
-                      *, l2_profile: dict[str, Any] | None = None) -> R.Report:
+                      *, l2_profile: dict[str, Any] | None = None,
+                      l2_stage_profile: dict[str, Any] | None = None) -> R.Report:
     """把 2D 求解结果装配成 `report_3d.Report`；四出口只读这一份。
 
     本函数**不写文件、不改 res / spec、不调内核**。章节完全由 `blocks`
@@ -323,6 +324,9 @@ def build_2d_document(res: Any, spec: Any,
     `l2_profile` 是 σl2(x) 沿程分布的 opt-in 字典（由 solve 侧用
     `prestress_loss_profile_2d.parse_profile` 解析后传入）。默认 None →
     整章不出现，既有调用零影响；非 ok 状态只给一句中文状态、不摆空表。
+    `l2_stage_profile` 是 2D 阶段沿程分布（`parse_stage_profile_2d`）；两者
+    为 None 时各自自动消费 `res.prestress_loss_profile` /
+    `res.prestress_stage_loss_profile`，默认 not_requested 时报告无痕。
     """
     title = str(getattr(spec, "title", "")
                 or getattr(res, "title", "") or "二维桥梁")
@@ -487,8 +491,11 @@ def build_2d_document(res: Any, spec: Any,
     #     默认不传 l2_profile → 整章不出现；非 ok 只给中文状态。
     if l2_profile is None:
         _res_prof = getattr(res, "prestress_loss_profile", None)
+        _stage_prof = getattr(res, "prestress_stage_loss_profile", None) or {}
         if (_res_prof
-                and _res_prof.get("status") not in (None, "profile_not_requested")):
+                and _res_prof.get("status") not in (None, "profile_not_requested")
+                and not (_res_prof.get("status") == "profile_no_section"
+                         and _stage_prof.get("status") == "profile_ok")):
             l2_profile = _res_prof
     if l2_profile is not None:
         from prestress_loss_profile_2d import (
@@ -501,6 +508,28 @@ def build_2d_document(res: Any, spec: Any,
         else:
             blocks.append({"type": "note",
                            "text": str(profile_status_text(l2_profile))})
+
+    # ⑦a′ 2D 阶段 σl2(x) 沿程分布：与全局沿程分章，只读阶段同批中间量。
+    if l2_stage_profile is None:
+        _res_sprof = getattr(res, "prestress_stage_loss_profile", None)
+        _global_prof = getattr(res, "prestress_loss_profile", None) or {}
+        if (_res_sprof
+                and _res_sprof.get("status") not in (None, "profile_not_requested")
+                and not (_res_sprof.get("status") == "profile_no_section"
+                         and _global_prof.get("status") == "profile_ok")):
+            l2_stage_profile = _res_sprof
+    if l2_stage_profile is not None:
+        from prestress_loss_profile_2d import (
+            stage_profile_table, status_text as stage_profile_status_text)
+
+        blocks.append({"type": "h1",
+                       "text": "2D 阶段 σl2(x) 沿程分布（附录 G，设计辅助）"})
+        stp2 = stage_profile_table(l2_stage_profile)
+        if stp2:
+            add("l2_stage_profile_table", stp2)
+        else:
+            blocks.append({"type": "note",
+                           "text": str(stage_profile_status_text(l2_stage_profile))})
 
     # ⑦b 2D 阶段分项预应力损失明细（第二十五次 opt-in）：独立阶段入口，
     #     与非阶段 ⑦ 不同文件 / 不同 BASIS，两章互不冒充、互不混行。

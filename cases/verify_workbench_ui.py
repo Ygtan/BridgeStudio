@@ -260,11 +260,19 @@ def main() -> int:
             return {"l2_profile_table": {"title": "沿程", "headers": ["x"],
                                         "rows": [["0"]]}}
 
+        def prestress_stage_loss_profile_tables(self):
+            return {"l2_stage_profile_table": {"title": "阶段沿程",
+                                               "headers": ["x"],
+                                               "rows": [["0"]]}}
+
     tabs2d = wc.collect_advanced_tables(Fake2D(), b2, is_3d=False)
     checks.append(("2D 高级表取车辆", "vehicle_envelope_table" in tabs2d))
     checks.append(("2D 高级表取 σl2(x) 沿程表",
                    "l2_profile_table" in tabs2d
                    and "l2_profile_table" in wc.group_tables(tabs2d).get(
+                       "7DOF / 预应力", [])
+                   and "l2_stage_profile_table" in tabs2d
+                   and "l2_stage_profile_table" in wc.group_tables(tabs2d).get(
                        "7DOF / 预应力", [])))
 
     # ---- 真实结果对象：3D 钢束几何审计 + 分项损失 ----
