@@ -1,4 +1,4 @@
-"""2D 命名作用完整状态组合的同源计算书与四出口。
+"""2D / 3D 命名作用完整状态组合的同源计算书与四出口。
 
 输入是 ``ActionCombinationResult`` 或其 JSON 字典；本模块只整理已算出的
 组合包络，不重新求解、不重算力学。输出统一 ``report_3d.Report``，复用
@@ -13,11 +13,46 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from action_combinations_2d import ACTION_COMBINATION_SCHEMA
+from action_combinations_2d import (
+    ACTION_COMBINATION_SCHEMA as ACTION_COMBINATION_SCHEMA_2D)
+from action_combinations_3d import (
+    ACTION_COMBINATION_SCHEMA as ACTION_COMBINATION_SCHEMA_3D)
 
 
 class ActionCombinationReportError(ValueError):
     pass
+
+
+_SCHEMA_INFO: dict[str, dict[str, Any]] = {
+    ACTION_COMBINATION_SCHEMA_2D: {
+        "title": "2D 命名作用完整状态组合计算书",
+        "kind": "2d_action_combination",
+        "boundaries": [
+            "当前为 2D 线性固定刚度命名作用模型；施工阶段、非线性、含 CABLE/STRUT 活动集不适用。",
+            "组合系数与规范依据以规则 basis 为准；规则模板不构成规范合格判定。",
+            "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+        ],
+    },
+    ACTION_COMBINATION_SCHEMA_3D: {
+        "title": "3D 命名作用完整状态组合计算书",
+        "kind": "3d_action_combination",
+        "boundaries": [
+            "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
+            "3D 完整状态覆盖 N/My/Vz 及对应线性应力/剪力；扭曲/Vy/Mz 未纳入。",
+            "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
+            "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+        ],
+    },
+}
+
+
+def _schema_info(data: dict[str, Any]) -> dict[str, Any]:
+    info = _SCHEMA_INFO.get(str(data.get("schema", "")))
+    if info is None:
+        supported = "/".join(sorted(_SCHEMA_INFO))
+        raise ActionCombinationReportError(
+            f"不是受支持的动作组合结果：{data.get('schema')!r}（支持 {supported}）")
+    return info
 
 
 def _as_data(result: Any) -> dict[str, Any]:
@@ -29,9 +64,7 @@ def _as_data(result: Any) -> dict[str, Any]:
         raise ActionCombinationReportError("输入必须是 ActionCombinationResult 或其 JSON 字典")
     if not isinstance(data, dict):
         raise ActionCombinationReportError("组合结果必须是对象")
-    if data.get("schema") != ACTION_COMBINATION_SCHEMA:
-        raise ActionCombinationReportError(
-            f"不是 {ACTION_COMBINATION_SCHEMA} 结果：{data.get('schema')!r}")
+    _schema_info(data)
     if not isinstance(data.get("sections"), dict) or not data["sections"]:
         raise ActionCombinationReportError("组合结果 sections 不能为空")
     if not isinstance(data.get("actions"), list) or not data["actions"]:
@@ -84,12 +117,22 @@ def action_combination_tables(
 
     action_rows: list[list[Any]] = []
     for a in data["actions"]:
-        extra = str(a.get("impact_mode", ""))
-        if not extra:
-            extra = str(a.get("description", ""))
-        else:
-            extra = f"冲击口径={extra}" + (
-                f"；{a.get('description')}" if a.get("description") else "")
+        extra_parts: list[str] = []
+        if a.get("impact_mode"):
+            extra_parts.append(f"冲击口径={a.get('impact_mode')}")
+        if a.get("load_layout"):
+            extra_parts.append(f"加载方式={a.get('load_layout')}")
+        if a.get("joint_lane_ids") is not None:
+            ids = a.get("joint_lane_ids")
+            if isinstance(ids, (list, tuple)):
+                extra_parts.append("联合车道=" + ",".join(str(x) for x in ids))
+            else:
+                extra_parts.append(f"联合车道={ids}")
+        if a.get("load_layout") == "multilane_joint" and a.get("lane_group_factor") is not None:
+            extra_parts.append(f"组系数={_num(a.get('lane_group_factor'))}")
+        if a.get("description"):
+            extra_parts.append(str(a.get("description")))
+        extra = "；".join(extra_parts)
         action_rows.append([
             str(a.get("key", "")), str(a.get("kind", "")),
             str(a.get("category", "")), str(a.get("state_count", "")), extra,
@@ -98,7 +141,7 @@ def action_combination_tables(
         "title": "命名作用与完整状态",
         "headers": ["作用", "类型", "JTG 类别", "状态数", "冲击口径/说明"],
         "rows": action_rows,
-        "note": ("每个作用的状态均为同一工况下的完整 N/My/Vz 向量；"
+        "note": ("每个作用的状态均为同一工况下的完整 N/My/Vz 向量及线性应力分量；"
                  "活载 impact_mode=exclude 表示已逐车道去除冲击，供频遇/准永久组合使用。"),
     }
 
@@ -171,13 +214,16 @@ def action_combination_tables(
 
 
 def build_action_combination_document(
-    result: Any, *, title: str = "2D 命名作用完整状态组合计算书",
+    result: Any, *, title: str | None = None,
     subtitle: str = "BridgeStudio · FEM-Eigen",
     max_control_rows: int = 1000,
 ) -> Any:
     """构造 ``report_3d.Report``（不写文件、不调内核、不重算结果）。"""
     from report_3d import Report
     data = _as_data(result)
+    info = _schema_info(data)
+    title = title or info["title"]
+    boundaries = list(data.get("boundaries") or info["boundaries"])
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)
@@ -200,11 +246,7 @@ def build_action_combination_document(
             "记录每个控制分量的真实参与状态，不把不同作用/加载位置的边际极值拼成"
             "伪并发工况。全部数值来自已完成的求解与组合结果，本报告不重新求解。")},
         {"type": "bullets", "items": [
-            str(x) for x in data.get("boundaries") or [
-                "当前为 2D 线性固定刚度命名作用模型；施工阶段、非线性、含 CABLE/STRUT 活动集不适用。",
-                "组合系数与规范依据以规则 basis 为准；规则模板不构成规范合格判定。",
-                "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
-            ]
+            str(x) for x in boundaries
         ]},
         {"type": "h1", "text": "作用与完整状态"},
         {"type": "table", "key": "action_states_table"},
@@ -215,13 +257,14 @@ def build_action_combination_document(
         {"type": "table", "key": "combination_control_table"},
         {"type": "note", "text": (
             "状态 ID 是审计入口：例如 G:base 表示永久基准状态，T_pos/T_neg 表示正/反"
-            "温差状态，Q 状态保留车道与位置来源。报告当前不自动输出设计承载力判定；"
+            "温差状态，Q 状态保留车道与位置来源（3D 联合活载可见 ML[...]）。"
+            "本报告不自动判定承载力、裂缝或正常使用限值；"
             "未验项和适用范围应由工程师按项目规范另行复核。")},
     ]
     return Report(
-        title=title, subtitle=subtitle, kind="2d_action_combination", meta=meta,
+        title=title, subtitle=subtitle, kind=info["kind"], meta=meta,
         blocks=blocks, figures={}, tables=tables,
-        diagnostics=list(data.get("boundaries") or []),
+        diagnostics=boundaries,
         fingerprint=fp,
         generated_at=_dt.datetime.now().strftime("%Y-%m-%d %H:%M"),
     )
@@ -230,7 +273,7 @@ def build_action_combination_document(
 def write_action_combination_report(
     result: Any, out_dir: str | Path, stem: str = "action_combination", *,
     pdf: bool = True, max_control_rows: int = 1000,
-    title: str = "2D 命名作用完整状态组合计算书",
+    title: str | None = None,
 ) -> dict[str, Path]:
     """写 HTML/DOCX/CSV ZIP（以及可选 PDF）；复用四出口渲染器。"""
     from report_3d import write_all

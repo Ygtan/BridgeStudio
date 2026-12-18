@@ -852,6 +852,12 @@ def solve_action_combinations_3d(
             "basis": r.basis, "use": r.use,
         } for r in rules],
         "component_scope": ["N", "My", "Vz"],
+        "boundaries": [
+            "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
+            "3D 完整状态覆盖 N/My/Vz 及对应线性应力/剪力；扭曲/Vy/Mz 未纳入。",
+            "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
+            "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+        ],
     }
     return ActionCombination3DResult(
         data=data, envelopes=envelopes,
@@ -1330,6 +1336,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                     help="各作用求解工作目录（默认输出旁 _work）")
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--max-states", type=int, default=200_000)
+    ap.add_argument("--report-dir", default=None,
+                    help="另写 HTML/DOCX/CSV 四出口计算书目录（默认不写）")
+    ap.add_argument("--report-stem", default="action_combination_3d")
+    ap.add_argument("--report-pdf", action="store_true",
+                    help="计算书额外生成 PDF（需要本机浏览器）")
+    ap.add_argument("--report-max-rows", type=int, default=1000)
     args = ap.parse_args(argv)
     out = Path(args.output)
     work = (Path(args.work_dir) if args.work_dir else
@@ -1337,6 +1349,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     try:
         result = run_action_project_3d(
             args.project, work, out, timeout=args.timeout, max_states=args.max_states)
+        if args.report_dir:
+            from action_combination_report import write_action_combination_report
+            paths = write_action_combination_report(
+                result, args.report_dir, stem=args.report_stem,
+                pdf=args.report_pdf, max_control_rows=args.report_max_rows)
+            print("已写出计算书：" + "，".join(f"{k}={v}" for k, v in paths.items()))
     except (OSError, UnicodeError, json.JSONDecodeError, RuntimeError,
             ActionCombination3DError, ValueError) as exc:
         print(f"失败：{type(exc).__name__}: {exc}")

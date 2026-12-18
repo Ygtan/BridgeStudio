@@ -115,7 +115,7 @@ def main() -> int:
         bad_rejected = False
     except ACR.ActionCombinationReportError:
         bad_rejected = True
-    check("非 action_combination_2d 结果显式拒绝", bad_rejected)
+    check("不受支持的组合结果 schema 显式拒绝", bad_rejected)
 
     bad_cases = [n for n, ok in CHECKS if not ok]
     for n, ok in CHECKS:

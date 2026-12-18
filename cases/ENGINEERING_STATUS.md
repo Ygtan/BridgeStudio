@@ -4198,3 +4198,29 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
     边界：仍为单阶段固定线性 BEAM 作用组合；模板不改变 2D 侧系数与行为，
     3D 组合计算书四出口与设计承载力/裂缝验算联动仍留后续。
+
+94. **【阶段 2 第十六批：3D 命名作用组合计算书四出口（2026-12-18）】**
+
+    `action_combination_report.py` 从仅 2D 扩展为同时识别
+    `bridgestudio.action_combination_2d` 与 `action_combination_3d`；按输入
+    schema 自动选择标题（“3D 命名作用完整状态组合计算书”）、`kind=
+    3d_action_combination`、默认边界与报告元数据。四张同源表继续为作用与
+    完整状态、最终系数、规范依据、逐梁端控制结果；3D 作用表额外保留
+    `impact_mode`、`load_layout`、`joint_lane_ids`、`lane_group_factor` 与
+    `ML[...]` 真实状态 ID，控制表仍逐分量保留同一完整状态的 G/T/S/L/Q 来源。
+    报告只消费既有结果，不调求解器、不重算力学、不把 basis 当合格判定。
+
+    `action_combinations_3d.py` CLI 新增 `--report-dir`、`--report-stem`、
+    `--report-pdf`、`--report-max-rows`；一次真跑可原子写结果 JSON 并复用
+    `report_3d.write_all` 输出 HTML/DOCX/CSV ZIP，PDF 仍为显式 opt-in。报告
+    控制表始终带“不自动判定承载力、裂缝或正常使用限值”的固定说明，限行时
+    标明完整结果见 JSON。
+
+    验证：新增 `cases/verify_action_combination_report_3d.py` 离线 **12/12**、
+    本机真跑 **14/14**，覆盖四表元数据、系数/basis、ML 状态 ID、指纹稳定、
+    HTML 不含“校核完成/验算通过”、限行、HTML/DOCX/CSV ZIP、CSV 独立分表与
+    真实 CLI 一次产出。既有 `cases/verify_action_combination_report.py`
+    仍 **12/12**，能力矩阵 **391/391**。
+
+    边界：3D 计算书只整理已算出的组合包络；不含设计承载力/裂缝验算判定，
+    不代表 Midas/ANSYS 对拍完成，也不改变单阶段固定线性 BEAM 的求解边界。
