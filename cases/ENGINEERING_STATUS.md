@@ -4526,3 +4526,26 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：只读比对 2D 控制点线形几何与损失表 THETA/X/L，不重算任何损失项、
      不修改损失表、不构成规范合格判定；未把 E1/E2/F 快捷束近似反推成控制点
      线形，也不替代 Midas/ANSYS 对拍。
+
+105. **【阶段 2 第二十七批：2D 阶段分项损失与有效预加力工作台入口（2026-12-18）】**
+
+     `app.py` 补齐此前 `ModelDoc.solve`/`solve_2d` 已有、界面未接通的
+     2D 阶段预应力明细入口：新增默认关闭的复选框
+     `stage_loss2ddetail_opt`（→ `stage_loss_2d_detail=_stage_loss2d_on`）与
+     `stage_force2ddetail_opt`（→ `stage_force_2d_detail=_stage_force2d_on`）；
+     `st.session_state.solve2d` 与结果过期判断纳入 `stageloss2ddetail` /
+     `stageforce2ddetail`。结果区在 `stage_ok` 时展示
+     `prestress_stage_loss_tables()`，在 `force_ok` 时展示
+     `prestress_stage_force_tables()`；非成功状态调用对应中文状态函数告警，
+     不补零、不伪造表。两项是不同结果文件/段（`.stage.loss.txt` 与
+     `.stage.force.txt`），互不依赖、可同时开启；默认全关时命令行、输出
+     文件、诊断与报告保持逐字节不变。
+
+     验证：`verify_prestress_loss_2d.py` 扩至 **313/313**（原 309 项 + 4 项）：在
+     既有 FE 段/解析/四出口回归之上新增 app 接线断言——阶段损失开关与
+     `doc.solve` 参数、结果区阶段损失表与过期判断、阶段有效预加力开关与
+     `doc.solve` 参数、结果区阶段有效预加力表与过期判断。既有
+     `verify_report_2d.py` 151/151、能力矩阵 393/393 与能力矩阵守卫保持通过。
+
+     边界：界面只负责开关透传与只读展示；σl1~σl6/σpe/Pe 均由内核结果段解析，
+     Python 不重算、不反推、不补零；默认关闭不影响任何既有算例。

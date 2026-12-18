@@ -634,6 +634,14 @@ def stage_loss_contract() -> None:
           "stage_loss_2d_detail: bool = False" in md
           and "stage_loss_detail=bool(stage_loss_2d_detail)" in md)
     check("报告挂阶段损失表", "prestress_stage_loss_table" in read(ROOT / "report_2d.py"))
+    app = read(ROOT / "app.py")
+    check("app.py 增 2D 阶段损失开关并传给 doc.solve",
+          'key="stage_loss2ddetail_opt"' in app
+          and "stage_loss_2d_detail=_stage_loss2d_on" in app)
+    check("app.py 结果区展示阶段损失表并纳入过期判断",
+          "prestress_stage_loss_tables" in app
+          and '"stageloss2ddetail"' in app
+          and "_psl2.get(\"status\") != \"stage_ok\"" in app)
 
     # --- 文档 / 矩阵仍锁 P ---
     fe_log = read(FE / "CHANGELOG.md")
@@ -814,6 +822,14 @@ def force_contract() -> None:
           "prestress_stage_force_table" in rp
           and "2D 阶段有效预加力明细" in rp)
     check("报告写明 PE=P·loss 只读解析", "只读解析、不重算" in rp)
+    app = read(ROOT / "app.py")
+    check("app.py 增 2D 阶段有效预加力开关并传给 doc.solve",
+          'key="stage_force2ddetail_opt"' in app
+          and "stage_force_2d_detail=_stage_force2d_on" in app)
+    check("app.py 结果区展示阶段有效预加力表并纳入过期判断",
+          "prestress_stage_force_tables" in app
+          and '"stageforce2ddetail"' in app
+          and "_psf2.get(\"status\") != \"force_ok\"" in app)
 
     # --- 文档 ---
     fe_log = read(FE / "CHANGELOG.md")

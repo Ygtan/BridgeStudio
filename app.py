@@ -955,6 +955,21 @@ if doc.kind != "beam" and _cap.get("solve2d"):
             doc.model.prestresses = []
             st.error(f"2D 分项损失参数无效：{_le}")
 
+    # 2D 阶段预应力明细（opt-in）：与上面的非阶段损失严格隔离，两个开关
+    # 各自触发 example_stage.exe 的独立结果段，默认关闭时命令行/产物不变。
+    _stage_loss2d_on = st.checkbox(
+        "同时输出 2D 阶段分项预应力损失明细（默认关闭，需阶段 LOSSREF 束）",
+        value=False, key="stage_loss2ddetail_opt",
+        help="只对带施工阶段且阶段束引用 *PRESTRESS_LOSS 表（*STAGE_PRESTRESS ... "
+             "LOSSREF=）的模型追加 --stage-loss-detail，读取 BASIS=2d_stage 段；"
+             "Python 只解析 σl1~σl6/σpe，不重算、不补零。与非阶段损失表不同文件。")
+    _stage_force2d_on = st.checkbox(
+        "同时输出 2D 阶段有效预加力明细（默认关闭，需阶段预应力）",
+        value=False, key="stage_force2ddetail_opt",
+        help="对带施工阶段预应力的模型追加 --stage-prestress-force，读取 "
+             "[PRESTRESSFORCE2D]（STAGE<n> P<id> PE=P·loss）；Python 只解析、"
+             "不反推索力、不补零；与阶段损失段不同文件，可同时开启。")
+
     # 2D 内层 Newton 逐迭代过程量（第十一次 opt-in）：不需要新模型参数，
     # 但必须模型本身显式声明 *ANALYSIS TYPE=NONLINEAR；线性模型只给中文
     # 「不做」，绝不为了出表而把分析类型偷偷改成非线性。
@@ -1174,6 +1189,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                    strength_2d=_strength2d_on,
                                    modal_2d_detail=_modal2d_detail_on,
                                    loss_2d_detail=_loss2d_on,
+                                   stage_loss_2d_detail=_stage_loss2d_on,
+                                   stage_force_2d_detail=_stage_force2d_on,
                                    newton_2d_detail=_newton2d_on,
                                    capacity_2d=_capacity2d_on,
                                    axial_capacity_2d=_axial2d_on,
@@ -1189,6 +1206,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                             "strength2d": _strength2d_on,
                                             "loss2ddetail": _loss2d_on,
                                             "loss2dcfg": _loss2d_cfg,
+                                            "stageloss2ddetail": _stage_loss2d_on,
+                                            "stageforce2ddetail": _stage_force2d_on,
                                             "profile2d": _tendon_profile_text,
                                             "profile2dautoloss": _tendon_profile_auto_loss,
                                             "newton2ddetail": _newton2d_on,
@@ -1218,6 +1237,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  or bool(_s2d.get("strength2d", False)) != _strength2d_on
                  or bool(_s2d.get("loss2ddetail", False)) != _loss2d_on
                  or str(_s2d.get("loss2dcfg", "")) != _loss2d_cfg
+                 or bool(_s2d.get("stageloss2ddetail", False)) != _stage_loss2d_on
+                 or bool(_s2d.get("stageforce2ddetail", False)) != _stage_force2d_on
                  or str(_s2d.get("profile2d", "")) != _tendon_profile_text
                  or bool(_s2d.get("profile2dautoloss", False)) != _tendon_profile_auto_loss
                  or bool(_s2d.get("newton2ddetail", False)) != _newton2d_on
@@ -1332,6 +1353,38 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 st.warning(loss2d_status_text(_l2))
             else:
                 st.caption(loss2d_status_text(_l2))
+        if _stage_loss2d_on:
+            from prestress_loss_2d import stage_status_text as stage_loss2d_status_text
+
+            _psl2 = getattr(_r2d, "prestress_stage_loss", None) or {}
+            _pst2 = getattr(_r2d, "prestress_stage_loss_tables", lambda: {})()
+            st.markdown("**2D 阶段分项预应力损失明细**")
+            for _t in _pst2.values():
+                st.markdown(
+                    "| " + " | ".join(_t["headers"]) + " |\n|"
+                    + "---|" * len(_t["headers"]) + "\n"
+                    + "\n".join("| " + " | ".join(r) + " |" for r in _t["rows"]))
+                st.caption(_t["note"])
+            if _psl2.get("status") != "stage_ok":
+                st.warning(stage_loss2d_status_text(_psl2))
+            else:
+                st.caption(stage_loss2d_status_text(_psl2))
+        if _stage_force2d_on:
+            from prestress_loss_2d import force_status_text as stage_force2d_status_text
+
+            _psf2 = getattr(_r2d, "prestress_stage_force", None) or {}
+            _pft2 = getattr(_r2d, "prestress_stage_force_tables", lambda: {})()
+            st.markdown("**2D 阶段有效预加力明细**")
+            for _t in _pft2.values():
+                st.markdown(
+                    "| " + " | ".join(_t["headers"]) + " |\n|"
+                    + "---|" * len(_t["headers"]) + "\n"
+                    + "\n".join("| " + " | ".join(r) + " |" for r in _t["rows"]))
+                st.caption(_t["note"])
+            if _psf2.get("status") != "force_ok":
+                st.warning(stage_force2d_status_text(_psf2))
+            else:
+                st.caption(stage_force2d_status_text(_psf2))
         if _newton2d_on:
             from newton_2d import status_text as newton2d_status_text
 
