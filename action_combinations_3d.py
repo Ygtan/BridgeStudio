@@ -1,0 +1,650 @@
+"""3D 命名作用工况与完整状态组合（固定线性梁格，opt-in）。
+
+把“一次成桥的 3D 线性 BEAM 基准 + 永久作用”与命名温度折线、支座沉降、
+附加节点荷载和显式线车道活载分别求解，利用线弹性叠加隔离每个可变作用，
+再交给 ``load_combination.combine_rules`` 在 ``N / My / Vz`` 及由同一截面
+换算的线性应力分量上做完整状态组合。
+
+边界：当前只支持恰好一个一次成桥阶段、全部单元激活的线性 BEAM 模型；
+不含多阶段时变/徐变/收缩/预应力/索张拉、CABLE/STRUT、K0 或非线性路径。
+3D 阶段求解目前不消费 *ELEMENT_LOAD / *GRAVITY / *SELF_WEIGHT，附加荷载
+仅接受已折算的 ``NodalLoad3D``。组合系数仍由调用方显式给出并填写 basis。
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Mapping, Sequence, Union
+
+from artifact_lineage import atomic_write_text
+from load_combination import (CombinationRule, CombinedEnvelope, EffectState,
+                              combine_rules)
+
+ACTION_COMBINATION_SCHEMA = "bridgestudio.action_combination_3d"
+ACTION_COMBINATION_VERSION = 1
+ACTION_BASIS = "linear_elastic_3d_action_superposition"
+LIVE_IMPACT_MODES = frozenset({"include", "exclude"})
+
+
+class ActionCombination3DError(ValueError):
+    """3D 命名作用定义、模型前提或结果不自洽；不静默补零或近似。"""
+
+
+@dataclass(frozen=True)
+class TemperatureProfileCase3D:
+    """同一温度作用下的一个完整状态（如正温差/反温差）。
+
+    ``elements=None`` / ``"AUTO"`` 沿用 3D 温度入口的默认选择器（优先带
+    ``temp_section`` 的梁格纵梁）；显式 ``"ALL"`` 才会施加到所有 BEAM，
+    包括横梁。
+    """
+
+    state_id: str
+    values: Mapping[str, Any]
+    elements: str | None = None
+
+
+@dataclass(frozen=True)
+class TemperatureAction3D:
+    key: str
+    cases: tuple[TemperatureProfileCase3D, ...]
+    description: str = ""
+    category: str = "temperature"
+
+
+@dataclass(frozen=True)
+class SettlementCase3D:
+    """一个支座沉降布置；键为 (node, dof)，值为相对基准的位移增量。"""
+
+    state_id: str
+    boundary_values: Mapping[tuple[int, int], float]
+
+
+@dataclass(frozen=True)
+class SettlementAction3D:
+    key: str
+    cases: tuple[SettlementCase3D, ...]
+    description: str = ""
+    category: str = "settlement_concrete"
+
+
+@dataclass(frozen=True)
+class NodalLoadCase3D:
+    """在永久作用基准上追加的节点荷载完整状态。"""
+
+    state_id: str
+    nodal_loads: tuple[Any, ...]
+
+
+@dataclass(frozen=True)
+class LoadDeltaAction3D:
+    key: str
+    cases: tuple[NodalLoadCase3D, ...]
+    description: str = ""
+    category: str = "other"
+
+
+@dataclass(frozen=True)
+class LiveLoadAction3D:
+    """模型线车道活载；空 lanes 使用基准模型车道。
+
+    ``joint_lane_ids=None`` 时按每条车道分别生成候选完整状态（单车道最不利
+    包络口径）；给出车道号集合时调用多车道联合加载并乘显式
+    ``lane_group_factor``。
+    """
+
+    key: str = "Q"
+    lanes: tuple[Any, ...] = ()
+    description: str = ""
+    category: str = "vehicle"
+    impact_mode: str = "include"
+    joint_lane_ids: tuple[int, ...] | None = None
+    lane_group_factor: float = 1.0
+
+
+VariableAction3D = Union[
+    TemperatureAction3D, SettlementAction3D, LoadDeltaAction3D, LiveLoadAction3D
+]
+
+
+@dataclass
+class ActionCombination3DResult:
+    """3D 组合结果；``data`` 可直接序列化，另外保留各作用状态供审计/复算。"""
+
+    data: dict[str, Any]
+    envelopes: dict[tuple[int, str], dict[str, CombinedEnvelope]] = field(default_factory=dict)
+    permanent_states: dict[tuple[int, str], list[EffectState]] = field(default_factory=dict)
+    action_states: dict[str, dict[tuple[int, str], list[EffectState]]] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return copy.deepcopy(self.data)
+
+
+def _kind_value(kind: Any) -> str:
+    return str(getattr(kind, "value", kind)).upper()
+
+
+def _elem_kind_map(spec: Any) -> dict[int, str]:
+    return {int(t.id): _kind_value(t.kind) for t in getattr(spec, "etypes", []) or []}
+
+
+def _section_for_elem(spec: Any, elem_id: int) -> Any:
+    et_by_id = {int(t.id): t for t in getattr(spec, "etypes", []) or []}
+    real_by_id = {int(r.id): r for r in getattr(spec, "reals", []) or []}
+    for e in getattr(spec, "elements", []) or []:
+        if int(e.id) == elem_id:
+            et = et_by_id.get(int(e.etype))
+            if et is not None and int(et.real) in real_by_id:
+                return real_by_id[int(et.real)]
+            break
+    raise ActionCombination3DError(f"找不到单元 {elem_id} 的实常数截面")
+
+
+def _section_values(section: Any) -> tuple[float, float, float, float]:
+    A = float(getattr(section, "A", 0.0) or 0.0)
+    WT = float(getattr(section, "WT", 0.0) or 0.0)
+    WB = float(getattr(section, "WB", 0.0) or 0.0)
+    AW = float(getattr(section, "AW", 0.0) or 0.0)
+    if not (A > 0.0 and math.isfinite(A)):
+        raise ActionCombination3DError("实常数面积 A 必须为正的有限数")
+    if WT < 0.0 or WB < 0.0 or AW < 0.0 or not all(
+            math.isfinite(v) for v in (WT, WB, AW)):
+        raise ActionCombination3DError("WT/WB/AW 必须是非负有限数")
+    return A, WT, WB, AW
+
+
+def _section_functionals(section: Any) -> dict[str, tuple[float, float, float]]:
+    """影响线法生成候选状态所需的线性泛函（N, My, Vz 顺序）。"""
+    A, WT, WB, AW = _section_values(section)
+    out: dict[str, tuple[float, float, float]] = {
+        "N": (1.0, 0.0, 0.0),
+        "My": (0.0, 1.0, 0.0),
+        "Vz": (0.0, 0.0, 1.0),
+    }
+    if WT > 0.0 or WB > 0.0:
+        wt = WT if WT > 0.0 else WB
+        wb = WB if WB > 0.0 else WT
+        out["sigma_top"] = (1.0 / A, -1.0 / wt, 0.0)
+        out["sigma_bot"] = (1.0 / A, 1.0 / wb, 0.0)
+    else:
+        out["sigma_axial"] = (1.0 / A, 0.0, 0.0)
+    if AW > 0.0:
+        out["signed_shear"] = (0.0, 0.0, 1.0 / AW)
+    return out
+
+
+def _effect_state(section: Any, raw: Mapping[str, float], state_id: str) -> EffectState:
+    A, WT, WB, AW = _section_values(section)
+    try:
+        N = float(raw["N"])
+        My = float(raw["My"])
+        Vz = float(raw["Vz"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ActionCombination3DError(f"状态 {state_id} 缺 N/My/Vz 完整向量") from exc
+    if not all(math.isfinite(v) for v in (N, My, Vz)):
+        raise ActionCombination3DError(f"状态 {state_id} 的 N/My/Vz 含非有限值")
+    comps: dict[str, float] = {"N": N, "My": My, "Vz": Vz}
+    if WT > 0.0 or WB > 0.0:
+        wt = WT if WT > 0.0 else WB
+        wb = WB if WB > 0.0 else WT
+        comps["sigma_top_pa"] = N / A - My / wt
+        comps["sigma_bot_pa"] = N / A + My / wb
+    else:
+        comps["sigma_axial_pa"] = N / A
+    if AW > 0.0:
+        comps["signed_shear_pa"] = Vz / AW
+    return EffectState(state_id, comps)
+
+
+def _validate_case_ids(cases: Sequence[Any], label: str) -> None:
+    if not cases:
+        raise ActionCombination3DError(f"{label} 至少需要一个完整状态")
+    ids = [str(getattr(c, "state_id", "")).strip() for c in cases]
+    if any(not sid for sid in ids):
+        raise ActionCombination3DError(f"{label} 的 state_id 不能为空")
+    if len(ids) != len(set(ids)):
+        raise ActionCombination3DError(f"{label} 的 state_id 重复")
+
+
+def _validate_base_spec(spec: Any) -> None:
+    if not hasattr(spec, "stages") or not hasattr(spec, "elements"):
+        raise ActionCombination3DError("permanent_spec 必须是 ModelSpec3D")
+    stages = list(getattr(spec, "stages", []) or [])
+    if len(stages) != 1:
+        raise ActionCombination3DError(
+            "3D 命名作用编排当前只支持恰好 1 个一次成桥阶段的固定线性梁格；"
+            f"当前阶段数 {len(stages)}，多阶段/时变模型请走既有施工阶段链")
+    st = stages[0]
+    all_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
+    if st.deactivate or set(st.activate) != all_ids:
+        raise ActionCombination3DError(
+            "3D 命名作用编排要求单阶段激活全部单元且无钝化；"
+            "部分激活/拆索/施工阶段模型不按单次成桥线性系统处理")
+    if st.tensions or st.unstrained or st.prestress or st.ce_constants:
+        raise ActionCombination3DError(
+            "3D 命名作用编排不支持索张拉、预应力束或阶段 CE 覆盖；"
+            "这些作用尚未纳入固定线性叠加边界")
+    if st.creep_dphi or st.time:
+        raise ActionCombination3DError(
+            "3D 命名作用编排不支持阶段徐变/龄期时变；请使用非时变固定线性模型")
+    if getattr(spec, "cable_bridge", None) is not None:
+        raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
+    if getattr(spec, "tendons", None):
+        raise ActionCombination3DError("3D 命名作用编排不消费 Python-only 钢束对象 tendons")
+    if getattr(spec, "plate_cases", None):
+        raise ActionCombination3DError("3D 命名作用编排不支持板壳专项 plate_cases")
+    if any(float(getattr(spec, k, 0.0) or 0.0) != 0.0
+           for k in ("creep_phi", "creep_phi0", "creep_rh",
+                     "shrinkage_ts", "shrinkage_ecs")) or getattr(
+                         spec, "k0_creep_couple", False):
+        raise ActionCombination3DError(
+            "3D 命名作用编排不支持徐变/收缩/K0 耦合；这些模型不是固定弹性叠加系统")
+
+    kinds = _elem_kind_map(spec)
+    bad = sorted({kind for e in getattr(spec, "elements", []) or []
+                  for kind in [kinds.get(int(e.etype), "?")]
+                  if kind != "BEAM"})
+    if bad:
+        raise ActionCombination3DError(
+            "3D 命名作用编排当前仅支持固定线性 BEAM 单元；检测到 " + "/".join(bad))
+    if not all_ids:
+        raise ActionCombination3DError("3D 模型没有 BEAM 单元")
+    if any(float(getattr(e, "k0y", 0.0) or 0.0) != 0.0
+           or float(getattr(e, "k0z", 0.0) or 0.0) != 0.0
+           for e in getattr(spec, "elements", []) or []):
+        raise ActionCombination3DError(
+            "3D 命名作用编排不支持 K0Y/K0Z 无应力曲率；请使用无初始曲率的固定线性模型")
+
+    if getattr(spec, "elem_loads", None) or getattr(spec, "self_weights", None) \
+            or any(float(v or 0.0) != 0.0 for v in getattr(spec, "gravity", ()) or ()):
+        raise ActionCombination3DError(
+            "3D 阶段求解不消费 *ELEMENT_LOAD / *GRAVITY / *SELF_WEIGHT；"
+            "请先把分布荷载折算成阶段 NodalLoad3D 再进入命名作用组合")
+
+    if (getattr(spec, "uniform_temperature", None) not in (None, 0.0)
+            or getattr(spec, "element_temperatures", None)
+            or getattr(spec, "temp_profiles", None)
+            or any(getattr(s, "temp_profiles", None) for s in stages)):
+        raise ActionCombination3DError(
+            "基准模型含温度荷载；请把温度放入 TemperatureAction3D，"
+            "避免与永久基准重复计入")
+    for b in getattr(spec, "boundaries", []) or []:
+        if float(getattr(b, "value", 0.0) or 0.0) != 0.0:
+            raise ActionCombination3DError(
+                "基准模型已有非零支座位移；请把支座沉降放入 SettlementAction3D，"
+                "以保证每个可变作用由零基准相对求解")
+
+
+def _clean_base(spec: Any) -> Any:
+    """只保留单阶段永久作用；清空活载、温度等可变输入。"""
+    base = copy.deepcopy(spec)
+    base.lanes = []
+    base.influences = []
+    base.lane_surface = None
+    base.loads = []
+    base.temp_profiles = []
+    base.uniform_temperature = None
+    base.element_temperatures = []
+    for st in base.stages:
+        st.temp_profiles = []
+    return base
+
+
+def _solve_variant(spec: Any, out_dir: Path, stem: str, timeout: float) -> Any:
+    from fem_eigen_3d import solve_3d
+    return solve_3d(spec, out_dir=out_dir, dat_name=f"{stem}.dat", timeout=timeout)
+
+
+def _delta_from_base(base_res: Any, variant_res: Any,
+                     section: tuple[int, str]) -> dict[str, float]:
+    base_beam = base_res.get("final_beam", {})
+    var_beam = variant_res.get("final_beam", {})
+    if section not in base_beam or section not in var_beam:
+        raise ActionCombination3DError(f"3D 作用求解结果缺少截面 {section}")
+    a = base_beam[section]
+    b = var_beam[section]
+    try:
+        return {c: float(b[c]) - float(a[c]) for c in ("N", "My", "Vz")}
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ActionCombination3DError(
+            f"截面 {section} 的成桥态梁端结果缺 N/My/Vz") from exc
+
+
+def _apply_settlement_deltas(spec: Any,
+                            boundary_values: Mapping[tuple[int, int], float]) -> None:
+    """把支座沉降增量施加到现有 BOUNDARY，并拆开跨多个自由度共值的约束。
+
+    ``*BOUNDARY`` 的区间写法会给同一区间内每个自由度写入同一个 ``value``。
+    若原模型是 ``2-3`` 共用约束而只沉降竖向 dof=3，直接把 value 加到原行会
+    连带产生横向强制位移。因此只有当整个区间得到同一增量时才保留区间行，
+    否则按自由度拆成独立的单自由度 ``Boundary3D``（保留原 ``k``）。
+    """
+    if not boundary_values:
+        raise ActionCombination3DError("沉降状态的 boundary_values 不能为空")
+    from model_spec_3d import Boundary3D
+
+    req: dict[tuple[int, int], float] = {}
+    for raw_key, raw_delta in boundary_values.items():
+        try:
+            node, dof = raw_key
+            node, dof = int(node), int(dof)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError(
+                f"沉降键 {raw_key!r} 必须为 (node, dof)") from exc
+        if not (1 <= dof <= 6):
+            raise ActionCombination3DError(f"沉降自由度 dof={dof} 越界（应为 1~6）")
+        try:
+            delta = float(raw_delta)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError(f"沉降 ({node}, dof={dof}) 增量非数值") from exc
+        if not math.isfinite(delta):
+            raise ActionCombination3DError(f"沉降 ({node}, dof={dof}) 增量必须为有限数")
+        if (node, dof) in req:
+            raise ActionCombination3DError(f"沉降 ({node}, dof={dof}) 重复")
+        req[(node, dof)] = delta
+
+    node_ids = {int(n.id) for n in getattr(spec, "nodes", []) or []}
+    old = list(getattr(spec, "boundaries", []) or [])
+    for node, dof in req:
+        if node not in node_ids:
+            raise ActionCombination3DError(f"沉降引用了不存在的节点 {node}")
+        hits = [b for b in old
+                if int(b.node) == node and int(b.dofs[0]) <= dof <= int(b.dofs[1])]
+        if len(hits) != 1:
+            raise ActionCombination3DError(
+                f"支座沉降 ({node}, dof={dof}) 必须唯一对应一条现有 *BOUNDARY，"
+                f"当前命中 {len(hits)} 条")
+
+    new_bounds: list[Any] = []
+    for b in old:
+        lo, hi = int(b.dofs[0]), int(b.dofs[1])
+        rel = {dof: delta for (node, dof), delta in req.items()
+               if node == int(b.node) and lo <= dof <= hi}
+        if not rel:
+            new_bounds.append(b)
+            continue
+        if len(rel) == (hi - lo + 1) and len(set(rel.values())) == 1:
+            b.value = float(b.value or 0.0) + next(iter(rel.values()))
+            new_bounds.append(b)
+            continue
+        for dof in range(lo, hi + 1):
+            new_bounds.append(Boundary3D(
+                node=b.node, dofs=(dof, dof),
+                value=float(b.value or 0.0) + float(rel.get(dof, 0.0)),
+                k=b.k))
+    spec.boundaries = new_bounds
+
+
+def _add_nodal_loads(spec: Any, loads: Sequence[Any]) -> None:
+    from model_spec_3d import ElemLoad3D, NodalLoad3D
+
+    node_ids = {int(n.id) for n in getattr(spec, "nodes", []) or []}
+    for raw in loads:
+        if isinstance(raw, ElemLoad3D):
+            raise ActionCombination3DError(
+                "3D 阶段求解不支持 *ELEMENT_LOAD；请先把分布荷载折算成 NodalLoad3D")
+        try:
+            ld = raw if isinstance(raw, NodalLoad3D) else NodalLoad3D.model_validate(raw)
+        except Exception as exc:  # noqa: BLE001 - 统一转成领域错误
+            raise ActionCombination3DError(f"附加节点荷载格式非法：{exc}") from exc
+        if int(ld.node) not in node_ids:
+            raise ActionCombination3DError(f"附加节点荷载引用不存在节点 {ld.node}")
+        if not (1 <= int(ld.dof) <= 6):
+            raise ActionCombination3DError(f"附加节点荷载 dof={ld.dof} 越界（应为 1~6）")
+        if not math.isfinite(float(ld.value)):
+            raise ActionCombination3DError(f"附加节点荷载 {ld.node}/{ld.dof} 非有限")
+        spec.stages[0].loads.append(ld)
+
+
+def _action_category(action: VariableAction3D) -> str:
+    return str(getattr(action, "category", "") or "").strip().lower()
+
+
+def combine_section_action_states_3d(
+    permanent: Sequence[EffectState],
+    variable: Mapping[str, Sequence[EffectState]],
+    rules: Sequence[CombinationRule],
+    *,
+    max_states: int = 200_000,
+) -> dict[str, CombinedEnvelope]:
+    """纯组合函数：对一个 3D 梁端截面的完整状态集执行组合规则。"""
+    envs = combine_rules(
+        {"G": list(permanent)}, {k: list(v) for k, v in variable.items()},
+        rules, max_states=max_states)
+    return {env.rule.key: env for env in envs}
+
+
+def solve_action_combinations_3d(
+    permanent_spec: Any,
+    actions: Sequence[VariableAction3D],
+    rules: Sequence[CombinationRule],
+    out_dir: str | Path,
+    *,
+    timeout: float = 120.0,
+    max_states: int = 200_000,
+) -> ActionCombination3DResult:
+    """求解永久基准与各命名可变作用，返回逐梁端的完整状态组合结果。"""
+    import live_state_concurrent as lsc
+    from fem_eigen_3d import solve_live_state_influences
+    from temperature_gradient import apply_profile_to_model3d
+
+    _validate_base_spec(permanent_spec)
+    if not actions:
+        raise ActionCombination3DError("至少需要一个可变作用（如 LiveLoadAction3D）")
+    if not rules:
+        raise ActionCombination3DError("至少需要一个 CombinationRule")
+    keys: list[str] = []
+    for a in actions:
+        key = str(getattr(a, "key", "")).strip()
+        if not key:
+            raise ActionCombination3DError("可变作用 key 不能为空")
+        if key == "G":
+            raise ActionCombination3DError("可变作用 key 不能使用保留名 G")
+        keys.append(key)
+    if len(keys) != len(set(keys)):
+        raise ActionCombination3DError("可变作用 key 重复")
+
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    base_spec = _clean_base(permanent_spec)
+    base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
+
+    kinds = _elem_kind_map(permanent_spec)
+    beam_ids = {int(e.id) for e in permanent_spec.elements
+                if kinds.get(int(e.etype)) == "BEAM"}
+    sections = sorted(k for k in base_res.get("final_beam", {})
+                      if int(k[0]) in beam_ids)
+    if not sections:
+        raise ActionCombination3DError("3D 求解结果没有任何可组合的 BEAM 梁端")
+    section_obj = {eid: _section_for_elem(permanent_spec, eid)
+                   for eid in sorted({int(s[0]) for s in sections})}
+
+    permanent_states: dict[tuple[int, str], list[EffectState]] = {}
+    for sec in sections:
+        sec_obj = section_obj[int(sec[0])]
+        permanent_states[sec] = [
+            _effect_state(sec_obj, base_res["final_beam"][sec], "G:base")
+        ]
+
+    action_states: dict[str, dict[tuple[int, str], list[EffectState]]] = {}
+    action_meta: list[dict[str, Any]] = []
+    for action in actions:
+        key = str(action.key)
+        action_dir = out / key
+        action_dir.mkdir(parents=True, exist_ok=True)
+        by_section: dict[tuple[int, str], list[EffectState]] = {
+            sec: [] for sec in sections
+        }
+        if isinstance(action, LiveLoadAction3D):
+            lanes = list(action.lanes) if action.lanes else list(permanent_spec.lanes)
+            if not lanes:
+                raise ActionCombination3DError(
+                    f"活载作用 {key} 未给 lanes，且基准模型没有 *LANE_3D")
+            impact_mode = str(action.impact_mode or "include").strip().lower()
+            if impact_mode not in LIVE_IMPACT_MODES:
+                raise ActionCombination3DError(
+                    f"活载作用 {key} 的 impact_mode 只能是 include/exclude")
+            joint_ids = (None if action.joint_lane_ids is None
+                         else tuple(int(x) for x in action.joint_lane_ids))
+            try:
+                group = float(action.lane_group_factor)
+            except (TypeError, ValueError) as exc:
+                raise ActionCombination3DError("lane_group_factor 必须为数值") from exc
+            if not math.isfinite(group) or group <= 0.0:
+                raise ActionCombination3DError("lane_group_factor 必须为正有限数")
+            if joint_ids is None and abs(group - 1.0) > 1e-15:
+                raise ActionCombination3DError(
+                    "lane_group_factor 仅用于 joint_lane_ids 明确给出的多车道联合加载")
+            spec = copy.deepcopy(base_spec)
+            spec.lanes = lanes
+            spec.influences = []
+            spec.lane_surface = None
+            live_res = solve_live_state_influences(
+                spec, action_dir, dat_name=f"{key}.dat", timeout=timeout)
+            data = live_res["data"]
+            for sec in sections:
+                eid, end = sec
+                sec_obj = section_obj[int(eid)]
+                funcs = _section_functionals(sec_obj)
+                if joint_ids is None:
+                    raw_states = lsc.generate_linear_response_states(
+                        data, int(eid), str(end), funcs,
+                        include_impact=(impact_mode != "exclude"))
+                else:
+                    raw_states = lsc.generate_multilane_response_states(
+                        data, int(eid), str(end), funcs,
+                        lane_ids=joint_ids, lane_group_factor=group,
+                        include_impact=(impact_mode != "exclude"))
+                by_section[sec] = [
+                    _effect_state(sec_obj, st.components, st.state_id)
+                    for st in raw_states
+                ]
+            meta: dict[str, Any] = {
+                "key": key, "kind": "live", "description": action.description,
+                "category": _action_category(action), "impact_mode": impact_mode,
+                "lane_count": len(lanes),
+                "load_layout": ("multilane_joint" if joint_ids is not None
+                                else "per_lane_candidates"),
+                "lane_group_factor": group,
+                "state_count": len(by_section[sections[0]]),
+            }
+            if joint_ids is not None:
+                meta["joint_lane_ids"] = list(joint_ids)
+            action_meta.append(meta)
+        elif isinstance(action, TemperatureAction3D):
+            _validate_case_ids(action.cases, f"温度作用 {key}")
+            for ci, case in enumerate(action.cases):
+                spec = copy.deepcopy(base_spec)
+                try:
+                    apply_profile_to_model3d(
+                        spec, dict(case.values), elements=case.elements,
+                        target="final")
+                except (TypeError, ValueError, KeyError) as exc:
+                    raise ActionCombination3DError(
+                        f"温度状态 {case.state_id} 参数非法：{exc}") from exc
+                variant = _solve_variant(spec, action_dir / f"case_{ci}",
+                                         f"{key}_{ci}", timeout)
+                for sec in sections:
+                    sec_obj = section_obj[int(sec[0])]
+                    delta = _delta_from_base(base_res, variant, sec)
+                    by_section[sec].append(_effect_state(
+                        sec_obj, delta, str(case.state_id)))
+            action_meta.append({
+                "key": key, "kind": "temperature",
+                "description": action.description,
+                "category": _action_category(action),
+                "state_count": len(action.cases),
+            })
+        elif isinstance(action, SettlementAction3D):
+            _validate_case_ids(action.cases, f"沉降作用 {key}")
+            for ci, case in enumerate(action.cases):
+                spec = copy.deepcopy(base_spec)
+                _apply_settlement_deltas(spec, case.boundary_values)
+                variant = _solve_variant(spec, action_dir / f"case_{ci}",
+                                         f"{key}_{ci}", timeout)
+                for sec in sections:
+                    sec_obj = section_obj[int(sec[0])]
+                    delta = _delta_from_base(base_res, variant, sec)
+                    by_section[sec].append(_effect_state(
+                        sec_obj, delta, str(case.state_id)))
+            action_meta.append({
+                "key": key, "kind": "settlement",
+                "description": action.description,
+                "category": _action_category(action),
+                "state_count": len(action.cases),
+            })
+        elif isinstance(action, LoadDeltaAction3D):
+            _validate_case_ids(action.cases, f"附加荷载作用 {key}")
+            for ci, case in enumerate(action.cases):
+                if not case.nodal_loads:
+                    raise ActionCombination3DError(
+                        f"荷载状态 {case.state_id} 至少需要一个节点荷载")
+                spec = copy.deepcopy(base_spec)
+                _add_nodal_loads(spec, case.nodal_loads)
+                variant = _solve_variant(spec, action_dir / f"case_{ci}",
+                                         f"{key}_{ci}", timeout)
+                for sec in sections:
+                    sec_obj = section_obj[int(sec[0])]
+                    delta = _delta_from_base(base_res, variant, sec)
+                    by_section[sec].append(_effect_state(
+                        sec_obj, delta, str(case.state_id)))
+            action_meta.append({
+                "key": key, "kind": "load_delta",
+                "description": action.description,
+                "category": _action_category(action),
+                "state_count": len(action.cases),
+            })
+        else:
+            raise ActionCombination3DError(
+                f"不支持的可变作用类型：{type(action).__name__}")
+        if any(not by_section[sec] for sec in sections):
+            raise ActionCombination3DError(f"可变作用 {key} 未生成完整状态")
+        action_states[key] = by_section
+
+    section_results: dict[str, dict[str, Any]] = {}
+    envelopes: dict[tuple[int, str], dict[str, CombinedEnvelope]] = {}
+    for sec in sections:
+        var_map = {k: action_states[k][sec] for k in keys}
+        comp = set(permanent_states[sec][0].components)
+        if any(set(st.components) != comp for states in var_map.values() for st in states):
+            raise ActionCombination3DError(f"截面 {sec} 各作用的分量模式不一致")
+        envs = combine_section_action_states_3d(
+            permanent_states[sec], var_map, rules, max_states=max_states)
+        envelopes[sec] = envs
+        section_results[f"E{sec[0]}_{sec[1]}"] = {
+            rk: env.to_dict() for rk, env in envs.items()
+        }
+
+    data = {
+        "schema": ACTION_COMBINATION_SCHEMA,
+        "schema_version": ACTION_COMBINATION_VERSION,
+        "basis": ACTION_BASIS,
+        "concurrent_states": True,
+        "marginal_component_corners": False,
+        "sections": section_results,
+        "actions": action_meta,
+        "permanent_key": "G",
+        "rules": [r.key for r in rules],
+        "rule_details": [{
+            "key": r.key, "name": r.name,
+            "permanent_unfavorable": r.permanent_unfavorable,
+            "permanent_favorable": r.permanent_favorable,
+            "variable_coefficients": dict(r.variable_coefficients),
+            "basis": r.basis, "use": r.use,
+        } for r in rules],
+        "component_scope": ["N", "My", "Vz"],
+    }
+    return ActionCombination3DResult(
+        data=data, envelopes=envelopes,
+        permanent_states=permanent_states, action_states=action_states)
+
+
+def write_action_combination_3d_json(path: str | Path,
+                                     result: ActionCombination3DResult) -> Path:
+    p = Path(path)
+    atomic_write_text(p, json.dumps(result.to_dict(), ensure_ascii=False,
+                                    indent=2, allow_nan=False) + "\n")
+    return p

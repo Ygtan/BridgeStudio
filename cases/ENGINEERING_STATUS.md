@@ -4108,3 +4108,42 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     边界：当前是落在既有纵梁节点线上的线性线车道；不含梁间插值、桥面板横向
     轮迹/实际车轮位置、多轴车辆面道、非线性联合最值或 Midas 多车道对拍；
     横向折减/偏载仍由调用方通过 `lane_group_factor` 或车道系数显式给出。
+
+91. **【阶段 2 第十三批：3D 命名作用完整状态组合（2026-12-18）】**
+
+    新增 `action_combinations_3d.py`：在“恰好一个一次成桥阶段、全单元激活、
+    固定线性 BEAM”模型上，先求永久阶段荷载基准，再分别求
+    `TemperatureAction3D`（多个正反温差完整状态）、`SettlementAction3D`、
+    `LoadDeltaAction3D` 和 `LiveLoadAction3D`，每个作用用线性差值从基准中
+    隔离，逐 BEAM 梁端保留 `N/My/Vz` 与按实常数换算的上下缘正应力/轴向
+    应力/signed shear，交 `load_combination.combine_rules()` 生成完整状态
+    包络；每条结果保留真实 `G/T/S/L/Q` 控制状态 ID、规则系数与 `basis`，
+    支持 `write_action_combination_3d_json()` 输出审计 JSON。
+
+    **(a) 两个真实前处理口径修复。** ① 3D 温度作用默认沿用
+    `temperature_gradient.apply_profile_to_model3d` 的纵梁选择器（带
+    `temp_section` 的梁格纵梁），不把温度梯度误施加到横梁；只有显式给
+    `elements="ALL"` 才包含横梁。② 支座沉降若遇到原模型把多个自由度写成
+    共值区间（如 `(2,3)`），`_apply_settlement_deltas` 按自由度拆成独立
+    `Boundary3D`，只对请求的 dof 写入增量；否则只沉降竖向 dof=3 会连带
+    强加横向 dof=2 位移。未受影响支座仍保持原区间写法。
+
+    **(b) 活载与附加荷载边界。** `LiveLoadAction3D` 复用 3D 完整状态
+    影响线，未给 `joint_lane_ids` 时逐车道生成候选状态；给出 `joint_lane_ids`
+    时与 `lane_group_factor` 一起调用多车道联合状态，`impact_mode` 支持
+    `include/exclude`。`LoadDeltaAction3D` 只接受已折算的 `NodalLoad3D`，
+    阶段求解不支持的 `*ELEMENT_LOAD` / 重力 / 自重显式拒绝并由上层决定
+    折算方式；基准含既有温度/沉降、多阶段、部分激活/钝化、索张拉、预应
+    力束、CE、徐变收缩、索承体系或非 BEAM 单元均在求解前拒绝。
+
+    **(c) 验证。** 新增 `cases/verify_action_combinations_3d.py`：离线边界/
+    沉降拆行/负例 7/7；本机 FEM-Eigen 真跑 16/16。真跑用 2 条显式线车道
+    与四类作用：116 个梁端的全部控制状态逐项用源状态 ID 回算，沉降 DAT
+    实证只有目标竖向自由度获 0.001 而其它支座区间不变；按规则系数
+    `G=1.2, T=0.8, S=0.5, L=1.0, Q=1.4` 构造的同时施加直接静力解与组合
+    完整状态在 `N/My/Vz` 上一致（最差相对差低于输出精度门限）；去冲击
+    单车道路径保留 L0/L1 状态并与完整影响线一致。能力矩阵 389/389。
+
+    **(d) 边界。** 当前不覆盖多阶段施工/时变、徐变收缩、预应力、索单元、
+    非线性、板壳或 3D `ELEMENT_LOAD`；尚未提供 3D 作用工程 JSON/CLI、自动
+    JTG 规则模板与 3D 作用组合计算书四出口；组合系数由调用方显式给出。

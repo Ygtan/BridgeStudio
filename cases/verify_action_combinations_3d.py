@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""3D 命名作用与完整状态组合守卫（离线契约 + 真跑叠加对拍）。"""
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from console_utf8 import setup_console  # noqa: E402
+setup_console()
+
+import action_combinations_3d as A3  # noqa: E402
+import fem_eigen_3d  # noqa: E402
+import live_state_concurrent as LSC  # noqa: E402
+from grillage_3d import build_box_grillage_3d  # noqa: E402
+from load_combination import (CombinationRule, EffectState,  # noqa: E402
+                              verify_controlling_state)
+from model_spec_3d import ElemLoad3D, NodalLoad3D  # noqa: E402
+from temperature_gradient import (apply_profile_to_model3d,  # noqa: E402
+                                  default_3d_element_selector)
+
+CHECKS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    CHECKS.append((name, bool(ok), detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+
+
+def close(a: float, b: float, rel: float = 2e-5, abs_tol: float = 1e-4) -> bool:
+    return abs(a - b) <= max(abs_tol, rel * max(abs(a), abs(b)))
+
+
+def raises(fn, needle: str = "") -> bool:
+    try:
+        fn()
+    except (ValueError, KeyError) as exc:
+        return needle in str(exc)
+    return False
+
+
+SPANS = (10.0, 10.0, 10.0)
+TEMPERATURE = {"T1": 14.0, "T2": 5.5, "A": 0.10, "B": 0.40, "H": 2.5}
+
+
+def make_model(*, staged: bool = False):
+    return build_box_grillage_3d(
+        spans=SPANS, B=12.0, n_lines=5, panel=5.0, q_deck=100e3,
+        staged=staged, lane_code="JTG_D60",
+        lane_ys=None if staged else (-3.0, 3.0),
+        lane_impacts=None if staged else (1.25, 1.25))
+
+
+def offline_checks() -> None:
+    print("[1] 单阶段固定线性边界与拒绝条件")
+    base = make_model()
+    errs: list[str] = []
+    for label, fn, needle in [
+        ("多阶段", lambda: A3._validate_base_spec(make_model(staged=True)), "恰好 1 个"),
+        ("基准含温度", lambda: A3._validate_base_spec(_with_temperature(base)), "温度"),
+        ("基准含非零沉降", lambda: A3._validate_base_spec(_with_settlement(base)), "非零支座位移"),
+        ("基准含单元荷载", lambda: A3._validate_base_spec(_with_elem_load(base)), "ELEMENT_LOAD"),
+        ("非 BEAM 单元", lambda: A3._validate_base_spec(_with_truss(base)), "BEAM"),
+        ("基准含徐变", lambda: A3._validate_base_spec(_with_creep(base)), "徐变/收缩"),
+        ("基准含 K0", lambda: A3._validate_base_spec(_with_k0(base)), "K0Y/K0Z"),
+    ]:
+        if not raises(fn, needle):
+            errs.append(label)
+    check("多阶段/既有温度/非零沉降/单元荷载/非BEAM/徐变/K0 全部显式拒绝",
+          not errs, "缺失 " + "/".join(errs) if errs else "7/7")
+
+    rule = CombinationRule("R", "测试", 1.2, 1.0, {"Q": 1.4}, "显式测试")
+    act = A3.LiveLoadAction3D("Q")
+    check("空作用/空规则/重复作用/保留名 G 在求解前拒绝",
+          raises(lambda: A3.solve_action_combinations_3d(base, [], [rule], "out"), "可变作用")
+          and raises(lambda: A3.solve_action_combinations_3d(base, [act], [], "out"), "CombinationRule")
+          and raises(lambda: A3.solve_action_combinations_3d(
+              base, [act, A3.LiveLoadAction3D("Q")], [rule], "out"), "重复")
+          and raises(lambda: A3.solve_action_combinations_3d(
+              base, [A3.LiveLoadAction3D("G")], [rule], "out"), "保留名"))
+
+    print("[2] 支座沉降按自由度拆行，不连带其它约束自由度")
+    sn = next(b.node for b in base.boundaries if b.dofs == (2, 3))
+    split = copy.deepcopy(base)
+    A3._apply_settlement_deltas(split, {(sn, 3): 0.001})
+    rows = [b for b in split.boundaries if b.node == sn]
+    txt = split.to_dat().splitlines()
+    check("原 2-3 共用约束拆为 2 与 3 单自由度行，仅竖向写入 0.001",
+          len(rows) == 2
+          and {(b.dofs[0], b.dofs[1], round(b.value, 9)) for b in rows}
+              == {(2, 2, 0.0), (3, 3, 0.001)}
+          and f"{sn} 2" in txt and f"{sn} 3 0.001" in txt
+          and f"{sn} 2-3" not in txt)
+    check("沉降引用缺失/重复约束节点时拒绝",
+          raises(lambda: A3._apply_settlement_deltas(copy.deepcopy(base), {(99999, 3): 0.001}), "不存在")
+          and raises(lambda: A3._apply_settlement_deltas(copy.deepcopy(base), {(sn, 1): 0.001}), "唯一对应"))
+
+    print("[3] 附加荷载与状态/组合纯函数")
+    bad_elem = copy.deepcopy(base)
+    check("附加荷载拒绝 ELEMENT_LOAD/缺失节点/越界自由度",
+          raises(lambda: A3._add_nodal_loads(
+              copy.deepcopy(base), [ElemLoad3D(e_from=1, dir="GZ", q1=-1, q2=-1)]), "ELEMENT_LOAD")
+          and raises(lambda: A3._add_nodal_loads(
+              copy.deepcopy(base), [NodalLoad3D(node=99999, dof=3, value=-1.0)]), "不存在")
+          and raises(lambda: A3._add_nodal_loads(
+              copy.deepcopy(base), [NodalLoad3D(node=base.nodes[0].id, dof=7, value=-1.0)]), "越界"))
+    check("空状态 ID 与重复状态 ID 拒绝",
+          raises(lambda: A3._validate_case_ids([], "作用"), "至少")
+          and raises(lambda: A3._validate_case_ids(
+              [A3.NodalLoadCase3D("", ()), A3.NodalLoadCase3D("", ())], "作用"), "不能为空")
+          and raises(lambda: A3._validate_case_ids(
+              [A3.NodalLoadCase3D("A", ()), A3.NodalLoadCase3D("A", ())], "作用"), "重复"))
+    g = EffectState("G:base", {"N": 10.0, "My": 100.0, "Vz": 20.0})
+    q = EffectState("L0:E1:i:My:max", {"N": 2.0, "My": 50.0, "Vz": -5.0})
+    env = A3.combine_section_action_states_3d(
+        [g], {"Q": [q]}, [rule], max_states=100)["R"]
+    check("纯组合函数在完整 N/My/Vz 状态上取并发极值",
+          env.concurrent_states and not env.marginal_component_corners
+          and close(env.max_values["My"], 1.2 * 100.0 + 1.4 * 50.0, 1e-12, 1e-12))
+
+
+def _with_temperature(base):
+    m = copy.deepcopy(base)
+    m.lanes = []
+    apply_profile_to_model3d(m, TEMPERATURE, elements=None, target="final")
+    return m
+
+
+def _with_settlement(base):
+    m = A3._clean_base(base)
+    m.boundaries[0].value = 0.001
+    return m
+
+
+def _with_elem_load(base):
+    m = A3._clean_base(base)
+    m.elem_loads = [ElemLoad3D(e_from=1, dir="GZ", q1=-1.0, q2=-1.0)]
+    return m
+
+
+def _with_truss(base):
+    m = A3._clean_base(base)
+    m.etypes[0].kind = "TRUSS"
+    return m
+
+
+def _with_creep(base):
+    m = A3._clean_base(base)
+    m.creep_phi = 1.0
+    return m
+
+
+def _with_k0(base):
+    m = A3._clean_base(base)
+    m.elements[0].k0y = 0.001
+    return m
+
+
+def kernel_checks() -> None:
+    print("[4] FEM-Eigen 真跑：四类作用 → 完整状态组合 → 直接静力叠加对拍")
+    if not fem_eigen_3d.fem_eigen_3d_available():
+        print("  SKIP 未找到 example_3d_grillage.exe（CI 源码检出环境不计为通过）")
+        return
+
+    model = make_model()
+    mid = next(n for n in model.nodes
+               if abs(n.x - 15.0) < 1e-9 and abs(n.y) < 1e-9)
+    settle_node = next(b.node for b in model.boundaries if b.dofs == (2, 3))
+    actions = [
+        A3.TemperatureAction3D("T", (
+            A3.TemperatureProfileCase3D("T_pos", TEMPERATURE),
+            A3.TemperatureProfileCase3D(
+                "T_neg", {**TEMPERATURE, "T1": -7.0, "T2": -2.75}),
+        )),
+        A3.SettlementAction3D("S", (
+            A3.SettlementCase3D("S1", {(settle_node, 3): 0.001}),
+        )),
+        A3.LoadDeltaAction3D("L", (
+            A3.NodalLoadCase3D("L1", (
+                NodalLoad3D(node=mid.id, dof=3, value=-100e3),)),
+        )),
+        A3.LiveLoadAction3D("Q", joint_lane_ids=(0, 1), lane_group_factor=0.78),
+    ]
+    rule = CombinationRule(
+        "ALL", "四类作用完整状态组合", 1.2, 1.0,
+        {"T": 0.8, "S": 0.5, "L": 1.0, "Q": 1.4}, "验证用显式系数")
+
+    with tempfile.TemporaryDirectory(prefix="bs_actions3d_") as td:
+        tmp = Path(td)
+        result = A3.solve_action_combinations_3d(
+            model, actions, [rule], tmp / "actions", max_states=200_000)
+        doc = result.to_dict()
+        check("schema/版本/basis/完整状态口径与梁端截面数",
+              doc.get("schema") == A3.ACTION_COMBINATION_SCHEMA
+              and doc.get("schema_version") == A3.ACTION_COMBINATION_VERSION
+              and doc.get("basis") == A3.ACTION_BASIS
+              and doc.get("concurrent_states") is True
+              and doc.get("marginal_component_corners") is False
+              and len(result.envelopes) == 2 * len(model.elements)
+              and len(doc.get("sections", {})) == len(result.envelopes),
+              f"{len(result.envelopes)} 梁端")
+
+        amap = {a["key"]: a for a in doc["actions"]}
+        check("四类作用元数据：T2/S1/L1、Q 联合 2 车道×0.78",
+              amap["T"]["kind"] == "temperature" and amap["T"]["state_count"] == 2
+              and amap["S"]["kind"] == "settlement" and amap["S"]["state_count"] == 1
+              and amap["L"]["kind"] == "load_delta" and amap["L"]["state_count"] == 1
+              and amap["Q"]["load_layout"] == "multilane_joint"
+              and amap["Q"]["joint_lane_ids"] == [0, 1]
+              and close(amap["Q"]["lane_group_factor"], 0.78, 1e-12, 1e-12))
+
+        comps_ok = True
+        for sec, sec_envs in result.envelopes.items():
+            real = A3._section_for_elem(model, int(sec[0]))
+            want = {"N", "My", "Vz"}
+            if float(real.WT) > 0.0 or float(real.WB) > 0.0:
+                want |= {"sigma_top_pa", "sigma_bot_pa"}
+            else:
+                want.add("sigma_axial_pa")
+            if float(real.AW) > 0.0:
+                want.add("signed_shear_pa")
+            comps_ok &= all(set(env.components) == want for env in sec_envs.values())
+        check("每个梁端按自身截面属性生成一致的 N/My/Vz 与应力分量", comps_ok)
+
+        keys = [a.key for a in actions]
+        all_verify = True
+        for sec, envs in result.envelopes.items():
+            p_states = {"G": result.permanent_states[sec]}
+            v_states = {k: result.action_states[k][sec] for k in keys}
+            for env in envs.values():
+                for comp in env.components:
+                    for side in ("min", "max"):
+                        try:
+                            verify_controlling_state(env, comp, side, p_states, v_states)
+                        except Exception:
+                            all_verify = False
+        check("每个控制状态的 G/T/S/L/Q 状态 ID 可独立回算全部 6 分量", all_verify)
+
+        s_dat = tmp / "actions" / "S" / "case_0" / "S_0.dat"
+        s_lines = s_dat.read_text(encoding="utf-8").splitlines() if s_dat.is_file() else []
+        untouched = next(b.node for b in model.boundaries
+                         if b.dofs == (2, 3) and b.node != settle_node)
+        check("沉降真跑 DAT 拆开目标节点且保留未沉降支座的 2-3 共用约束",
+              f"{settle_node} 2" in s_lines
+              and f"{settle_node} 3 0.001" in s_lines
+              and f"{settle_node} 2-3" not in s_lines
+              and f"{untouched} 2-3" in s_lines)
+
+        t_dat = tmp / "actions" / "T" / "case_0" / "T_0.dat"
+        t_lines = t_dat.read_text(encoding="utf-8").splitlines() if t_dat.is_file() else []
+        want_sel = default_3d_element_selector(model)
+        check("温度默认只施加到带宽度剖面的梁格纵梁，不漏到横梁",
+              any(f"1 {want_sel} " in ln for ln in t_lines)
+              and want_sel != "ALL")
+
+        # 选一个组合信号最大的梁端，逐项构造直接静力模型对拍。
+        chosen = None
+        for sec in result.envelopes:
+            g = result.permanent_states[sec][0]
+            t = next(s for s in result.action_states["T"][sec] if s.state_id == "T_pos")
+            s = result.action_states["S"][sec][0]
+            l = result.action_states["L"][sec][0]
+            q = next(s for s in result.action_states["Q"][sec]
+                     if s.state_id.endswith(":My:max"))
+            exp = {c: (1.2 * g.components[c] + 0.8 * t.components[c]
+                       + 0.5 * s.components[c] + 1.0 * l.components[c]
+                       + 1.4 * q.components[c]) for c in ("N", "My", "Vz")}
+            score = max(abs(v) for v in exp.values())
+            if chosen is None or score > chosen[0]:
+                chosen = (score, sec, exp, q.state_id)
+        assert chosen is not None
+        _, sec, expected, q_state_id = chosen
+
+        direct = copy.deepcopy(model)
+        direct.lanes = []
+        direct.influences = []
+        direct.lane_surface = None
+        for ld in direct.stages[0].loads:
+            ld.value = 1.2 * float(ld.value)
+        scaled_temp = {**TEMPERATURE,
+                       "T1": 0.8 * TEMPERATURE["T1"],
+                       "T2": 0.8 * TEMPERATURE["T2"]}
+        apply_profile_to_model3d(direct, scaled_temp, elements=None, target="final")
+        A3._apply_settlement_deltas(direct, {(settle_node, 3): 0.5 * 0.001})
+        direct.stages[0].loads.append(
+            NodalLoad3D(node=mid.id, dof=3, value=-100e3))
+
+        live_data = fem_eigen_3d.solve_live_state_influences(
+            model, tmp / "live_probe", timeout=120)["data"]
+        eid, end = sec
+        for li in (0, 1):
+            lane = live_data.lanes[li]
+            phi = live_data.targets[(li, eid, end)].My
+            active = [i for i, v in enumerate(phi) if lane.q * v > 0.0]
+            pidx = max(range(len(phi)), key=lambda i: lane.p * phi[i])
+            scale = lane.factor * 0.78 * 1.4
+            for i in active:
+                direct.stages[0].loads.append(NodalLoad3D(
+                    node=model.lanes[li].nodes[i], dof=3,
+                    value=scale * lane.q * lane.weights[i]))
+            direct.stages[0].loads.append(NodalLoad3D(
+                node=model.lanes[li].nodes[pidx], dof=3, value=scale * lane.p))
+
+        solved = fem_eigen_3d.solve_3d(direct, tmp / "direct", dat_name="direct.dat")
+        got = solved["final_beam"][sec]
+        check("四类作用按规则系数的完整状态 = 同时施加的 3D 直接静力解",
+              close(got["N"], expected["N"])
+              and close(got["My"], expected["My"])
+              and close(got["Vz"], expected["Vz"]),
+              f"{sec} Q={q_state_id}")
+
+        # 冲击排除 + 单车道路径：状态 ID 必须保留真实车道，且无冲击结果一致。
+        rx = A3.solve_action_combinations_3d(
+            model, [A3.LiveLoadAction3D(
+                "Q", impact_mode="exclude", joint_lane_ids=None)],
+            [CombinationRule("QX", "去冲击单车道路径", 0.0, 0.0,
+                             {"Q": 1.0}, "验证显式系数")],
+            tmp / "exclude", max_states=200_000)
+        q_states = rx.action_states["Q"][sec]
+        l0 = next(s for s in q_states if s.state_id.startswith("L0:")
+                  and s.state_id.endswith(":My:max"))
+        single = LSC.generate_linear_response_states(
+            live_data, eid, end, {"My": (0.0, 1.0, 0.0)}, include_impact=False)
+        single_l0 = next(s for s in single if s.state_id.startswith("L0:")
+                         and s.state_id.endswith(":My:max"))
+        meta_x = rx.data["actions"][0]
+        check("impact_mode=exclude + per-lane 候选保留 L0/L1 状态且与完整影响线一致",
+              meta_x["load_layout"] == "per_lane_candidates"
+              and meta_x["impact_mode"] == "exclude"
+              and len(q_states) == 2 * 6 * 2
+              and any(s.state_id.startswith("L1:") for s in q_states)
+              and close(l0.components["My"], single_l0.components["My"], 1e-10, 1e-10))
+
+        jp = tmp / "result.json"
+        A3.write_action_combination_3d_json(jp, result)
+        saved = json.loads(jp.read_text(encoding="utf-8"))
+        check("结果 JSON 可往返且保留 schema/规则/作用/梁端",
+              saved.get("schema") == A3.ACTION_COMBINATION_SCHEMA
+              and saved.get("rules") == ["ALL"]
+              and saved.get("rule_details", [{}])[0].get("variable_coefficients")
+              == {"T": 0.8, "S": 0.5, "L": 1.0, "Q": 1.4}
+              and saved.get("rule_details", [{}])[0].get("basis") == "验证用显式系数"
+              and set(saved.get("sections", {})) == set(doc["sections"])
+              and len(saved.get("actions", [])) == 4)
+
+
+def main() -> int:
+    print("3D 命名作用与完整状态组合守卫")
+    offline_checks()
+    kernel_checks()
+    bad = [name for name, ok, _ in CHECKS if not ok]
+    print(f"\n汇总: {len(CHECKS) - len(bad)}/{len(CHECKS)} 通过"
+          + (f"；失败: {bad}" if bad else ""))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

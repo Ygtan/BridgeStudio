@@ -373,7 +373,8 @@ def _find_exe_report() -> Path:
         "请先 cmake --build build --target example_3d_report")
 
 
-def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict:
+def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat",
+             timeout: float = 120.0) -> dict:
     """导出 .dat → 调 example_3d_grillage.exe → 读回 summary。
 
     模型含 BEAM7 时额外调用 example_3d_report.exe，追加
@@ -390,7 +391,7 @@ def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict
     proc = subprocess.run(
         [str(exe), str(dat)], capture_output=True, text=True,
         encoding="utf-8", errors="replace",
-        cwd=str(out), timeout=120)
+        cwd=str(out), timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(
             f"FEM-Eigen 3D 求解失败 (code={proc.returncode}):\n"
@@ -410,7 +411,7 @@ def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat") -> dict
         proc7 = subprocess.run(
             [str(exe7), str(dat)], capture_output=True, text=True,
             encoding="utf-8", errors="replace",
-            cwd=str(out), timeout=120)
+            cwd=str(out), timeout=timeout)
         if proc7.returncode != 0:
             raise RuntimeError(
                 f"FEM-Eigen BEAM7 报告器失败 (code={proc7.returncode}):\n"
