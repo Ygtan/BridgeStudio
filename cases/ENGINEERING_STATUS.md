@@ -4170,3 +4170,31 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
     边界：本版仅支持显式 `rules`，不提供 JTG 自动规则模板；没有 3D 组合
     计算书四出口；固定单阶段线性 BEAM、附加荷载仅节点力等上批边界保持不变。
+
+93. **【阶段 2 第十五批：3D JTG D60-2015 组合规则模板（2026-12-18）】**
+
+    `action_combinations_3d.py` 新增 `jtg_d60_2015_basic_rules()` /
+    `jtg_d60_2015_frequent_rules()` / `jtg_d60_2015_quasi_rules()` 与
+    `categories_from_actions()`，直接复用 `action_combinations_2d` 的同一 JTG
+    系数内核并统一包装为 `ActionCombination3DError`。基本组合按 §4.1.5 生成安全
+    等级、永久作用、主导/伴随可变作用、风、支座变位及覆盖 basis（安全等级 I 时
+    基本 Q=1.54、II 时 1.4；伴随 1.05、混凝土沉降 0.5）；频遇按 §4.1.6 取汽车
+    0.7、准永久取 0.4，温度 0.8、其他/支座 1.0。
+
+    工程 JSON 的 `rule_template` 支持 `basic/frequent/quasi/all`、
+    `safety_class` / `safety_factor`、`leading_actions`、`coefficient_overrides`、
+    `vehicle_impact_factor`。频遇/准永久（含 `all`）要求活载 `impact_mode='exclude'`；
+    基本组合使用去冲击状态时优先取显式 `vehicle_impact_factor`，缺省时仅在各车道
+    均有显式且一致的冲击系数时推断；`impact=1.0` 表示内核自动冲击，拒绝猜数并
+    要求显式输入。`action_project_to_dict()` 可序列化 `rule_template` 并预校验，
+    工程必须且只能给 `rules` 或 `rule_template` 之一。
+
+    验证：`cases/verify_action_combinations_3d.py` 扩至离线 **15/15**、本机真跑
+    **26/26**。新增覆盖基本/频遇/准永久系数与安全等级缩放、`limit_state=all`
+    在显式车道冲击 1.25 下生成 ULS Q=1.75 与 SLS 0.7/0.4 三条规则、未知标准/
+    状态/覆盖项/含冲击 SLS/all 主导沉降/自动冲击缺因子等负例；模板工程经 CLI
+    真跑生成 `JTG_D60_2015_ULS__Q`，Q=1.4、永久 1.2/1.0 与 §4.1.5 basis 均与
+    内核输出一同落盘。
+
+    边界：仍为单阶段固定线性 BEAM 作用组合；模板不改变 2D 侧系数与行为，
+    3D 组合计算书四出口与设计承载力/裂缝验算联动仍留后续。

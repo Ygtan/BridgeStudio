@@ -11,7 +11,7 @@
 仅接受已折算的 ``NodalLoad3D``。组合系数仍由调用方显式给出并填写 basis。
 
 支持 ``bridgestudio.action_cases_3d`` v1 JSON 工程（含完整 ModelSpec3D、
-命名作用与显式组合规则）及命令行入口；本版不含自动 JTG 规则模板。
+命名作用与显式组合规则或 JTG D60-2015 ``rule_template``）及命令行入口。
 """
 from __future__ import annotations
 
@@ -23,6 +23,12 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence, Union
 
 from artifact_lineage import atomic_write_text
+from action_combinations_2d import (
+    ActionCombinationError as _Action2DError, JtgRuleBook,
+    jtg_d60_2015_basic_rules as _jtg_basic_2d,
+    jtg_d60_2015_quasi_rules as _jtg_quasi_2d,
+    jtg_d60_2015_frequent_rules as _jtg_frequent_2d,
+)
 from load_combination import (CombinationRule, CombinedEnvelope, EffectState,
                               combine_rules)
 
@@ -40,6 +46,48 @@ ACTION_CATEGORIES_3D = frozenset({
 
 class ActionCombination3DError(ValueError):
     """3D 命名作用定义、模型前提或结果不自洽；不静默补零或近似。"""
+
+
+def jtg_d60_2015_basic_rules(
+    categories: Mapping[str, str], *, safety_class: str = "II",
+    safety_factor: float | None = None,
+    leading_actions: Sequence[str] | None = None,
+    coefficient_overrides: Mapping[str, float] | None = None,
+    vehicle_impact_factor: float = 1.0,
+) -> JtgRuleBook:
+    """3D 名称下的 JTG D60-2015 §4.1.5 基本组合模板（系数内核与 2D 共用）。"""
+    try:
+        return _jtg_basic_2d(
+            categories, safety_class=safety_class, safety_factor=safety_factor,
+            leading_actions=leading_actions,
+            coefficient_overrides=coefficient_overrides,
+            vehicle_impact_factor=vehicle_impact_factor)
+    except _Action2DError as exc:
+        raise ActionCombination3DError(str(exc)) from exc
+
+
+def jtg_d60_2015_frequent_rules(
+    categories: Mapping[str, str], *,
+    coefficient_overrides: Mapping[str, float] | None = None,
+) -> JtgRuleBook:
+    """3D 名称下的 JTG D60-2015 §4.1.6 频遇组合模板。"""
+    try:
+        return _jtg_frequent_2d(
+            categories, coefficient_overrides=coefficient_overrides)
+    except _Action2DError as exc:
+        raise ActionCombination3DError(str(exc)) from exc
+
+
+def jtg_d60_2015_quasi_rules(
+    categories: Mapping[str, str], *,
+    coefficient_overrides: Mapping[str, float] | None = None,
+) -> JtgRuleBook:
+    """3D 名称下的 JTG D60-2015 §4.1.6 准永久组合模板。"""
+    try:
+        return _jtg_quasi_2d(
+            categories, coefficient_overrides=coefficient_overrides)
+    except _Action2DError as exc:
+        raise ActionCombination3DError(str(exc)) from exc
 
 
 @dataclass(frozen=True)
@@ -415,6 +463,160 @@ def _add_nodal_loads(spec: Any, loads: Sequence[Any]) -> None:
 
 def _action_category(action: VariableAction3D) -> str:
     return str(getattr(action, "category", "") or "").strip().lower()
+
+
+def categories_from_actions(actions: Sequence[VariableAction3D]) -> dict[str, str]:
+    """读取 3D 命名作用的 JTG 类别；拒绝保留名、重复 key 和未知类别。"""
+    out: dict[str, str] = {}
+    for a in actions:
+        key = str(getattr(a, "key", "")).strip()
+        if not key:
+            raise ActionCombination3DError("作用 key 不能为空")
+        if key == "G":
+            raise ActionCombination3DError("可变作用 key 不能使用保留名 G")
+        if key in out:
+            raise ActionCombination3DError(f"作用 key 重复：{key}")
+        cat = _action_category(a)
+        if cat not in ACTION_CATEGORIES_3D:
+            raise ActionCombination3DError(
+                f"作用 {key} 的类别 {cat!r} 不受支持；可选："
+                + "/".join(sorted(ACTION_CATEGORIES_3D)))
+        out[key] = cat
+    if not out:
+        raise ActionCombination3DError("JTG 规则生成至少需要一个可变作用")
+    return out
+
+
+def _rules_from_template_3d(
+    spec: Any,
+    actions: Sequence[VariableAction3D],
+    raw_template: Any,
+) -> list[CombinationRule]:
+    """按 JTG D60-2015 模板生成 3D 显式规则，并核对 3D 活载冲击口径。"""
+    from model_spec_3d import Lane3D
+
+    if not isinstance(raw_template, Mapping):
+        raise ActionCombination3DError("rule_template 必须是对象")
+    tmpl = dict(raw_template)
+    _exact_keys(
+        tmpl, {"standard", "limit_state"},
+        {"safety_class", "safety_factor", "leading_actions",
+         "coefficient_overrides", "vehicle_impact_factor"}, "rule_template")
+    if str(tmpl["standard"]).strip() != "JTG D60-2015":
+        raise ActionCombination3DError(
+            f"不支持的自动规则标准：{tmpl['standard']!r}（当前仅 JTG D60-2015）")
+    limit_state = str(tmpl["limit_state"]).strip().lower()
+    if limit_state not in ("basic", "frequent", "quasi", "all"):
+        raise ActionCombination3DError(
+            "rule_template.limit_state 只能是 basic/frequent/quasi/all")
+    if "leading_actions" in tmpl and tmpl["leading_actions"] is not None \
+            and not isinstance(tmpl["leading_actions"], list):
+        raise ActionCombination3DError("rule_template.leading_actions 必须是数组或 null")
+    if "coefficient_overrides" in tmpl \
+            and tmpl["coefficient_overrides"] is not None \
+            and not isinstance(tmpl["coefficient_overrides"], dict):
+        raise ActionCombination3DError("rule_template.coefficient_overrides 必须是对象")
+    if limit_state in ("frequent", "quasi") \
+            and tmpl.get("vehicle_impact_factor") is not None:
+        raise ActionCombination3DError(
+            "频遇/准永久组合必须不计冲击，不能设置 vehicle_impact_factor")
+
+    categories = categories_from_actions(actions)
+    live_vehicle = [a for a in actions
+                    if isinstance(a, LiveLoadAction3D)
+                    and _action_category(a) == "vehicle"]
+    for a in live_vehicle:
+        if str(a.impact_mode).strip().lower() not in LIVE_IMPACT_MODES:
+            raise ActionCombination3DError(
+                f"活载作用 {a.key} 的 impact_mode 只能是 include/exclude")
+
+    need_sls = limit_state in ("frequent", "quasi", "all")
+    if need_sls:
+        bad_modes = [a.key for a in live_vehicle
+                     if str(a.impact_mode).strip().lower() != "exclude"]
+        if bad_modes:
+            if limit_state == "all":
+                raise ActionCombination3DError(
+                    "limit_state='all' 需要同一套活载状态同时满足含冲击基本组合"
+                    "与不计冲击频遇/准永久组合；请用 impact_mode='exclude' 并提供 "
+                    "vehicle_impact_factor")
+            raise ActionCombination3DError(
+                "频遇/准永久组合要求活载 impact_mode='exclude'（汽车不计冲击），"
+                f"当前作用 {bad_modes} 仍含冲击")
+
+    if limit_state in ("basic", "all") and live_vehicle:
+        modes = {str(a.impact_mode).strip().lower() for a in live_vehicle}
+        if modes == {"include"}:
+            if tmpl.get("vehicle_impact_factor") not in (None, 1, 1.0):
+                raise ActionCombination3DError(
+                    "活载 impact_mode='include' 已含冲击，不能再设置 "
+                    "vehicle_impact_factor")
+            basic_impact = 1.0
+        elif modes == {"exclude"}:
+            if tmpl.get("vehicle_impact_factor") is not None:
+                try:
+                    basic_impact = float(tmpl["vehicle_impact_factor"])
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombination3DError(
+                        "vehicle_impact_factor 必须为数值") from exc
+                if not math.isfinite(basic_impact) or basic_impact <= 0.0:
+                    raise ActionCombination3DError(
+                        "vehicle_impact_factor 必须为正的有限数")
+            else:
+                factors: set[float] = set()
+                auto_seen = False
+                for a in live_vehicle:
+                    raw_lanes = list(a.lanes) if a.lanes else list(spec.lanes)
+                    if not raw_lanes:
+                        raise ActionCombination3DError(
+                            f"活载作用 {a.key} 没有可推断冲击系数的车道")
+                    for raw in raw_lanes:
+                        try:
+                            lane = raw if isinstance(raw, Lane3D) else Lane3D.model_validate(raw)
+                        except Exception as exc:  # noqa: BLE001
+                            raise ActionCombination3DError(
+                                f"活载作用 {a.key} 的车道定义非法") from exc
+                        imp = float(lane.impact)
+                        if not math.isfinite(imp) or imp <= 0.0:
+                            raise ActionCombination3DError(
+                                f"活载作用 {a.key} 的车道冲击系数非法")
+                        if abs(imp - 1.0) <= 1e-12:
+                            auto_seen = True
+                            factors = set()
+                            break
+                        factors.add(round(imp, 12))
+                    if auto_seen:
+                        break
+                basic_impact = (next(iter(factors))
+                                if not auto_seen and len(factors) == 1 else None)
+            if basic_impact is None:
+                raise ActionCombination3DError(
+                    "基本组合使用 impact_mode='exclude' 活载时必须给 "
+                    "rule_template.vehicle_impact_factor"
+                    "（自动冲击系数须由内核计算后显式传入）")
+        else:
+            raise ActionCombination3DError(
+                "同一工程中多个活载 vehicle 作用的 impact_mode 不一致，无法生成自动规则")
+    else:
+        basic_impact = 1.0
+
+    generated: list[CombinationRule] = []
+    if limit_state in ("basic", "all"):
+        generated.extend(jtg_d60_2015_basic_rules(
+            categories,
+            safety_class=str(tmpl.get("safety_class", "II")),
+            safety_factor=tmpl.get("safety_factor"),
+            leading_actions=tmpl.get("leading_actions"),
+            coefficient_overrides=tmpl.get("coefficient_overrides"),
+            vehicle_impact_factor=basic_impact).rules)
+    if limit_state in ("frequent", "all"):
+        generated.extend(jtg_d60_2015_frequent_rules(
+            categories, coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
+    if limit_state in ("quasi", "all"):
+        generated.extend(jtg_d60_2015_quasi_rules(
+            categories, coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
+    _validate_rule_action_keys(generated, set(categories))
+    return generated
 
 
 def combine_section_action_states_3d(
@@ -799,9 +1001,11 @@ def _validate_rule_action_keys(rules: Sequence[CombinationRule], keys: set[str])
 def action_project_to_dict(
     permanent_spec: Any,
     actions: Sequence[VariableAction3D],
-    rules: Sequence[CombinationRule],
+    rules: Sequence[CombinationRule] | None = None,
+    *,
+    rule_template: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """把 3D 基准模型、命名作用和显式组合规则序列化为审计 JSON 工程。"""
+    """把 3D 基准模型、命名作用与显式规则或 JTG 模板序列化。"""
     from model_spec_3d import Lane3D, ModelSpec3D
 
     if not isinstance(permanent_spec, ModelSpec3D):
@@ -819,7 +1023,12 @@ def action_project_to_dict(
         if key in keys:
             raise ActionCombination3DError(f"作用 key 重复：{key}")
         keys.add(key)
-    _validate_rule_action_keys(rules, keys)
+    if (rules is None) == (rule_template is None):
+        raise ActionCombination3DError("必须且只能给 rules 或 rule_template 之一")
+    if rules is not None:
+        _validate_rule_action_keys(rules, keys)
+    else:
+        _rules_from_template_3d(permanent_spec, actions, rule_template)
 
     acts: list[dict[str, Any]] = []
     for action in actions:
@@ -888,13 +1097,17 @@ def action_project_to_dict(
             raise ActionCombination3DError(
                 f"无法序列化作用类型：{type(action).__name__}")
 
-    return {
+    out: dict[str, Any] = {
         "schema": ACTION_PROJECT_SCHEMA,
         "schema_version": ACTION_PROJECT_VERSION,
         "permanent_spec": permanent_spec.model_dump(mode="json"),
         "actions": acts,
-        "rules": [_rule_dict(r) for r in rules],
     }
+    if rules is not None:
+        out["rules"] = [_rule_dict(r) for r in rules]
+    else:
+        out["rule_template"] = copy.deepcopy(dict(rule_template or {}))
+    return out
 
 
 def _load_temperature_case_3d(obj: Any, label: str) -> TemperatureProfileCase3D:
@@ -941,8 +1154,8 @@ def _load_action_project_obj_3d(obj: Any
                                 ) -> tuple[Any, list[VariableAction3D], list[CombinationRule]]:
     from model_spec_3d import Lane3D, ModelSpec3D
 
-    _exact_keys(obj, {"schema", "schema_version", "permanent_spec",
-                      "actions", "rules"}, set(), "3D 作用组合工程")
+    _exact_keys(obj, {"schema", "schema_version", "permanent_spec", "actions"},
+                {"rules", "rule_template"}, "3D 作用组合工程")
     if obj["schema"] != ACTION_PROJECT_SCHEMA:
         raise ActionCombination3DError(
             f"不是 {ACTION_PROJECT_SCHEMA} 工程：{obj['schema']!r}")
@@ -1042,34 +1255,41 @@ def _load_action_project_obj_3d(obj: Any
         else:
             raise ActionCombination3DError(f"未知作用 kind：{kind!r}")
 
-    raw_rules = obj["rules"]
-    if not isinstance(raw_rules, list) or not raw_rules:
-        raise ActionCombination3DError("rules 必须是非空数组")
-    rules: list[CombinationRule] = []
-    seen_rules: set[str] = set()
-    for i, r in enumerate(raw_rules):
-        rlab = f"rules[{i}]"
-        _exact_keys(r, {"key", "name", "permanent_unfavorable",
-                        "permanent_favorable", "variable_coefficients", "basis"},
-                    {"use"}, rlab)
-        rk = str(r["key"]).strip()
-        if not rk or rk in seen_rules:
-            raise ActionCombination3DError(f"{rlab} 的 key 为空或重复：{rk!r}")
-        seen_rules.add(rk)
-        vc = r["variable_coefficients"]
-        if not isinstance(vc, dict):
-            raise ActionCombination3DError(f"{rlab} 的 variable_coefficients 必须是对象")
-        try:
-            rule = CombinationRule(
-                key=rk, name=str(r["name"]),
-                permanent_unfavorable=float(r["permanent_unfavorable"]),
-                permanent_favorable=float(r["permanent_favorable"]),
-                variable_coefficients={str(k): float(v) for k, v in vc.items()},
-                basis=str(r["basis"]), use=str(r.get("use", "")))
-        except (TypeError, ValueError) as exc:
-            raise ActionCombination3DError(f"{rlab} 规则非法：{exc}") from exc
-        rules.append(rule)
-    _validate_rule_action_keys(rules, seen_keys)
+    has_rules, has_template = "rules" in obj, "rule_template" in obj
+    if has_rules == has_template:
+        raise ActionCombination3DError(
+            "3D 作用组合工程必须且只能给 rules 或 rule_template 之一")
+    if has_rules:
+        raw_rules = obj["rules"]
+        if not isinstance(raw_rules, list) or not raw_rules:
+            raise ActionCombination3DError("rules 必须是非空数组")
+        rules: list[CombinationRule] = []
+        seen_rules: set[str] = set()
+        for i, r in enumerate(raw_rules):
+            rlab = f"rules[{i}]"
+            _exact_keys(r, {"key", "name", "permanent_unfavorable",
+                            "permanent_favorable", "variable_coefficients", "basis"},
+                        {"use"}, rlab)
+            rk = str(r["key"]).strip()
+            if not rk or rk in seen_rules:
+                raise ActionCombination3DError(f"{rlab} 的 key 为空或重复：{rk!r}")
+            seen_rules.add(rk)
+            vc = r["variable_coefficients"]
+            if not isinstance(vc, dict):
+                raise ActionCombination3DError(f"{rlab} 的 variable_coefficients 必须是对象")
+            try:
+                rule = CombinationRule(
+                    key=rk, name=str(r["name"]),
+                    permanent_unfavorable=float(r["permanent_unfavorable"]),
+                    permanent_favorable=float(r["permanent_favorable"]),
+                    variable_coefficients={str(k): float(v) for k, v in vc.items()},
+                    basis=str(r["basis"]), use=str(r.get("use", "")))
+            except (TypeError, ValueError) as exc:
+                raise ActionCombination3DError(f"{rlab} 规则非法：{exc}") from exc
+            rules.append(rule)
+        _validate_rule_action_keys(rules, seen_keys)
+    else:
+        rules = _rules_from_template_3d(spec, actions, obj["rule_template"])
     return spec, actions, rules
 
 

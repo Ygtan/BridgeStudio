@@ -248,6 +248,90 @@ def offline_checks() -> None:
         check("CLI 遇到非法工程返回非零且不落半成品输出",
               rc_bad != 0 and not bad_out.exists())
 
+    print("[5] JTG D60-2015 3D 规则模板：基本/频遇/准永久与 3D 冲击推断")
+    cats = A3.categories_from_actions(actions)
+    basic_book = A3.jtg_d60_2015_basic_rules(
+        cats, safety_class="II", leading_actions=["Q"], vehicle_impact_factor=1.0)
+    rb = basic_book.rules[0]
+    frequent_book = A3.jtg_d60_2015_frequent_rules(cats)
+    quasi_book = A3.jtg_d60_2015_quasi_rules(cats)
+    rf, rq = frequent_book.rules[0], quasi_book.rules[0]
+    basic_i = A3.jtg_d60_2015_basic_rules(
+        cats, safety_class="I", leading_actions=["Q"]).rules[0]
+    check("基本/频遇/准永久系数与安全等级缩放遵循 JTG D60-2015",
+          rb.key == "JTG_D60_2015_ULS__Q"
+          and close(rb.permanent_unfavorable, 1.2, 1e-12, 1e-12)
+          and close(rb.variable_coefficients["Q"], 1.4, 1e-12, 1e-12)
+          and close(rb.variable_coefficients["T"], 1.05, 1e-12, 1e-12)
+          and close(rb.variable_coefficients["L"], 1.05, 1e-12, 1e-12)
+          and close(rb.variable_coefficients["S"], 0.5, 1e-12, 1e-12)
+          and "§4.1.5" in rb.basis
+          and close(basic_i.permanent_unfavorable, 1.32, 1e-12, 1e-12)
+          and close(basic_i.variable_coefficients["Q"], 1.54, 1e-12, 1e-12)
+          and close(rf.variable_coefficients["Q"], 0.7, 1e-12, 1e-12)
+          and close(rf.variable_coefficients["T"], 0.8, 1e-12, 1e-12)
+          and close(rf.variable_coefficients["L"], 1.0, 1e-12, 1e-12)
+          and close(rq.variable_coefficients["Q"], 0.4, 1e-12, 1e-12)
+          and "§4.1.6" in rf.basis and "§4.1.6" in rq.basis)
+
+    actions_excl = [*actions[:3], A3.LiveLoadAction3D(
+        "Q", impact_mode="exclude", joint_lane_ids=(0, 1), lane_group_factor=0.78)]
+    tmpl_all = {
+        "standard": "JTG D60-2015", "limit_state": "all",
+        "safety_class": "II", "leading_actions": ["Q"]}
+    tpl_project = A3.action_project_to_dict(
+        base, actions_excl, rule_template=tmpl_all)
+    _, _, tpl_rules = A3.load_action_project_3d(tpl_project)
+    by_key = {r.key: r for r in tpl_rules}
+    uls = by_key.get("JTG_D60_2015_ULS__Q")
+    check("rule_template=all 按显式车道冲击 1.25 推断 ULS 并生成三类规则",
+          "rules" not in tpl_project and tpl_project.get("rule_template") == tmpl_all
+          and set(by_key) == {"JTG_D60_2015_ULS__Q", "JTG_D60_2015_SL_FREQUENT",
+                              "JTG_D60_2015_SL_QUASI"}
+          and uls is not None
+          and close(uls.variable_coefficients["Q"], 1.4 * 1.25, 1e-12, 1e-12)
+          and close(by_key["JTG_D60_2015_SL_FREQUENT"].variable_coefficients["Q"], 0.7, 1e-12, 1e-12)
+          and close(by_key["JTG_D60_2015_SL_QUASI"].variable_coefficients["Q"], 0.4, 1e-12, 1e-12))
+
+    def tmpl_bad(acts, tmpl, needle: str) -> bool:
+        try:
+            A3._rules_from_template_3d(base, acts, tmpl)
+        except A3.ActionCombination3DError as exc:
+            return needle in str(exc)
+        return False
+
+    auto_base = copy.deepcopy(base)
+    for lane in auto_base.lanes:
+        lane.impact = 1.0
+    tmpl_negs = [
+        tmpl_bad(actions, {"standard": "BOGUS", "limit_state": "basic"}, "不支持"),
+        tmpl_bad(actions, {"standard": "JTG D60-2015", "limit_state": "x"}, "basic/frequent"),
+        tmpl_bad(actions, {**tmpl_all, "leading_actions": "Q"}, "数组或 null"),
+        tmpl_bad(actions, {**tmpl_all, "coefficient_overrides": []}, "必须是对象"),
+        tmpl_bad(actions_excl, {"standard": "JTG D60-2015", "limit_state": "frequent",
+                                "vehicle_impact_factor": 1.25}, "不能设置"),
+        tmpl_bad(actions, {"standard": "JTG D60-2015", "limit_state": "all"}, "limit_state='all'"),
+        tmpl_bad(actions_excl, {"standard": "JTG D60-2015", "limit_state": "basic",
+                                "leading_actions": ["S"]}, "不能作为基本组合主导"),
+        tmpl_bad(actions_excl, {"standard": "JTG D60-2015", "limit_state": "basic",
+                                "coefficient_overrides": {"X": 1.0}}, "未知项"),
+    ]
+    try:
+        A3._rules_from_template_3d(
+            auto_base, actions_excl,
+            {"standard": "JTG D60-2015", "limit_state": "basic", "leading_actions": ["Q"]})
+        auto_reject = False
+    except A3.ActionCombination3DError as exc:
+        auto_reject = "vehicle_impact_factor" in str(exc)
+    check("模板拒绝未知标准/状态/覆盖/含冲击 SLS/all 主导沉降/自动冲击缺因子",
+          all(tmpl_negs) and auto_reject, f"{sum(tmpl_negs)}/{len(tmpl_negs)} + auto")
+    check("action_project_to_dict 必须且只能给 rules 或 rule_template",
+          raises(lambda: A3.action_project_to_dict(base, actions),
+                 "只能给 rules 或 rule_template")
+          and raises(lambda: A3.action_project_to_dict(
+              base, actions, [project_rule], rule_template=tmpl_all),
+              "只能给 rules 或 rule_template"))
+
 
 def _with_temperature(base):
     m = copy.deepcopy(base)
@@ -287,7 +371,7 @@ def _with_k0(base):
 
 
 def kernel_checks() -> None:
-    print("[5] FEM-Eigen 真跑：四类作用 → 完整状态组合 → 直接静力叠加对拍")
+    print("[6] FEM-Eigen 真跑：四类作用 → 完整状态组合 → 直接静力叠加对拍")
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 未找到 example_3d_grillage.exe（CI 源码检出环境不计为通过）")
         return
@@ -490,6 +574,32 @@ def kernel_checks() -> None:
               and cli_doc.get("rule_details", [{}])[0].get("basis") == "验证用显式系数"
               and same_env,
               f"{key_sec} 6 分量 min/max/state ID")
+
+        jtg_actions = [A3.LiveLoadAction3D("Q", impact_mode="include")]
+        jtg_template = {
+            "standard": "JTG D60-2015", "limit_state": "basic",
+            "safety_class": "II", "leading_actions": ["Q"]}
+        jtg_proj = A3.action_project_to_dict(
+            model, jtg_actions, rule_template=jtg_template)
+        jtg_path = tmp / "jtg_basic_project.json"
+        jtg_path.write_text(json.dumps(
+            jtg_proj, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+        jtg_out = tmp / "jtg_result.json"
+        rc_jtg = A3._cli([
+            str(jtg_path), "-o", str(jtg_out),
+            "--work-dir", str(tmp / "jtg_work"), "--max-states", "200000",
+        ])
+        jtg_doc = (json.loads(jtg_out.read_text(encoding="utf-8"))
+                   if jtg_out.is_file() else {})
+        jr = jtg_doc.get("rule_details", [{}])[0]
+        check("JTG 基本组合模板工程经 CLI 真跑生成 ULS 规则与依据",
+              rc_jtg == 0
+              and jtg_doc.get("rules") == ["JTG_D60_2015_ULS__Q"]
+              and jr.get("name") == "JTG D60-2015 基本组合（主导：Q）"
+              and close(float(jr.get("permanent_unfavorable", 0)), 1.2, 1e-12, 1e-12)
+              and close(float(jr.get("variable_coefficients", {}).get("Q", 0)), 1.4, 1e-12, 1e-12)
+              and "JTG D60-2015 §4.1.5" in str(jr.get("basis", ""))
+              and len(jtg_doc.get("sections", {})) == len(result.envelopes))
 
 
 def main() -> int:
