@@ -2,10 +2,12 @@
 
 适用范围：3D 线性成桥构型（``linear_elastic_final_stage_lane_model``）与
 2D 线性车道模型（``linear_elastic_2d_lane_model``）。内核文件给出每条车道、
-每根梁端在同一组位置单位集中力下的 N/My/Vz 影响线；本模块按某个线性响应
-泛函选择同一组均布/集中荷载位置，再同时计算 N、My、Vz。对线性上下缘正应力
-和 signed Vz/AW，极值精确等于该车道模型的标量影响线包络；不把不同位置的
-My/Vz 边际极值拼角点，也不声称覆盖多车道同时布载或非线性 von Mises 最值。
+每根梁端在同一组位置单位集中力下的 N/My/Vz 影响线；3D 显式多车道还回显每条
+车道真实纵列节点链 ``nodes``，供核对横向位置未被横向分布系数替代。本模块按
+某个线性响应泛函选择同一组均布/集中荷载位置，再同时计算 N、My、Vz。对线性
+上下缘正应力和 signed Vz/AW，极值精确等于该车道模型的标量影响线包络；显式
+多车道联合按 lane_ids 在同一状态求和并乘调用方组系数，不把不同位置的
+My/Vz 边际极值拼角点，也不声称覆盖实际车轮轮位或非线性 von Mises 最值。
 """
 
 from __future__ import annotations
@@ -59,6 +61,8 @@ class LaneInfluence:
     eccentricity: float
     factor: float
     weights: tuple[float, ...]
+    # 3D 新格式随 L# 记录输出真实纵列节点链；旧文件/2D 文件可缺省为空。
+    nodes: tuple[int, ...] = ()
 
     @property
     def npos(self) -> int:
@@ -110,17 +114,36 @@ def parse_live_state_text(text: str) -> LiveStateData:
             kv = dict(x.split("=", 1) for x in tok[1:] if "=" in x)
             try:
                 weights = _vec(kv["weights"])
+                raw_nodes = kv.get("nodes", "")
+                nodes = (tuple(int(x) for x in raw_nodes.split(","))
+                         if raw_nodes else ())
                 lane = LaneInfluence(
                     index=idx, q=float(kv["q"]), p=float(kv["p"]),
                     impact=float(kv["impact"]), reduction=float(kv["reduction"]),
                     lane_count=int(kv["lane_count"]), eccentricity=float(kv["eccentricity"]),
-                    factor=float(kv["factor"]), weights=weights)
+                    factor=float(kv["factor"]), weights=weights, nodes=nodes)
             except (KeyError, ValueError) as exc:
                 raise LiveStateError(f"第 {no} 行车道定义不完整：{exc}") from exc
             vals = (lane.q, lane.p, lane.impact, lane.reduction, lane.eccentricity, lane.factor,
                     *lane.weights)
             if not all(math.isfinite(v) for v in vals) or lane.lane_count <= 0:
                 raise LiveStateError(f"第 {no} 行车道参数非有限或车道数非法")
+            if lane.impact <= 0.0 or lane.reduction <= 0.0 or lane.eccentricity <= 0.0:
+                raise LiveStateError(f"第 {no} 行车道 IMPACT/REDUCTION/ECCENTRICITY 必须为正")
+            expected_factor = (lane.impact * lane.reduction * lane.lane_count
+                               * lane.eccentricity)
+            if not math.isclose(lane.factor, expected_factor,
+                                rel_tol=1e-8, abs_tol=1e-15):
+                raise LiveStateError(
+                    f"第 {no} 行 factor={lane.factor:g} 与 impact·reduction·"
+                    f"lane_count·eccentricity={expected_factor:g} 不一致")
+            if lane.nodes:
+                if len(lane.nodes) != len(lane.weights):
+                    raise LiveStateError(
+                        f"第 {no} 行 nodes 数量 {len(lane.nodes)} 与位置数 "
+                        f"{len(lane.weights)} 不一致")
+                if len(set(lane.nodes)) != len(lane.nodes):
+                    raise LiveStateError(f"第 {no} 行 nodes 含重复节点")
             if idx in lanes:
                 raise LiveStateError(f"第 {no} 行车道 {idx} 重复")
             lanes[idx] = lane
@@ -162,6 +185,26 @@ def parse_live_state_text(text: str) -> LiveStateData:
 
 def parse_live_state_file(path: str | Path) -> LiveStateData:
     return parse_live_state_text(Path(path).read_text(encoding="utf-8"))
+
+
+def lane_layout_rows(data: LiveStateData,
+                     lane_ids: Sequence[int] | None = None) -> list[dict[str, Any]]:
+    """输出用于审计的车道定义；有节点链时保留真实纵列节点编号。"""
+    ids = sorted(data.lanes) if lane_ids is None else [int(x) for x in lane_ids]
+    rows: list[dict[str, Any]] = []
+    for lidx in ids:
+        lane = data.lanes[lidx]
+        row: dict[str, Any] = {
+            "lane": lidx, "npos": lane.npos,
+            "q": lane.q, "p": lane.p,
+            "impact": lane.impact, "reduction": lane.reduction,
+            "lane_count": lane.lane_count,
+            "eccentricity": lane.eccentricity, "factor": lane.factor,
+        }
+        if lane.nodes:
+            row["nodes"] = list(lane.nodes)
+        rows.append(row)
+    return rows
 
 
 def _effective_lane_factor(lane: LaneInfluence, lidx: int,
@@ -444,6 +487,11 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             "ULS_GQ", "永久+活载完整状态组合", args.gamma_g_unfav,
             args.gamma_g_fav, {"Q": args.gamma_q}, args.basis)
         if args.joint_lanes is None:
+            if len(data.lanes) != 1:
+                raise ValueError(
+                    f"影响线含 {len(data.lanes)} 条车道；单车道模式请用 "
+                    "--joint-lanes 指定单条车道，联合加载请用 --joint-lanes 0,1 "
+                    "或 all，程序不把多车道候选包络冒充单车道")
             if abs(args.lane_group_factor - 1.0) > 1e-15:
                 raise ValueError("--lane-group-factor 需要与 --joint-lanes 同用")
             env = concurrent_stress_envelope(
@@ -451,6 +499,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 permanent_raw=permanent, rule=rule,
                 include_impact=not args.exclude_impact)
             scope = "linear_edge_normal_and_signed_shear_single_lane"
+            layout_ids = sorted(data.lanes)
         else:
             joint_txt = str(args.joint_lanes).strip()
             if joint_txt.lower() == "all":
@@ -465,10 +514,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 lane_group_factor=args.lane_group_factor,
                 include_impact=not args.exclude_impact)
             scope = "linear_edge_normal_and_signed_shear_multilane_joint"
+            layout_ids = joint_ids if joint_ids is not None else sorted(data.lanes)
         out = env.to_dict()
         out["schema"] = COMBINATION_SCHEMA
         out["schema_version"] = COMBINATION_SCHEMA_VERSION
         out["stress_scope"] = scope
+        out["lane_layout"] = lane_layout_rows(data, layout_ids)
         if args.joint_lanes is not None:
             out["joint_lanes"] = (joint_ids if joint_ids is not None else "all")
             out["lane_group_factor"] = float(args.lane_group_factor)

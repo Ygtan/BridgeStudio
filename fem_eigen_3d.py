@@ -429,8 +429,10 @@ def solve_live_state_influences(
 ) -> dict:
     """显式请求 FEM-Eigen 写出逐车道位置的 N/My/Vz 完整状态影响线。
 
-    该入口不改变默认 ``solve_3d`` 产物；仅支持线性三维成桥构型的梁端单车道
-    模型。调用方须自行把返回数据映射为并发应力/组合状态。
+    该入口不改变默认 ``solve_3d`` 产物；支持线性三维成桥构型梁格中的一条或
+    多条显式 ``*LANE_3D``，每条车道独立输出元数据与完整影响线。内核不自动把
+    多车道相加；联合加载由调用方通过 ``live_state_concurrent`` 显式选择车道并
+    计算并发应力/组合状态。返回后同步核对内核回显的车道节点链与模型一致。
     """
     from live_state_concurrent import parse_live_state_file
 
@@ -453,6 +455,26 @@ def solve_live_state_influences(
     if not txt.is_file():
         raise RuntimeError(f"内核未产出活载完整状态影响线：{txt}")
     data = parse_live_state_file(txt)
+    model_lanes = list(getattr(model, "lanes", []) or [])
+    if not model_lanes:
+        raise RuntimeError("模型没有 *LANE_3D，内核不应产出活载完整状态影响线")
+    if len(data.lanes) != len(model_lanes):
+        raise RuntimeError(
+            f"内核回显车道数 {len(data.lanes)} 与模型 {len(model_lanes)} 不一致")
+    if data.basis == "linear_elastic_final_stage_lane_model":
+        for idx, source_lane in enumerate(model_lanes):
+            got = data.lanes.get(idx)
+            if got is None:
+                raise RuntimeError(f"内核结果缺少车道 L{idx}")
+            want_nodes = tuple(source_lane.nodes)
+            if got.nodes != want_nodes:
+                if not got.nodes:
+                    raise RuntimeError(
+                        f"车道 L{idx} 缺少 nodes=... 节点链回显；"
+                        "请使用包含显式多车道完整状态输出的 FEM-Eigen")
+                raise RuntimeError(
+                    f"车道 L{idx} 的节点链与输入模型不一致："
+                    f"内核 {list(got.nodes)}，模型 {list(want_nodes)}")
     return {"dat": dat, "path": txt, "data": data, "stdout": proc.stdout}
 
 

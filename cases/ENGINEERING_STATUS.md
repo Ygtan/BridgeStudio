@@ -4081,3 +4081,30 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
     边界：只整理 2D 命名作用线性组合结果；尚未接入 Streamlit 主界面按钮、
     设计承载力/裂缝/挠度规范判定或 Midas/ANSYS 对拍；PDF 需本机 Chromium/Edge。
+
+90. **【阶段 2 第十二批：3D 梁格显式多车道完整状态（2026-12-18）】**
+
+    `grillage_3d.build_box_grillage_3d()` 新增 `lane_ys` / `lane_impacts`：非空
+    `lane_ys` 时每条车道必须精确落在一条已有纵梁节点线上，按纵梁节点链分别
+    生成 `Lane3D`（`reduction=1/lane_count=1/eccentricity=1`），不再用一条中线
+    加横向分布系数冒充多车道；梁间位置、重复/越界、数量不符、非正冲击、未知
+    CODE 或缺 `lane_code` 均显式拒绝。`ModelDoc` 参数面板增加逗号分隔的
+    `lane_ys` 文本控件；留空沿用原中梁单车道，默认与既有中线车道 `.dat` 的
+    SHA-256 黄金哈希保持不变。
+
+    FEM-Eigen `example_3d_grillage --live-state-influence` 在每条 `L#` 记录追加
+    `nodes=...` 真实纵列节点编号，明确支持多条显式 `*LANE_3D` 分别输出；
+    BridgeStudio `solve_live_state_influences()` 回读后逐车道核对节点链与输入
+    模型一致，`live_state_concurrent.py` 保留 `LaneInfluence.nodes`、拒绝节点链
+    长度/重复或 factor 不一致，CLI JSON 增加 `lane_layout` 审计。
+
+    验证：`cases/verify_grillage_multilane.py` 本机真跑 **17/17**：旧默认/中线
+    车道黄金哈希不变；4 车道 × 110 单元 × 2 端 = 880 条完整影响线；目标梁
+    横向最大 `|My|` 按车道位置 224.4/150.2/85.3/33.3 kN·m 单调衰减；联合
+    max/min 状态与同一组节点荷载直接静力求解的 N/My/Vz 逐分量一致；CLI
+    审计保留 4 条车道的真实节点链。无 FEM exe 的 CI 执行 9 项离线锚点并明确
+    SKIP 真跑，不将未执行的活载计算计为通过。
+
+    边界：当前是落在既有纵梁节点线上的线性线车道；不含梁间插值、桥面板横向
+    轮迹/实际车轮位置、多轴车辆面道、非线性联合最值或 Midas 多车道对拍；
+    横向折减/偏载仍由调用方通过 `lane_group_factor` 或车道系数显式给出。

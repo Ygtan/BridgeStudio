@@ -141,6 +141,26 @@ _LANE_REDUCTION: dict[int, float] = {
     5: 0.60, 6: 0.55, 7: 0.52, 8: 0.50,
 }
 
+
+def _parse_lane_ys_text(text: str) -> list[float]:
+    """解析界面输入的车道中心 y 坐标（支持中英文逗号）。空串 = 未指定。"""
+    cleaned = str(text or "").replace("，", ",").strip()
+    if not cleaned:
+        return []
+    out: list[float] = []
+    for k, tok in enumerate(cleaned.split(","), start=1):
+        item = tok.strip()
+        if not item:
+            raise ValueError(f"车道中心 y 列表第 {k} 项为空")
+        try:
+            val = float(item)
+        except ValueError as exc:
+            raise ValueError(f"车道中心 y 第 {k} 项不是数值：{item!r}") from exc
+        if not math.isfinite(val):
+            raise ValueError(f"车道中心 y 第 {k} 项必须为有限数")
+        out.append(val)
+    return out
+
 SHAPE_LABELS = {
     "rectangular": "矩形",
     "i_beam": "工字形",
@@ -615,6 +635,10 @@ FIELDS: dict[str, list[list[Field]]] = {
              "min": 3, "max": 9, "step": 2},
             {"key": "staged", "label": "逐跨施工（3 阶段）", "type": "bool"},
             {"key": "lane", "label": "JTG D60 车道活载", "type": "bool"},
+            {"key": "lane_ys", "label": "显式车道中心 y (m，逗号分隔)",
+             "type": "text", "default": "", "when": lambda p: p.get("lane", True),
+             "help": "例：-4.5,-1.5,1.5,4.5。每条车道必须落在已有纵梁节点线上，"
+                     "程序不做梁间插值或横向分布近似；留空=原中梁单车道。"},
         ],
         # 3D 梁格逐跨张拉：只在开了逐跨施工时出现。默认张拉力 0 不写
         # PRESTRESS=，不改任何既有 .dat；loss 是总损失系数，分项损失要另走
@@ -1801,6 +1825,7 @@ class ModelDoc:
         from grillage_3d import build_box_grillage_3d
 
         p = self.params
+        lane_ys = _parse_lane_ys_text(str(p.get("lane_ys") or ""))
         return build_box_grillage_3d(
             spans=(float(p["sp1"]), float(p["sp2"]), float(p["sp1"])),
             B=float(p["B"]), h=float(p["h"]),
@@ -1814,6 +1839,7 @@ class ModelDoc:
             stage_tension_loss=float(p.get("stage_tension_loss") or 1.0),
             stage_tension_s=float(p.get("stage_tension_s") or 0.0),
             lane_code="JTG_D60" if p.get("lane", True) else "",
+            lane_ys=lane_ys if lane_ys else None,
         )
 
     def _build_cable_stayed(self):
@@ -2295,6 +2321,30 @@ class ModelDoc:
             nl = p.get("n_lines")
             if not isinstance(nl, int) or nl < 3 or nl % 2 == 0:
                 e.append(f"纵梁线条数 {nl} 必须是 ≥3 的奇数（含中梁线，对称）")
+            raw_lane_ys = str(p.get("lane_ys") or "").strip()
+            if raw_lane_ys:
+                if not p.get("lane", True):
+                    e.append("填了显式车道中心 lane_ys，但 JTG D60 车道活载已关闭")
+                try:
+                    lane_vals = _parse_lane_ys_text(raw_lane_ys)
+                except ValueError as exc:
+                    e.append(str(exc))
+                    lane_vals = []
+                if lane_vals and B and nl and isinstance(nl, int) and nl >= 3 and nl % 2 == 1:
+                    tol = 1e-9 * max(1.0, B)
+                    grid = [-B / 2 + i * B / (nl - 1) for i in range(nl)]
+                    seen_y: list[float] = []
+                    for ly in lane_vals:
+                        if abs(ly) > B / 2 + tol:
+                            e.append(f"车道中心 y={ly:g} m 超出桥面范围 ±{B / 2:g} m")
+                        if any(abs(ly - old) <= tol for old in seen_y):
+                            e.append(f"车道中心 y={ly:g} m 重复")
+                        elif not any(abs(ly - gy) <= tol for gy in grid):
+                            avail = "、".join(f"{gy:g}" for gy in grid)
+                            e.append(
+                                f"车道中心 y={ly:g} m 未落在纵梁节点线上（可用：{avail}）；"
+                                "请增大纵梁线条数")
+                        seen_y.append(ly)
         elif self.kind == "suspension":
             Lm = pos("Lm", "主跨")
             pos("h", "加劲梁高")

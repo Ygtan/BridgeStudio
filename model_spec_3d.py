@@ -2174,6 +2174,34 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
             errors.append(
                 f"节点 {ld.node} 的荷载自由度 {ld.dof} 越界（应为 1~{_max}）")
 
+    # 车道定义：显式多车道依赖每条 *LANE_3D 的节点链与正系数；非正系数
+    # 或未知 CODE 会让荷载静默归零/反号，必须在写出 .dat 前拦住。
+    for i, lane in enumerate(model.lanes):
+        missing = [nid for nid in lane.nodes if nid not in node_ids]
+        if missing:
+            errors.append(f"车道 L{i} 引用了不存在的节点 {missing[:8]}")
+        if not (1 <= lane.dof <= 6):
+            errors.append(f"车道 L{i} 的 DOF={lane.dof} 越界（应为 1~6）")
+        vals = (lane.q, lane.p, lane.impact, lane.reduction,
+                lane.eccentricity)
+        if not all(math.isfinite(v) for v in vals):
+            errors.append(f"车道 L{i} 含非有限荷载或横向系数")
+        if lane.impact <= 0.0:
+            errors.append(f"车道 L{i} 的 IMPACT={lane.impact:g} 必须大于 0")
+        if lane.reduction <= 0.0:
+            errors.append(
+                f"车道 L{i} 的 REDUCTION={lane.reduction:g} 必须大于 0")
+        if lane.eccentricity <= 0.0:
+            errors.append(
+                f"车道 L{i} 的 ECCENTRICITY={lane.eccentricity:g} 必须大于 0")
+        if lane.lane_count < 1:
+            errors.append(f"车道 L{i} 的 LANE_COUNT={lane.lane_count} 必须 ≥1")
+        if lane.code not in ("", "JTG_D60"):
+            errors.append(
+                f"车道 L{i} 的 CODE={lane.code!r} 不受支持（仅空或 JTG_D60）")
+        if not lane.code and lane.q == 0.0 and lane.p == 0.0:
+            warnings.append(f"车道 L{i} 未给 CODE 且 Q=P=0：车道荷载恒为零")
+
     # 约束方程（索鞍顶推等）：引用节点必须存在；自由度须该节点实际拥有
     # （内核 buildDofMap3D：梁节点 1~6，纯桁架/索节点只有 1~3）；每条至少一项。
     # 空 ces 时本段零开销，默认零污染。

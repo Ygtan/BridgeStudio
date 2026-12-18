@@ -31,6 +31,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 
 from block_numbering import BlockNumbering
 from model_spec_3d import (
@@ -137,6 +138,11 @@ def build_box_grillage_3d(
     stage_tension_loss: float = 1.0,    # 总损失系数 Pe=P·loss
     stage_tension_s: float = 0.0,       # 曲线筋矢高 m（0=直线筋）
     lane_code: str = "",                 # "JTG_D60"=中线车道自动荷载 + 跨中影响线
+    lane_ys: Sequence[float] | None = None,
+    # 显式车道中心线横向 y（m）。None=沿用既有中梁单车道；非空时每条车道
+    # 必须恰好落在一条已有纵梁节点线上，不做梁间插值或横向分布近似。
+    lane_impacts: Sequence[float] | None = None,
+    # 与 lane_ys 一一对应的冲击放大倍数（1+μ）；None=各车道交内核自动求值。
     rebar_ratio: float = 0.012,          # 跨中底板受拉纵筋配筋率（按全截面 A，验算用）
     rebar_ratio_neg: float | None = None,  # 支点顶板受拉纵筋配筋率（None=同跨中）
     as_: float = 0.10,                   # 受拉钢筋合力点至受拉边缘距离 m
@@ -371,13 +377,75 @@ def build_box_grillage_3d(
     # ---- 车道荷载与影响线（可选）----
     influences = []
     lanes = []
+    if lane_code not in ("", "JTG_D60"):
+        raise ValueError("lane_code 仅支持 '' 或 'JTG_D60'")
+    if lane_ys is not None and not lane_code:
+        raise ValueError("lane_ys 需要同时给出 lane_code='JTG_D60'")
+    if lane_impacts is not None and not lane_code:
+        raise ValueError("lane_impacts 需要同时给出 lane_code='JTG_D60'")
     if lane_code:
+        if lane_ys is None:
+            lane_indices = [n_lines // 2]       # 既有默认：中梁单车道
+        else:
+            raw_ys = tuple(lane_ys)
+            if not raw_ys:
+                raise ValueError(
+                    "lane_ys 不能为空序列；需要既有中梁单车道时请省略或写 None")
+            tol = 1e-9 * max(1.0, abs(B))
+            lane_indices: list[int] = []
+            chosen: list[float] = []
+            for k, raw in enumerate(raw_ys):
+                try:
+                    ly = float(raw)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"lane_ys[{k}] 不是数值：{raw!r}") from exc
+                if not math.isfinite(ly):
+                    raise ValueError(f"lane_ys[{k}] 必须为有限数")
+                if abs(ly) > B / 2.0 + tol:
+                    raise ValueError(
+                        f"lane_ys[{k}]={ly:g} m 超出桥面范围 [-{B / 2:g}, {B / 2:g}]")
+                if any(abs(ly - prev) <= tol for prev in chosen):
+                    raise ValueError(f"lane_ys 中 y={ly:g} m 重复")
+                li = next((i for i, yy in enumerate(ys)
+                           if abs(yy - ly) <= tol), None)
+                if li is None:
+                    available = ", ".join(f"{yy:.6g}" for yy in ys)
+                    raise ValueError(
+                        f"lane_ys[{k}]={ly:g} m 未落在纵梁节点线上（当前可用："
+                        f"{available}）；请增大 n_lines 使网格包含车道中心线，"
+                        "程序不会把梁间位置偷偷近似到最近纵梁")
+                lane_indices.append(li)
+                chosen.append(ys[li])
+
+        if lane_impacts is None:
+            impacts = [1.0] * len(lane_indices)
+        else:
+            raw_impacts = tuple(lane_impacts)
+            if len(raw_impacts) != len(lane_indices):
+                raise ValueError(
+                    f"lane_impacts 数量 {len(raw_impacts)} 与车道数 "
+                    f"{len(lane_indices)} 不一致")
+            impacts = []
+            for k, raw in enumerate(raw_impacts):
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"lane_impacts[{k}] 不是数值") from exc
+                if not math.isfinite(value) or value <= 0.0:
+                    raise ValueError(
+                        f"lane_impacts[{k}] 必须为正有限数（1+μ），当前 {value:g}")
+                impacts.append(value)
+
         c_line = n_lines // 2
         mid_i = (support_idx[1] + support_idx[2]) // 2      # 中跨跨中
         influences.append(Influence3D(node=node_id(c_line, mid_i), dof=3))
-        lanes.append(Lane3D(
-            nodes=[node_id(c_line, i) for i in range(len(xs))],
-            dof=3, code=lane_code))
+        for li, impact in zip(lane_indices, impacts):
+            # 一条显式 *LANE_3D 就是一条真实纵梁节点链；不再把多车道
+            # 塞进 lane_count/reduction/eccentricity 的横向分布系数。
+            lanes.append(Lane3D(
+                nodes=[node_id(li, i) for i in range(len(xs))],
+                dof=3, code=lane_code, impact=impact,
+                reduction=1.0, lane_count=1, eccentricity=1.0))
 
     return ModelSpec3D(
         title=title,
