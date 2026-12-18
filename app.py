@@ -1342,49 +1342,36 @@ if doc.kind != "beam" and _cap.get("solve2d"):
 
             _l2 = getattr(_r2d, "prestress_loss", None) or {}
             _lt = getattr(_r2d, "prestress_loss_tables", lambda: {})()
-            st.markdown("**2D 分项预应力损失明细**")
-            for _t in _lt.values():
-                st.markdown(
-                    "| " + " | ".join(_t["headers"]) + " |\n|"
-                    + "---|" * len(_t["headers"]) + "\n"
-                    + "\n".join("| " + " | ".join(r) + " |" for r in _t["rows"]))
-                st.caption(_t["note"])
-            if _l2.get("status") != "ok":
+            if _l2.get("status") != "ok" or not _lt:
+                st.markdown("**2D 分项预应力损失明细**")
                 st.warning(loss2d_status_text(_l2))
             else:
-                st.caption(loss2d_status_text(_l2))
+                st.caption("2D 分项预应力损失：" + loss2d_status_text(_l2)
+                           + " 明细表见下方「专业结果视图」。")
         if _stage_loss2d_on:
             from prestress_loss_2d import stage_status_text as stage_loss2d_status_text
 
             _psl2 = getattr(_r2d, "prestress_stage_loss", None) or {}
             _pst2 = getattr(_r2d, "prestress_stage_loss_tables", lambda: {})()
-            st.markdown("**2D 阶段分项预应力损失明细**")
-            for _t in _pst2.values():
-                st.markdown(
-                    "| " + " | ".join(_t["headers"]) + " |\n|"
-                    + "---|" * len(_t["headers"]) + "\n"
-                    + "\n".join("| " + " | ".join(r) + " |" for r in _t["rows"]))
-                st.caption(_t["note"])
-            if _psl2.get("status") != "stage_ok":
+            if _psl2.get("status") != "stage_ok" or not _pst2:
+                st.markdown("**2D 阶段分项预应力损失明细**")
                 st.warning(stage_loss2d_status_text(_psl2))
             else:
-                st.caption(stage_loss2d_status_text(_psl2))
+                st.caption("2D 阶段分项预应力损失："
+                           + stage_loss2d_status_text(_psl2)
+                           + " 明细表见下方「专业结果视图」。")
         if _stage_force2d_on:
             from prestress_loss_2d import force_status_text as stage_force2d_status_text
 
             _psf2 = getattr(_r2d, "prestress_stage_force", None) or {}
             _pft2 = getattr(_r2d, "prestress_stage_force_tables", lambda: {})()
-            st.markdown("**2D 阶段有效预加力明细**")
-            for _t in _pft2.values():
-                st.markdown(
-                    "| " + " | ".join(_t["headers"]) + " |\n|"
-                    + "---|" * len(_t["headers"]) + "\n"
-                    + "\n".join("| " + " | ".join(r) + " |" for r in _t["rows"]))
-                st.caption(_t["note"])
-            if _psf2.get("status") != "force_ok":
+            if _psf2.get("status") != "force_ok" or not _pft2:
+                st.markdown("**2D 阶段有效预加力明细**")
                 st.warning(stage_force2d_status_text(_psf2))
             else:
-                st.caption(stage_force2d_status_text(_psf2))
+                st.caption("2D 阶段有效预加力："
+                           + stage_force2d_status_text(_psf2)
+                           + " 明细表见下方「专业结果视图」。")
         if _newton2d_on:
             from newton_2d import status_text as newton2d_status_text
 

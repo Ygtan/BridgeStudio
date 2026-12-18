@@ -4549,3 +4549,37 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：界面只负责开关透传与只读展示；σl1~σl6/σpe/Pe 均由内核结果段解析，
      Python 不重算、不反推、不补零；默认关闭不影响任何既有算例。
+
+106. **【阶段 2 第二十八批：工作台高级结果视图补齐 2D 预应力与 3D 几何审计表（2026-12-18）】**
+
+     `workbench_config.py` 的 `ADVANCED_TABLE_KEYS` / `TABLE_GROUPS` 改为
+     登记真实结果键：删去从未产出的 `stage_prestress_loss_table` /
+     `stage_prestress_force_table`，纳入 `tendon_geometry_table`、
+     `prestress_loss_table`、`prestress_loss_geometry_table`、
+     `psc_tendon_table`、`prestress_stage_loss_table`、
+     `prestress_stage_force_table`。`collect_advanced_tables()` 对 2D 统一只读
+     消费 `moving_load_tables()` / `tendon_tables()` / `prestress_loss_tables()` /
+     `prestress_stage_loss_tables()` / `prestress_stage_force_tables()`，并由
+     `_put_advanced_table()` 对 3D/2D 统一过滤非白名单与无 rows 的空表；2D 控制点
+     束线几何审计表按 `report_2d` 同口径仅在请求分项损失时由模型只读生成，不重算
+     σl1~σl6，快捷 E1/E2/F 束不近似反推。
+
+     `app.py` 的 2D 分项损失、阶段分项损失、阶段有效预加力不再在正文重复内联
+     渲染 Markdown 表，保留开关、过期判断与成功/失败状态文案，并明确指向下方
+     「专业结果视图」；统一由 `ui_workbench.render_advanced_results()` 按「钢束 /
+     PSC」与「7DOF / 预应力」分组展示并给 CSV 下载。空结果提示改为同时覆盖
+     「②B 高级输入工作台」与 2D 专项开关，避免 2D 开关失败时误报为未启用高级工况。
+
+     验证：`cases/verify_workbench_ui.py` 扩至 **63/63**（原 50 + 13）：白名单
+     无旧占位键、3D 几何审计/分项损失/阶段预应力进对应分组、真实
+     `SolveResult` 与 `Solve2DResult` 的 2D 钢束力/分项损失/阶段损失/阶段
+     预加力与结果方法同源、2D 默认结果无非空表、非成功状态不摆空表、2D 控制点
+     束线几何审计进工作台且未请求损失时不附出、app 不再内联重复渲染。既有
+     `verify_prestress_loss_2d.py` 313/313、`verify_psc_tendon_2d.py` 18/18、
+     `verify_tendon_geometry.py` 52/52、`verify_tendon_profile.py` 34/34、
+     `verify_report_2d.py` 151/151、`verify_capability_matrix.py` 393/393 与
+     `cases/verify_optin_reachability.py` AppTest 实机渲染均保持通过。
+
+     边界：工作台只整理既有结果对象中的表，不重新求解、不调用内核重算损失、不改变
+     默认 `.dat` 或任何既有报告；非成功状态一律不补零、不摆空表，也不据此给出
+     承载力、裂缝或正常使用合格判定。

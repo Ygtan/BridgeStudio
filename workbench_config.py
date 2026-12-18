@@ -110,27 +110,33 @@ DEFAULT_CONFIG: dict[str, Any] = {
 SECTIONS = tuple(k for k in DEFAULT_CONFIG if k != "schema")
 
 #: 由专业结果视图单独呈现的表键；普通明细表区应跳过，避免重复摆两遍。
+#: 这里只登记真实有产出的表键（2D/3D 结果层返回的键），不预留空名。
 ADVANCED_TABLE_KEYS: tuple[str, ...] = (
     "dynamic_summary_table", "spectrum_mode_table",
     "vehicle_envelope_table", "vehicle_tracer_table",
-    "tendon_schedule_table", "tendon_profile_table",
-    "tendon_equivalence_table", "tendon_psc_table",
+    "tendon_schedule_table", "tendon_geometry_table",
+    "tendon_profile_table", "tendon_equivalence_table",
+    "tendon_psc_table", "psc_tendon_table",
+    "prestress_loss_geometry_table",
     "sfd_table", "bmd_table", "live_sfd_table", "live_bmd_table",
     "beam7_warping_dof", "beam7_bimoment",
-    "stage_prestress_table", "stage_prestress_loss_table",
-    "stage_prestress_force_table",
+    "stage_prestress_table", "prestress_loss_table",
+    "prestress_stage_loss_table", "prestress_stage_force_table",
 )
 
 TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("动力工况", ("dynamic_summary_table", "spectrum_mode_table")),
     ("车辆列阵", ("vehicle_envelope_table", "vehicle_tracer_table")),
-    ("钢束 / PSC", ("tendon_schedule_table", "tendon_profile_table",
-                    "tendon_equivalence_table", "tendon_psc_table")),
+    ("钢束 / PSC", ("tendon_schedule_table", "tendon_geometry_table",
+                    "tendon_profile_table", "tendon_equivalence_table",
+                    "tendon_psc_table", "psc_tendon_table",
+                    "prestress_loss_geometry_table")),
     ("SFD / BMD", ("sfd_table", "bmd_table",
                    "live_sfd_table", "live_bmd_table")),
     ("7DOF / 预应力", ("beam7_warping_dof", "beam7_bimoment",
-                       "stage_prestress_table", "stage_prestress_loss_table",
-                       "stage_prestress_force_table")),
+                       "stage_prestress_table", "prestress_loss_table",
+                       "prestress_stage_loss_table",
+                       "prestress_stage_force_table")),
 )
 
 
@@ -661,29 +667,63 @@ def performance_rows(*, real_run: bool = False) -> list[dict[str, Any]]:
 # ---------------------------------------------------------------- 结果分组
 
 
+def _put_advanced_table(out: dict[str, dict[str, Any]], key: str,
+                        tab: Any) -> None:
+    """只收白名单内、带实际行的表；状态未成功/空表一律不透传。"""
+    if (key in ADVANCED_TABLE_KEYS and isinstance(tab, dict)
+            and tab.get("rows")):
+        out[key] = tab
+
+
+#: 2D ``Solve2DResult`` 上已有的只读取表口；统一消费，不重算力学量。
+_TABLE_METHODS_2D: tuple[str, ...] = (
+    "moving_load_tables",
+    "tendon_tables",
+    "prestress_loss_tables",
+    "prestress_stage_loss_tables",
+    "prestress_stage_force_tables",
+)
+
+
 def collect_advanced_tables(
     res: Any, model: Any, *, is_3d: bool,
 ) -> dict[str, dict[str, Any]]:
-    """从已有结果对象取高级表；不重算力学量。"""
+    """从已有结果对象取高级表；不重算力学量、不输出空表。"""
     out: dict[str, dict[str, Any]] = {}
     if is_3d:
-        tables = res.tables(model) if hasattr(res, "tables") else {}
-        for key in ADVANCED_TABLE_KEYS:
-            if key in tables:
-                out[key] = tables[key]
+        tables = (res.tables(model)
+                  if callable(getattr(res, "tables", None)) else {})
+        if isinstance(tables, dict):
+            for key in ADVANCED_TABLE_KEYS:
+                _put_advanced_table(out, key, tables.get(key))
     else:
-        mv = getattr(res, "moving_load_tables", None)
-        if callable(mv):
-            for key, tab in mv().items():
-                if key in ADVANCED_TABLE_KEYS:
-                    out[key] = tab
+        for name in _TABLE_METHODS_2D:
+            fn = getattr(res, name, None)
+            if not callable(fn):
+                continue
+            got = fn()
+            if isinstance(got, dict):
+                for key, tab in got.items():
+                    _put_advanced_table(out, key, tab)
+        # 2D 控制点束线几何与 *PRESTRESS_LOSS 表内 THETA/X/L 只读核对：
+        # 与 report_2d 同口径，仅在请求分项损失时出现；快捷束不出表。
+        pl = getattr(res, "prestress_loss", None) or {}
+        if pl.get("status") not in (None, "not_requested"):
+            try:
+                from tendon_profile import geometry_table_2d
+
+                geo = geometry_table_2d(
+                    getattr(model, "prestresses", None) or [],
+                    getattr(model, "prestress_losses", None))
+            except Exception:                        # noqa: BLE001
+                geo = {}
+            _put_advanced_table(out, "prestress_loss_geometry_table", geo)
         if (getattr(res, "diagram", None) or {}).get("status") == "ok":
             import diagram_tables
 
             for key, tab in diagram_tables.tables_2d(
                     res, model, include_live=True).items():
-                if key in ADVANCED_TABLE_KEYS:
-                    out[key] = tab
+                _put_advanced_table(out, key, tab)
     return out
 
 

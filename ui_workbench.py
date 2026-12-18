@@ -583,8 +583,8 @@ def render_advanced_results(doc: Any, res: Any, cfg: dict[str, Any]) -> None:
         res, doc.model, is_3d=bool(getattr(doc, "is_3d", False)))
     st.markdown("### 专业结果视图（opt-in）")
     if not tables:
-        st.info("本次没有启用高级工况，或内核未产出对应结果。"
-                "在「②B 高级输入工作台」勾选后重新求解即可出现分组表。")
+        st.info("本次没有可展示的高级结果表，或对应工况未产出结果。"
+                "请检查「②B 高级输入工作台」或 2D 专项开关后重新求解。")
         return
     groups = wc.group_tables(tables)
     tabs = st.tabs(list(groups))

@@ -24,11 +24,19 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 
 import workbench_config as wc  # noqa: E402
-from bridge_spec import build_beam_bridge  # noqa: E402
+import prestress_loss_2d as loss2d  # noqa: E402
+import psc_tendon_2d as psc2  # noqa: E402
+import tendon_geometry as tg  # noqa: E402
+from bridge_spec import (  # noqa: E402
+    Prestress2D, PrestressLoss2D, build_beam_bridge,
+)
 from model_spec_3d import (  # noqa: E402
     Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
-    Node3D, RealConst3D,
+    Node3D, PrestressLoss3D, RealConst3D,
 )
+from result_3d import SolveResult  # noqa: E402
+from solve_2d import Solve2DResult  # noqa: E402
+from tendon_profile import TendonPoint, TendonProfile  # noqa: E402
 
 
 class Holder:
@@ -201,6 +209,12 @@ def main() -> int:
                                           "rows": [["1"]]},
                 "tendon_schedule_table": {"title": "钢束", "headers": ["b"],
                                           "rows": [["T1"]]},
+                "tendon_geometry_table": {"title": "几何核对", "headers": ["g"],
+                                           "rows": [["一致（全长）"]]},
+                "prestress_loss_table": {"title": "分项损失", "headers": ["p"],
+                                          "rows": [["P1"]]},
+                "stage_prestress_table": {"title": "阶段预应力", "headers": ["s"],
+                                            "rows": [["1 / 1"]]},
                 "sfd_table": {"title": "SFD", "headers": ["c"], "rows": [["0"]]},
                 "combo_summary": {"title": "组合", "headers": ["d"],
                                   "rows": [["x"]]},
@@ -209,10 +223,20 @@ def main() -> int:
     tabs = wc.collect_advanced_tables(Fake3D(), m3, is_3d=True)
     checks.append(("高级表只取白名单",
                    set(tabs) == {"dynamic_summary_table",
-                                 "tendon_schedule_table", "sfd_table"}))
+                                 "tendon_schedule_table",
+                                 "tendon_geometry_table",
+                                 "prestress_loss_table",
+                                 "stage_prestress_table", "sfd_table"}))
     grouped = wc.group_tables(tabs)
     checks.append(("结果分组完整", set(grouped) == {"动力工况", "钢束 / PSC",
-                                                "SFD / BMD"}))
+                                                "SFD / BMD", "7DOF / 预应力"}))
+    checks.append(("3D 几何审计/分项损失进对应分组",
+                   "tendon_geometry_table" in grouped["钢束 / PSC"]
+                   and "prestress_loss_table" in grouped["7DOF / 预应力"]
+                   and "stage_prestress_table" in grouped["7DOF / 预应力"]))
+    checks.append(("高级表白名单不含无产出的旧占位键",
+                   "stage_prestress_loss_table" not in wc.ADVANCED_TABLE_KEYS
+                   and "stage_prestress_force_table" not in wc.ADVANCED_TABLE_KEYS))
 
     class Fake2D:
         diagram = {"status": "ok"}
@@ -223,6 +247,111 @@ def main() -> int:
 
     tabs2d = wc.collect_advanced_tables(Fake2D(), b2, is_3d=False)
     checks.append(("2D 高级表取车辆", "vehicle_envelope_table" in tabs2d))
+
+    # ---- 真实结果对象：3D 钢束几何审计 + 分项损失 ----
+    m3t = _model3d()
+    m3t.tendons = [tg.TendonDef(
+        id="T1", x0=0.0, x1=20.0, y=0.0, z0=-0.2, z1=-0.2, sag=-0.4,
+        elems=[1], stage=1, ordinal=1, P=1.0e6, e=-0.2, loss_ref=1,
+        Ap=1400e-6, fpk=1.86e9)]
+    m3t.prestress_losses = {
+        1: PrestressLoss3D(sigma_con=1395e6, l=20.0, theta=0.0, x=0.0)}
+    r3t = SolveResult(
+        kind="grillage3d",
+        stage_prestress={(1, 1): {"Pe": 1.0e6}},
+        stage_prestress_loss={(1, 1): {
+            "SIGMA_CON": 1395e6, "SL1": 1.0e6, "SL2": 2.0e6,
+            "SL3": 3.0e6, "SL4": 4.0e6, "SL5": 5.0e6,
+            "SL6": 6.0e6, "SPE": 0.8e9, "RATIO": 0.8}})
+    tabs3r = wc.collect_advanced_tables(r3t, m3t, is_3d=True)
+    src3 = r3t.tables(m3t)
+    checks.append(("3D 真实结果收齐钢束几何与分项损失",
+                   {"tendon_geometry_table", "prestress_loss_table",
+                    "stage_prestress_table"} <= set(tabs3r)))
+    checks.append(("3D 高级表与原结果同源",
+                   tabs3r.get("tendon_geometry_table")
+                   == src3.get("tendon_geometry_table")
+                   and tabs3r.get("prestress_loss_table")
+                   == src3.get("prestress_loss_table")))
+    grouped3 = wc.group_tables(tabs3r)
+    checks.append(("3D 真实结果分组可用",
+                   "tendon_geometry_table" in grouped3.get("钢束 / PSC", [])
+                   and "prestress_loss_table" in grouped3.get("7DOF / 预应力", [])))
+
+    # ---- 真实结果对象：2D 钢束力 / 分项损失 / 阶段损失 / 阶段预加力 ----
+    r2t = Solve2DResult(
+        tendon=psc2.analyze({1: {"N1": 1.0e6, "N2": 0.98e6}}),
+        prestress_loss=loss2d.parse_loss_txt(
+            "[PRESTRESSLOSS2D]\nNPRESTRESS=1 BASIS=2d_global\n"
+            "P1 SIGMA_CON=1000000 SL1=1 SL2=2 SL3=3 SL4=4 SL5=5 SL6=6 "
+            "SPE=800000 RATIO=0.8\n"),
+        prestress_stage_loss=loss2d.parse_stage_loss_txt(
+            "[PRESTRESSLOSS2D]\nNPRESTRESS=1 BASIS=2d_stage\n"
+            "STAGE1 P1 SIGMA_CON=1000000 SL1=1 SL2=2 SL3=3 SL4=4 SL5=5 "
+            "SL6=6 SPE=800000 RATIO=0.8\n"),
+        prestress_stage_force=loss2d.parse_stage_force_txt(
+            "[PRESTRESSFORCE2D]\nNPRESTRESS=1 BASIS=2d_stage\n"
+            "STAGE1 P1 SIGMA_CON=1395000000 P=1500000 LOSS=0.8 PE=1200000\n"))
+    tabs2r = wc.collect_advanced_tables(r2t, b2, is_3d=False)
+    checks.append(("2D 真实结果收齐钢束力与三张预应力表",
+                   set(tabs2r) == {
+                       "psc_tendon_table", "prestress_loss_table",
+                       "prestress_stage_loss_table",
+                       "prestress_stage_force_table"}))
+    checks.append(("2D 高级表与 Solve2DResult 同源",
+                   tabs2r.get("psc_tendon_table")
+                   == r2t.tendon_tables().get("psc_tendon_table")
+                   and tabs2r.get("prestress_loss_table")
+                   == r2t.prestress_loss_tables().get("prestress_loss_table")
+                   and tabs2r.get("prestress_stage_loss_table")
+                   == r2t.prestress_stage_loss_tables().get(
+                       "prestress_stage_loss_table")
+                   and tabs2r.get("prestress_stage_force_table")
+                   == r2t.prestress_stage_force_tables().get(
+                       "prestress_stage_force_table")))
+    grouped2 = wc.group_tables(tabs2r)
+    checks.append(("2D 预应力表分组正确",
+                   "psc_tendon_table" in grouped2.get("钢束 / PSC", [])
+                   and set(grouped2.get("7DOF / 预应力", [])) == {
+                       "prestress_loss_table",
+                       "prestress_stage_loss_table",
+                       "prestress_stage_force_table"}))
+    checks.append(("2D 默认结果不产生空表",
+                   wc.collect_advanced_tables(
+                       Solve2DResult(), b2, is_3d=False) == {}))
+    r2bad = Solve2DResult(
+        tendon={"status": "no_tendon_output"},
+        prestress_loss={"status": "no_model"},
+        prestress_stage_loss={"status": "stage_no_model"},
+        prestress_stage_force={"status": "force_no_model"})
+    checks.append(("2D 非成功状态不摆空表",
+                   wc.collect_advanced_tables(r2bad, b2, is_3d=False) == {}))
+
+    # 2D 控制点束线几何审计：与 report_2d 同口径，只在请求分项损失时出现。
+    spec_g = _bridge()
+    prof_g = TendonProfile(id=1, points=[
+        TendonPoint(s=0.0, e=-0.2), TendonPoint(s=20.0, e=-0.2)])
+    spec_g.prestresses = [Prestress2D(
+        id=1, elems=[1], P=1.0e6, loss_ref=1,
+        tendon_profile=prof_g.to_dict())]
+    spec_g.prestress_losses = {
+        1: PrestressLoss2D(sigma_con=1395e6, l=20.0, theta=0.0, x=20.0)}
+    r2g = Solve2DResult(prestress_loss=loss2d.parse_loss_txt(
+        "[PRESTRESSLOSS2D]\nNPRESTRESS=1 BASIS=2d_global\n"
+        "P1 SIGMA_CON=1395000000 SL1=87790888.5885 SL2=117000000 "
+        "SL3=40000000 SL4=45217391.3043 SL5=20645991.0476 "
+        "SL6=108364004.044 SPE=1144991720.11 RATIO=0.820782595059\n"))
+    tabs2g = wc.collect_advanced_tables(r2g, spec_g, is_3d=False)
+    checks.append(("2D 控制点束线几何审计进工作台",
+                   "prestress_loss_geometry_table" in tabs2g
+                   and tabs2g["prestress_loss_geometry_table"]["rows"][0][-1]
+                   == "一致（全长）"
+                   and "prestress_loss_geometry_table"
+                   in wc.group_tables(tabs2g).get("钢束 / PSC", [])))
+    checks.append(("未请求 2D 分项损失时不附几何审计表",
+                   "prestress_loss_geometry_table" not in
+                   wc.collect_advanced_tables(
+                       Solve2DResult(), spec_g, is_3d=False)))
 
     # ---- UI 接入文本守卫 ----
     app_txt = (ROOT / "app.py").read_text(encoding="utf-8")
@@ -235,6 +364,11 @@ def main() -> int:
     checks.append(("app 应用高级配置", "wc.apply_config(doc, wb_cfg)" in app_txt))
     checks.append(("app 专业结果视图",
                    "ui_workbench.render_advanced_results(doc, _r2d, wb_cfg)" in app_txt))
+    checks.append(("2D 预应力量表统一由结果视图展示不重复内联",
+                   "for _t in _pst2.values():" not in app_txt
+                   and "for _t in _pft2.values():" not in app_txt
+                   and "for _t in _lt.values():" not in app_txt
+                   and "明细表见下方「专业结果视图」" in app_txt))
     checks.append(("3D 接收配置", "def render(doc: ModelDoc, cfg:" in ui3_txt))
     checks.append(("3D 跳过重复表", "wc.ADVANCED_TABLE_KEYS" in ui3_txt))
     checks.append(("3D 专业结果视图",
