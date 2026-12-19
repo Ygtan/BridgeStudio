@@ -828,6 +828,8 @@ _SURF_FIELDS = (
              "或 {\"name\":\"ML\",\"lanes\":[...]} 多车道独立纵向分组。"
              "单工况字段：name、axles[{load_N,dx_m,dy_m}]、step_x_m、step_y_m、"
              "scan_y、y_fixed_m/y_lo_m/y_hi_m、speed_mps、direction；"
+             "可选接触面 contact_length_m/contact_width_m（同时 >0，m）与 "
+             "contact_order（1~5 Gauss-Legendre 阶数，默认点轮位双线性插值）；"
              "只登记 Python 侧工况，不写 .dat。"},
 )
 

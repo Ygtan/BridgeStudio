@@ -465,6 +465,15 @@ def offline_checks() -> None:
           and cases_b[1].__class__.__name__ == "SurfaceLaneGroup"
           and cases_b[1].name == "ML_INDEP" and len(cases_b[1].lanes) == 2,
           str(rep_b["errors"])[:120])
+    contact_json = {**single_json, "contact_length_m": 0.6,
+                    "contact_width_m": 0.3, "contact_order": 2}
+    contact_cases = O._surface_vehicle_cases_from_text(
+        {"vehicles": json.dumps([contact_json], ensure_ascii=False)})
+    check("界面车辆 JSON 接受接触面三键并落到 SurfaceVehicleCase",
+          len(contact_cases) == 1
+          and contact_cases[0].contact_length_m == 0.6
+          and contact_cases[0].contact_width_m == 0.3
+          and contact_cases[0].contact_order == 2)
     check("登记实际轮位工况不改变 .dat（与 vehicles 留空逐字节一致）",
           m_opt2.to_dat() == dat_a
           and "TRUCK" not in m_opt2.to_dat()

@@ -238,6 +238,105 @@ def offline_checks() -> None:
               veh, narrow, mcase, split_wheels=True), "大于车面宽度"))
 
 
+def patch_checks() -> None:
+    print("[4] 有限轮迹面接触面积分（opt-in）")
+    values, x_nodes, y_nodes, node_xy = grid_data()
+    point = SurfaceVehicleCase(
+        name="P", axles=[SurfaceAxle(load_N=100e3)],
+        step_x_m=2.0, step_y_m=2.0, scan_y=False, y_fixed_m=1.0)
+    point_eff = SL.vehicle_effects(values, x_nodes, y_nodes, node_xy, point)
+    check("默认 contact 全 0 仍是点轮位双线性口径",
+          close(point_eff["max_N"], 50e3)
+          and "contact_patch" not in point_eff
+          and point_eff["scope"] == "actual_axle_wheel_point_loads_no_lateral_distribution_factor")
+    check("只给接触面长/宽之一或阶数越界显式拒绝",
+          raises(lambda: SurfaceVehicleCase(
+              name="BAD", axles=[SurfaceAxle(load_N=1.0)],
+              step_x_m=1.0, step_y_m=1.0, scan_y=False,
+              contact_length_m=0.6), "同时 >0")
+          and raises(lambda: SurfaceVehicleCase(
+              name="BAD", axles=[SurfaceAxle(load_N=1.0)],
+              step_x_m=1.0, step_y_m=1.0, scan_y=False,
+              contact_length_m=0.6, contact_width_m=0.3,
+              contact_order=6)))
+    patched_case = SurfaceVehicleCase(
+        name="PATCH", axles=[SurfaceAxle(load_N=1.0)],
+        step_x_m=1.0, step_y_m=1.0, scan_y=False,
+        contact_length_m=0.6, contact_width_m=0.3, contact_order=3)
+    check("通用 scan_surface 遇接触面拒绝，不静默当点轮位",
+          raises(lambda: __import__("influence_surface_2d").scan_surface(
+              SL.surface_from_nodes(values, x_nodes, y_nodes, node_xy,
+                                    label="POINT"), patched_case),
+                 "surface_load_3d.vehicle_effects"))
+
+    # 三角形峰值面 η=1-|x-1|：点轮位在 1 处峰值 1，矩形面平均应低于 1。
+    from influence_surface_2d import InfluenceSurface2D
+
+    tent = InfluenceSurface2D(
+        label="TENT", x=[0.0, 1.0, 2.0], y=[-1.0, 1.0],
+        eta=[[0.0, 0.0], [1.0, 1.0], [0.0, 0.0]])
+    ref = 0.0
+    nsub = 2000
+    for k in range(nsub):
+        x = 0.5 + (k + 0.5) / nsub
+        ref += tent.eta_at(x, 0.0) / nsub
+    a3 = SL.contact_patch_average(tent, 1.0, 0.0, 1.0, 1.0, 3)
+    a5 = SL.contact_patch_average(tent, 1.0, 0.0, 1.0, 1.0, 5)
+    check("有限轮迹面平均独立对拍：低于点峰值且高阶更接近连续平均",
+          close(ref, 0.75, 1e-3, 1e-4)
+          and a3 < 1.0 and a5 < a3
+          and abs(a5 - ref) < abs(a3 - ref) < abs(1.0 - ref),
+          f"ref={ref:.5f} o3={a3:.5f} o5={a5:.5f}")
+    check("单个双线性单元内对称接触面平均等于中心值（Gauss 精确）",
+          close(SL.contact_patch_average(
+              SL.surface_from_nodes(values, x_nodes, y_nodes, node_xy),
+              1.0, 1.0, 0.8, 0.8, 2),
+              SL.surface_from_nodes(values, x_nodes, y_nodes, node_xy).eta_at(1.0, 1.0),
+              1e-12, 1e-12))
+
+    tent_values = {(101, 201): 0.0, (102, 201): 1.0, (103, 201): 0.0}
+    tx = [101, 102, 103]
+    ty = [201]
+    txy = {101: (0.0, 0.0), 102: (1.0, 0.0), 103: (2.0, 0.0), 201: (0.0, 0.0)}
+    patch_case = SurfaceVehicleCase(
+        name="PATCH_TENT", axles=[SurfaceAxle(load_N=1000.0)],
+        step_x_m=0.5, step_y_m=1.0, scan_y=False,
+        contact_length_m=1.0, contact_width_m=1.0, contact_order=5)
+    pe = SL.vehicle_effects(tent_values, tx, ty, txy, patch_case)
+    surf_t = SL.surface_from_nodes(tent_values, tx, ty, txy)
+    want_peak = 1000.0 * SL.contact_patch_average(surf_t, 1.0, 0.0, 1.0, 1.0, 5)
+    check("vehicle_effects 接触面扫描峰值与独立平均一致且带 metadata",
+          close(pe["max_N"], want_peak, 1e-10, 1e-6)
+          and close(pe["x_max"], 1.0)
+          and pe.get("contact_patch", {}).get("active") is True
+          and pe["contact_patch"]["order"] == 5
+          and pe["contact_patch"]["samples_per_wheel"] == 25
+          and pe["interpolation"].startswith("gauss_legendre"),
+          f"{pe['max_N']:.6f} vs {want_peak:.6f}")
+    ptab = SL.vehicle_table(pe)
+    check("接触面扫描表注如实写明轮迹面高斯积分",
+          "Gauss-Legendre" in ptab["note"] and "轮迹面" in ptab["note"])
+
+    l1 = SurfaceVehicleCase(
+        name="L1", axles=[SurfaceAxle(load_N=1000.0)],
+        step_x_m=0.5, step_y_m=1.0, scan_y=False, y_fixed_m=0.0,
+        contact_length_m=1.0, contact_width_m=1.0, contact_order=3)
+    l2 = l1.model_copy(update={"name": "L2"})
+    merged = SL.merge_lane_cases([l1, l2])
+    check("并排列车继承相同接触面口径，混用点轮位/接触面拒绝",
+          merged.contact_length_m == 1.0 and merged.contact_width_m == 1.0
+          and merged.contact_order == 3
+          and raises(lambda: SL.merge_lane_cases([l1, point]), "接触面"))
+    grp = SL.SurfaceLaneGroup(name="PATCH_ML", lanes=[l1, l2])
+    ie = SL.independent_lane_effects(tent_values, tx, ty, txy, grp)
+    each = [SL.vehicle_effects(tent_values, tx, ty, txy, c) for c in grp.lanes]
+    check("多车道独立叠加保留逐车道接触面口径且逐值同源",
+          ie.get("contact_patch", {}).get("active") is True
+          and close(ie["max_N"], sum(e["max_N"] for e in each))
+          and all("contact_patch" in l for l in ie["lanes"])
+          and "Gauss-Legendre" in SL.independent_lane_table(ie)["note"])
+
+
 def kernel_checks() -> None:
     print("[5] FEM-Eigen 真跑：3D 车行道面影响面 → 非网格轮位扫描")
     if not fem_eigen_3d.fem_eigen_3d_available():
@@ -278,6 +377,16 @@ def kernel_checks() -> None:
               and len(eff["tracer"]) == 31
               and all(eff["tracer"][i + 1][0] > eff["tracer"][i][0]
                       for i in range(len(eff["tracer"]) - 1)))
+        patch_case = case.model_copy(update={
+            "contact_length_m": 1.0, "contact_width_m": 0.5,
+            "contact_order": 3})
+        eff_patch = SL.vehicle_effects(vals, x_ids, y_ids, node_xy, patch_case)
+        manual_patch = 100e3 * SL.contact_patch_average(
+            surf, eff_patch["x_max"], 1.5, 1.0, 0.5, 3)
+        check("真实影响面上有限轮迹面积分与手算一致且默认点轮位未变",
+              close(eff_patch["max_N"], manual_patch)
+              and eff_patch.get("contact_patch", {}).get("active") is True
+              and close(eff["max_N"], 100e3 * surf.eta_at(eff["x_max"], 1.5)))
         grp = SL.SurfaceLaneGroup(name="ML_REAL", lanes=[
             SurfaceVehicleCase(
                 name="LEFT", axles=[SurfaceAxle(load_N=100e3)],
@@ -302,6 +411,7 @@ def kernel_checks() -> None:
 def main() -> int:
     print("3D 车行道面实际轮位扫描守卫")
     offline_checks()
+    patch_checks()
     kernel_checks()
     bad = [n for n, ok, _ in CHECKS if not ok]
     print(f"\n汇总: {len(CHECKS) - len(bad)}/{len(CHECKS)} 通过"

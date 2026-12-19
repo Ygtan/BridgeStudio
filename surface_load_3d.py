@@ -33,7 +33,9 @@
 车队；``independent_lane_effects()`` 则让每条固定横向位置的车道各自取
 纵向最不利车头位置后线性叠加包络（不是同一纵向位置的同步车队，也不保证
 多响应分量并发）。该路径不乘任何隐藏的 ``lane_count/reduction`` 横向分布
-系数，仍不等于轮迹面接触积分、车桥耦合或 Midas 对拍。
+系数。``SurfaceVehicleCase`` 的 ``contact_length_m`` / ``contact_width_m`` /
+``contact_order`` 默认关闭；启用后按矩形轮迹面做 Gauss-Legendre 积分，
+仍不等于有限元面接触、车桥耦合或 Midas 逐值对拍。
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ from typing import Any, Mapping, Sequence
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from influence_surface_2d import (InfluenceSurface2D, SurfaceAxle,
-                                  SurfaceVehicleCase, scan_surface)
+                                  SurfaceVehicleCase, _positions, scan_surface)
 
 
 class SurfaceLaneGroup(BaseModel):
@@ -281,6 +283,118 @@ def surface_from_nodes(
     return InfluenceSurface2D(label=label, x=xs, y=ys, eta=eta)
 
 
+_GL_RULES: dict[int, tuple[tuple[float, ...], tuple[float, ...]]] = {
+    1: ((0.0,), (2.0,)),
+    2: ((-0.5773502691896257, 0.5773502691896257), (1.0, 1.0)),
+    3: ((-0.7745966692414834, 0.0, 0.7745966692414834),
+        (5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0)),
+    4: ((-0.8611363115940526, -0.3399810435848563,
+         0.3399810435848563, 0.8611363115940526),
+        (0.3478548451374538, 0.6521451548625461,
+         0.6521451548625461, 0.3478548451374538)),
+    5: ((-0.9061798459386640, -0.5384693101056831, 0.0,
+         0.5384693101056831, 0.9061798459386640),
+        (0.2369268850561891, 0.4786286704993665, 0.5688888888888889,
+         0.4786286704993665, 0.2369268850561891)),
+}
+
+
+def _gauss_legendre(order: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    if isinstance(order, bool) or not isinstance(order, int) or order not in _GL_RULES:
+        raise ValueError("接触面积分阶数 contact_order 必须为 1~5 的整数")
+    return _GL_RULES[order]
+
+
+def contact_patch_average(
+    surface: InfluenceSurface2D, wheel_x: float, wheel_y: float,
+    length_m: float, width_m: float, order: int = 3,
+) -> float:
+    """有限矩形轮迹面上的 η 平均值（沿 x 长 length_m、沿 y 宽 width_m）。
+
+    使用 order×order Gauss-Legendre 积分；矩形完全落在影响面外时按 η=0
+    处理，部分越界时界外积分点贡献 0，不向面外外推。length/width <=0 时
+    退化为单点双线性插值，不改变旧点轮位口径。
+    """
+    if not (math.isfinite(length_m) and math.isfinite(width_m)):
+        raise ValueError("接触面尺寸必须为有限数")
+    if length_m < 0.0 or width_m < 0.0:
+        raise ValueError("接触面尺寸不能为负")
+    if length_m == 0.0 and width_m == 0.0:
+        return surface.eta_at(float(wheel_x), float(wheel_y))
+    if (length_m > 0.0) != (width_m > 0.0):
+        raise ValueError("接触面 length_m 与 width_m 必须同时 >0 或同时为 0")
+    nodes, weights = _gauss_legendre(order)
+    total = 0.0
+    for xi, wi in zip(nodes, weights):
+        sx = float(wheel_x) + 0.5 * float(length_m) * xi
+        for eta, wj in zip(nodes, weights):
+            sy = float(wheel_y) + 0.5 * float(width_m) * eta
+            total += wi * wj * surface.eta_at(sx, sy)
+    return 0.25 * total
+
+
+def _scan_surface_patch(
+    surface: InfluenceSurface2D, case: SurfaceVehicleCase,
+    *, include_grid: bool = False,
+) -> dict[str, Any]:
+    """带有限轮迹面的逐位置扫描；响应键与 ``scan_surface`` 完全同构。"""
+    xs = _positions(surface.x[0], surface.x[-1], case.step_x_m)
+    ys = (_positions(case.y_lo_m, case.y_hi_m, case.step_y_m)
+          if case.scan_y else [case.y_fixed_m])
+    axles = [(float(a.load_N), float(a.dx_m), float(a.dy_m)) for a in case.axles]
+    best = (0.0, xs[0], ys[0])
+    worst = (0.0, xs[0], ys[0])
+    tracer: list[list[float]] = []
+    grid: list[list[float]] = []
+    for px in xs:
+        row_best = (0.0, ys[0])
+        for py in ys:
+            total = 0.0
+            for load, dx, dy in axles:
+                ax = px - dx if case.direction == "FORWARD" else px + dx
+                eta = contact_patch_average(
+                    surface, ax, py + dy,
+                    case.contact_length_m, case.contact_width_m, case.contact_order)
+                total += load * eta
+            if total > row_best[0]:
+                row_best = (total, py)
+            if total > best[0]:
+                best = (total, px, py)
+            if total < worst[0]:
+                worst = (total, px, py)
+            if include_grid:
+                grid.append([px, py, total])
+        t = px / case.speed_mps if case.speed_mps > 0.0 else 0.0
+        tracer.append([px, row_best[1], row_best[0], t])
+    patch = {
+        "active": True,
+        "length_m": float(case.contact_length_m),
+        "width_m": float(case.contact_width_m),
+        "order": int(case.contact_order),
+        "samples_per_wheel": int(case.contact_order) ** 2,
+        "quadrature": "gauss_legendre",
+        "outside_surface": "zero_influence",
+    }
+    return {
+        "name": case.name, "label": surface.label, "direction": case.direction,
+        "axles": len(axles), "total_load_N": sum(p for p, _, _ in axles),
+        "step_x_m": case.step_x_m,
+        "step_y_m": case.step_y_m if case.scan_y else 0.0,
+        "scan_y": case.scan_y, "speed_mps": case.speed_mps,
+        "x_lo": surface.x[0], "x_hi": surface.x[-1],
+        "y_lo": ys[0], "y_hi": ys[-1],
+        "max_N": best[0], "x_max": best[1], "y_max": best[2],
+        "min_N": worst[0], "x_min": worst[1], "y_min": worst[2],
+        "tracer": tracer, "grid": grid, "contact_patch": patch,
+        "note": (f"扫描 {len(xs)}×{len(ys)} 个位置，纵向步长 {case.step_x_m:g} m；"
+                 + (f"横向步长 {case.step_y_m:g} m；" if case.scan_y
+                    else "横向位置固定；")
+                 + f"每个轮位按 {case.contact_length_m:g}×{case.contact_width_m:g} m "
+                   f"矩形轮迹面做 {case.contact_order}×{case.contact_order} "
+                   "Gauss-Legendre 平均，面外积分点取零影响。"),
+    }
+
+
 def vehicle_effects(
     values: Mapping[tuple[int, int], float],
     x_nodes: Sequence[int], y_nodes: Sequence[int],
@@ -296,12 +410,20 @@ def vehicle_effects(
         except Exception as exc:  # noqa: BLE001
             raise ValueError(f"车辆工况格式非法：{exc}") from exc
     surf = surface_from_nodes(values, x_nodes, y_nodes, node_xy, label=label)
-    res = scan_surface(surf, obj, include_grid=include_grid)
+    active_patch = obj.contact_length_m > 0.0 and obj.contact_width_m > 0.0
+    if active_patch:
+        res = _scan_surface_patch(surf, obj, include_grid=include_grid)
+    else:
+        res = scan_surface(surf, obj, include_grid=include_grid)
     res["surface_grid"] = {
         "x": list(surf.x), "y": list(surf.y), "points": len(values),
     }
-    res["interpolation"] = "bilinear_on_3d_lane_surface_eta"
-    res["scope"] = "actual_axle_wheel_point_loads_no_lateral_distribution_factor"
+    if active_patch:
+        res["interpolation"] = "gauss_legendre_contact_patch_average_on_bilinear_eta"
+        res["scope"] = "finite_wheel_contact_patch_no_lateral_distribution_factor"
+    else:
+        res["interpolation"] = "bilinear_on_3d_lane_surface_eta"
+        res["scope"] = "actual_axle_wheel_point_loads_no_lateral_distribution_factor"
     return res
 
 
@@ -347,6 +469,16 @@ def merge_lane_cases(
                 "并用车道中心/横向偏移显式定位")
         if c.direction != objs[0].direction:
             raise ValueError("并排列车各工况 direction 必须一致")
+    for i, c in enumerate(objs[1:], start=1):
+        if (not math.isclose(c.contact_length_m, objs[0].contact_length_m,
+                             rel_tol=1e-12, abs_tol=1e-12)
+                or not math.isclose(c.contact_width_m, objs[0].contact_width_m,
+                                    rel_tol=1e-12, abs_tol=1e-12)
+                or (objs[0].contact_length_m > 0.0
+                    and c.contact_order != objs[0].contact_order)):
+            raise ValueError(
+                f"cases[{i}] 的接触面尺寸/积分阶数与首条车道不一致；"
+                "并排列车必须使用相同轮迹面口径")
     if step_x_m is None:
         if any(not math.isclose(c.step_x_m, objs[0].step_x_m,
                                 rel_tol=1e-12, abs_tol=1e-12) for c in objs[1:]):
@@ -377,7 +509,10 @@ def merge_lane_cases(
     return SurfaceVehicleCase(
         name=name, axles=axles, step_x_m=sx, step_y_m=sy,
         y_lo_m=0.0, y_hi_m=0.0, scan_y=False, y_fixed_m=0.0,
-        speed_mps=speed, direction=objs[0].direction)
+        speed_mps=speed, direction=objs[0].direction,
+        contact_length_m=objs[0].contact_length_m,
+        contact_width_m=objs[0].contact_width_m,
+        contact_order=objs[0].contact_order)
 
 
 def independent_lane_effects(
@@ -404,7 +539,7 @@ def independent_lane_effects(
                 values, x_nodes, y_nodes, node_xy, c, label=label)
         except Exception as exc:  # noqa: BLE001
             raise ValueError(f"车道 {c.name!r} 扫描失败：{exc}") from exc
-        lanes.append({
+        lane_rec = {
             "lane_index": i,
             "name": c.name,
             "y_fixed_m": float(c.y_fixed_m),
@@ -420,13 +555,16 @@ def independent_lane_effects(
             "x_min": float(eff["x_min"]),
             "y_min": float(eff["y_min"]),
             "tracer": eff["tracer"],
-        })
+        }
+        if eff.get("contact_patch"):
+            lane_rec["contact_patch"] = eff["contact_patch"]
+        lanes.append(lane_rec)
     total_load = sum(l["total_load_N"] for l in lanes)
     max_total = sum(l["max_N"] for l in lanes)
     min_total = sum(l["min_N"] for l in lanes)
     if not all(math.isfinite(v) for v in (total_load, max_total, min_total)):
         raise ValueError("多车道独立纵向叠加结果含非有限值")
-    return {
+    out = {
         "status": "ok",
         "name": obj.name,
         "mode": "independent_longitudinal_lanes",
@@ -449,9 +587,20 @@ def independent_lane_effects(
         "note": (
             "各车道固定在自身横向位置独立取纵向最不利车头位置后线性叠加；"
             "不是同一纵向车头位置的同步车队，也不保证不同响应分量之间并发。"
-            "点轮位双线性插值，不乘隐藏横向分布系数，不含轮迹面接触积分、"
-            "车桥耦合，不等同 Midas 对拍。"),
+            + ("各车道按给定矩形轮迹面做 Gauss-Legendre 积分，面外积分点取"
+               "零影响，" if any(l.get("contact_patch") for l in lanes)
+               else "点轮位双线性插值，")
+            + "不乘隐藏横向分布系数，不含车桥耦合，不等同 Midas 对拍。"),
     }
+    patches = [l["contact_patch"] for l in lanes if l.get("contact_patch")]
+    if patches:
+        out["contact_patch"] = {
+            "active": True,
+            "lanes": patches,
+            "note": "逐车道接触面口径见 lanes；不同车道可设置不同 Patch，但各自必须完整显式给出。",
+        }
+        out["interpolation"] = "gauss_legendre_contact_patch_average_on_bilinear_eta"
+    return out
 
 
 def vehicle_table(eff: dict[str, Any]) -> dict[str, Any]:
@@ -466,6 +615,16 @@ def vehicle_table(eff: dict[str, Any]) -> dict[str, Any]:
         ["最小", f"{float(eff['min_N']):.6g}",
          f"{float(eff['x_min']):.3f}", f"{float(eff['y_min']):.3f}"],
     ]
+    patch = eff.get("contact_patch") or {}
+    if patch.get("active"):
+        method = (
+            f"每轮位按 {float(patch['length_m']):g}×{float(patch['width_m']):g} m "
+            f"矩形轮迹面做 {int(patch['order'])}×{int(patch['order'])} "
+            "Gauss-Legendre 积分，面外积分点取零影响，峰值仍取决于扫描步长，"
+            "不乘隐藏横向分布系数；不含车桥耦合，不等同 Midas 对拍。")
+    else:
+        method = ("按实际轴距/轮距在 3D 影响面网格上双线性插值，峰值取决于扫描步长，"
+                  "不乘隐藏横向分布系数；不含轮迹面接触积分、车桥耦合，不等同 Midas 对拍。")
     return {
         "title": "实际轴列/轮位影响面扫描",
         "headers": ["极值", "响应", "车头 x (m)", "车头 y (m)"],
@@ -474,8 +633,7 @@ def vehicle_table(eff: dict[str, Any]) -> dict[str, Any]:
             f"车轴数 {eff.get('axles', '?')}、总轴重 {eff.get('total_load_N', 0):g} N；"
             f"方向 {eff.get('direction', '')}，纵向步长 {eff.get('step_x_m', 0):g} m，"
             f"横向{'扫描步长 ' + format(float(eff.get('step_y_m', 0)), '.3g') + ' m' if eff.get('scan_y') else '位置固定'}；"
-            "按实际轴距/轮距在 3D 影响面网格上双线性插值，峰值取决于扫描步长，"
-            "不乘隐藏横向分布系数；不含轮迹面接触积分、车桥耦合，不等同 Midas 对拍。"),
+            + method),
     }
 
 
@@ -503,6 +661,11 @@ def independent_lane_table(eff: dict[str, Any]) -> dict[str, Any]:
         f"{float(eff['max_N']):.6g}", "逐车道独立",
         f"{float(eff['min_N']):.6g}", "逐车道独立",
     ])
+    has_patch = any(l.get("contact_patch", {}).get("active")
+                    for l in eff["lanes"])
+    method = ("各车道按各自给定矩形轮迹面做 Gauss-Legendre 积分、面外点取零影响，"
+              if has_patch else
+              "按实际轴距/轮距在 3D 影响面网格上双线性插值，")
     return {
         "title": "多车道独立纵向最不利叠加包络（实际轮位）",
         "headers": ["车道", "横向中心 y (m)", "方向", "总轴重 (N)",
@@ -512,9 +675,9 @@ def independent_lane_table(eff: dict[str, Any]) -> dict[str, Any]:
             f"{len(eff['lanes'])} 条独立车道，总轴重 {float(eff['total_load_N']):g} N；"
             "每条车道固定在自己的横向位置，独立扫描取纵向最不利车头位置后再"
             "线性叠加，合计行不是同一纵向车头位置的同步车队，也不保证不同"
-            "响应分量之间并发；峰值取决于各车道给定扫描步长。按实际轴距/"
-            "轮距在 3D 影响面网格上双线性插值，不乘隐藏横向分布系数；不含"
-            "有限轮迹面接触积分、车桥耦合，不等同 Midas 对拍。"),
+            "响应分量之间并发；峰值取决于各车道给定扫描步长。"
+            + method
+            + "不乘隐藏横向分布系数，不含车桥耦合，不等同 Midas 对拍。"),
     }
 
 

@@ -5143,3 +5143,29 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仍是信息性辅助表，σpe=Pe/Ap 与 0.75fpk 仅作当前状态比较，伸长量
      按平均力粗估，不建立真实钢束单元、不迭代耦合、不构成规范承载力或裂缝
      合格判定。
+
+123. **【阶段 2 第四十五批：3D 车行道面有限轮迹面接触面积分（2026-12-19）】**
+
+     此前 3D 实际轮位扫描只做点轮位双线性插值。本轮在 `SurfaceVehicleCase`
+     新增 opt-in `contact_length_m`/`contact_width_m`/`contact_order`（1~5，
+     默认 0/0/3）；两项尺寸都为 0 时原有点轮位路径与结果逐位不变。两项
+     同时 >0 时 `surface_load_3d.vehicle_effects()` 路由到 `_scan_surface_patch()`，
+     每个轮位按矩形轮迹面做 `order×order` Gauss-Legendre 积分求 η 平均值：
+     新增 `contact_patch_average()`，面外积分点取零影响（不外推），结果写
+     `contact_patch` 元数据与 `gauss_legendre_contact_patch_average_on_bilinear_eta`
+     口径；只给一项、负值、阶数越界均中文拒绝。通用 `scan_surface()` 遇接触面
+     显式拒绝，防止被无关调用方静默退化为点轮位。
+
+     `merge_lane_cases()` 校验并继承相同接触面口径，混用点轮位/不同尺寸/阶数
+     显式拒绝；`independent_lane_effects()` 保留逐车道 `contact_patch` 汇总；
+     `vehicle_table`/`independent_lane_table` 与工作台 `vehicles` JSON 帮助同步。
+     验证：三角峰值面连续均值参考 0.75，order 3/5 为 0.78483/0.76379（高阶
+     趋近参考），默认点轮位仍 1.0；单双线性单元对称接触面平均值精确等于中心值；
+     真实 7×5 影响面 y=1.5 m 接触面扫描与 `contact_patch_average` 手算逐值一致，
+     原有点轮位结果不变。`verify_surface_vehicle_3d.py` 18 → **28/28**、
+     `verify_surface_vehicle_pipeline_3d.py` 42 → **43/43**；Midas 移动荷载
+     58/58、矩组合 38/38、板面 31/31、板弯矩 35/35、主应力 68/68 保持通过。
+
+     边界：仍是规则影响面上的矩形轮迹面后处理积分，不是有限元面接触、连续
+     轨迹积分、悬架/轮胎接触或车桥耦合，不构成规范承载力/裂缝合格判定，也
+     不等同 Midas 移动荷载逐值对拍。

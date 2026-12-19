@@ -113,7 +113,12 @@ class SurfaceAxle(BaseModel):
 
 
 class SurfaceVehicleCase(BaseModel):
-    """二维扫描工况。``scan_y`` 为真时同时扫描横向位置，否则固定 ``y_fixed``。"""
+    """二维扫描工况。``scan_y`` 为真时同时扫描横向位置，否则固定 ``y_fixed``。
+
+    ``contact_length_m`` / ``contact_width_m`` 为 0 时保持点轮位双线性扫描；
+    两者都 >0 时由 ``surface_load_3d.vehicle_effects`` 做有限轮迹面 Gauss-
+    Legendre 积分（``scan_surface`` 会显式拒绝，避免静默忽略接触面）。
+    """
 
     name: str
     axles: list[SurfaceAxle] = Field(min_length=1)
@@ -125,6 +130,9 @@ class SurfaceVehicleCase(BaseModel):
     y_fixed_m: float = 0.0
     speed_mps: float = Field(default=0.0, ge=0.0)
     direction: str = "FORWARD"
+    contact_length_m: float = Field(default=0.0, ge=0.0)
+    contact_width_m: float = Field(default=0.0, ge=0.0)
+    contact_order: int = Field(default=3, ge=1, le=5)
 
     @field_validator("direction")
     @classmethod
@@ -141,6 +149,13 @@ class SurfaceVehicleCase(BaseModel):
             raise ValueError("横向扫描边界必须为有限值")
         if self.scan_y and self.y_hi_m < self.y_lo_m:
             raise ValueError("y_hi_m 不能小于 y_lo_m")
+        cvals = (self.contact_length_m, self.contact_width_m)
+        if any(not math.isfinite(t) for t in cvals):
+            raise ValueError("接触面尺寸必须为有限数")
+        if (self.contact_length_m > 0.0) != (self.contact_width_m > 0.0):
+            raise ValueError(
+                "接触面 contact_length_m 与 contact_width_m 必须同时 >0，"
+                "或同时为 0（点轮位）")
         return self
 
 
@@ -155,6 +170,10 @@ def _positions(lo: float, hi: float, step: float) -> list[float]:
 def scan_surface(surface: InfluenceSurface2D, case: SurfaceVehicleCase,
                  *, include_grid: bool = False) -> dict[str, Any]:
     """逐位置扫描车队，返回二维包络、控制位置与 Tracer。"""
+    if case.contact_length_m > 0.0 or case.contact_width_m > 0.0:
+        raise ValueError(
+            "SurfaceVehicleCase 设置了有限接触面；请使用 "
+            "surface_load_3d.vehicle_effects（本函数仅支持点轮位扫描）")
     xs = _positions(surface.x[0], surface.x[-1], case.step_x_m)
     ys = (_positions(case.y_lo_m, case.y_hi_m, case.step_y_m)
           if case.scan_y else [case.y_fixed_m])
