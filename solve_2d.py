@@ -113,6 +113,7 @@ import modal_2d
 import newton_2d
 import opt_2d
 import psc_stage_2d
+import psc_equiv_2d
 import psc_tendon_2d
 import prestress_loss_2d as loss2d
 import prestress_loss_profile_2d as l2prof
@@ -235,6 +236,11 @@ class Solve2DResult:
     prestress_loss: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": loss2d.SOURCE})
+    # 2D 非阶段 EQUIV PSC 应力/伸长量信息表（opt-in；只在 loss_detail 产生
+    # [PRESTRESSLOSS2D] 后，由 psc_equiv_2d.evaluate 只读整理）。
+    prestress_equiv_psc: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": psc_equiv_2d.SOURCE})
     # 2D σl2(x) 沿程分布（opt-in 设计辅助）：只读 <stem>.loss.txt 同批
     # LF/DSL2D/DSL2PEAK/BRANCH 与模型 L，按附录 G 展开；不接 σpe/Pe。
     prestress_loss_profile: dict[str, Any] = field(
@@ -359,6 +365,11 @@ class Solve2DResult:
         """2D 分项损失明细表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
         t = loss2d.loss_table(self.prestress_loss)
         return {"prestress_loss_table": t} if t else {}
+
+    def prestress_equiv_psc_tables(self) -> dict[str, dict[str, Any]]:
+        """2D 非阶段 EQUIV PSC 信息表：状态非 ok 时为空 dict。"""
+        t = psc_equiv_2d.table(self.prestress_equiv_psc)
+        return {"prestress_equiv_psc_table": t} if t else {}
 
     def prestress_loss_profile_tables(self) -> dict[str, dict[str, Any]]:
         """2D σl2(x) 沿程分布表：状态非 profile_ok 时为空 dict。"""
@@ -1491,6 +1502,12 @@ def solve_2d(
                             "reason": str(e)}
         if loss_detail:
             res.diagnostics.append(loss2d.status_text(res.prestress_loss))
+            res.prestress_equiv_psc = psc_equiv_2d.evaluate(
+                spec, res.prestress_loss)
+            if res.prestress_equiv_psc.get("status") not in (
+                    "not_requested", "no_loss_output", "no_equiv_prestress"):
+                res.diagnostics.append(psc_equiv_2d.status_text(
+                    res.prestress_equiv_psc))
         if loss_profile_detail:
             res.diagnostics.append(l2prof.status_text(
                 res.prestress_loss_profile))

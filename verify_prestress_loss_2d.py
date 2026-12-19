@@ -879,6 +879,91 @@ def force_contract() -> None:
           "第二十七次" in read(ROOT / "B类后续项接入规格.md"))
 
 
+def equiv_psc_contract() -> None:
+    """2D 非阶段 EQUIV PSC 信息表：消费同批 [PRESTRESSLOSS2D]，不重算损失。"""
+    print("\n[6d] 2D 非阶段 EQUIV PSC 应力/伸长量信息表")
+    import psc_equiv_2d as E
+    import workbench_config as wc
+
+    check("Solve2DResult 默认 EQUIV PSC 为 not_requested",
+          Solve2DResult().prestress_equiv_psc.get("status") == "not_requested"
+          and not Solve2DResult().prestress_equiv_psc_tables())
+    spec = build_beam_bridge(span=10.0, n_spans=1, n_elem=4,
+                             udl_kN=0.0, gravity=0.0)
+    spec.prestress_losses = {1: PrestressLoss2D(**CFG)}
+    p_n = CFG["sigma_con"] * 1400e-6
+    eids = [e.id for e in spec.elements]
+    spec.prestresses = [Prestress2D(
+        id=1, elems=eids, P=p_n, F=0.0, E1=0.0, E2=0.0,
+        loss_ref=1, method="EQUIV", Ap=1400e-6, Ep=195e9)]
+    d = L.parse_loss_txt(loss_text())
+    psc = E.evaluate(spec, d)
+    ratio = oracle(CFG)["RATIO"]
+    pe_want = p_n * ratio
+    sig_want = pe_want / 1400e-6 / 1e6
+    elong_want = (0.5 * (p_n + pe_want) * 10.0
+                  / (1400e-6 * 1.95e11) * 1000.0)
+    row = (psc.get("rows") or [[""]])[0]
+    check("EQUIV PSC 离线表：Pe=P·RATIO、σpe、0.75fpk 与伸长量同源",
+          psc.get("status") == "ok" and row[0] == "1"
+          and row[1] == "1400" and abs(float(row[2]) - p_n / 1e3) < 0.05
+          and abs(float(row[3]) - pe_want / 1e3) < 0.05
+          and abs(float(row[4]) - sig_want) < 0.02
+          and row[5] == "1395.0" and row[6] == "10.000"
+          and abs(float(row[7]) - elong_want) < 0.05
+          and row[-1] == "信息性通过", str(row)[:150])
+    tab = E.table(psc)
+    check("EQUIV PSC 表头与非规范边界声明",
+          tab is not None and len(tab["headers"]) == 9
+          and "不替代" in tab["note"] and "Ap=0" in tab["note"])
+    noap_spec = spec.model_copy(deep=True)
+    noap_spec.prestresses[0].Ap = 0.0
+    noap = E.evaluate(noap_spec, d)
+    check("EQUIV PSC 缺 Ap 写未给 Ap",
+          noap.get("status") == "ok"
+          and (noap["rows"][0][-1] == "未做：未给 Ap")
+          and noap["rows"][0][1] == "—")
+    check("EQUIV PSC 非 ok 状态不出表",
+          E.table(E.evaluate(spec, {"status": "not_requested"})) is None
+          and E.table(E.evaluate(spec, {"status": "bad_row"})) is None)
+    tend_spec = spec.model_copy(deep=True)
+    tend_spec.prestresses[0].method = "TENDON"
+    check("EQUIV PSC 不给 TENDON 束重复出表",
+          E.evaluate(tend_spec, d).get("status") == "no_equiv_prestress")
+    res = Solve2DResult(prestress_loss=d, prestress_equiv_psc=psc)
+    rep = report_2d.build_2d_document(res, spec)
+    check("EQUIV PSC 报告自动挂表与边界注",
+          "prestress_equiv_psc_table" in rep.tables
+          and any("不替代逐阶段时变损失" in str(b.get("text", ""))
+                  for b in rep.blocks))
+    tabs = wc.collect_advanced_tables(res, spec, is_3d=False)
+    check("EQUIV PSC 进入工作台 7DOF / 预应力 分组",
+          "prestress_equiv_psc_table" in tabs
+          and "prestress_equiv_psc_table" in wc.group_tables(tabs).get(
+              "7DOF / 预应力", []))
+    if static_solver_available():
+        r = solve_2d(spec, out_dir=OUT / "equiv_psc",
+                     dat_name="equiv_psc.dat", loss_detail=True)
+        rrow = (r.prestress_equiv_psc_tables().get(
+            "prestress_equiv_psc_table") or {}).get("rows", [[""]])[0]
+        check("真实 2D EQUIV loss_detail 派生 PSC 表",
+              r.prestress_loss.get("status") == "ok"
+              and r.prestress_equiv_psc.get("status") == "ok"
+              and abs(float(rrow[4]) - sig_want) < 0.05
+              and abs(float(rrow[7]) - elong_want) < 0.08,
+              str(rrow)[:140])
+        check("真实 EQUIV PSC 报告与工作台同源",
+              "prestress_equiv_psc_table" in report_2d.build_2d_document(
+                  r, spec).tables
+              and "prestress_equiv_psc_table" in wc.collect_advanced_tables(
+                  r, spec, is_3d=False))
+        rd = solve_2d(spec, out_dir=OUT / "equiv_psc_default",
+                      dat_name="equiv_psc_default.dat")
+        check("默认不请求 loss_detail 不生成 EQUIV PSC 表",
+              rd.prestress_equiv_psc.get("status") == "not_requested"
+              and not rd.prestress_equiv_psc_tables())
+
+
 def main() -> int:
     print("=" * 78)
     print("2D 分项预应力损失明细段守卫（B2 第十次，纯离线 + 本地内核实跑）")
@@ -891,6 +976,7 @@ def main() -> int:
     exports()
     stage_loss_contract()
     force_contract()
+    equiv_psc_contract()
     docs()
     n_pass = sum(1 for _, ok, _ in PASS if ok)
     print("\n" + "=" * 78)

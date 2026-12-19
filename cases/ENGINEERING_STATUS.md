@@ -4921,3 +4921,32 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：F 是 2D 阶段 EQUIV 等效荷载法已有的曲线束参数，本次只补齐前处理/
      信息表入口；仍不建立真实钢束单元，不含孔道摩阻、锚具回缩、松弛收缩徐变/
      逐阶段时变损失或规范承载力/裂缝合格判定。
+
+116. **【阶段 2 第三十八批：2D 非阶段 EQUIV 预应力 PSC 信息表（2026-12-19）】**
+
+     补齐 2D 非阶段 EQUIV 预应力束的 PSC 信息链：此前 `solve_2d(loss_detail=True)`
+     已从内核 `[PRESTRESSLOSS2D]` 解析 `SIGMA_CON/SPE/RATIO`，但只输出损失表，
+     不整理 σpe≤0.75fpk 与伸长量。本轮新增 `psc_equiv_2d.py`（`evaluate` /
+     `table` / `status_text`）：只消费同批 `Solve2DResult.prestress_loss` 与模型
+     `Prestress2D` 的 `P/Ap/Ep/loss_ref/线形`，按 `Pe=P·RATIO`（与内核
+     `processPrestress` 等效荷载同式）、`σpe=Pe/Ap`、`0.75fpk` 信息性比较和
+     `tendon_polyline_geometry` 离散束线伸长量整理；`Ap=0` 写「未做：未给 Ap」，
+     TENDON 束不重复出表，非 ok 不摆空表，不重算 σl1~σl6/RATIO。
+
+     `Solve2DResult` 新增 `prestress_equiv_psc` 与
+     `prestress_equiv_psc_tables()`（表键 `prestress_equiv_psc_table`）；
+     `solve_2d(loss_detail=True)` 自动派生并写 diagnostics；`report_2d` 在
+     「2D 分项预应力损失明细」章挂表与边界注；`workbench_config` 白名单、
+     「7DOF / 预应力」分组和 2D 取表口接通，工作台直接展示并可下载 CSV。
+     默认 `loss_detail=False` 时状态 `not_requested`、无表、`.dat` 与报告不变。
+
+     验证：`verify_prestress_loss_2d.py` 317 → **328/328**（原 317 + 11）：新增
+     `Solve2DResult` 默认态、离线表 Pe/σpe/0.75fpk/伸长量、Ap=0、非 ok 负例、
+     TENDON 隔离、报告/工作台同源，以及真实 2D EQUIV `loss_detail` 求解锚点
+     σpe=1144.99 MPa、0.75fpk=1395.0 MPa、伸长量 65.13 mm 与默认关闭零污染。
+     `verify_psc_tendon_2d.py` 35/35、`verify_capability_matrix.py` 393/393、
+     `cases/verify_workbench_ui.py` 69/69、`verify_report_2d.py` 151/151
+     等既有守卫保持通过。
+
+     边界：结果层仅整理内核已算出的 RATIO/SPE 与模型输入；不重算损失、不反推
+     位移、不建立真实钢束单元，仍不替代逐阶段时变损失、规范承载力或裂缝验算。

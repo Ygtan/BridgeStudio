@@ -37,6 +37,7 @@ import capacity_2d
 import capacity_axial_2d
 import length_2d
 import opt_2d
+import psc_equiv_2d
 import psc_stage_2d
 import psc_tendon_2d
 import report_3d as R
@@ -468,6 +469,14 @@ def build_2d_document(res: Any, spec: Any,
             gt2 = {}
         if gt2:
             add("prestress_loss_geometry_table", gt2)
+        peq = getattr(res, "prestress_equiv_psc", None) or {}
+        pet = (res.prestress_equiv_psc_tables()
+               if hasattr(res, "prestress_equiv_psc_tables") else {})
+        for key, tb in pet.items():
+            add(key, tb)
+        if pet:
+            blocks.append({"type": "note",
+                           "text": psc_equiv_2d.BOUNDARY_NOTE})
         if not pt:
             from prestress_loss_2d import status_text as loss_status_text
 
