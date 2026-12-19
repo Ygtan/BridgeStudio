@@ -473,6 +473,10 @@ class PrestressLoss3D(BaseModel):
     （``eps0`` / ``phi0`` 由用户按表 C.1.2 / C.2.2 核对录入并自行做 C50 以上
     32.4/fck 折减，程序只按解析发展公式组装 εcs/φ，不查表、不拟合兜底）；
     ``c_skip=1`` 显式声明 σl6 不参与（区别于缺值报错）。
+    opt-in ``final_effective=True``（``FINAL=1``）把 σl3/σl5/σl6 计入最终有效比；
+    3D 阶段束还可启用 ``stage_evolve=True``（``STAGEEVOL=1``，需
+    ``final_effective=True``、``c2d=1``、``c_skip=0`` 且全部阶段 ``TIME>0``、
+    不倒退），按首次张拉阶段 ``t0`` 与后续阶段 ``t`` 重算 σl6 并增量更新 Pe。
 
     默认值不是「规范推荐值」，只是让算例能跑起来的常见量级；工程使用必须
     逐项按实际管道、锚具、材料与龄期填写。
@@ -512,6 +516,18 @@ class PrestressLoss3D(BaseModel):
     c_ts: float = 0.0                       # 收缩开始龄期 ts（d）
     c_t: float = 0.0                        # 计算龄期 t（d）
     final_effective: bool = False            # opt-in FINAL=1：后期损失也进入有效预应力比
+    stage_evolve: bool = False               # opt-in STAGEEVOL=1：3D 阶段按 TIME 演化 σl6
+
+    @model_validator(mode="after")
+    def _check_stage_evolve(self) -> "PrestressLoss3D":
+        if self.stage_evolve:
+            if not self.final_effective:
+                raise ValueError("stage_evolve=True 需要 final_effective=True（最终有效预应力口径）")
+            if self.c2d != 1:
+                raise ValueError("stage_evolve=True 需要 c2d=1（附录 C 龄期口径）")
+            if self.c_skip:
+                raise ValueError("stage_evolve=True 不能与 c_skip=1 同时启用")
+        return self
 
     def to_dat(self, table_id: int) -> str:
         """输出内核 `*PRESTRESS_LOSS` 的一行。
@@ -541,6 +557,8 @@ class PrestressLoss3D(BaseModel):
             ])
         if self.final_effective:
             kv.append(("FINAL", 1))
+        if self.stage_evolve:
+            kv.append(("STAGEEVOL", 1))
         return f"{table_id} " + " ".join(f"{k}={fmt(v)}" for k, v in kv)
 
 
@@ -1096,6 +1114,26 @@ class ModelSpec3D(BaseModel):
                     raise ValueError(
                         f"阶段 {s.id} 的预应力束同时给了 loss={ps.loss} 与 "
                         f"LOSSREF={ps.loss_ref}；两者只能指定一个")
+
+        # STAGEEVOL=1：3D 阶段束按 TIME 演化 σl6，要求全部阶段龄期有限、
+        # >0 且按阶段号不倒退。PrestressLoss3D 自身负责表级开关校验；
+        # 这里补跨阶段的龄期契约，默认无 STAGEEVOL 时零改动。
+        _stage_evolve_used = False
+        for s in self.stages:
+            for ps in s.prestress:
+                if (ps.loss_ref in self.prestress_losses
+                        and self.prestress_losses[ps.loss_ref].stage_evolve):
+                    _stage_evolve_used = True
+        if _stage_evolve_used:
+            _prev_time: float | None = None
+            for s in sorted(self.stages, key=lambda x: x.id):
+                if not math.isfinite(s.time) or s.time <= 0.0:
+                    raise ValueError(
+                        f"施工阶段 {s.id} 启用 STAGEEVOL=1 时必须设置 TIME>0")
+                if _prev_time is not None and s.time < _prev_time - 1e-12:
+                    raise ValueError(
+                        f"施工阶段 {s.id} 的 TIME 不能小于前一阶段")
+                _prev_time = s.time
 
         # 钢束几何是辅助层，但编号与阶段序号必须可核对，否则 PSC 辅助表
         # 会把不同束的 Pe 串到同一行。空列表不触发任何检查。
@@ -2255,6 +2293,41 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                 warnings.append(
                     f"阶段 {s.id} 的 CE {cid} 覆盖值为 0：等价于本阶段不额外顶推，"
                     f"请确认是否有意")
+
+    # 分项损失表 / STAGEEVOL 在已有对象被界面改字段后不会重跑 Pydantic，
+    # 这里补同一套中文边界检查。默认无分项表时零命中。
+    for tid, tb in model.prestress_losses.items():
+        if tb.stage_evolve:
+            if not tb.final_effective:
+                errors.append(
+                    f"*PRESTRESS_LOSS 表 {tid} 启用 stage_evolve 但未启用 final_effective")
+            if tb.c2d != 1:
+                errors.append(
+                    f"*PRESTRESS_LOSS 表 {tid} 启用 stage_evolve 但 c2d≠1")
+            if tb.c_skip:
+                errors.append(
+                    f"*PRESTRESS_LOSS 表 {tid} 的 stage_evolve 与 c_skip=1 冲突")
+    _stage_evolve_used = False
+    for s in model.stages:
+        for ps in s.prestress:
+            if ps.loss_ref <= 0:
+                continue
+            tb = model.prestress_losses.get(ps.loss_ref)
+            if tb is None:
+                errors.append(
+                    f"阶段 {s.id} 的预应力束 LOSSREF={ps.loss_ref} 引用了不存在的表")
+            elif tb.stage_evolve:
+                _stage_evolve_used = True
+    if _stage_evolve_used:
+        _prev_time: float | None = None
+        for s in sorted(model.stages, key=lambda x: x.id):
+            if not math.isfinite(s.time) or s.time <= 0.0:
+                errors.append(
+                    f"施工阶段 {s.id} 启用 STAGEEVOL=1 时必须设置 TIME>0")
+            elif _prev_time is not None and s.time < _prev_time - 1e-12:
+                errors.append(f"施工阶段 {s.id} 的 TIME 不能小于前一阶段")
+            if math.isfinite(s.time) and s.time > 0.0:
+                _prev_time = s.time
 
     # ---------------------------------------------------------- 车行道面
     # 判据只有一份：明细与理由见 `ModelSpec3D._lane_surface_check`

@@ -34,6 +34,7 @@ setup_console()
 
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -76,6 +77,33 @@ def _loss3d() -> PrestressLoss3D:
         t1=15.0, t2=35.0, sigma_pc4=8e6, sigma_pc6=8e6, psi=1.0,
         zeta=0.3, eps_cs=2e-4, phi=2.0, rho=0.005, rho_ps=1.0,
         post=True, rebar=False)
+
+
+def _age_loss3d() -> PrestressLoss3D:
+    """3D STAGEEVOL 锚点：psi=0、无摩擦/回缩/温差/弹压，仅附录 C σl6。"""
+    return PrestressLoss3D(
+        sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+        mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+        t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6, psi=0.0, zeta=0.3,
+        eps_cs=0.0, phi=0.0, rho=0.005, rho_ps=1.0, post=True, rebar=False,
+        c2d=1, eps0=0.529e-3, phi0=2.0, c_rh=55.0, c_h=100.0,
+        c_t0=7.0, c_ts=3.0, c_t=100.0,
+        final_effective=True, stage_evolve=True)
+
+
+def _age_ratio(t0: float, t: float = 100.0) -> float:
+    """独立附录 C 闭式有效比（fixture 参数）。"""
+    if t <= t0 + 1e-12:
+        return 1.0
+    den = 350.0 * (100.0 / 100.0) ** 2
+    beta_s = math.sqrt((t - 3.0) / (den + t - 3.0))
+    beta_s0 = math.sqrt((t0 - 3.0) / (den + t0 - 3.0))
+    eps = 0.529e-3 * (beta_s - beta_s0)
+    beta_h = min(150.0 * (1.0 + (1.2 * 55.0 / 100.0) ** 18)
+                 * (100.0 / 100.0) + 250.0, 1500.0)
+    phi = 2.0 * ((t - t0) / (beta_h + t - t0)) ** 0.3
+    sl6 = 0.9 * (1.95e11 * eps + (1.95e11 / 3.45e10) * 8e6 * phi) / (1.0 + 15.0 * 0.005)
+    return 1.0 - sl6 / 1395e6
 
 
 LOSS_RATIO = 1144991720.11 / 1395e6
@@ -229,6 +257,35 @@ def offline() -> None:
         except ValueError as e:
             check(f"分项损失表非法参数硬报错：{needle}",
                   needle in str(e), str(e)[:46])
+
+    # 3D STAGEEVOL=1：阶段 TIME 与损失表演化开关同时写入，缺省仍零污染。
+    age_tab = _age_loss3d()
+    m_age = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
+        stage_tension_loss_table=age_tab, stage_times_days=(7.0, 30.0, 100.0))
+    dat_age = m_age.to_dat()
+    check("3D STAGEEVOL 三阶段 TIME 写入且表尾带 STAGEEVOL=1",
+          [s.time for s in m_age.stages] == [7.0, 30.0, 100.0]
+          and all(f"TIME={v:g}" in dat_age for v in (7.0, 30.0, 100.0))
+          and "FINAL=1 STAGEEVOL=1" in dat_age,
+          str([s.time for s in m_age.stages]))
+    check("3D STAGEEVOL 梁格正例模型校验通过",
+          not validate_model_3d(m_age)[0], str(validate_model_3d(m_age)[0])[:70])
+    age_bad = [
+        (dict(stage_times_days=None), "stage_times_days"),
+        (dict(stage_times_days=(7.0, 30.0)), "长度"),
+        (dict(stage_times_days=(7.0, 0.0, 100.0)), "> 0"),
+        (dict(stage_times_days=(7.0, 100.0, 30.0)), "不倒退"),
+    ]
+    for extra, needle in age_bad:
+        try:
+            build_box_grillage_3d(
+                **BASE, stage_tension_kN=P_TOTAL_KN,
+                stage_tension_loss_table=age_tab, **extra)
+            check(f"3D STAGEEVOL 非法阶段 TIME 硬报错：{needle}", False, "静默通过了")
+        except ValueError as e:
+            check(f"3D STAGEEVOL 非法阶段 TIME 硬报错：{needle}",
+                  needle in str(e), str(e)[:55])
 
     curved = build_box_grillage_3d(**BASE, stage_tension_kN=P_TOTAL_KN,
                                    stage_tension_s=S_M)
@@ -387,6 +444,38 @@ def doc_chain() -> None:
           any("逐跨张拉力" in e for e in d_zero.validate()),
           "；".join(d_zero.validate())[:70])
 
+    # 3D STAGEEVOL=1：ModelDoc 阶段 TIME 控件 + 中文校验 + .dat 同源。
+    d_def = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+    check("ModelDoc 默认包含 stage_time_days 且为空",
+          DEFAULTS["grillage3d"].get("stage_time_days") == ""
+          and "stage_time_days" in d_def.params
+          and "stage_time_days" in [
+              f["key"] for row in d_def.param_rows() for f in row])
+    age_tab = _age_loss3d()
+    doc_age = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+    doc_age.params.update(
+        staged=True, stage_tension_kN=P_TOTAL_KN, stage_tension_loss=1.0,
+        stage_loss_json=json.dumps(age_tab.model_dump()),
+        stage_time_days="7, 30, 100")
+    check("ModelDoc 3D STAGEEVOL validate 通过并写 TIME/STAGEEVOL",
+          doc_age.validate() == []
+          and all(f"TIME={v:g}" in doc_age.to_dat() for v in (7.0, 30.0, 100.0))
+          and "FINAL=1 STAGEEVOL=1" in doc_age.to_dat(),
+          "；".join(doc_age.validate())[:70])
+    for raw_t, needle, label in [
+        ("", "施工阶段 TIME", "缺 TIME"),
+        ("7, 30", "3 个龄期", "数量不足"),
+        ("7, 100, 30", "不能倒退", "倒退"),
+        ("7, 0, 100", "> 0", "非正"),
+    ]:
+        d = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+        d.params.update(
+            staged=True, stage_tension_kN=P_TOTAL_KN, stage_tension_loss=1.0,
+            stage_loss_json=json.dumps(age_tab.model_dump()), stage_time_days=raw_t)
+        errs = d.validate()
+        check(f"ModelDoc 3D STAGEEVOL 中文校验：{label}",
+              any(needle in e for e in errs), "；".join(errs)[:70])
+
     for key, val, word in [
         ("stage_tension_e", 2.0, "钢束偏心"),
         ("stage_tension_s", 2.0, "曲线筋矢高"),
@@ -513,6 +602,34 @@ def live() -> None:
     check("横向对称：边线与中线跨中上拱一致",
           abs(r3["final_disp"].get((7, 3), 0.0)
               - r3["final_disp"].get((107, 3), 0.0)) < 1e-8)
+
+    # 3D STAGEEVOL=1：三跨分别在 t0=7/30/100 d 张拉，成桥 t=100 d
+    # 的轴力应分别对应 ratio(7,100)、ratio(30,100) 与 1.0。
+    model_age = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
+        stage_tension_loss_table=_age_loss3d(),
+        stage_times_days=(7.0, 30.0, 100.0))
+    try:
+        r_age = solve_3d(model_age, out_dir=OUT / "age_evolve",
+                         dat_name="age_evolve.dat")
+    except Exception as e:                       # noqa: BLE001
+        check("3D STAGEEVOL live 求解不抛异常", False,
+              f"{type(e).__name__}: {str(e)[:160]}")
+        return
+    check("3D STAGEEVOL live 求解不抛异常", True)
+    want_ratios = [_age_ratio(7.0, 100.0), _age_ratio(30.0, 100.0), 1.0]
+    rep_elems = [model_age.tendons[k * 3].elems[0] for k in range(3)]
+    got_n = [r_age["final_beam"][(e, "i")]["N"] for e in rep_elems]
+    check("3D STAGEEVOL 三跨成桥轴力按各自张拉龄期演化",
+          all(abs(got_n[k] + P_LINE * want_ratios[k]) < 1e-4 * P_LINE
+              for k in range(3)),
+          " ".join(f"N{k}={got_n[k]:.1f}/{(-P_LINE*want_ratios[k]):.1f}"
+                   for k in range(3)))
+    check("3D STAGEEVOL 各张拉阶段即时 Pe=P 且 σl6=0",
+          all(abs(v["Pe"] - P_LINE) < 1e-6 for v in r_age["stage_prestress"].values())
+          and all(abs(v.get("SL6", -1.0)) < 1e-9
+                  for v in r_age["stage_prestress_loss"].values()),
+          str(r_age["stage_prestress"].get((1, 1))))
 
     # 结果层 → 报告层：明细表、校核、专章、HTML 出口。
     import solver_3d

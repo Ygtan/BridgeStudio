@@ -5009,4 +5009,43 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅 2D 施工阶段 EQUIV；`.stage.force/loss` 仍只输出张拉阶段即时
      明细，不重复输出后续包络；不建立真实钢束单元，不构成规范承载力或裂缝
-     合格判定；3D 阶段龄期演化留后续。
+     合格判定；3D 阶段龄期演化第四十批暂留后续（已由第 119 条补齐）。
+
+119. **【阶段 2 第四十一批：3D 施工阶段龄期演化 STAGEEVOL=1（2026-12-19）】**
+
+     本轮把第四十批的 2D 龄期演化口径补齐到 3D 线性与非线性施工阶段求解。
+     FEM-Eigen `resolvePrestressLosses3D()` 读入 `*PRESTRESS_LOSS STAGEEVOL=1`
+     时校验 `FINAL=1`、`C2D=1`、`C_SKIP=0`、`SIGMA_CON>0`，标记
+     `stageEvolveConfigured`；不再提前用静态 `C_T` 写死有效比，而是到各阶段
+     用 `computePrestressLossesAtAge()` 按 t0/t 计算。新增共用
+     `EvolvedStagePrestress3D` 与 `stagePrestressAgeEvolution3D()`。
+
+     3D 线性 `solveModel3DStages()` 在后续阶段施加 ΔPe 的轴力、偏心弯矩与
+     曲线筋 S 增量等效荷载，累计位移自然得到当前 `Pe(t)`；3D 非线性
+     `solveModel3DStagesNonlinear()` 在全量平衡的 `psKeep` 中保留初始 Pe(t0)
+     并逐阶段追加 ΔPe，抽出 `prestressEquivalentLoadsAtPe()` 共享同式。
+     全部三维阶段要求 `TIME>0`、有限且按阶段号不倒退；默认 `STAGEEVOL=0`
+     路径、结果与 12 格 `.dat` 哈希逐位不变。
+
+     BridgeStudio `PrestressLoss3D` 新增 `stage_evolve`（仅启用写
+     `STAGEEVOL=1`），`grillage_3d.build_box_grillage_3d` 新增
+     `stage_times_days`（默认 None 不写 TIME），`ModelDoc` 的 `grillage3d`
+     新增 `stage_time_days` 控件与 DEFAULTS 键，并校验缺 FINAL/C2D、
+     `c_skip` 冲突、TIME 缺失、数量不等于 3、非正或倒退；非分项损失默认
+     `.dat` 与黄金哈希零变化。
+
+     验证：FEM `test_3d` 129 → **137/137**（3D t0=7→100 d 轴力
+     −1000→−944.837 kN、阶段1 σl6=0/Pe=P、缺 FINAL/C2D、C_SKIP 冲突、
+     TIME=0 与原始输入全局倒退拒绝）；`test_3d_nl` 95 → **99/99**（共转
+     非线性两阶段收敛、位移按 t0/t 演化与 TIME 倒退拒绝）；BridgeStudio
+     `verify_stage_prestress.py` 103 → **114/114**、
+     `verify_stage_tension_3d.py` 128 → **143/143**（三跨梁格 t0=7/30/100
+     张拉、成桥 100 d 轴力分别按 ratio(7,100)/ratio(30,100)/1.0 演化，
+     张拉阶段 Pe=P 且 σl6=0）、`verify_model_doc.py` 56/56、
+     `verify_solver_3d.py` 72/72、`verify_report_3d.py` 149/149、
+     `verify_prestress_loss_profile_3d.py` 71/71、
+     `cases/verify_workbench_ui.py` 69/69 保持通过。
+
+     边界：3D 仍为等效荷载近似，不建立真实钢束单元；结果 PSC 信息表与
+     `stage prestress force` 仍报张拉阶段即时 Pe，成桥态内力按最终演化值；
+     不构成规范承载力或裂缝合格判定。

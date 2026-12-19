@@ -161,6 +161,26 @@ def _parse_lane_ys_text(text: str) -> list[float]:
         out.append(val)
     return out
 
+
+def _parse_stage_times_text(text: str) -> list[float]:
+    """解析施工阶段 TIME 列表（支持中英文逗号）；空串 = 未指定。"""
+    cleaned = str(text or "").replace("，", ",").strip()
+    if not cleaned:
+        return []
+    out: list[float] = []
+    for k, tok in enumerate(cleaned.split(","), start=1):
+        item = tok.strip()
+        if not item:
+            raise ValueError(f"施工阶段 TIME 第 {k} 项为空")
+        try:
+            val = float(item)
+        except ValueError as exc:
+            raise ValueError(f"施工阶段 TIME 第 {k} 项不是数值：{item!r}") from exc
+        if not math.isfinite(val):
+            raise ValueError(f"施工阶段 TIME 第 {k} 项必须为有限数")
+        out.append(val)
+    return out
+
 SHAPE_LABELS = {
     "rectangular": "矩形",
     "i_beam": "工字形",
@@ -292,6 +312,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # 空 = 用 stage_tension_loss。非空 = PrestressLoss3D JSON（*PRESTRESS_LOSS
         # + LOSSREF=1，JTG 3362 §6.2 分项损失）；与总损失系数互斥。
         "stage_loss_json": "",
+        # 三阶段 TIME（d，逗号分隔，例 "7,30,100"）；默认空不写，零污染。
+        # STAGEEVOL=1 必须显式给出且 >0、不倒退。
+        "stage_time_days": "",
     },
     "cable_stayed": {
         "Lm": 200.0, "Ls": 80.0, "Ht": 60.0,
@@ -705,7 +728,14 @@ FIELDS: dict[str, list[list[Field]]] = {
              "when": lambda p: p.get("staged"),
              "help": "JTG 3362-2018 §6.2 的 σl1~σl6 参数（键名同 "
                      "PrestressLoss3D）；填了就把「总损失系数」留 1.0，"
-                     "两者互斥；只作用于逐跨张拉阶段束。"},
+                     "两者互斥；只作用于逐跨张拉阶段束。可加 stage_evolve:true "
+                     "（需 final_effective:true、c2d:1 与下方阶段 TIME）启用 3D 龄期演化。"},
+            {"key": "stage_time_days",
+             "label": "施工阶段 TIME (d，逗号分隔，例 7,30,100)",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "按三个施工阶段顺序写 TIME（d）；留空不写 TIME，"
+                     "既有 .dat 不变。启用 stage_evolve 时三项必须 >0 且不倒退。"},
         ],
         [
             {"key": "stage_tension_Ap_mm2",
@@ -1926,6 +1956,7 @@ class ModelDoc:
 
         p = self.params
         lane_ys = _parse_lane_ys_text(str(p.get("lane_ys") or ""))
+        stage_times = _parse_stage_times_text(str(p.get("stage_time_days") or ""))
         raw_loss = str(p.get("stage_loss_json") or "").strip()
         loss_table = None
         if raw_loss:
@@ -1946,6 +1977,7 @@ class ModelDoc:
             panel=float(p["panel"]),
             q_deck=float(p["q"]) * 1e3,
             staged=bool(p.get("staged", True)),
+            stage_times_days=(stage_times or None),
             stage_tension_kN=float(p.get("stage_tension_kN") or 0.0),
             stage_tension_e=float(p.get("stage_tension_e") or 0.0),
             stage_tension_loss=float(p.get("stage_tension_loss") or 1.0),
@@ -2605,6 +2637,7 @@ class ModelDoc:
             errs.append("钢束 Ep 必须为正有限数")
         if not math.isfinite(fpk) or fpk <= 0.0:
             errs.append("钢束 fpk 必须为正有限数")
+        loss_obj: dict[str, Any] | None = None
         if raw_loss:
             if abs(loss - 1.0) > 1e-12:
                 errs.append("启用分项损失表时，「总损失系数」必须留 1.0"
@@ -2617,6 +2650,7 @@ class ModelDoc:
                 if not isinstance(obj, dict):
                     errs.append("分项损失参数 JSON 必须是一个键值对象")
                 else:
+                    loss_obj = obj
                     from model_spec_3d import PrestressLoss3D
 
                     unknown = sorted(set(obj) - set(PrestressLoss3D.model_fields))
@@ -2630,6 +2664,27 @@ class ModelDoc:
                             PrestressLoss3D(**obj)
                         except Exception as e:           # noqa: BLE001
                             errs.append(f"分项损失参数不合法：{e}")
+        raw_times = str(p.get("stage_time_days") or "").strip()
+        stage_times: list[float] = []
+        if raw_times:
+            try:
+                stage_times = _parse_stage_times_text(raw_times)
+            except ValueError as e:
+                errs.append(str(e))
+            else:
+                if len(stage_times) != 3:
+                    errs.append("施工阶段 TIME 必须给出 3 个龄期（按三跨阶段顺序）")
+                elif any(v < 0.0 for v in stage_times):
+                    errs.append("施工阶段 TIME 不能为负")
+        if loss_obj is not None and loss_obj.get("stage_evolve"):
+            if not stage_times:
+                errs.append("启用 stage_evolve 必须填写施工阶段 TIME（3 个龄期，d）")
+            elif len(stage_times) == 3:
+                if any(v <= 0.0 for v in stage_times):
+                    errs.append("启用 stage_evolve 时每个施工阶段 TIME 必须 > 0")
+                if any(stage_times[k] < stage_times[k - 1] - 1e-12
+                       for k in range(1, 3)):
+                    errs.append("启用 stage_evolve 时施工阶段 TIME 不能倒退")
         h = float(p.get("h") or 0.0)
         if h > 0:
             e = float(p.get("stage_tension_e") or 0.0)

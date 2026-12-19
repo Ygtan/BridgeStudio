@@ -31,7 +31,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 from fem_eigen_3d import fem_eigen_3d_available, parse_summary, solve_3d
 from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D, Influence3D,
                            Lane3D, Material3D, ModelSpec3D, Node3D, NodalLoad3D,
-                           Prestress3D, PrestressLoss3D, RealConst3D, Stage3D)
+                           Prestress3D, PrestressLoss3D, RealConst3D, Stage3D,
+                           validate_model_3d)
 
 RESULTS: list[tuple[bool, str, str]] = []
 
@@ -223,6 +224,44 @@ def _loss_model() -> ModelSpec3D:
     return m
 
 
+def _age_loss_table() -> PrestressLoss3D:
+    """3D STAGEEVOL 锚点：psi=0、无摩擦/回缩/温差/弹压，只留附录 C σl6。"""
+    return PrestressLoss3D(
+        sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+        mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+        t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6, psi=0.0, zeta=0.3,
+        eps_cs=0.0, phi=0.0, rho=0.005, rho_ps=1.0, post=True, rebar=False,
+        c2d=1, eps0=0.529e-3, phi0=2.0, c_rh=55.0, c_h=100.0,
+        c_t0=7.0, c_ts=3.0, c_t=100.0,
+        final_effective=True, stage_evolve=True)
+
+
+def _aged_model() -> ModelSpec3D:
+    m = _beam_model(loss=1.0)
+    m.prestress_losses = {1: _age_loss_table()}
+    m.stages = [
+        Stage3D(id=1, activate=[1], time=7.0,
+                prestress=[Prestress3D(elems=[1], P=1.0e6, e=-0.5,
+                                       loss=1.0, loss_ref=1)]),
+        Stage3D(id=2, time=100.0),
+    ]
+    return m
+
+
+def _age_ratio() -> float:
+    """独立附录 C 闭式：t0=7→t=100 的最终有效比（fixture 值）。"""
+    import math
+    den = 350.0 * (100.0 / 100.0) ** 2
+    beta_s = math.sqrt((100.0 - 3.0) / (den + 100.0 - 3.0))
+    beta_s0 = math.sqrt((7.0 - 3.0) / (den + 7.0 - 3.0))
+    eps = 0.529e-3 * (beta_s - beta_s0)
+    beta_h = min(150.0 * (1.0 + (1.2 * 55.0 / 100.0) ** 18)
+                 * (100.0 / 100.0) + 250.0, 1500.0)
+    phi = 2.0 * ((100.0 - 7.0) / (beta_h + 100.0 - 7.0)) ** 0.3
+    sl6 = 0.9 * (1.95e11 * eps + (1.95e11 / 3.45e10) * 8e6 * phi) / (1.0 + 15.0 * 0.005)
+    return 1.0 - sl6 / 1395e6
+
+
 def _loss_oracle() -> dict[str, float]:
     """JTG 3362-2018 §6.2 的独立闭式解（不调用内核）。"""
     import math
@@ -312,13 +351,41 @@ def offline_loss() -> None:
           doc_fin.validate() == [] and "FINAL=1" in doc_fin.to_dat(),
           "；".join(doc_fin.validate())[:70])
     p_ev = dict(p)
-    p_ev["loss_json"] = json.dumps({
-        **_loss_table().model_dump(), "stage_evolve": True})
+    p_ev["loss_json"] = json.dumps(_age_loss_table().model_dump())
     doc_ev = ModelDoc("beam", p_ev, dimension="3d")
-    check("3D 暂不支持 stage_evolve，中文拒绝",
-          any("未知键" in e and "stage_evolve" in e
+    check("3D ps_beam 单阶段缺 TIME 时 stage_evolve 中文拒绝",
+          any("TIME>0" in e or "STAGEEVOL" in e
               for e in doc_ev.validate()),
           "；".join(doc_ev.validate())[:70])
+    ev_line = _age_loss_table().to_dat(1)
+    check("3D PrestressLoss3D 显式写 FINAL=1 / STAGEEVOL=1",
+          ev_line.endswith(" FINAL=1 STAGEEVOL=1"), ev_line[-55:])
+    for label, patch_kv in (("缺 final_effective", {"final_effective": False}),
+                            ("缺 c2d=1", {"c2d": 0}),
+                            ("c_skip 冲突", {"c_skip": 1})):
+        try:
+            PrestressLoss3D(**{**_age_loss_table().model_dump(), **patch_kv})
+            check(f"3D stage_evolve {label}被拒绝", False, "静默通过")
+        except ValueError as e:
+            check(f"3D stage_evolve {label}被拒绝", True, str(e)[:50])
+    m_age = _aged_model()
+    check("3D STAGEEVOL 正例模型校验通过", not validate_model_3d(m_age)[0],
+          str(validate_model_3d(m_age)[0])[:70])
+    m_bad_t = _aged_model()
+    m_bad_t.stages[1].time = 0.0
+    check("3D STAGEEVOL 阶段缺 TIME 被中文拦下",
+          any("TIME>0" in e for e in validate_model_3d(m_bad_t)[0]),
+          "；".join(validate_model_3d(m_bad_t)[0])[:70])
+    m_bad_rev = _aged_model()
+    m_bad_rev.stages[1].time = 5.0
+    check("3D STAGEEVOL 阶段 TIME 倒退被中文拦下",
+          any("不能小于前一阶段" in e for e in validate_model_3d(m_bad_rev)[0]),
+          "；".join(validate_model_3d(m_bad_rev)[0])[:70])
+    m_conflict = _aged_model()
+    m_conflict.prestress_losses[1].c_skip = 1
+    check("3D STAGEEVOL 与 C_SKIP=1 冲突被校验器拦下",
+          any("冲突" in e for e in validate_model_3d(m_conflict)[0]),
+          "；".join(validate_model_3d(m_conflict)[0])[:70])
     check("界面 JSON 参数校验通过", doc.validate() == [], str(doc.validate()))
     p2 = dict(p); p2["loss_json"] = "{bad"
     check("界面非法 JSON 给中文提示",
@@ -363,6 +430,22 @@ def online_loss() -> None:
           abs(pe_fin - 1.0e6 * final_ratio) < 1.0,
           f"Pe={pe_fin}")
 
+    # 3D STAGEEVOL=1：t0=7 d 张拉即时 σl6=0，t=100 d 成桥轴力按最终有效比。
+    r_age2 = _age_ratio()
+    raw_ev = solve_3d(_aged_model(), out_dir="out/verify_prestress",
+                      dat_name="loss3d_stage_evolve.dat")
+    got_ev = raw_ev.get("stage_prestress_loss", {}).get((1, 1), {})
+    pe_ev = raw_ev.get("stage_prestress", {}).get((1, 1), {}).get("Pe", 0.0)
+    check("3D STAGEEVOL t0 阶段 σl6=0 且 Pe=P",
+          abs(got_ev.get("SL6", -1.0)) < 1e-9
+          and abs(got_ev.get("RATIO", 0.0) - 1.0) < 1e-9
+          and abs(pe_ev - 1.0e6) < 1e-6,
+          f"SL6={got_ev.get('SL6')} RATIO={got_ev.get('RATIO')} Pe={pe_ev}")
+    n_ev = raw_ev.get("final_beam", {}).get((1, "i"), {}).get("N", 0.0)
+    check("3D STAGEEVOL 成桥轴力按 t=100 最终有效比演化",
+          abs(n_ev + 1.0e6 * r_age2) < 5.0,
+          f"N={n_ev:.3f} want={-1.0e6 * r_age2:.3f}")
+
     import solver_3d
     res = solver_3d.solve(m, out_dir="out/verify_prestress", kind="grillage3d")
     check("SolveResult 承接分项明细",
@@ -387,6 +470,15 @@ def online_loss() -> None:
     html = render_html(rep)
     check("HTML 出口含分项损失表且无 ** 残留",
           "预应力分项损失" in html and "σl1" in html and "**" not in html, "")
+
+    res_age = solver_3d.solve(_aged_model(), out_dir="out/verify_prestress",
+                              kind="grillage3d")
+    check("SolveResult 承接 3D STAGEEVOL 阶段明细",
+          (1, 1) in res_age.stage_prestress_loss
+          and abs(res_age.stage_prestress_loss[(1, 1)].get("SL6", -1.0)) < 1e-9
+          and abs(res_age.stage_prestress.get((1, 1), {}).get("Pe", 0.0)
+                  - 1.0e6) < 1e-6,
+          str(res_age.stage_prestress_loss.get((1, 1)))[:90])
 
 
 def online() -> None:
