@@ -283,8 +283,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "stage_tension_e": 0.0,             # 端部偏心 m，形心上方为正
         "stage_tension_loss": 1.0,          # 总损失系数（非规范分项损失）
         "stage_tension_s": 0.0,             # 曲线筋矢高 m，0 = 直线筋
-        # 信息性 PSC 参数：单束面积 / 抗拉强度标准值，不写 .dat。
+        # 信息性 PSC 参数：单束面积 / 弹模 / 抗拉强度标准值，不写 .dat。
         "stage_tension_Ap_mm2": 0.0,
+        "stage_tension_Ep_GPa": 195.0,
         "stage_tension_fpk_MPa": 1860.0,
         # 空 = 用 stage_tension_loss。非空 = PrestressLoss3D JSON（*PRESTRESS_LOSS
         # + LOSSREF=1，JTG 3362 §6.2 分项损失）；与总损失系数互斥。
@@ -702,6 +703,11 @@ FIELDS: dict[str, list[list[Field]]] = {
              "when": lambda p: p.get("staged"),
              "help": "逐跨张拉每根纵梁线束的面积，只供 PSC 辅助表与 "
                      "σpe=Pe/Ap ≤ 0.75fpk 信息性比较；不写 .dat；0=未给面积。"},
+            {"key": "stage_tension_Ep_GPa",
+             "label": "钢束 Ep (GPa，信息性)",
+             "type": "float", "min": 50.0, "max": 300.0, "step": 5.0,
+             "when": lambda p: p.get("staged"),
+             "help": "只供 PSC 辅助表的弹性伸长量粗估；不写 .dat。"},
             {"key": "stage_tension_fpk_MPa",
              "label": "钢束 fpk (MPa，信息性)",
              "type": "float", "min": 1000.0, "max": 2200.0, "step": 10.0,
@@ -1908,6 +1914,9 @@ class ModelDoc:
             stage_tension_loss_table=loss_table,
             stage_tension_s=float(p.get("stage_tension_s") or 0.0),
             stage_tension_Ap_mm2=float(p.get("stage_tension_Ap_mm2") or 0.0),
+            stage_tension_Ep_GPa=(
+                195.0 if p.get("stage_tension_Ep_GPa") is None
+                else float(p.get("stage_tension_Ep_GPa"))),
             stage_tension_fpk_MPa=(
                 1860.0 if p.get("stage_tension_fpk_MPa") is None
                 else float(p.get("stage_tension_fpk_MPa"))),
@@ -2531,10 +2540,14 @@ class ModelDoc:
         if not 0.0 < loss <= 1.0:
             errs.append("预应力总损失系数必须在 (0, 1]")
         ap = float(p.get("stage_tension_Ap_mm2") or 0.0)
+        ep = (195.0 if p.get("stage_tension_Ep_GPa") is None
+              else float(p.get("stage_tension_Ep_GPa")))
         fpk = (1860.0 if p.get("stage_tension_fpk_MPa") is None
                else float(p.get("stage_tension_fpk_MPa")))
         if not math.isfinite(ap) or ap < 0.0:
             errs.append("钢束面积 Ap 必须为非负有限数")
+        if not math.isfinite(ep) or ep <= 0.0:
+            errs.append("钢束 Ep 必须为正有限数")
         if not math.isfinite(fpk) or fpk <= 0.0:
             errs.append("钢束 fpk 必须为正有限数")
         if raw_loss:

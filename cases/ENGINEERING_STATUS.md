@@ -4831,3 +4831,33 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：PSC 表只整理一次线性静力 `METHOD=TENDON` 的协同筋力，不代表逐阶段
      时变损失、松弛/收缩徐变/锚固回缩迭代更新、次内力时效重分布或设计承载力/
      裂缝合格判定；束长是内核离散筋节点折线长，不替代曲线精确弧长或规范验算。
+
+113. **【阶段 2 第三十五批：3D 阶段束 Ep 补齐与全入口 Python-only PSC 参数失效修正（2026-12-19）】**
+
+     2D/3D 阶段张拉的 `Ap/Ep/fpk` 只存在 Python 侧、不写 `.dat`，因此此前只改
+     这些参数时 `.dat` 指纹不变，界面可能继续展示旧 PSC 表。
+     `grillage_3d.build_box_grillage_3d` 新增 `stage_tension_Ep_GPa`（默认
+     195）并写入自动生成 `TendonDef.Ep`（不写 `.dat`），与 Ap/fpk 对称；
+     `model_doc.DEFAULTS/FIELDS["grillage3d"]` 与 `_grillage3d_tension_checks`
+     增控件、透传和正有限校验。3D PSC 表伸长量现在由模型 Ep 控制：真实
+     9 束梁格模型在 Ep=200 GPa 时首跨表值 99.11 mm（默认 195 GPa 为 101.65 mm）。
+
+     结果失效链改为“`.dat` 文本指纹 + 完整参数指纹”：单梁 `app.py`
+     `fe_result` 与 2D 梁桥 `solve2d` 保存 `params_sha256 = doc.content_sha256`；
+     3D `ui_3d.py` 新增 `SS_PARAMS_SHA = "r3d_params_sha256"`，求解成功时写入、
+     重绘时与 `doc.content_sha256` 比较并隐藏旧结果。这样 Ap/Ep/fpk 变化
+     即使不改变 `.dat` 也会触发“模型参数已修改 / 上一次求解”提示；原单梁、
+     2D 梁桥和 3D 梁格的 `.dat`、黄金哈希与默认输出均不变。
+
+     验证：`verify_stage_tension_3d.py` 扩至 **128/128**（原 122 + 6：默认值/
+     控件、非法 Ep、TendonDef.Ep、真实 200 GPa 伸长量 99.11 mm、Ap/Ep/fpk
+     参数指纹变化但 `.dat` 不变、`ui_3d` 接线）；`verify_stage_tension_2d.py`
+     扩至 **47/47**（原 43 + 4：2D Ap/Ep/fpk 参数指纹变化不改 `.dat`、
+     `app.py` 接线）；`verify_app.py` 126/126（AppTest 全流程）、
+     `verify_solver_3d.py` 72/72、`verify_capability_matrix.py` 393/393、
+     `cases/verify_workbench_ui.py` 69/69、`verify_phase1_contracts.py` 29/29
+     等既有守卫保持通过。
+
+     边界：参数指纹解决的是结果展示失效与信任问题，不改变 PSC 表的信息性
+     定位，不新增逐阶段时变损失、规范承载力/裂缝判定；既有 `.dat` 契约及
+     12 格默认黄金哈希保持逐位不变。

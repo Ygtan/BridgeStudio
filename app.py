@@ -715,6 +715,7 @@ else:
                                       show_elem_labels=_show_elem_no)
                 st.session_state.fe_result = {
                     "dat_text": _dat_now,
+                    "params_sha256": doc.content_sha256,
                     "dat_path": str(_dat_path),
                     "viz_fp": _viz_fp,
                     "result": str(_info["result"]) if _info["result"] else None,
@@ -736,6 +737,7 @@ else:
         _lineage_bad = not verify_run_manifest(_fr["manifest"])[0]
     # 旧缓存没有 viz_fp，按默认「显示节点号、不显示单元号」(10) 处理。
     _stale = bool(_fr) and (_fr.get("dat_text") != _dat_now
+                           or str(_fr.get("params_sha256", "")) != doc.content_sha256
                            or _fr.get("viz_fp", "10") != _viz_fp
                            or _lineage_bad)
 
@@ -1223,6 +1225,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                        wc.solve_options(wb_cfg).get(
                                            "loss_profile_detail", False)))
                 st.session_state.solve2d = {"dat_text": _dat_now_2d,
+                                            "params_sha256": doc.content_sha256,
                                             "workbench_cfg": wc.dump_config(wb_cfg),
                                             "workdir": str(_outdir),
                                             "modal2d": _modal2d_on,
@@ -1255,6 +1258,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         _l2 = _s2d["res"].lineage_status()
         _s2d_lineage_bad = bool(_l2 and not _l2.get("verified"))
     if _s2d and (_s2d.get("dat_text") != _dat_now_2d
+                 or str(_s2d.get("params_sha256", "")) != doc.content_sha256
                  or _s2d_lineage_bad
                  or str(_s2d.get("workbench_cfg", "")) != wc.dump_config(wb_cfg)
                  or bool(_s2d.get("modal2d", False)) != _modal2d_on

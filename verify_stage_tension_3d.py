@@ -159,6 +159,7 @@ def offline() -> None:
     m_psc = build_box_grillage_3d(
         **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
         stage_tension_loss=LOSS, stage_tension_Ap_mm2=1400.0,
+        stage_tension_Ep_GPa=200.0,
         stage_tension_fpk_MPa=1860.0)
     check("阶段张拉自动生成 9 条 TendonDef 且组织键同序",
           len(m_psc.tendons) == 9
@@ -167,13 +168,14 @@ def offline() -> None:
               (3, 1), (3, 2), (3, 3)]
           and not validate_model_3d(m_psc)[0],
           str([(t.stage, t.ordinal) for t in m_psc.tendons]))
-    check("Ap / fpk 进入 TendonDef 与 Prestress3D",
+    check("Ap / Ep / fpk 进入 TendonDef，Ap / fpk 进入 Prestress3D",
           all(abs(t.Ap - 0.0014) < 1e-12
+              and abs(t.Ep - 2.0e11) < 1.0
               and abs(t.fpk - 1.86e9) < 1.0 for t in m_psc.tendons)
           and all(abs(ps.Ap - 0.0014) < 1e-12
                   and abs(ps.fpk - 1.86e9) < 1.0
                   for s in m_psc.stages for ps in s.prestress))
-    check("Ap / fpk 不改变 .dat", m_psc.to_dat() == m.to_dat())
+    check("Ap / Ep / fpk 不改变 .dat", m_psc.to_dat() == m.to_dat())
     from tendon_geometry import psc_check_table
     m_noap = build_box_grillage_3d(
         **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_e=E_M,
@@ -183,6 +185,7 @@ def offline() -> None:
           len(tab_noap["rows"]) == 9
           and all("未给 Ap" in row[-1] for row in tab_noap["rows"]))
     for kw, val, needle in [("stage_tension_Ap_mm2", -1.0, "Ap"),
+                            ("stage_tension_Ep_GPa", 0.0, "Ep"),
                             ("stage_tension_fpk_MPa", 0.0, "fpk")]:
         try:
             build_box_grillage_3d(**{**BASE, "stage_tension_kN": P_TOTAL_KN,
@@ -270,7 +273,10 @@ def doc_chain() -> None:
           d.get("stage_tension_kN") == 0.0
           and d.get("stage_tension_e") == 0.0
           and d.get("stage_tension_loss") == 1.0
-          and d.get("stage_tension_s") == 0.0)
+          and d.get("stage_tension_s") == 0.0
+          and d.get("stage_tension_Ap_mm2") == 0.0
+          and d.get("stage_tension_Ep_GPa") == 195.0
+          and d.get("stage_tension_fpk_MPa") == 1860.0)
 
     doc = ModelDoc("beam_bridge", dimension="3d")
     keys = lambda x: [f["key"] for row in x.param_rows() for f in row]
@@ -284,6 +290,7 @@ def doc_chain() -> None:
                                        "stage_tension_loss", "stage_tension_s"))
           and "stage_loss_json" in keys(doc)
           and all(k in keys(doc) for k in ("stage_tension_Ap_mm2",
+                                           "stage_tension_Ep_GPa",
                                            "stage_tension_fpk_MPa")))
 
     doc.params.update(stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
@@ -304,12 +311,33 @@ def doc_chain() -> None:
     doc_psc.params.update(stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
                           stage_tension_e=E_M, stage_tension_s=0.0,
                           stage_tension_Ap_mm2=1400.0,
+                          stage_tension_Ep_GPa=200.0,
                           stage_tension_fpk_MPa=1860.0)
-    check("ModelDoc PSC 参数 validate 通过且生成 9 条钢束",
-          doc_psc.validate() == [] and len(doc_psc.model.tendons) == 9,
+    check("ModelDoc PSC 参数 validate 通过且生成 9 条钢束（含 Ep）",
+          doc_psc.validate() == [] and len(doc_psc.model.tendons) == 9
+          and all(abs(t.Ep - 2.0e11) < 1.0 for t in doc_psc.model.tendons),
           str(doc_psc.validate())[:70])
     check("ModelDoc PSC 参数不改变 .dat", doc_psc.to_dat() == direct.to_dat())
+    # Python-only 参数不写 .dat，但参数内容哈希必须变化，界面据此隐藏旧结果。
+    sha0 = doc_psc.content_sha256
+    dat0 = doc_psc.to_dat()
+    for key, val in [("stage_tension_Ap_mm2", 1500.0),
+                     ("stage_tension_Ep_GPa", 210.0),
+                     ("stage_tension_fpk_MPa", 1900.0)]:
+        doc_psc.params[key] = val
+        doc_psc.build()
+        check(f"3D {key} 变化改变参数指纹且不改 .dat",
+              doc_psc.content_sha256 != sha0 and doc_psc.to_dat() == dat0)
+        doc_psc.params[key] = (1400.0 if key == "stage_tension_Ap_mm2"
+                               else 200.0 if key == "stage_tension_Ep_GPa"
+                               else 1860.0)
+        doc_psc.build()
+    ui3_src = (Path(__file__).with_name("ui_3d.py")).read_text(encoding="utf-8")
+    check("3D 界面把参数指纹纳入结果失效判断",
+          "SS_PARAMS_SHA" in ui3_src and "doc.content_sha256" in ui3_src
+          and 'st.session_state.get(SS_PARAMS_SHA' in ui3_src)
     for key, val, needle in [("stage_tension_Ap_mm2", -1.0, "Ap"),
+                             ("stage_tension_Ep_GPa", 0.0, "Ep"),
                              ("stage_tension_fpk_MPa", 0.0, "fpk")]:
         d_bad = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]),
                          dimension="3d")
@@ -519,6 +547,7 @@ def live() -> None:
     model_psc = report_model(stage_tension_kN=P_TOTAL_KN,
                              stage_tension_loss=LOSS, stage_tension_e=E_M,
                              stage_tension_Ap_mm2=1400.0,
+                             stage_tension_Ep_GPa=200.0,
                              stage_tension_fpk_MPa=1860.0)
     res_psc = solver_3d.solve(model_psc, out_dir=OUT / "report_psc",
                               kind="grillage3d")
@@ -536,6 +565,7 @@ def live() -> None:
           psc_tab is not None
           and abs(float(psc_tab["rows"][0][4]) - want_sig) < 0.02
           and psc_tab["rows"][0][5] == "1395.0"
+          and psc_tab["rows"][0][6] == "99.11"
           and psc_tab["rows"][0][-1] == "信息性通过",
           str(psc_tab["rows"][0] if psc_tab else None)[:120])
     psc_checks = [c for c in res_psc.checks(model_psc)
@@ -543,7 +573,7 @@ def live() -> None:
     check("有效预应力未超过 0.75 fpk 校核出现且通过",
           bool(psc_checks) and all(c.passed for c in psc_checks),
           str([(c.name, c.passed) for c in psc_checks])[:100])
-    check("Ap/fpk 不改变 3D 梁格 .dat", model_psc.to_dat() == model_t.to_dat())
+    check("Ap/Ep/fpk 不改变 3D 梁格 .dat", model_psc.to_dat() == model_t.to_dat())
     rep_psc = build_document(res_psc, model_psc,
                              out_dir=OUT / "report_psc_doc")
     check("报告出钢束几何与 PSC 辅助表章",

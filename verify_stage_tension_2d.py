@@ -177,6 +177,19 @@ def doc_chain() -> None:
     check("ModelDoc PSC 参数 validate 通过且不改 .dat",
           doc.validate() == [] and doc.to_dat() == dat_before_psc,
           str(doc.validate())[:60])
+    # Python-only 参数不写 .dat，但参数内容哈希必须变化，界面据此隐藏旧结果。
+    sha0 = doc.content_sha256
+    for key, val, orig in [("stage_tension_Ap_mm2", 1500.0, 1400.0),
+                           ("stage_tension_Ep_GPa", 200.0, 195.0),
+                           ("stage_tension_fpk_MPa", 1900.0, 1860.0)]:
+        doc.params[key] = val
+        check(f"{key} 变化改变参数指纹且不改 .dat",
+              doc.content_sha256 != sha0 and doc.to_dat() == dat_before_psc)
+        doc.params[key] = orig
+    app_src = (Path(__file__).with_name("app.py")).read_text(encoding="utf-8")
+    check("2D 界面把参数指纹纳入结果失效判断",
+          'params_sha256' in app_src and 'doc.content_sha256' in app_src
+          and '_s2d.get("params_sha256"' in app_src)
     for key, val, needle in [("stage_tension_Ap_mm2", -1.0, "Ap"),
                              ("stage_tension_Ep_GPa", 0.0, "Ep"),
                              ("stage_tension_fpk_MPa", 0.0, "fpk")]:

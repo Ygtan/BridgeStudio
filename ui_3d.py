@@ -46,6 +46,7 @@ SS_RESULT = "r3d_result"
 SS_FIGURES = "r3d_figures"
 SS_REPORT = "r3d_report"
 SS_WORKBENCH_FP = "r3d_workbench_fp"
+SS_PARAMS_SHA = "r3d_params_sha256"
 RUNS_ROOT = Path(os.environ.get("BRIDGESTUDIO_RUN_ROOT", "out")) / "runs"
 
 
@@ -1120,8 +1121,10 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
                 _res = doc.solve(out_dir=str(_run_dir), **_opts)
                 st.session_state[SS_RESULT] = _res
                 st.session_state[SS_WORKBENCH_FP] = wc.dump_config(cfg)
+                st.session_state[SS_PARAMS_SHA] = doc.content_sha256
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop(SS_RESULT, None)
+                st.session_state.pop(SS_PARAMS_SHA, None)
                 st.error(f"求解失败：{e}")
 
     res: SolveResult | None = st.session_state.get(SS_RESULT)
@@ -1136,6 +1139,9 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
         return
     if res.is_stale(doc.to_dat()):
         st.warning("模型参数已修改，结果来自上一次求解，已隐藏。请重新点求解。")
+        return
+    if str(st.session_state.get(SS_PARAMS_SHA, "")) != doc.content_sha256:
+        st.warning("模型参数已修改或缺少输入指纹，结果来自上一次求解，已隐藏。请重新点求解。")
         return
     if str(st.session_state.get(SS_WORKBENCH_FP, "")) != wc.dump_config(cfg):
         st.warning("高级输入配置已修改，结果来自上一次求解，已隐藏。请重新点求解。")

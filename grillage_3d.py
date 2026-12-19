@@ -142,6 +142,7 @@ def build_box_grillage_3d(
     stage_tension_loss_table: PrestressLoss3D | dict | None = None,
     stage_tension_s: float = 0.0,       # 曲线筋矢高 m（0=直线筋）
     stage_tension_Ap_mm2: float = 0.0,  # 单束面积 mm²（信息性，不写 .dat）
+    stage_tension_Ep_GPa: float = 195.0,  # 单束 Ep GPa（信息性，不写 .dat）
     stage_tension_fpk_MPa: float = 1860.0,  # 单束 fpk MPa（信息性，不写 .dat）
     lane_code: str = "",                 # "JTG_D60"=中线车道自动荷载 + 跨中影响线
     lane_ys: Sequence[float] | None = None,
@@ -168,8 +169,9 @@ def build_box_grillage_3d(
       0 = 直线筋）、``loss`` 是**总**损失系数，不是 JTG 3362 分项损失
        （分项走独立的 ``stage_tension_loss_table`` / ``*PRESTRESS_LOSS`` +
        ``LOSSREF=1``；两者互斥）；
-    * ``stage_tension_Ap_mm2`` / ``stage_tension_fpk_MPa`` 只进 Python 侧
-       的钢束几何与 PSC 辅助表及 σpe≤0.75fpk 信息性比较，不写 ``.dat``；
+    * ``stage_tension_Ap_mm2`` / ``stage_tension_Ep_GPa`` /
+       ``stage_tension_fpk_MPa`` 只进 Python 侧的钢束几何与 PSC 辅助表及
+       σpe≤0.75fpk / 伸长量信息，不写 ``.dat``；
        ``Ap=0`` 时 PSC 表写「未做：未给 Ap」，不猜面积；
     * 必须 ``staged=True``；参数非法一律硬报错，不静默忽略，也不拿
       「一次成桥」兜底。默认全 0 时完全不写 ``PRESTRESS=``，既有 ``.dat``
@@ -196,6 +198,8 @@ def build_box_grillage_3d(
                 "（LOSS 与 LOSSREF 互斥）")
     if not math.isfinite(stage_tension_Ap_mm2) or stage_tension_Ap_mm2 < 0.0:
         raise ValueError("stage_tension_Ap_mm2 必须为非负有限数")
+    if not math.isfinite(stage_tension_Ep_GPa) or stage_tension_Ep_GPa <= 0.0:
+        raise ValueError("stage_tension_Ep_GPa 必须为正有限数")
     if not math.isfinite(stage_tension_fpk_MPa) or stage_tension_fpk_MPa <= 0.0:
         raise ValueError("stage_tension_fpk_MPa 必须为正有限数")
     if stage_tension_kN > 0.0:
@@ -386,6 +390,7 @@ def build_box_grillage_3d(
                 act_set = set(act)
                 i0, i1 = support_idx[k], support_idx[k + 1]
                 ap_m2 = stage_tension_Ap_mm2 * 1e-6
+                ep_pa = stage_tension_Ep_GPa * 1e9
                 fpk_pa = stage_tension_fpk_MPa * 1e6
                 for li in range(n_lines):
                     chain = [girder_id(li, i) for i in range(i0, i1)]
@@ -413,7 +418,7 @@ def build_box_grillage_3d(
                         z0=stage_tension_e, z1=stage_tension_e,
                         sag=stage_tension_s, elems=chain, P=p_line,
                         e=stage_tension_e, loss=loss_value,
-                        loss_ref=loss_ref, Ap=ap_m2, fpk=fpk_pa,
+                        loss_ref=loss_ref, Ap=ap_m2, Ep=ep_pa, fpk=fpk_pa,
                     ))
             stages.append(Stage3D(id=k + 1, activate=act,
                                   loads=loads_k, prestress=ps_list))
