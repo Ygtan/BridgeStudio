@@ -355,7 +355,7 @@ def main() -> int:
         print(tb)
         check("守卫执行未抛出未处理异常", False, f"{type(exc).__name__}: {exc}")
         _write_step_summary(tb)
-        _gh_error("车辆状态组合守卫异常", f"{type(exc).__name__}: {exc} | {tb.splitlines()[-3:]} ")
+        _gh_error("车辆状态组合守卫异常", f"{type(exc).__name__}: {exc} | {tb[-1300:]}")
         return 1
     bad = [n for n, ok, _ in CHECKS if not ok]
     for n, ok, d in CHECKS:
