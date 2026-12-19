@@ -336,6 +336,79 @@ def main() -> int:
                    and rejects(lambda: mm.build_line_case(
                        veh, mcase, label="E1_M1", direction="FORWARD", lane=True))))
 
+    # ---- Midas → 2D 多车道车辆分组 -----------------------------------
+    grp_sync = mm.build_line_group(
+        veh, mcase, label="E1_M1", direction="FORWARD", mode="synchronous",
+        lane_ids=[2, 3], lane_indices=[0, 1], step_m=0.25, speed_mps=5.0,
+        contact_length_m=0.5, contact_order=4)
+    checks.append(("Midas→2D 同步分组：显式内核 lane_ids/ITEMS 下标/轴载折减",
+                   grp_sync.__class__.__name__ == "MovingLoadLaneGroup2D"
+                   and grp_sync.mode == "synchronous"
+                   and grp_sync.label == "E1_M1"
+                   and [c.lane for c in grp_sync.lanes] == [2, 3]
+                   and [c.name for c in grp_sync.lanes] == ["C_L2", "C_L3"]
+                   and [sum(a.load for a in c.axles) for c in grp_sync.lanes]
+                   == [200.0, 180.0]
+                   and all(abs(c.step_m - 0.25) < 1e-12 for c in grp_sync.lanes)
+                   and all(c.contact_order == 4 for c in grp_sync.lanes)))
+    grp_both = mm.build_line_groups(
+        veh, mcase, label="E1_M1", direction="BOTH", mode="independent",
+        lane_ids=[4, 5], lane_indices=[0, 1])
+    checks.append(("Midas→2D 分组 BOTH 展开双向且保持独立模式",
+                   [g.name for g in grp_both] == ["C_FWD", "C_BWD"]
+                   and all(g.mode == "independent" for g in grp_both)
+                   and all([c.lane for c in g.lanes] == [4, 5] for g in grp_both)
+                   and [g.lanes[0].direction for g in grp_both]
+                   == ["FORWARD", "BACKWARD"]))
+    grp_batch = mm.build_moving_load_line_groups(
+        [veh], [mcase], label="E1_M1", direction="FORWARD",
+        mode="independent", lane_ids=[2, 3], lane_indices=[0, 1])
+    grp_single = mm.build_line_group(
+        veh, mcase, label="E1_M1", direction="FORWARD", mode="independent",
+        lane_ids=[2, 3], lane_indices=[0, 1])
+    checks.append(("Midas→2D 分组批量入口与单车入口同源",
+                   len(grp_batch) == 1
+                   and grp_batch[0].model_dump() == grp_single.model_dump()))
+    wb_model_g, _ = model_spec_to_bridge(parse_full(
+        "40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 车道荷载", wb_notes), notes=wb_notes)
+    wb_dat_g = wb_model_g.to_dat()
+    wb_cfg_g = wc.default_config()
+    wb_cfg_g["moving_load"]["groups"] = [grp_sync.model_dump(mode="json")]
+    wb_rep_g = wc.apply_config(SimpleNamespace(model=wb_model_g), wb_cfg_g)
+    checks.append(("Midas→2D 分组经工作台 groups JSON 往返且不写 .dat",
+                   not wb_rep_g["errors"]
+                   and len(wb_model_g.moving_load_groups) == 1
+                   and wb_model_g.moving_load_groups[0].mode == "synchronous"
+                   and [c.lane for c in wb_model_g.moving_load_groups[0].lanes]
+                   == [2, 3]
+                   and wb_model_g.to_dat() == wb_dat_g))
+    curve_g = {"kind": "FORCE", "meta": {"elem": "2", "comp": "M", "end": "2"},
+               "s": [0.0, 1.0, 2.0, 3.0, 4.0], "eta": [0.0, 1.0, 2.0, 1.0, 0.0],
+               "max": 2.0, "min": 0.0, "smax": 2.0, "smin": 0.0}
+    grp_run = vl.moving_load_group_response(
+        {2: {"E1_M1": curve_g}, 3: {"E1_M1": curve_g}}, grp_sync)
+    checks.append(("Midas→2D 分组端到端扫描：同步合计 200+180=380 N",
+                   close(grp_run["max_N"], 380.0)
+                   and grp_run["simultaneous_positions"] is True
+                   and [l["lane"] for l in grp_run["lanes"]] == [2, 3]
+                   and close(grp_run["lanes"][1]["max_N"], 180.0)))
+    checks.append(("Midas→2D 分组拒绝缺失/重复 lane_ids、长度不符/非法模式",
+                   rejects(lambda: mm.build_line_group(
+                       veh, mcase, label="E1_M1", direction="FORWARD",
+                       mode="synchronous", lane_ids=[2]))
+                   and rejects(lambda: mm.build_line_group(
+                       veh, mcase, label="E1_M1", direction="FORWARD",
+                       lane_ids=[2, 2]))
+                   and rejects(lambda: mm.build_line_group(
+                       veh, mcase, label="E1_M1", direction="FORWARD",
+                       lane_ids=[2, 3], lane_indices=[0]))
+                   and rejects(lambda: mm.build_line_group(
+                       veh, mcase, label="E1_M1", direction="FORWARD",
+                       mode="parallel", lane_ids=[2, 3]))
+                   and rejects(lambda: mm.build_line_groups(
+                       veh, mcase, label="E1_M1", direction="BOTH",
+                       lane_ids=[2, 3], expand_both=False))))
+
     # ---- 负例 ----
     checks.append(("标准车辆拒绝", rejects(lambda: mm.parse_vehicles({
         "MVHL": {"Assign": {"1": {**vp["MVHL"]["Assign"]["1"],

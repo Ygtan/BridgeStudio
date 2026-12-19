@@ -5375,3 +5375,26 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：折线只连接离散扫描位置，只反映显式 2D 车道影响线线性叠加，不含隐藏
      横向分布系数、车桥耦合或规范承载力/裂缝合格判定。
+
+132. **【阶段 2 第五十四批：Midas 移动荷载 → 2D 多车道车辆分组（2026-12-19）】**
+
+     本轮把 Midas 数据口径转换从单车道 2D 工况延伸到多车道分组：
+     `midas_moving_load_transfer.build_line_group()` 将一条 Midas 车辆×工况
+     映射为一个方向的 `MovingLoadLaneGroup2D`，`build_line_groups()` 支持
+     `BOTH` 展开，`build_moving_load_line_groups()` 提供车辆/工况名称批量入口。
+     `lane_ids`（内核 `_influence_lane<N>.txt` 车道号）与 `lane_indices`
+     （Midas `ITEMS` 下标）必须显式对应，默认下标为 `0..len-1`；轴重按
+     `POINT_LOAD × SCALEFACTOR × ITEMS[lane_index]` 换算，不猜 Midas 车道顺序。
+
+     转换结果支持 `mode=independent|synchronous` 和 `step_m/speed_mps/`
+     接触长度透传，可直接经 `workbench_config` 的 `moving_load.groups` JSON
+     往返（不写 `.dat`），并接入第五十二/五十三批的并发状态、分组包络表、
+     Tracer 表与曲线图。
+
+     验证：`cases/verify_midas_moving_load.py` 68 → **74/74**（同步分组轴载
+     折减与参数透传、BOTH 独立组、批量与单车同源、工作台 groups 往返、合成
+     三角影响线 380 N 端到端、缺失/重复 lane_ids、长度不符及非法模式负例）；
+     既有 2D 单元/接触/Midas 移动荷载解析守卫保持通过。
+
+     边界：仅 Midas 用户自定义 Truck/GC 轴列的数据口径转换，不调用 Midas API，
+     不替代 3D 车面实际轮位或 Midas 移动荷载结果逐值对拍。

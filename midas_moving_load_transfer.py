@@ -10,8 +10,9 @@
 不替用户猜规范谱。单位与 ``POINT_DIST`` 口径必须由调用方显式声明。
 
 结果可落到 ``influence_surface_2d.SurfaceVehicleCase``（3D 实际轮位）或
-``vehicle_load_2d.MovingLoadCase2D``（2D 纵向影响线）；两者都不写 BridgeSpec、
-不写 `.dat`、不改内核。影响面网格/影响线本身仍需调用方提供（解析锚点或外部
+``vehicle_load_2d.MovingLoadCase2D`` / ``MovingLoadLaneGroup2D``（2D 单车道/
+多车道纵向影响线）；都不写 BridgeSpec、不写 `.dat`、不改内核。影响面网格/
+影响线本身仍需调用方提供（解析锚点或外部
 求解器），本模块不宣称与 Midas 影响面或移动荷载结果一致。
 """
 
@@ -23,7 +24,8 @@ from typing import Any, Iterable, Mapping, Sequence
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from influence_surface_2d import SurfaceAxle, SurfaceVehicleCase
-from vehicle_load_2d import Axle2D, MovingLoadCase2D
+from vehicle_load_2d import (Axle2D, MovingLoadCase2D,
+                             MovingLoadLaneGroup2D)
 
 SCOPE_NOTE = (
     "Midas 移动荷载数据口径层只解析官方端点的车辆/车面/工况字段，"
@@ -747,6 +749,180 @@ def build_moving_load_line_cases(
     names = [str(c.name) for c in out]
     if len(names) != len(set(names)):
         raise ValueError(f"生成的 2D 移动荷载工况名称重复：{sorted(names)}")
+    return out
+
+
+def _line_group_args(mode: str, lane_ids: Sequence[int],
+                     lane_indices: Sequence[int] | None) -> tuple[str, list[int], list[int]]:
+    chosen = str(mode).strip().lower()
+    if chosen not in ("independent", "synchronous"):
+        raise ValueError("2D 车道分组 mode 必须是 independent/synchronous")
+    ids = list(lane_ids)
+    if len(ids) < 2:
+        raise ValueError("2D 多车道分组至少需要两个 lane_ids")
+    if any(isinstance(x, bool) or not isinstance(x, int) or x < 1 for x in ids):
+        raise ValueError("lane_ids 必须全部为正整数（内核影响线车道号）")
+    if len(set(ids)) != len(ids):
+        raise ValueError("lane_ids 不能重复")
+    idxs = (list(range(len(ids))) if lane_indices is None
+            else list(lane_indices))
+    if len(idxs) != len(ids):
+        raise ValueError("lane_indices 必须与 lane_ids 数量一致")
+    if any(isinstance(x, bool) or not isinstance(x, int) or x < 0 for x in idxs):
+        raise ValueError("lane_indices 必须全部为非负整数（ITEMS 下标）")
+    return chosen, ids, idxs
+
+
+def build_line_group(
+    vehicle: MidasVehicle,
+    mcase: MidasMovingLoadCase,
+    *,
+    label: str,
+    direction: str,
+    mode: str = "independent",
+    lane_ids: Sequence[int],
+    lane_indices: Sequence[int] | None = None,
+    step_m: float = 0.5,
+    speed_mps: float = 0.0,
+    contact_length_m: float = 0.0,
+    contact_order: int = 3,
+    name: str | None = None,
+) -> MovingLoadLaneGroup2D:
+    """把一条 Midas 车辆×工况映射为一个方向的 2D 多车道车辆分组。
+
+    ``lane_ids`` 是目标 2D 内核车道号（``_influence_lane<N>.txt``），
+    ``lane_indices`` 是对应的 Midas ``ITEMS`` 下标（默认 ``0..len-1``）；
+    两者必须显式对应，程序不猜 Midas 车道顺序。每条 2D 车道工况的有效轴重为
+    ``POINT_LOAD × SCALEFACTOR × ITEMS[lane_index]``。
+    """
+    if vehicle.name != mcase.vehicle_name:
+        raise ValueError(
+            f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
+    chosen_mode, ids, idxs = _line_group_args(mode, lane_ids, lane_indices)
+    chosen_dir = str(direction).strip().upper()
+    if chosen_dir not in ("FORWARD", "BACKWARD"):
+        raise ValueError(
+            "build_line_group 的 direction 必须是 FORWARD/BACKWARD；"
+            "双向请用 build_line_groups()")
+    group_label = label.strip() if isinstance(label, str) else ""
+    if not group_label:
+        raise ValueError("2D 影响线标签 label 不能为空")
+    base = str(name if name is not None else mcase.name).strip()
+    if not base:
+        raise ValueError("2D 多车道分组名称不能为空")
+    lanes: list[MovingLoadCase2D] = []
+    for lid, idx in zip(ids, idxs):
+        lanes.append(build_line_case(
+            vehicle, mcase, label=group_label, direction=chosen_dir,
+            lane=lid, lane_index=idx, step_m=step_m, speed_mps=speed_mps,
+            contact_length_m=contact_length_m, contact_order=contact_order,
+            name=f"{base}_L{lid}"))
+    return MovingLoadLaneGroup2D(
+        name=base, label=group_label, mode=chosen_mode, lanes=lanes)
+
+
+def build_line_groups(
+    vehicle: MidasVehicle,
+    mcase: MidasMovingLoadCase,
+    *,
+    label: str,
+    direction: str,
+    mode: str = "independent",
+    lane_ids: Sequence[int],
+    lane_indices: Sequence[int] | None = None,
+    expand_both: bool = True,
+    step_m: float = 0.5,
+    speed_mps: float = 0.0,
+    contact_length_m: float = 0.0,
+    contact_order: int = 3,
+    name: str | None = None,
+) -> list[MovingLoadLaneGroup2D]:
+    """把车辆×工况映射为 2D 多车道分组列表；``BOTH`` 展开双向。"""
+    if vehicle.name != mcase.vehicle_name:
+        raise ValueError(
+            f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
+    chosen = str(direction).strip().upper()
+    if chosen not in ("FORWARD", "BACKWARD", "BOTH"):
+        raise ValueError(
+            f"2D 行车方向必须是 FORWARD/BACKWARD/BOTH，收到 {direction!r}")
+    base = str(name if name is not None else mcase.name).strip()
+    if not base:
+        raise ValueError("2D 多车道分组名称不能为空")
+    if chosen == "BOTH":
+        if not expand_both:
+            raise ValueError(
+                "direction=BOTH 时必须显式指定单方向或保持 expand_both=True")
+        dirs = [("FORWARD", "_FWD"), ("BACKWARD", "_BWD")]
+    else:
+        dirs = [(chosen, "")]
+    return [build_line_group(
+        vehicle, mcase, label=label, direction=d, mode=mode,
+        lane_ids=lane_ids, lane_indices=lane_indices,
+        step_m=step_m, speed_mps=speed_mps,
+        contact_length_m=contact_length_m, contact_order=contact_order,
+        name=f"{base}{suffix}") for d, suffix in dirs]
+
+
+def build_moving_load_line_groups(
+    vehicles: Sequence[MidasVehicle],
+    mcases: Sequence[MidasMovingLoadCase],
+    *,
+    direction: str,
+    lane_ids: Sequence[int],
+    mode: str = "independent",
+    lane_indices: Sequence[int] | None = None,
+    label: str | None = None,
+    labels_by_case: Mapping[str, str] | None = None,
+    expand_both: bool = True,
+    step_m: float = 0.5,
+    speed_mps: float = 0.0,
+    contact_length_m: float = 0.0,
+    contact_order: int = 3,
+    name: str | None = None,
+) -> list[MovingLoadLaneGroup2D]:
+    """按名称批量把 Midas 车辆/工况转为 2D 多车道车辆分组。"""
+    cases = list(mcases)
+    if not cases:
+        raise ValueError("mcases 至少需要一个 MidasMovingLoadCase")
+    vmap = _index_unique(vehicles, "车辆")
+    cmap = _index_unique(cases, "移动荷载工况")
+    common_label: str | None = None
+    if label is not None:
+        common_label = label.strip() if isinstance(label, str) else ""
+        if not common_label:
+            raise ValueError("2D 公共影响线标签 label 不能为空")
+    mapping: dict[str, str] = {}
+    if labels_by_case is not None:
+        if not isinstance(labels_by_case, Mapping):
+            raise ValueError("labels_by_case 必须是 {工况名: 影响线标签}")
+        unknown = sorted(set(labels_by_case) - set(cmap))
+        if unknown:
+            raise ValueError(f"labels_by_case 引用了不存在的工况：{unknown}")
+        for key, value in labels_by_case.items():
+            text = str(value).strip() if isinstance(value, str) else ""
+            if not text:
+                raise ValueError(f"工况 {key!r} 的 2D 影响线标签不能为空")
+            mapping[str(key)] = text
+    if common_label is None and not mapping:
+        raise ValueError("必须给公共 label 或 labels_by_case")
+    out: list[MovingLoadLaneGroup2D] = []
+    for mcase in cases:
+        veh = vmap.get(mcase.vehicle_name)
+        if veh is None:
+            raise ValueError(
+                f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
+        selected = mapping.get(mcase.name, common_label)
+        if selected is None:
+            raise ValueError(f"工况 {mcase.name!r} 未提供 2D 影响线标签")
+        out.extend(build_line_groups(
+            veh, mcase, label=selected, direction=direction, mode=mode,
+            lane_ids=lane_ids, lane_indices=lane_indices,
+            expand_both=expand_both, step_m=step_m, speed_mps=speed_mps,
+            contact_length_m=contact_length_m, contact_order=contact_order,
+            name=name))
+    names = [g.name for g in out]
+    if len(names) != len(set(names)):
+        raise ValueError(f"生成的 2D 多车道分组名称重复：{sorted(names)}")
     return out
 
 

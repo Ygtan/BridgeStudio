@@ -64,6 +64,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 
 | 编号 | 主题 | 驱动脚本 | 校核报告 | 档 |
 |---|---|---|---|---|
+| MIDASGROUP2D | **Midas 移动荷载 → 2D 多车道车辆分组（阶段 2 第五十四批）**：`build_line_group/build_line_groups/build_moving_load_line_groups` 转 `MVHL+MVLDtr` 为 `MovingLoadLaneGroup2D`；显式 `lane_ids`/`lane_indices`，支持 independent/synchronous、BOTH 展开与工作台 groups JSON 往返，不写 `.dat`；只做数据口径转换、不调用 Midas API。守卫 `verify_midas_moving_load.py` 74/74 | verify_midas_moving_load.py | — | **B\*** |
 | VEHTRACER2D | **2D 多车道分组 Tracer 表与同源曲线图（阶段 2 第五十三批）**：`vehicle_group_tracer_table` + `vehicle_group_tracer` PNG；同步组同 s 合计与逐车道曲线并标极值，独立组逐车道曲线+独立叠加 max/min 水平包络、不伪造合计；只读已算表并进报告/HTML/DOCX/CSV/工作台。守卫 `verify_vehicle_load_2d.py` 69/69、`verify_workbench_ui.py` 83/83 | verify_vehicle_load_2d.py / verify_workbench_ui.py | — | **B\*** |
 | VEHGROUP2D | **2D 多车道车辆分组（阶段 2 第五十二批）**：`MovingLoadLaneGroup2D` 支持 independent（逐车道独立纵向最不利求和）与 synchronous（同方向/步长/速度、同 s 线性叠加）；同步组全车道完整 N/M/V 时出跨车道并发状态/应力，缺一条只出标量；`BridgeSpec.moving_load_groups` Python-only，`vehicle_group_envelope_table` 入报告/CSV/工作台；工作台 `moving_load.groups` JSON 入口。守卫 `verify_vehicle_load_2d.py` 67/67、`verify_workbench_ui.py` 83/83 | verify_vehicle_load_2d.py / verify_workbench_ui.py | — | **B\*** |
 | LANEVEH2D | **2D 车辆列阵按 lane 读取多车道影响线（阶段 2 第五十一批）**：`MovingLoadCase2D.lane` 默认 1，`apply_vehicle_cases` 按工况读取 `_influence_lane<N>.txt`，完整状态摘要表标车道；缺失任一引用车道文件显式 skipped（`no_influence_file`/`missing_lane_influence`）；Midas 2D 转换与工作台保留 lane；单工况只选一车道。守卫 `verify_vehicle_load_2d.py` 61/61（含真实内核双车道文件） | verify_vehicle_load_2d.py | — | **B\*** |
