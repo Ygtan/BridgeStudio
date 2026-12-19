@@ -535,20 +535,48 @@ def main() -> int:
     gtabs = vl.moving_load_tables(res_g.moving_load)
     grows = (gtabs.get("vehicle_group_envelope_table") or {}).get("rows") or []
     gst_rows = (gtabs.get("vehicle_state_envelope_table") or {}).get("rows") or []
+    gtr_rows = (gtabs.get("vehicle_group_tracer_table") or {}).get("rows") or []
+    adv_g = wc.collect_advanced_tables(res_g, spec_g, is_3d=False)
     rep_g = build_2d_document(res_g, spec_g)
     check("同步多车道组进入分组包络表与完整状态表（车道列 1+2）",
           "vehicle_envelope_table" not in gtabs
           and "vehicle_tracer_table" not in gtabs
           and len(grows) == 3 and grows[0][1] == "合计"
           and grows[0][2] == "同步并排" and grows[0][3] == 2
+          and len(gtr_rows) == 27
+          and sum(1 for r in gtr_rows if r[1] == "合计") == 9
           and len(gst_rows) >= 3 and all(r[0] == "SYNC" and r[1] == "1+2"
                                          for r in gst_rows)
+          and adv_g.get("vehicle_group_tracer_table")
+          == gtabs["vehicle_group_tracer_table"]
+          and "vehicle_group_tracer_table"
+          in wc.group_tables(adv_g).get("车辆列阵", [])
           and rep_g.tables.get("vehicle_group_envelope_table")
           == gtabs["vehicle_group_envelope_table"]
           and any(b.get("type") == "table"
                   and b.get("key") == "vehicle_group_envelope_table"
                   for b in rep_g.blocks)
           and vl.validate_moving_load(res_g.moving_load) == [])
+    with tempfile.TemporaryDirectory(prefix="bs_grp_sync_") as td:
+        paths_g = report_2d.write_2d_all(
+            rep_g, Path(td), stem="grp", pdf=False)
+        gfig = [k for k in rep_g.figures
+                if k.startswith(report_2d.VEHICLE_GROUP_TRACER_FIGURE_PREFIX)]
+        html_g = paths_g["html"].read_text(encoding="utf-8")
+        tbl_gi = rep_g.blocks.index(
+            {"type": "table", "key": "vehicle_group_tracer_table"})
+        fig_gi = rep_g.blocks.index(
+            {"type": "figure", "key": "vehicle_group_tracer"})
+        check("同步分组生成同源合计+逐车道 Tracer 图并进入 HTML",
+              gfig == ["vehicle_group_tracer"]
+              and Path(rep_g.figures[gfig[0]].path).stat().st_size > 1000
+              and "多车道车辆分组 Tracer（SYNC · 同步并排）"
+              in rep_g.figures[gfig[0]].caption
+              and "同一车头 s" in rep_g.figures[gfig[0]].note
+              and tbl_gi < fig_gi
+              and "多车道车辆分组 Tracer（SYNC · 同步并排）" in html_g
+              and "vehicle_group_tracer_table" in str(
+                  [b.get("key") for b in rep_g.blocks]))
     # 一条车道只有 M 曲线、另一条有完整三曲线 -> 组仍可标量叠加，但不造并发状态。
     spec_inc = nl02_spec()
     if spec_inc.lanes:
@@ -569,6 +597,21 @@ def main() -> int:
     check("同步组缺一车道完整三曲线时只出标量，不造并发状态",
           close(ginc.get("max_N"), 600.0) and "state_scan" not in ginc
           and vl.validate_moving_load(res_inc.moving_load) == [])
+    gtabs_ind = vl.moving_load_tables(res_ind.moving_load)
+    gtr_ind = (gtabs_ind.get("vehicle_group_tracer_table") or {}).get("rows") or []
+    rep_ind = build_2d_document(res_ind, spec_ind)
+    with tempfile.TemporaryDirectory(prefix="bs_grp_ind_") as td:
+        paths_ind = report_2d.write_2d_all(
+            rep_ind, Path(td), stem="grp_ind", pdf=False)
+        html_ind = paths_ind["html"].read_text(encoding="utf-8")
+        ifig = rep_ind.figures.get("vehicle_group_tracer")
+        check("独立纵向分组只画逐车道曲线并叠加独立包络，不伪造合计",
+              len(gtr_ind) == 18
+              and all(r[1] != "合计" for r in gtr_ind)
+              and ifig is not None and Path(ifig.path).is_file()
+              and "独立纵向叠加" in ifig.caption
+              and "不伪造同一 s 的合计曲线" in ifig.note
+              and "多车道车辆分组 Tracer（IND · 独立纵向叠加）" in html_ind)
 
     rep = build_2d_document(res2, spec)
     h1 = [b.get("text") for b in rep.blocks if b.get("type") == "h1"]

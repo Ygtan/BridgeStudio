@@ -577,6 +577,7 @@ def moving_load_group_response(
             "name": c.name, "lane": int(c.lane),
             "direction": item["direction"], "axles": item["axles"],
             "total_load_N": item["total_load_N"],
+            "step_m": item["step_m"], "speed_mps": item["speed_mps"],
             "max_N": item["max_N"], "s_max": item["s_max"],
             "min_N": item["min_N"], "s_min": item["s_min"],
             "tracer": item["tracer"],
@@ -1028,6 +1029,7 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
     tracer: list[list[Any]] = []
     state_rows: list[list[Any]] = []
     group_rows: list[list[Any]] = []
+    group_tracer: list[list[Any]] = []
     for c in cases:
         lane = int(c.get("lane", 1))
         summary.append([
@@ -1061,6 +1063,20 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 _fmt(l["s_max"], 2), _fmt(l["min_N"] / 1e3, 1),
                 _fmt(l["s_min"], 2), "",
             ])
+            spd = float(l.get("speed_mps") or 0.0)
+            for s, t, r in l.get("tracer") or []:
+                group_tracer.append([
+                    g["name"], f"L{l['lane']} {l['name']}", mode_label,
+                    _fmt(s, 3), _fmt(t, 3) if spd > 0 else "—",
+                    _fmt(r / 1e3, 3),
+                ])
+        if sync:
+            spd = float(g.get("speed_mps") or 0.0)
+            for s, t, r in g.get("tracer") or []:
+                group_tracer.append([
+                    g["name"], "合计", mode_label, _fmt(s, 3),
+                    _fmt(t, 3) if spd > 0 else "—", _fmt(r / 1e3, 3),
+                ])
         _append_state_rows(
             state_rows, g["name"],
             "+".join(str(l["lane"]) for l in (g.get("lanes") or [])),
@@ -1101,5 +1117,15 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "note": (
                 "独立纵向叠加逐车道取各自最不利 s 后求和；同步并排各车道共用"
                 "同一 s 求和。均不乘隐藏横向分布系数，不含车桥耦合或规范合格判定。"),
+        }
+    if group_tracer:
+        out["vehicle_group_tracer_table"] = {
+            "title": "2D 多车道车辆分组 Tracer（逐位置响应）",
+            "headers": ["分组", "曲线", "模式", "位置 s (m)",
+                        "时间 (s)", "响应 (kN)"],
+            "rows": group_tracer,
+            "note": (
+                "同步并排含合计与逐车道曲线（同 s 相加）；独立纵向叠加只列"
+                "逐车道曲线，不伪造同步合计曲线。表只读已算响应。"),
         }
     return out

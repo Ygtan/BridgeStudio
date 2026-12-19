@@ -48,6 +48,7 @@ from result_3d import Check, Metric
 
 SOURCE = "Solve2DResult + BridgeSpec -> report_3d.Report（四出口同源）"
 VEHICLE_TRACER_FIGURE_PREFIX = "vehicle_tracer"
+VEHICLE_GROUP_TRACER_FIGURE_PREFIX = "vehicle_group_tracer"
 
 #: 四出口口径与能力边界，写在结论章，不摆成校核结论。
 FOUR_EXPORTS_NOTE = (
@@ -443,6 +444,151 @@ def attach_vehicle_tracer_figures(rep: R.Report, out_dir: str | Path) -> list[st
                     i = pos
                 else:
                     i += 1
+            if not inserted:
+                blocks.extend(add_blocks)
+            rep.blocks[:] = blocks
+    return keys
+
+
+def _vehicle_group_tracer_key(index: int) -> str:
+    return (VEHICLE_GROUP_TRACER_FIGURE_PREFIX if index == 1
+            else f"{VEHICLE_GROUP_TRACER_FIGURE_PREFIX}_{index}")
+
+
+def figure_vehicle_group_tracer(
+    group_name: str, mode_label: str,
+    curves: dict[str, list[tuple[float, float]]],
+    max_kN: float | None, min_kN: float | None,
+    path: Path, *, speed_mps: float = 0.0,
+) -> Path:
+    """2D 多车道车辆分组 Tracer：只读表值；独立组不伪造合计曲线。"""
+    plt = R._plt()
+    fig, ax = plt.subplots(figsize=(7.4, 3.2))
+    palette = ("#185FA5", "#A32D2D", "#2E7D32", "#7B4FA0", "#B26A00",
+               "#00838F", "#AD1457", "#4E342E")
+    usable = {k: v for k, v in curves.items() if len(v) >= 2}
+    if not usable:
+        ax.text(0.5, 0.5, "分组 Tracer 点数不足 2，未绘制曲线", ha="center",
+                va="center", transform=ax.transAxes, color="0.35")
+        ax.set_axis_off()
+        return R._save(fig, Path(path))
+    sync = "同步" in mode_label or "合计" in usable
+    if sync:
+        total = usable.get("合计")
+        if total:
+            ax.plot([p[0] for p in total], [p[1] for p in total], "-",
+                    color=R.C_BLUE, lw=1.9, label="同 s 合计")
+            p_hi = max(total, key=lambda p: p[1])
+            p_lo = min(total, key=lambda p: p[1])
+            ax.plot([p_hi[0]], [p_hi[1]], "o", color=R.C_RED, ms=6,
+                    label=f"合计最大 {p_hi[1]:.3f} kN @ s={p_hi[0]:g} m")
+            ax.plot([p_lo[0]], [p_lo[1]], "v", color=R.C_BLUE, ms=6,
+                    label=f"合计最小 {p_lo[1]:.3f} kN @ s={p_lo[0]:g} m")
+            ax.annotate(f"max={p_hi[1]:.3f} kN", xy=p_hi, xytext=(6, 6),
+                        textcoords="offset points", fontsize=7.5,
+                        color=R.C_RED)
+        ci = 0
+        for name, pts in usable.items():
+            if name == "合计":
+                continue
+            color = palette[ci % len(palette)]
+            ci += 1
+            ax.plot([p[0] for p in pts], [p[1] for p in pts], "--",
+                    color=color, lw=1.1, alpha=0.85, label=name)
+    else:
+        for i, (name, pts) in enumerate(usable.items()):
+            color = palette[i % len(palette)]
+            ax.plot([p[0] for p in pts], [p[1] for p in pts], "-",
+                    color=color, lw=1.5, label=name)
+            p_hi = max(pts, key=lambda p: p[1])
+            ax.plot([p_hi[0]], [p_hi[1]], "o", color=color, ms=4.5)
+        if max_kN is not None:
+            ax.axhline(max_kN, color=R.C_RED, ls="--", lw=1.0,
+                       label=f"独立叠加 max={max_kN:.3f} kN")
+        if min_kN is not None:
+            ax.axhline(min_kN, color=R.C_BLUE, ls=":", lw=1.0,
+                       label=f"独立叠加 min={min_kN:.3f} kN")
+    if speed_mps > 0.0:
+        lo, hi = ax.get_xlim()
+        ax2 = ax.twiny()
+        ax2.set_xlim(lo / speed_mps, hi / speed_mps)
+        ax2.set_xlabel(f"时间 t = s / v (s)，v={speed_mps:g} m/s")
+        for spine in ("top", "right"):
+            ax2.spines[spine].set_visible(False)
+    ax.axhline(0.0, color="0.6", lw=0.8)
+    ax.set_xlabel("车头纵向位置 s (m)")
+    ax.set_ylabel("响应（kN，与分组 Tracer 表同源）")
+    ax.grid(alpha=0.25, lw=0.5)
+    ax.legend(frameon=False, fontsize=7.2, loc="best")
+    for spine in ("top", "right"):
+        ax.spines[spine].set_visible(False)
+    fig.tight_layout()
+    return R._save(fig, Path(path))
+
+
+def attach_vehicle_group_tracer_figures(
+    rep: R.Report, out_dir: str | Path,
+) -> list[str]:
+    """从分组包络/Tracer 两张表派生 2D 多车道分组曲线，不重算。"""
+    tr = rep.tables.get("vehicle_group_tracer_table") or {}
+    env = rep.tables.get("vehicle_group_envelope_table") or {}
+    tr_rows = list(tr.get("rows") or [])
+    if not tr_rows:
+        return []
+    grouped: dict[str, dict[str, Any]] = {}
+    for row in tr_rows:
+        if len(row) < 6:
+            continue
+        gname, curve, mode_label = str(row[0]), str(row[1]), str(row[2])
+        s, y = _table_num(row[3]), _table_num(row[5])
+        if s is None or y is None:
+            continue
+        rec = grouped.setdefault(gname, {
+            "mode_label": mode_label, "curves": {}, "speed": 0.0,
+        })
+        rec["curves"].setdefault(curve, []).append((s, y))
+        t = _table_num(row[4])
+        if curve == "合计" and t is not None and t > 0 and s > 0:
+            rec["speed"] = s / t
+    env_by_group = {
+        str(r[0]): r for r in (env.get("rows") or [])
+        if len(r) > 2 and str(r[1]) == "合计"
+    }
+    fig_dir = Path(out_dir) / "figures"
+    keys: list[str] = []
+    for gname, rec in grouped.items():
+        if not any(len(v) >= 2 for v in rec["curves"].values()):
+            continue
+        key = _vehicle_group_tracer_key(len(keys) + 1)
+        er = env_by_group.get(gname) or []
+        max_kN = _table_num(er[5]) if len(er) > 5 else None
+        min_kN = _table_num(er[7]) if len(er) > 7 else None
+        path = figure_vehicle_group_tracer(
+            gname, rec["mode_label"], rec["curves"], max_kN, min_kN,
+            fig_dir / f"{key}.png", speed_mps=float(rec["speed"] or 0.0))
+        caption = f"多车道车辆分组 Tracer（{gname} · {rec['mode_label']}）"
+        sync = "同步" in rec["mode_label"] or "合计" in rec["curves"]
+        note = (
+            ("各车道共用同一车头 s 的合计曲线与逐车道曲线；" if sync else
+             "逐车道 Tracer 与独立纵向叠加 max/min 水平包络，"
+             "不伪造同一 s 的合计曲线；")
+            + "折线连接离散扫描位置，只反映显式 2D 车道影响线叠加，不乘隐藏"
+              "横向分布系数，不含车桥耦合或规范承载力/裂缝合格判定。")
+        rep.figures[key] = R.Figure(key, caption, path, note=note)
+        keys.append(key)
+    if keys:
+        existing = {b.get("key") for b in rep.blocks if b.get("type") == "figure"}
+        add_blocks = [{"type": "figure", "key": k}
+                      for k in keys if k not in existing]
+        if add_blocks:
+            blocks: list[dict[str, Any]] = []
+            inserted = False
+            for block in rep.blocks:
+                blocks.append(block)
+                if (not inserted and block.get("type") == "table"
+                        and block.get("key") == "vehicle_group_tracer_table"):
+                    blocks.extend(add_blocks)
+                    inserted = True
             if not inserted:
                 blocks.extend(add_blocks)
             rep.blocks[:] = blocks
@@ -897,6 +1043,7 @@ def write_2d_all(rep: R.Report, out_dir: str | Path,
     `report_3d.PDFExportError` 显式抛出，绝不假装四种格式都好了。
     """
     attach_vehicle_tracer_figures(rep, out_dir)
+    attach_vehicle_group_tracer_figures(rep, out_dir)
     return R.write_all(rep, out_dir, stem=stem, pdf=pdf)
 
 

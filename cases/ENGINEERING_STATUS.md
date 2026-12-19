@@ -5354,3 +5354,24 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：两个模式均在显式车道影响线上线性叠加，不乘隐藏横向分布系数，不含
      车桥耦合或规范承载力/裂缝合格判定。
+
+131. **【阶段 2 第五十三批：2D 多车道分组 Tracer 表与同源曲线图（2026-12-19）】**
+
+     第五十二批分组只有包络/并发状态表，缺逐位置曲线。本轮
+     `moving_load_tables()` 新增 `vehicle_group_tracer_table`：同步并排列出
+     「合计」与逐车道曲线（同 s 求和），独立纵向叠加只列逐车道曲线、不伪造
+     同步合计。`report_2d.figure_vehicle_group_tracer()` /
+     `attach_vehicle_group_tracer_figures()` 只读分组包络/Tracer 两表生成
+     `vehicle_group_tracer` PNG（多组顺延 `_2/_3…`）：同步组画合计粗线、逐车道
+     虚线并标合计极值（车速>0 附 `t=s/v` 顶轴）；独立组画逐车道曲线及独立叠加
+     max/min 水平包络，明确不伪造合计曲线。图按「分组表→图」进入 2D 报告和
+     HTML/DOCX，CSV 保留原表，`build_2d_document()` 不写文件；工作台高级结果
+     分组纳入新表。
+
+     验证：`cases/verify_vehicle_load_2d.py` 67 → **69/69**（同步 27 行/独立
+     18 行分组 Tracer、同步合计+逐车道图与 HTML、独立不伪造合计、报告图块顺序、
+     工作台表键），`cases/verify_workbench_ui.py` 83/83、`verify_report_2d.py`
+     151/151 保持通过。
+
+     边界：折线只连接离散扫描位置，只反映显式 2D 车道影响线线性叠加，不含隐藏
+     横向分布系数、车桥耦合或规范承载力/裂缝合格判定。
