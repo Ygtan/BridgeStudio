@@ -64,6 +64,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 
 | 编号 | 主题 | 驱动脚本 | 校核报告 | 档 |
 |---|---|---|---|---|
+| VEHEQSTATIC2D | **2D 移动荷载控制位置 → 等效静力节点荷载（阶段 2 第五十六批）**：`vehicle_load_2d.moving_load_nodal_loads` 按车道节点里程线性分配轴载（含接触长度积分点、面外轴载单列）；单车/同步分组生成 `equivalent_static_loads`，独立纵向组不造单一静力轮位；`vehicle_static_load_summary_table`/`vehicle_static_load_table` 入报告/CSV/工作台；分段线性影响线加权响应与扫描值一致。守卫 `verify_vehicle_load_2d.py` 75/75 | verify_vehicle_load_2d.py | — | **B\*** |
 | VEHEQSTATIC | **3D 移动荷载控制轮位 → 等效静力节点荷载（阶段 2 第五十五批）**：`surface_load_3d.vehicle_nodal_loads` 按双线性形函数分配轮载（含接触面积分点、面外轮载单列），`solver_3d` 对单车辆/同步并排控制位置生成 `equivalent_static_loads`，独立纵向组不合成单一静力轮位；`result_3d/report_3d` 新增汇总/明细表进入 HTML/DOCX/CSV；加权响应与扫描极值一致。守卫 `verify_surface_vehicle_3d.py` 40/40、`verify_surface_vehicle_pipeline_3d.py` 58/58 | verify_surface_vehicle_3d.py / verify_surface_vehicle_pipeline_3d.py | — | **B\*** |
 | MIDASGROUP2D | **Midas 移动荷载 → 2D 多车道车辆分组（阶段 2 第五十四批）**：`build_line_group/build_line_groups/build_moving_load_line_groups` 转 `MVHL+MVLDtr` 为 `MovingLoadLaneGroup2D`；显式 `lane_ids`/`lane_indices`，支持 independent/synchronous、BOTH 展开与工作台 groups JSON 往返，不写 `.dat`；只做数据口径转换、不调用 Midas API。守卫 `verify_midas_moving_load.py` 74/74 | verify_midas_moving_load.py | — | **B\*** |
 | VEHTRACER2D | **2D 多车道分组 Tracer 表与同源曲线图（阶段 2 第五十三批）**：`vehicle_group_tracer_table` + `vehicle_group_tracer` PNG；同步组同 s 合计与逐车道曲线并标极值，独立组逐车道曲线+独立叠加 max/min 水平包络、不伪造合计；只读已算表并进报告/HTML/DOCX/CSV/工作台。守卫 `verify_vehicle_load_2d.py` 69/69、`verify_workbench_ui.py` 83/83 | verify_vehicle_load_2d.py / verify_workbench_ui.py | — | **B\*** |

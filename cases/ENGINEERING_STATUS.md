@@ -5422,3 +5422,25 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：只生成静力接口荷载数据，不直接做规范组合或承载力/裂缝合格判定，未与
      Midas 静力转换逐值对拍。
+
+134. **【阶段 2 第五十六批：2D 移动荷载控制位置 → 等效静力节点荷载（2026-12-19）】**
+
+     本轮把静力节点荷载转换补齐到 2D：`vehicle_load_2d.moving_load_nodal_loads()`
+     按车道节点里程用线性形函数分配控制车头位置的实际轴载（点轴载或接触长度
+     Gauss-Legendre 积分点），DOF 默认按车道 `dir` 取 GX→1/GY→2，车道外轴载
+     单列 `outside_load_N`。对分段线性 2D 影响线，节点荷载加权响应与原轴载扫描
+     严格同值；非法车道/DOF 显式拒绝。
+
+     `apply_vehicle_cases()` 对每条单车工况与同步并排分组在 `s_max/s_min` 生成
+     `equivalent_static_loads`；独立纵向分组因各车道最不利位置不同，不合成单一
+     静力轮位。`moving_load_tables()` 新增 `vehicle_static_load_summary_table` 与
+     `vehicle_static_load_table`，进入 2D 报告 HTML/DOCX/CSV 与工作台车辆列阵分组。
+
+     验证：`cases/verify_vehicle_load_2d.py` 69 → **75/75**（中点 50/50 分配、
+     接触长度高斯积分、反向多轴/面外/非法车道与 DOF、同步组合同源荷载、独立组
+     排除、报告表、真实 `example_influence.exe` 影响线上节点荷载加权响应=峰值）；
+     `verify_workbench_ui.py` 83/83、`verify_report_2d.py` 151/151、
+     `verify_midas_moving_load.py` 74/74 保持通过。
+
+     边界：只生成静力接口荷载数据，不直接做规范组合或承载力/裂缝合格判定，未与
+     Midas 静力转换逐值对拍。

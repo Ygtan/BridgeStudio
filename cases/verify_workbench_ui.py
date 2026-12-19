@@ -519,9 +519,15 @@ def main() -> int:
                    and "parse_moving_load_groups" in uw_txt
                    and "vehicle_group_envelope_table" in wc.ADVANCED_TABLE_KEYS
                    and "vehicle_group_tracer_table" in wc.ADVANCED_TABLE_KEYS
+                   and "vehicle_static_load_summary_table" in wc.ADVANCED_TABLE_KEYS
+                   and "vehicle_static_load_table" in wc.ADVANCED_TABLE_KEYS
                    and "vehicle_group_envelope_table"
                    in dict(wc.TABLE_GROUPS)["车辆列阵"]
                    and "vehicle_group_tracer_table"
+                   in dict(wc.TABLE_GROUPS)["车辆列阵"]
+                   and "vehicle_static_load_summary_table"
+                   in dict(wc.TABLE_GROUPS)["车辆列阵"]
+                   and "vehicle_static_load_table"
                    in dict(wc.TABLE_GROUPS)["车辆列阵"]))
     checks.append(("app 渲染高级输入", "ui_workbench.render_inputs(doc)" in app_txt))
     checks.append(("app 应用高级配置", "wc.apply_config(doc, wb_cfg)" in app_txt))

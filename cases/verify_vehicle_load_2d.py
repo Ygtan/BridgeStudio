@@ -341,7 +341,9 @@ def main() -> int:
     full_tabs = vl.moving_load_tables(res_state.moving_load)
     check("结果表新增完整状态并发包络且原两表保持",
           {"vehicle_envelope_table", "vehicle_tracer_table",
-           "vehicle_state_envelope_table"} == set(full_tabs))
+           "vehicle_state_envelope_table",
+           "vehicle_static_load_summary_table",
+           "vehicle_static_load_table"} <= set(full_tabs))
     import workbench_config as wc
     adv = wc.collect_advanced_tables(res_state, spec_state, is_3d=False)
     check("完整状态表进入工作台车辆列阵专业结果分组",
@@ -613,6 +615,100 @@ def main() -> int:
               and "不伪造同一 s 的合计曲线" in ifig.note
               and "多车道车辆分组 Tracer（IND · 独立纵向叠加）" in html_ind)
 
+    # ---- 2D 控制位置 → 等效静力节点荷载 --------------------------------
+    from types import SimpleNamespace
+    from bridge_spec import Lane2D, NodeDef
+
+    tiny_nodes = [NodeDef(id=i + 1, x=float(i), y=0.0) for i in range(5)]
+    tiny = SimpleNamespace(
+        nodes=tiny_nodes,
+        lanes=[Lane2D(nodes=[1, 2, 3, 4, 5]),
+               Lane2D(nodes=[1, 2, 3, 4, 5])],
+        moving_load_cases=[], moving_load_groups=[])
+    sc = vl.MovingLoadCase2D(
+        name="S", label="1", lane=1, step_m=0.5,
+        axles=[vl.Axle2D(load=100.0)])
+    sn = vl.moving_load_nodal_loads(tiny, sc, head_s=1.5)
+    sn_weighted = sum(f * vl.eta_at(curve, float(n - 1))
+                      for n, _d, f in sn["loads"])
+    check("2D 单轴中点线性分配：相邻节点各 50 N 且影响线响应同值",
+          sn["status"] == "ok" and sn["dof"] == 2
+          and sn["loads"] == [[2, 2, 50.0], [3, 2, 50.0]]
+          and close(sn["assigned_load_N"], 100.0)
+          and close(sn_weighted, 100.0 * vl.eta_at(curve, 1.5)))
+    sc_patch = vl.MovingLoadCase2D(
+        name="SP", label="1", lane=1, step_m=0.5,
+        contact_length_m=1.0, contact_order=5,
+        axles=[vl.Axle2D(load=100.0)])
+    spn = vl.moving_load_nodal_loads(tiny, sc_patch, head_s=2.0)
+    sp_weighted = sum(f * vl.eta_at(curve, float(n - 1))
+                      for n, _d, f in spn["loads"])
+    check("2D 接触长度高斯点逐点分配：加权响应=line_patch_average",
+          spn.get("contact_patch", {}).get("samples_per_axle") == 5
+          and close(spn["assigned_load_N"], 100.0)
+          and close(sp_weighted, 100.0 * vl.line_patch_average(
+              curve, 2.0, 1.0, 5), 1e-10))
+    sc_back = vl.MovingLoadCase2D(
+        name="SB", label="1", lane=1, step_m=0.5, direction="BACKWARD",
+        axles=[vl.Axle2D(load=60.0), vl.Axle2D(load=40.0, offset=3.0)])
+    sbn = vl.moving_load_nodal_loads(tiny, sc_back, head_s=1.0)
+    outn = vl.moving_load_nodal_loads(tiny, sc, head_s=-5.0)
+    check("2D 反向多轴分配、面外荷载与非法车道/DOF 拒绝",
+          sbn["loads"] == [[2, 2, 60.0], [5, 2, 40.0]]
+          and close(sbn["outside_load_N"], 0.0)
+          and outn["loads"] == [] and close(outn["outside_load_N"], 100.0)
+          and raises(lambda: vl.moving_load_nodal_loads(
+              tiny, sc.model_copy(update={"lane": 3}), head_s=1.0), ValueError)
+          and raises(lambda: vl.moving_load_nodal_loads(
+              tiny, sc, head_s=1.0, dof=4), ValueError))
+    _curve_file(outdir / "tiny_model_influence_lane1.txt", gl1)
+    _curve_file(outdir / "tiny_model_influence_lane2.txt", gl2)
+    tiny_sc = vl.MovingLoadCase2D(
+        name="TS", label="1", lane=1, step_m=0.5,
+        axles=[vl.Axle2D(load=100.0)])
+    tiny.moving_load_cases = [tiny_sc]
+    res_t = Solve2DResult(dat_path=str(outdir / "tiny_model.dat"))
+    vl.apply_vehicle_cases(tiny, res_t, outdir)
+    ts = res_t.moving_load["cases"][0]
+    ts_esl = ts.get("equivalent_static_loads") or {}
+    ts_max = ts_esl.get("max") or {}
+    ts_val = sum(f * vl.eta_at(gl1["1"], float(n - 1))
+                 for n, _d, f in ts_max.get("loads") or [])
+    ttabs = vl.moving_load_tables(res_t.moving_load)
+    rep_t = build_2d_document(res_t, tiny)
+    check("2D 扫描自动生成静力节点荷载、摘要/明细表并进入报告且自检通过",
+          ts_max.get("status") == "ok" and close(ts_val, ts["max_N"])
+          and {"vehicle_static_load_summary_table",
+               "vehicle_static_load_table"} <= set(ttabs)
+          and len(ttabs["vehicle_static_load_summary_table"]["rows"]) == 2
+          and len(ttabs["vehicle_static_load_table"]["rows"]) >= 2
+          and "vehicle_static_load_summary_table" in rep_t.tables
+          and any(b.get("type") == "table"
+                  and b.get("key") == "vehicle_static_load_summary_table"
+                  for b in rep_t.blocks)
+          and vl.validate_moving_load(res_t.moving_load) == [])
+    tiny.moving_load_cases = []
+    tiny.moving_load_groups = [vl.MovingLoadLaneGroup2D(
+        name="TINY_SYNC", label="1", mode="synchronous", lanes=[gc1, gc2])]
+    res_ts = Solve2DResult(dat_path=str(outdir / "tiny_model.dat"))
+    vl.apply_vehicle_cases(tiny, res_ts, outdir)
+    tgs = (res_ts.moving_load.get("groups") or [{}])[0]
+    tg_static = (tgs.get("equivalent_static_loads") or {}).get("max") or {}
+    tiny.moving_load_groups = [vl.MovingLoadLaneGroup2D(
+        name="TINY_IND", label="1", mode="independent", lanes=[gc1, gc2])]
+    res_ti = Solve2DResult(dat_path=str(outdir / "tiny_model.dat"))
+    vl.apply_vehicle_cases(tiny, res_ti, outdir)
+    tgi = (res_ti.moving_load.get("groups") or [{}])[0]
+    check("同步分组生成合并静力节点荷载，独立分组不造单一静力轮位",
+          tg_static.get("status") == "ok"
+          and tg_static.get("lane_group") == "1+2"
+          and close(tg_static["total_wheel_load_N"], 200.0)
+          and close(tg_static["assigned_load_N"], 200.0)
+          and close(sum(f for _n, _d, f in tg_static["loads"]), 200.0)
+          and "equivalent_static_loads" not in tgi
+          and vl.validate_moving_load(res_ts.moving_load) == []
+          and vl.validate_moving_load(res_ti.moving_load) == [])
+
     rep = build_2d_document(res2, spec)
     h1 = [b.get("text") for b in rep.blocks if b.get("type") == "h1"]
     check("报告动力章 opt-in 出现", "车辆列阵与移动荷载 Tracer" in h1)
@@ -723,6 +819,26 @@ def main() -> int:
                       == "ok"
                       and len(rc["state_scan"]["tracer"])
                       == len(rc["tracer"]))
+                real_curve = vl.parse_influence_file(infl)["1"]
+                node_pos = {int(n.id): (float(n.x), float(n.y))
+                            for n in real_spec.nodes}
+                mile: dict[int, float] = {}
+                acc_m = 0.0
+                lane_nodes = list(real_spec.lanes[0].nodes)
+                for j, nid in enumerate(lane_nodes):
+                    if j:
+                        xa, ya = node_pos[lane_nodes[j - 1]]
+                        xb, yb = node_pos[nid]
+                        acc_m += math.hypot(xb - xa, yb - ya)
+                    mile[int(nid)] = acc_m
+                esl = (rc.get("equivalent_static_loads") or {}).get("max") or {}
+                w_resp = sum(float(f) * vl.eta_at(real_curve, mile[int(n)])
+                             for n, _d, f in (esl.get("loads") or [])
+                             if int(n) in mile)
+                check("真跑控制位置二维节点荷载加权响应=扫描峰值",
+                      esl.get("status") == "ok"
+                      and esl.get("nodes_loaded", 0) > 0
+                      and close(w_resp, rc["max_N"], 1e-9))
             lane_spec = nl02_spec()
             if lane_spec.lanes:
                 lane_spec.lanes.append(lane_spec.lanes[0].model_copy(deep=True))

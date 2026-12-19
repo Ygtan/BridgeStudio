@@ -34,7 +34,7 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
-from typing import Any, Iterable, Literal, Mapping
+from typing import Any, Iterable, Literal, Mapping, Sequence
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -750,6 +750,155 @@ def moving_load_group_response(
     return out
 
 
+def _lane_mileage_nodes(spec: Any, lane_id: int) -> tuple[list[tuple[int, float]], str]:
+    """返回 2D 车道节点按里程排序的 ``[(node_id, mileage_m)]`` 与加载方向。"""
+    lanes = getattr(spec, "lanes", None) or []
+    if not 1 <= int(lane_id) <= len(lanes):
+        raise ValueError(
+            f"模型没有 lane {lane_id} 的车道定义（共 {len(lanes)} 条）")
+    lane = lanes[int(lane_id) - 1]
+    ids = [int(n) for n in (getattr(lane, "nodes", None) or [])]
+    if len(ids) < 2:
+        raise ValueError(f"lane {lane_id} 至少需要两个节点才能分配静力荷载")
+    node_xy: dict[int, tuple[float, float]] = {}
+    for n in (getattr(spec, "nodes", None) or []):
+        try:
+            node_xy[int(n.id)] = (float(n.x), float(n.y))
+        except (AttributeError, TypeError, ValueError):
+            continue
+    missing = [n for n in ids if n not in node_xy]
+    if missing:
+        raise ValueError(f"lane {lane_id} 引用了不存在的节点：{missing[:3]}")
+    out: list[tuple[int, float]] = [(ids[0], 0.0)]
+    for a, b in zip(ids, ids[1:]):
+        xa, ya = node_xy[a]
+        xb, yb = node_xy[b]
+        seg = math.hypot(xb - xa, yb - ya)
+        if not math.isfinite(seg) or seg <= 0.0:
+            raise ValueError(f"lane {lane_id} 的节点 {a}→{b} 长度非正")
+        out.append((b, out[-1][1] + seg))
+    direction = str(getattr(lane, "dir", "GY") or "GY").upper()
+    return out, direction
+
+
+def _distribute_lane_point(
+    lane_nodes: Sequence[tuple[int, float]], pos: float, load: float,
+    dof: int, acc: dict[tuple[int, int], float],
+) -> None:
+    if not lane_nodes:
+        return
+    miles = [m for _, m in lane_nodes]
+    if pos < miles[0] - 1e-9 or pos > miles[-1] + 1e-9:
+        return
+    pos = min(max(float(pos), miles[0]), miles[-1])
+    i = 0
+    while i < len(miles) - 2 and miles[i + 1] < pos:
+        i += 1
+    m0, m1 = miles[i], miles[i + 1]
+    r = (pos - m0) / (m1 - m0) if m1 > m0 else 0.0
+    n0, n1 = lane_nodes[i][0], lane_nodes[i + 1][0]
+    acc[(n0, dof)] = acc.get((n0, dof), 0.0) + float(load) * (1.0 - r)
+    acc[(n1, dof)] = acc.get((n1, dof), 0.0) + float(load) * r
+
+
+def moving_load_nodal_loads(
+    spec: Any, case: MovingLoadCase2D | Mapping[str, Any], *,
+    head_s: float, dof: int | None = None,
+) -> dict[str, Any]:
+    """把 2D 控制车头位置的实际轴载分配到车道节点，作为静力接口荷载。
+
+    沿车道节点里程用线性形函数分配；接触长度启用时按 Gauss-Legendre 积分点
+    逐点分配，车道范围外轴载计为未分配。对分段线性 2D 影响线，节点荷载加权
+    响应与原轴载扫描严格同值。
+    """
+    obj = (case if isinstance(case, MovingLoadCase2D)
+           else MovingLoadCase2D.model_validate(case))
+    if not math.isfinite(float(head_s)):
+        raise ValueError("控制车头 head_s 必须为有限数")
+    lane_nodes, lane_dir = _lane_mileage_nodes(spec, int(obj.lane))
+    if dof is None:
+        chosen_dof = {"GX": 1, "GY": 2}.get(lane_dir, 2)
+    else:
+        if isinstance(dof, bool) or not isinstance(dof, int) or dof not in (1, 2, 3):
+            raise ValueError("2D 静力节点荷载 dof 必须是 1/2/3")
+        chosen_dof = dof
+    active_patch = obj.contact_length_m > 0.0
+    nodes_q, weights_q = (gauss_legendre_rule(obj.contact_order)
+                          if active_patch else ((0.0,), (2.0,)))
+    acc: dict[tuple[int, int], float] = {}
+    total = 0.0
+    for axle in obj.axles:
+        total += float(axle.load)
+        base_s = (float(head_s) - float(axle.offset)
+                  if obj.direction == "FORWARD"
+                  else float(head_s) + float(axle.offset))
+        if active_patch:
+            for xi, wi in zip(nodes_q, weights_q):
+                pos = base_s + 0.5 * obj.contact_length_m * xi
+                _distribute_lane_point(
+                    lane_nodes, pos, float(axle.load) * wi * 0.5,
+                    chosen_dof, acc)
+        else:
+            _distribute_lane_point(
+                lane_nodes, base_s, float(axle.load), chosen_dof, acc)
+    loads = [[int(n), int(d), float(f)]
+             for (n, d), f in sorted(acc.items()) if abs(f) > 1e-12]
+    assigned = sum(row[2] for row in loads)
+    out: dict[str, Any] = {
+        "status": "ok", "case": obj.name, "lane": int(obj.lane),
+        "direction": obj.direction, "head_s_m": float(head_s),
+        "dof": int(chosen_dof), "axles": len(obj.axles),
+        "total_wheel_load_N": total, "assigned_load_N": assigned,
+        "outside_load_N": max(0.0, total - assigned),
+        "nodes_loaded": len({row[0] for row in loads}), "loads": loads,
+        "note": (
+            "按 2D 车道节点里程线性形函数分配轴载；车道外轴载计为未分配。"
+            "对分段线性 2D 影响线响应与原扫描同值；仅静力接口，不含规范判定。"),
+    }
+    if active_patch:
+        out["contact_patch"] = {
+            "active": True, "length_m": float(obj.contact_length_m),
+            "order": int(obj.contact_order),
+            "samples_per_axle": int(obj.contact_order),
+            "quadrature": "gauss_legendre",
+        }
+    return out
+
+
+def _merge_group_static_loads(
+    records: Sequence[dict[str, Any]], *, name: str, head_s: float,
+    lane_label: str,
+) -> dict[str, Any]:
+    acc: dict[tuple[int, int], float] = {}
+    total = assigned = outside = 0.0
+    dofs: set[int] = set()
+    for rec in records:
+        if rec.get("status") != "ok":
+            return {"status": "error", "case": name,
+                    "error": str(rec.get("error") or "分组内静力分配失败")}
+        total += float(rec.get("total_wheel_load_N") or 0.0)
+        assigned += float(rec.get("assigned_load_N") or 0.0)
+        outside += float(rec.get("outside_load_N") or 0.0)
+        for node, dof, force in rec.get("loads") or []:
+            key = (int(node), int(dof))
+            acc[key] = acc.get(key, 0.0) + float(force)
+            dofs.add(int(dof))
+    loads = [[n, d, float(f)] for (n, d), f in sorted(acc.items())
+             if abs(f) > 1e-12]
+    dof_val: Any = next(iter(dofs)) if len(dofs) == 1 else sorted(dofs)
+    return {
+        "status": "ok", "case": name, "lane_group": lane_label,
+        "head_s_m": float(head_s), "dof": dof_val,
+        "axles": sum(int(r.get("axles") or 0) for r in records),
+        "total_wheel_load_N": total, "assigned_load_N": assigned,
+        "outside_load_N": outside,
+        "nodes_loaded": len({row[0] for row in loads}), "loads": loads,
+        "note": (
+            "同步多车道分组各车道按自身节点里程线性分配后叠加为静力接口荷载；"
+            "对分段线性影响线，分组加权响应与原扫描同值。"),
+    }
+
+
 def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
     """模型声明了车队工况/车道分组时，按 ``lane`` 读取影响线并挂 ``res.moving_load``。
 
@@ -818,10 +967,30 @@ def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
                         "elem": sec["elem"], "type_id": sec["type_id"],
                     }
                 item["state_scan"] = state
+        static: dict[str, Any] = {}
+        for side, hs in (("max", item["s_max"]), ("min", item["s_min"])):
+            try:
+                static[side] = moving_load_nodal_loads(spec, c, head_s=hs)
+            except Exception as exc:                   # noqa: BLE001
+                static[side] = {"status": "error", "error": str(exc)}
+        item["equivalent_static_loads"] = static
         results.append(item)
     group_results: list[dict[str, Any]] = []
     for g in groups:
         item = moving_load_group_response(curves_by_lane, g, spec=spec)
+        if g.mode == "synchronous":
+            static_g: dict[str, Any] = {}
+            lane_label = "+".join(str(c.lane) for c in g.lanes)
+            for side, hs in (("max", item["s_max"]), ("min", item["s_min"])):
+                recs: list[dict[str, Any]] = []
+                for lc in g.lanes:
+                    try:
+                        recs.append(moving_load_nodal_loads(spec, lc, head_s=hs))
+                    except Exception as exc:           # noqa: BLE001
+                        recs.append({"status": "error", "error": str(exc)})
+                static_g[side] = _merge_group_static_loads(
+                    recs, name=g.name, head_s=hs, lane_label=lane_label)
+            item["equivalent_static_loads"] = static_g
         group_results.append(item)
     res.moving_load = {
         "status": "ok", "source": str(paths[needed[0]]),
@@ -849,6 +1018,8 @@ def validate_moving_load(moving: dict[str, Any]) -> list[str]:
         for key in ("max_N", "min_N"):
             if not math.isfinite(float(c.get(key) or 0.0)):
                 out.append(f"工况 {name} 的 {key} 非有限值")
+        _validate_static_loads(
+            f"工况 {name}", c.get("equivalent_static_loads"), out)
         tr = c.get("tracer") or []
         if len(tr) < 2:
             out.append(f"工况 {name} 的 Tracer 点数不足 2")
@@ -915,6 +1086,8 @@ def validate_moving_load(moving: dict[str, Any]) -> list[str]:
         for key in ("max_N", "min_N"):
             if not math.isfinite(float(g.get(key) or 0.0)):
                 out.append(f"车道分组 {name} 的 {key} 非有限值")
+        _validate_static_loads(
+            f"车道分组 {name}", g.get("equivalent_static_loads"), out)
         mode = str(g.get("mode") or "")
         tr = g.get("tracer") or []
         if mode == "independent_longitudinal_lanes" and not tr:
@@ -974,6 +1147,31 @@ def validate_moving_load(moving: dict[str, Any]) -> list[str]:
     return out
 
 
+def _validate_static_loads(label: str, raw: Any, out: list[str]) -> None:
+    if not isinstance(raw, dict):
+        return
+    for side in ("max", "min"):
+        rec = raw.get(side)
+        if rec is None:
+            continue
+        if not isinstance(rec, dict) or rec.get("status") != "ok":
+            out.append(f"{label} 的 {side} 等效静力节点荷载无效")
+            continue
+        for key in ("head_s_m", "total_wheel_load_N", "assigned_load_N",
+                    "outside_load_N"):
+            if (not isinstance(rec.get(key), (int, float))
+                    or not math.isfinite(float(rec.get(key)))):
+                out.append(f"{label} 的 {side} 静力荷载字段 {key} 非有限")
+        loads = rec.get("loads") or []
+        if any(not isinstance(r, list) or len(r) != 3
+               or any(not isinstance(v, (int, float)) or not math.isfinite(float(v))
+                      for v in r) for r in loads):
+            out.append(f"{label} 的 {side} 静力节点荷载明细含非有限值")
+            continue
+        if int(rec.get("nodes_loaded") or 0) != len({int(r[0]) for r in loads}):
+            out.append(f"{label} 的 {side} 静力荷载 nodes_loaded 与明细不一致")
+
+
 # ---------------------------------------------------------------- 报告表
 
 
@@ -1030,6 +1228,31 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
     state_rows: list[list[Any]] = []
     group_rows: list[list[Any]] = []
     group_tracer: list[list[Any]] = []
+    static_summary: list[list[Any]] = []
+    static_detail: list[list[Any]] = []
+
+    def _collect_static(name: str, lane_label: str, raw: Any) -> None:
+        if not isinstance(raw, dict):
+            return
+        for side, side_label in (("max", "最大控制"), ("min", "最小控制")):
+            rec = raw.get(side) or {}
+            if not isinstance(rec, dict) or rec.get("status") != "ok":
+                continue
+            dof = rec.get("dof", "")
+            dof_txt = (",".join(str(x) for x in dof)
+                       if isinstance(dof, (list, tuple)) else str(dof))
+            static_summary.append([
+                name, lane_label, side_label, _fmt(rec.get("head_s_m", 0.0), 3),
+                dof_txt, _fmt(rec.get("total_wheel_load_N", 0.0), 1),
+                _fmt(rec.get("assigned_load_N", 0.0), 1),
+                _fmt(rec.get("outside_load_N", 0.0), 1),
+                int(rec.get("nodes_loaded") or 0),
+            ])
+            for node, d, force in rec.get("loads") or []:
+                static_detail.append([
+                    name, lane_label, side_label, int(node), int(d),
+                    _fmt(force, 1),
+                ])
     for c in cases:
         lane = int(c.get("lane", 1))
         summary.append([
@@ -1045,6 +1268,7 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
                            _fmt(r / 1e3, 3)])
         st = c.get("state_scan") or {}
         _append_state_rows(state_rows, c["name"], str(lane), st)
+        _collect_static(c["name"], str(lane), c.get("equivalent_static_loads"))
     for g in groups:
         mode_label = ("同步并排" if g.get("mode") == "synchronous_convoy"
                       else "独立纵向叠加")
@@ -1081,6 +1305,9 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
             state_rows, g["name"],
             "+".join(str(l["lane"]) for l in (g.get("lanes") or [])),
             g.get("state_scan") or {})
+        _collect_static(
+            g["name"], "+".join(str(l["lane"]) for l in (g.get("lanes") or [])),
+            g.get("equivalent_static_loads"))
     out: dict[str, dict[str, Any]] = {}
     if summary:
         out["vehicle_envelope_table"] = {
@@ -1127,5 +1354,26 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "note": (
                 "同步并排含合计与逐车道曲线（同 s 相加）；独立纵向叠加只列"
                 "逐车道曲线，不伪造同步合计曲线。表只读已算响应。"),
+        }
+    if static_summary:
+        out["vehicle_static_load_summary_table"] = {
+            "title": "2D 移动荷载控制位置 → 等效静力节点荷载（汇总）",
+            "headers": ["工况/分组", "车道", "控制侧", "车头 s (m)", "DOF",
+                        "轮载合计 (N)", "已分配节点荷载 (N)", "面外轮载 (N)",
+                        "加载节点数"],
+            "rows": static_summary,
+            "note": (
+                "按 2D 车道节点里程线性形函数分配控制位置实际轴载；面外轴载"
+                "计为未分配。对分段线性 2D 影响线响应与原扫描同值，仅作静力接口。"),
+        }
+    if static_detail:
+        out["vehicle_static_load_table"] = {
+            "title": "2D 移动荷载控制位置 → 等效静力节点荷载（明细）",
+            "headers": ["工况/分组", "车道", "控制侧", "节点", "DOF",
+                        "荷载 (N)"],
+            "rows": static_detail,
+            "note": (
+                "节点荷载由车道轴载按线性形函数分配；接触长度启用时按"
+                "Gauss-Legendre 积分点逐点分配，不含规范合格判定。"),
         }
     return out
