@@ -198,21 +198,7 @@ def offline_checks() -> None:
           and len(rep.tables) == 4 and rep.kind == "2d_action_combination"
           and all(b.get("key") in rep.tables for b in rep.blocks
                   if b.get("type") == "table"))
-    with tempfile.TemporaryDirectory(prefix="bs_veh_ac_neg_") as neg_td:
-        check("未知作用 key/不存在截面/空状态/作用截面不一致均拒绝",
-              raises(lambda: AC.solve_action_combinations_2d(
-                  spec, actions, rules, neg_td,
-                  vehicle_action_states={"NOPE": q_states["Q"]}),
-                  AC.ActionCombinationError, "没有对应")
-              and raises(lambda: AC.solve_action_combinations_2d(
-                  spec, actions, rules, neg_td,
-                  vehicle_action_states={"Q": {(99, "i"): q_states["Q"][sec]}}),
-                  AC.ActionCombinationError, "没有的 BEAM")
-              and raises(lambda: AC.solve_action_combinations_2d(
-                  spec, actions, rules, neg_td,
-                  vehicle_action_states={"Q": {sec: []}}),
-                  AC.ActionCombinationError, "至少需要一个"))
-    # 两个覆盖作用给出不同截面集合 → 在组合前拒绝，避免某截面被补零。
+    # 负例同样必须使用替身求解器：CI 无 FEM-Eigen exe，不能误入真实求解。
     two_actions = [
         AC.LiveLoadAction2D(key="Q1", impact_mode="exclude"),
         AC.LiveLoadAction2D(key="Q2", impact_mode="exclude"),
@@ -221,20 +207,34 @@ def offline_checks() -> None:
         key="ULS", name="test", permanent_unfavorable=1.2,
         permanent_favorable=1.0, variable_coefficients={"Q1": 1.4, "Q2": 0.0},
         basis="test")]
-    other_sec = (3, "i")
     q2_states = {(3, "i"): [EffectState(
         s.state_id, dict(s.components)) for s in q_states["Q"][sec]]}
     orig_solve = AC._solve_variant
-    with tempfile.TemporaryDirectory(prefix="bs_veh_ac_scope_") as scope_td:
-        try:
-            AC._solve_variant = _fake_solve
+    try:
+        AC._solve_variant = _fake_solve
+        with tempfile.TemporaryDirectory(prefix="bs_veh_ac_neg_") as neg_td:
+            check("未知作用 key/不存在截面/空状态/作用截面不一致均拒绝",
+                  raises(lambda: AC.solve_action_combinations_2d(
+                      spec, actions, rules, neg_td,
+                      vehicle_action_states={"NOPE": q_states["Q"]}),
+                      AC.ActionCombinationError, "没有对应")
+                  and raises(lambda: AC.solve_action_combinations_2d(
+                      spec, actions, rules, neg_td,
+                      vehicle_action_states={"Q": {(99, "i"): q_states["Q"][sec]}}),
+                      AC.ActionCombinationError, "没有的 BEAM")
+                  and raises(lambda: AC.solve_action_combinations_2d(
+                      spec, actions, rules, neg_td,
+                      vehicle_action_states={"Q": {sec: []}}),
+                      AC.ActionCombinationError, "至少需要一个"))
+        # 两个覆盖作用给出不同截面集合 → 在组合前拒绝，避免某截面被补零。
+        with tempfile.TemporaryDirectory(prefix="bs_veh_ac_scope_") as scope_td:
             mismatch_rejected = raises(
                 lambda: AC.solve_action_combinations_2d(
                     spec, two_actions, two_rules, scope_td,
                     vehicle_action_states={"Q1": q_states["Q"], "Q2": q2_states}),
                 AC.ActionCombinationError, "截面集合必须一致")
-        finally:
-            AC._solve_variant = orig_solve
+    finally:
+        AC._solve_variant = orig_solve
     check("两个预计算车辆作用截面集合不同时显式拒绝", mismatch_rejected)
 
 

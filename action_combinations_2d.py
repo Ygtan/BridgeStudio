@@ -794,15 +794,10 @@ def solve_action_combinations_2d(
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    base_spec = _clean_base(permanent_spec)
-    base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
-
     kinds = _elem_kind_map(permanent_spec)
     beam_ids = {int(e.id) for e in permanent_spec.elements
                 if kinds.get(int(e.type_id)) == "BEAM"}
-    sections = sorted(k for k in base_res.final_beam if int(k[0]) in beam_ids)
-    if not sections:
-        raise ActionCombinationError("模型中没有任何可组合的 BEAM 单元")
+    model_sections = {(eid, end) for eid in beam_ids for end in ("i", "j")}
     if vehicle_overrides:
         scopes = [set(m) for m in vehicle_overrides.values()]
         scope = scopes[0]
@@ -810,10 +805,21 @@ def solve_action_combinations_2d(
             raise ActionCombinationError(
                 "多个预计算车辆作用覆盖的截面集合必须一致，"
                 "否则部分截面会缺少某个可变作用")
-        missing = sorted(scope - set(sections))
+        missing = sorted(scope - model_sections)
         if missing:
             raise ActionCombinationError(
                 f"预计算车辆状态含基准模型中没有的 BEAM 梁端截面：{missing}")
+    base_spec = _clean_base(permanent_spec)
+    base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
+
+    sections = sorted(k for k in base_res.final_beam if int(k[0]) in beam_ids)
+    if not sections:
+        raise ActionCombinationError("模型中没有任何可组合的 BEAM 单元")
+    if vehicle_overrides:
+        missing_in_result = sorted(scope - set(sections))
+        if missing_in_result:
+            raise ActionCombinationError(
+                f"静力结果缺少预计算车辆状态要求的 BEAM 梁端截面：{missing_in_result}")
         sections = sorted(s for s in sections if s in scope)
         if not sections:
             raise ActionCombinationError("预计算车辆状态未覆盖任何可组合的 BEAM 梁端")
