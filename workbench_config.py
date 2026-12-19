@@ -318,6 +318,35 @@ def csv_to_vehicle_axles(text: str) -> list[dict[str, float]]:
     return out
 
 
+def parse_moving_load_cases(values: Any) -> list[dict[str, Any]]:
+    """校验并规范化工作台的 2D 车队工况数组（可多条，名称必须唯一）。
+
+    返回 ``MovingLoadCase2D.model_dump(mode="json")`` 列表，供 UI 批量 JSON
+    编辑与 ``apply_config`` 共用；非法项在这里显式中文拒绝，不静默丢工况。
+    空数组合法，表示清空车辆列阵；此函数不写 ``.dat``、不计算影响线。
+    """
+    if not isinstance(values, list):
+        raise WorkbenchConfigError("车辆列阵 cases 必须是数组")
+    from vehicle_load_2d import MovingLoadCase2D
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, row in enumerate(values):
+        if not isinstance(row, dict):
+            raise WorkbenchConfigError(f"车辆列阵第 {i + 1} 条必须是对象")
+        try:
+            case = MovingLoadCase2D(**row)
+        except Exception as e:                          # noqa: BLE001
+            raise WorkbenchConfigError(
+                f"车辆列阵第 {i + 1} 条无效：{e}") from e
+        if case.name in seen:
+            raise WorkbenchConfigError(
+                f"车辆列阵工况名称重复：{case.name!r}")
+        seen.add(case.name)
+        out.append(case.model_dump(mode="json"))
+    return out
+
+
 # ---------------------------------------------------------------- 钢束生成
 
 
@@ -543,9 +572,10 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
     # ---- 车辆列阵：2D 影响线后处理数据位，不写 .dat ----
     cases = cfg["moving_load"]["cases"]
     if cases:
+        parsed_cases = parse_moving_load_cases(cases)
         if hasattr(model, "moving_load_cases"):
             from vehicle_load_2d import MovingLoadCase2D as _Case
-            model.moving_load_cases = [_Case(**r) for r in cases]
+            model.moving_load_cases = [_Case(**r) for r in parsed_cases]
             report["applied"].append("车辆列阵（影响线后处理，不写 FEM .dat）")
         else:
             report["notes"].append(

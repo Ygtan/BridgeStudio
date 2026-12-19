@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -25,6 +26,8 @@ import workbench_config as wc
 SS_CONFIG = "workbench_config"
 SS_ERECTION = "workbench_erection_tables"
 SS_PERF = "workbench_perf_rows"
+SS_VEH_REV = "workbench_vehicle_rev"
+SS_VEH_PENDING = "workbench_vehicle_pending_pick"
 
 
 def _csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
@@ -70,12 +73,13 @@ def _records(edited: Any) -> list[dict[str, Any]]:
 
 
 def _editor(rows: list[dict[str, Any]], columns: dict[str, Any],
-            label: str) -> list[dict[str, Any]]:
+            label: str, key: str | None = None) -> list[dict[str, Any]]:
     st.caption(label)
     # Streamlit 1.45 的参数名是 column_config，不是 columns。
     return _records(st.data_editor(rows, column_config=columns,
                                    num_rows="dynamic",
-                                   use_container_width=True, hide_index=True))
+                                   use_container_width=True, hide_index=True,
+                                   key=key))
 
 
 def _download_template(name: str, section: str) -> None:
@@ -360,25 +364,67 @@ def _tab_dynamic(cfg: dict[str, Any]) -> None:
 
 
 def _tab_vehicle(cfg: dict[str, Any]) -> None:
-    cases = cfg["moving_load"]["cases"]
+    cases = list(cfg["moving_load"]["cases"] or [])
+    rev = int(st.session_state.get(SS_VEH_REV, 0) or 0)
+    if cases:
+        opts = [f"工况 {i + 1}" for i in range(len(cases))]
+        st.caption("现有工况：" + "；".join(
+            f"{i + 1}) {c.get('name', '?')} "
+            f"[{c.get('label', '?')} / {c.get('direction', '?')}]"
+            for i, c in enumerate(cases)))
+        pick_key = f"wb_veh_pick_{rev}"
+        pending = st.session_state.pop(SS_VEH_PENDING, None)
+        if isinstance(pending, int) and 0 <= pending < len(opts):
+            st.session_state[pick_key] = opts[pending]
+        elif st.session_state.get(pick_key) not in opts:
+            st.session_state[pick_key] = opts[0]
+        picked = st.selectbox(
+            "选择要编辑的工况", opts, key=pick_key)
+        selected_idx = opts.index(picked) if picked in opts else 0
+    else:
+        st.session_state.pop(SS_VEH_PENDING, None)
+        selected_idx = 0
+    existing = (cases[selected_idx]
+                if cases and isinstance(cases[selected_idx], dict) else {})
+    suffix = f"_{rev}_{selected_idx}"
+
+    def vk(base: str) -> str:
+        return f"{base}{suffix}"
+
     st.caption("影响线标签必须匹配内核输出（如 E1_M1 / D3_2）。"
                "本工作台只做车队线性叠加，不是二维影响面；接触长度只沿"
-               "2D 影响线纵向积分，不含横向接触宽度。")
-    name = st.text_input("工况名", value="TRUCK", key="wb_veh_name")
-    label = st.text_input("影响线标签", value="E1_M1", key="wb_veh_label")
-    step = st.number_input("扫描步长 (m)", value=0.5, min_value=1e-3,
-                           step=0.1, key="wb_veh_step", format="%.3f")
-    speed = st.number_input("车速 (m/s，0=不计时间列)", value=0.0,
-                            min_value=0.0, step=1.0, key="wb_veh_speed")
+               "2D 影响线纵向积分，不含横向接触宽度。"
+               + (f"当前共 {len(cases)} 条工况；表单编辑第 {selected_idx + 1} 条，"
+                  "其余工况保留。" if len(cases) > 1 else ""))
+
+    def _num(key: str, default: float, lo: float | None = None) -> float:
+        try:
+            value = float(existing.get(key, default))
+        except (TypeError, ValueError):
+            value = default
+        if not math.isfinite(value) or (lo is not None and value < lo):
+            return float(default)
+        return value
+
+    name = st.text_input(
+        "工况名", value=str(existing.get("name", "TRUCK")),
+        key=vk("wb_veh_name"))
+    label = st.text_input(
+        "影响线标签", value=str(existing.get("label", "E1_M1")),
+        key=vk("wb_veh_label"))
+    step = st.number_input(
+        "扫描步长 (m)", value=max(1e-3, _num("step_m", 0.5, 1e-3)),
+        min_value=1e-3, step=0.1, key=vk("wb_veh_step"), format="%.3f")
+    speed = st.number_input(
+        "车速 (m/s，0=不计时间列)", value=max(0.0, _num("speed_mps", 0.0, 0.0)),
+        min_value=0.0, step=1.0, key=vk("wb_veh_speed"))
+    directions = ["FORWARD", "BACKWARD"]
+    d0 = str(existing.get("direction", "FORWARD")).upper()
+    if d0 not in directions:
+        d0 = "FORWARD"
     direction = st.selectbox("方向", ["FORWARD", "BACKWARD"],
-                             key="wb_veh_dir")
-    existing = cases[0] if cases else {}
-    try:
-        contact_len = float(existing.get("contact_length_m", 0.0) or 0.0)
-    except (TypeError, ValueError):
-        contact_len = 0.0
-    if not math.isfinite(contact_len) or contact_len < 0.0:
-        contact_len = 0.0
+                             index=directions.index(d0), key=vk("wb_veh_dir"))
+    contact_len = _num("contact_length_m", 0.0, 0.0)
     try:
         contact_order = int(existing.get("contact_order", 3) or 3)
     except (TypeError, ValueError):
@@ -387,15 +433,19 @@ def _tab_vehicle(cfg: dict[str, Any]) -> None:
         contact_order = 3
     contact_len = st.number_input(
         "轴载接触长度 (m，0=点轴载)", value=contact_len, min_value=0.0,
-        step=0.1, key="wb_veh_contact_len", format="%.3f",
+        step=0.1, key=vk("wb_veh_contact_len"), format="%.3f",
         help="沿 2D 影响线的有限接触长度；Gauss-Legendre 平均，里程外零响应。")
     contact_order = st.selectbox(
         "接触长度积分阶数", [1, 2, 3, 4, 5],
-        index=contact_order - 1, key="wb_veh_contact_order",
+        index=contact_order - 1, key=vk("wb_veh_contact_order"),
         help="仅 contact_length_m>0 时生效，高阶更接近连续积分。")
     up = st.file_uploader("导入轴列 CSV（load_N,offset_m）", type=["csv"],
-                          key="wb_veh_csv")
-    axles = cases[0]["axles"] if cases else []
+                          key=vk("wb_veh_csv"))
+    raw_axles = existing.get("axles") if existing else []
+    axles_valid = (isinstance(raw_axles, list)
+                   and all(isinstance(r, dict) for r in raw_axles))
+    had_axles = bool(axles_valid and raw_axles)
+    axles = list(raw_axles) if axles_valid else []
     if up is not None:
         try:
             axles = wc.csv_to_vehicle_axles(
@@ -409,20 +459,118 @@ def _tab_vehicle(cfg: dict[str, Any]) -> None:
             "load": st.column_config.NumberColumn("轴重 N", format="%.0f"),
             "offset": st.column_config.NumberColumn("距车头 m", format="%.3f"),
         },
-        "车辆轴列表")
+        "车辆轴列表", key=vk("wb_veh_axles"))
+
+    candidate: dict[str, Any] | None = None
     if axles:
-        cfg["moving_load"]["cases"] = [{
+        raw_case = {
             "name": name, "label": label,
             "axles": [{"load": float(a["load"]), "offset": float(a["offset"])}
                       for a in axles],
             "step_m": step, "speed_mps": speed, "direction": direction,
             "contact_length_m": float(contact_len),
             "contact_order": int(contact_order),
-        }]
-    else:
+        }
+        try:
+            candidate = wc.parse_moving_load_cases([raw_case])[0]
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"当前车辆工况无效：{e}")
+
+    if candidate is not None:
+        try:
+            updated = list(cases)
+            if updated:
+                updated[selected_idx] = candidate
+            else:
+                updated = [candidate]
+            cfg["moving_load"]["cases"] = wc.parse_moving_load_cases(updated)
+        except Exception as e:                       # noqa: BLE001
+            st.error(str(e))
+            candidate = None
+    elif not axles and existing and had_axles:
+        # 用户在轴列表里删光行：移除当前选中项，其余工况保留。
+        updated = list(cases)
+        updated.pop(selected_idx)
+        cfg["moving_load"]["cases"] = wc.parse_moving_load_cases(updated)
+        _save(cfg)
+        st.session_state[SS_VEH_REV] = rev + 1
+        st.session_state[SS_VEH_PENDING] = min(
+            selected_idx, max(0, len(updated) - 1))
+        st.rerun()
+    elif not axles and existing:
+        st.error("当前选中工况缺少有效轴列；未自动删除，请修正或使用下方 JSON 替换。")
+    elif not axles and not existing:
         cfg["moving_load"]["cases"] = []
-    if st.button("清空车辆工况", key="wb_veh_clear"):
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        add_clicked = st.button(
+            "复制当前工况为新工况", key=vk("wb_veh_append"),
+            disabled=candidate is None or not cases)
+    with c2:
+        del_clicked = st.button(
+            "删除当前工况", key=vk("wb_veh_del"), disabled=not cases)
+    with c3:
+        clear_clicked = st.button("清空车辆工况", key=vk("wb_veh_clear"))
+
+    if add_clicked and candidate is not None:
+        try:
+            taken = {str(c.get("name", "")) for c in cases}
+            base = str(candidate["name"])
+            copy_name = f"{base}_copy"
+            i = 2
+            while copy_name in taken:
+                copy_name = f"{base}_copy{i}"
+                i += 1
+            clone = dict(candidate)
+            clone["name"] = copy_name
+            merged = wc.parse_moving_load_cases(cases + [clone])
+            cfg["moving_load"]["cases"] = merged
+            _save(cfg)
+            st.session_state[SS_VEH_REV] = rev + 1
+            st.session_state[SS_VEH_PENDING] = len(merged) - 1
+            st.rerun()
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"无法复制当前工况：{e}")
+    if del_clicked:
+        updated = list(cases)
+        updated.pop(selected_idx)
+        cfg["moving_load"]["cases"] = wc.parse_moving_load_cases(updated)
+        _save(cfg)
+        st.session_state[SS_VEH_REV] = rev + 1
+        st.session_state[SS_VEH_PENDING] = min(
+            selected_idx, max(0, len(updated) - 1))
+        st.rerun()
+    if clear_clicked:
         cfg["moving_load"]["cases"] = []
+        _save(cfg)
+        st.session_state[SS_VEH_REV] = rev + 1
+        st.session_state[SS_VEH_PENDING] = 0
+        st.rerun()
+
+    st.divider()
+    st.markdown("**多工况列表 JSON（可粘贴 Midas 批量转换结果）**")
+    current = cfg["moving_load"]["cases"]
+    json_text = json.dumps(current, ensure_ascii=False, indent=2)
+    json_key = "wb_veh_cases_json_" + hashlib.sha1(
+        json_text.encode("utf-8")).hexdigest()[:12]
+    edited_json = st.text_area(
+        "车辆列阵 cases JSON（数组；[] 表示清空）", value=json_text,
+        height=220, key=json_key,
+        help="每项为 MovingLoadCase2D；支持 name/label/axles/step_m/speed_mps/"
+             "direction/contact_length_m/contact_order。Midas 转换结果 "
+             "build_moving_load_line_cases(...) 可直接发布为 JSON 列表。")
+    if st.button("应用多工况 JSON", key=vk("wb_veh_json_apply")):
+        try:
+            parsed_cases = wc.parse_moving_load_cases(json.loads(edited_json))
+            cfg["moving_load"]["cases"] = parsed_cases
+            _save(cfg)
+            st.session_state[SS_VEH_REV] = rev + 1
+            st.session_state[SS_VEH_PENDING] = 0
+            st.success(f"已应用 {len(parsed_cases)} 条车辆工况")
+            st.rerun()
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"应用车辆列阵 JSON 失败：{e}")
 
 
 def _tab_tendon(cfg: dict[str, Any]) -> None:
@@ -553,12 +701,18 @@ def _tab_config(cfg: dict[str, Any], doc: Any) -> None:
     if up is not None:
         try:
             _save(wc.normalize_config(up.getvalue()))
+            st.session_state[SS_VEH_REV] = int(
+                st.session_state.get(SS_VEH_REV, 0) or 0) + 1
+            st.session_state[SS_VEH_PENDING] = 0
             st.success("高级配置已导入，界面将刷新")
             st.rerun()
         except Exception as e:                       # noqa: BLE001
             st.error(f"高级配置导入失败：{e}")
     if st.button("恢复零污染默认配置", key="wb_cfg_reset"):
         _save(wc.default_config())
+        st.session_state[SS_VEH_REV] = int(
+            st.session_state.get(SS_VEH_REV, 0) or 0) + 1
+        st.session_state[SS_VEH_PENDING] = 0
         st.success("已恢复默认空配置")
         st.rerun()
     report = wc.validate_config(cfg, doc.model)

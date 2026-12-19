@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import math
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,7 @@ import diagram_tables
 from result_3d import Check, Metric
 
 SOURCE = "Solve2DResult + BridgeSpec -> report_3d.Report（四出口同源）"
+VEHICLE_TRACER_FIGURE_PREFIX = "vehicle_tracer"
 
 #: 四出口口径与能力边界，写在结论章，不摆成校核结论。
 FOUR_EXPORTS_NOTE = (
@@ -310,6 +312,130 @@ def _temperature_profile_table(spec: Any) -> dict[str, Any] | None:
                  "箱形/工形截面由 *TEMP_SECTION 按真实宽度剖面积分；"
                  "该温度效应是独立静力工况，本报告不自动并入规范荷载组合。"),
     }
+
+
+def _table_num(value: Any) -> float | None:
+    if isinstance(value, (int, float)):
+        out = float(value)
+        return out if math.isfinite(out) else None
+    text = str(value).replace(",", "").strip()
+    if not text or text in ("—", "-", "None"):
+        return None
+    try:
+        out = float(text)
+    except ValueError:
+        return None
+    return out if math.isfinite(out) else None
+
+
+def _vehicle_tracer_figure_key(index: int) -> str:
+    return (VEHICLE_TRACER_FIGURE_PREFIX if index == 1
+            else f"{VEHICLE_TRACER_FIGURE_PREFIX}_{index}")
+
+
+def figure_vehicle_tracer(env_row: list[Any], rows: list[list[Any]],
+                          path: Path) -> Path:
+    """2D 移动荷载 Tracer：只读已算表行，车头位置 s 与响应（kN）。"""
+    plt = R._plt()
+    pts: list[tuple[float, float]] = []
+    for row in rows:
+        if len(row) < 4:
+            continue
+        s = _table_num(row[1])
+        y = _table_num(row[3])
+        if s is not None and y is not None:
+            pts.append((s, y))
+    fig, ax = plt.subplots(figsize=(7.4, 3.2))
+    if len(pts) < 2:
+        ax.text(0.5, 0.5, "Tracer 点数不足 2，未绘制曲线", ha="center",
+                va="center", transform=ax.transAxes, color="0.35")
+        ax.set_axis_off()
+        return R._save(fig, Path(path))
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    name = str(env_row[0]) if env_row else ""
+    label = str(env_row[1]) if len(env_row) > 1 else ""
+    ax.plot(xs, ys, "-", color=R.C_BLUE, lw=1.7,
+            label=f"响应（{name} · {label}）")
+    p_hi = max(pts, key=lambda p: p[1])
+    p_lo = min(pts, key=lambda p: p[1])
+    ax.plot([p_hi[0]], [p_hi[1]], "o", color=R.C_RED, ms=6,
+            label=f"最大 {p_hi[1]:.3f} kN @ s={p_hi[0]:g} m")
+    ax.plot([p_lo[0]], [p_lo[1]], "v", color=R.C_BLUE, ms=6,
+            label=f"最小 {p_lo[1]:.3f} kN @ s={p_lo[0]:g} m")
+    ax.annotate(f"max={p_hi[1]:.3f} kN", xy=p_hi, xytext=(6, 6),
+                textcoords="offset points", fontsize=7.5, color=R.C_RED)
+    speed = _table_num(env_row[6]) if len(env_row) > 6 else None
+    if speed is not None and speed > 0.0:
+        lo, hi = ax.get_xlim()
+        ax2 = ax.twiny()
+        ax2.set_xlim(lo / speed, hi / speed)
+        ax2.set_xlabel(f"时间 t = s / v (s)，v={speed:g} m/s")
+        for spine in ("top", "right"):
+            ax2.spines[spine].set_visible(False)
+    ax.axhline(0.0, color="0.6", lw=0.8)
+    ax.set_xlabel("车头纵向位置 s (m)")
+    ax.set_ylabel("响应（kN，与 Tracer 表同源）")
+    ax.grid(alpha=0.25, lw=0.5)
+    ax.legend(frameon=False, fontsize=7.5, loc="best")
+    for spine in ("top", "right"):
+        ax.spines[spine].set_visible(False)
+    fig.tight_layout()
+    return R._save(fig, Path(path))
+
+
+def attach_vehicle_tracer_figures(rep: R.Report, out_dir: str | Path) -> list[str]:
+    """从 Report 已生成的车辆两张表派生 Tracer 图，不重算、不改表值。"""
+    env = rep.tables.get("vehicle_envelope_table") or {}
+    tr = rep.tables.get("vehicle_tracer_table") or {}
+    env_rows = list(env.get("rows") or [])
+    tr_rows = list(tr.get("rows") or [])
+    if not env_rows or not tr_rows:
+        return []
+    grouped: dict[str, list[list[Any]]] = {}
+    for row in tr_rows:
+        if row:
+            grouped.setdefault(str(row[0]), []).append(row)
+    fig_dir = Path(out_dir) / "figures"
+    keys: list[str] = []
+    for env_row in env_rows:
+        if not env_row:
+            continue
+        name = str(env_row[0])
+        rows_i = grouped.get(name) or []
+        if len(rows_i) < 2:
+            continue
+        key = _vehicle_tracer_figure_key(len(keys) + 1)
+        label = str(env_row[1]) if len(env_row) > 1 else ""
+        direction = str(env_row[2]) if len(env_row) > 2 else ""
+        step = env_row[5] if len(env_row) > 5 else ""
+        scan_note = str(env_row[11]) if len(env_row) > 11 else ""
+        path = figure_vehicle_tracer(env_row, rows_i, fig_dir / f"{key}.png")
+        caption = f"移动荷载 Tracer（{label} · {name}）"
+        note = (
+            f"方向 {direction}，扫描步长 {step} m。"
+            + (scan_note + " " if scan_note else "")
+            + "折线连接离散扫描位置；2D 仅沿纵向影响线叠加，不含横向接触宽度、"
+              "有限元面接触或车桥耦合，不构成承载力/裂缝合格判定。")
+        rep.figures[key] = R.Figure(key, caption, path, note=note)
+        keys.append(key)
+    if keys:
+        existing = {b.get("key") for b in rep.blocks if b.get("type") == "figure"}
+        add_blocks = [{"type": "figure", "key": k}
+                      for k in keys if k not in existing]
+        if add_blocks:
+            blocks: list[dict[str, Any]] = []
+            inserted = False
+            for block in rep.blocks:
+                blocks.append(block)
+                if (not inserted and block.get("type") == "table"
+                        and block.get("key") == "vehicle_tracer_table"):
+                    blocks.extend(add_blocks)
+                    inserted = True
+            if not inserted:
+                blocks.extend(add_blocks)
+            rep.blocks[:] = blocks
+    return keys
 
 
 # ---------------------------------------------------------------- 中间结构
@@ -759,6 +885,7 @@ def write_2d_all(rep: R.Report, out_dir: str | Path,
     `pdf=False` 用于界面分步降级 / 故障注入；PDF 失败由
     `report_3d.PDFExportError` 显式抛出，绝不假装四种格式都好了。
     """
+    attach_vehicle_tracer_figures(rep, out_dir)
     return R.write_all(rep, out_dir, stem=stem, pdf=pdf)
 
 

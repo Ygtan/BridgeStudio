@@ -5212,3 +5212,30 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仍是数据口径转换，不调用 Midas API、不计算影响线、不解析 `LLAN`
      方向、不做 2D 多车道联合横向布置，不宣称与 Midas 移动荷载逐值对拍。
+
+126. **【阶段 2 第四十八批：2D 移动荷载多工况工作台与同源 Tracer 曲线图（2026-12-19）】**
+
+     承接第四十六/四十七批的接触长度与 Midas 批量转换，本轮修正工作台只保留
+     第一条 2D 车队工况的截断问题，并补齐 2D 计算书 Tracer 曲线。
+     `workbench_config.parse_moving_load_cases()` 统一解析 `MovingLoadCase2D`
+     数组，规范化默认字段并拒绝非数组、非对象、非法轴列和重复工况名；
+     `apply_config()` 改为调用这个唯一解析入口并挂接全部工况，仍不写 `.dat`。
+
+     `ui_workbench._tab_vehicle()` 新增工况选择器，按选中项回填表单并保留其余
+     工况；支持复制当前工况（自动生成唯一 `_copy` 名称）、删除当前、清空以及
+     多工况 JSON 批量编辑/替换。配置导入、恢复默认与 JSON 替换通过修订号刷新
+     表单控件，Midas `build_moving_load_line_cases()` 的多工况结果不会再被截断。
+
+     `report_2d.figure_vehicle_tracer()` / `attach_vehicle_tracer_figures()`
+     在 `write_2d_all()` 时只读取 Report 已生成的包络/Tracer 两表，为每条工况
+     生成同号 `vehicle_tracer` PNG（速度非零带顶部时间轴），按“表→图”顺序
+     进入 HTML/DOCX；CSV ZIP 保持原表，`build_2d_document()` 仍不写文件，
+     重复写出不重复挂图块。
+
+     验证：`cases/verify_workbench_ui.py` 71 → **80/80**（含 AppTest 多工况
+     保留、切换编辑、JSON 替换与复制新工况）、`cases/verify_vehicle_load_2d.py`
+     31 → **38/38**（两工况 PNG、图注、HTML/DOCX 嵌图、CSV 原表与幂等性），
+     `verify_report_2d.py` 151/151、`verify_midas_moving_load.py` 68/68 保持通过。
+
+     边界：Tracer 仍连接离散扫描点，只反映 2D 纵向影响线叠加，不含横向接触
+     宽度、有限元面接触、车桥耦合或规范承载力/裂缝合格判定。

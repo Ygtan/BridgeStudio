@@ -14,9 +14,11 @@
 from __future__ import annotations
 
 import copy
+import importlib.util
 import inspect
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -144,6 +146,42 @@ def main() -> int:
     checks.append(("车辆不写 .dat", b2.to_dat() == dat2))
     checks.append(("ELNK 不写 .dat", "ELNK" not in b2.to_dat()))
     checks.append(("ELNK 明确边界", any("无同构" in n for n in rep2["notes"])))
+    multi_rows = [
+        {"name": "V1", "label": "E1_M1",
+         "axles": [{"load": 100000.0, "offset": 0.0}],
+         "direction": "FORWARD"},
+        {"name": "V2", "label": "D3_2",
+         "axles": [{"load": 80000.0, "offset": 0.0},
+                   {"load": 80000.0, "offset": 4.0}],
+         "direction": "BACKWARD", "contact_length_m": 0.5,
+         "contact_order": 4},
+    ]
+    parsed_multi = wc.parse_moving_load_cases(multi_rows)
+    checks.append(("2D 车队多工况规范化且名称唯一",
+                   [r["name"] for r in parsed_multi] == ["V1", "V2"]
+                   and parsed_multi[0]["step_m"] == 0.5
+                   and parsed_multi[0]["contact_order"] == 3
+                   and parsed_multi[1]["contact_length_m"] == 0.5
+                   and parsed_multi[1]["contact_order"] == 4))
+    checks.append(("2D 车队解析拒绝重复名/非数组/非法轴列",
+                   _raises(lambda: wc.parse_moving_load_cases(
+                       [multi_rows[0], multi_rows[0]]), "名称重复")
+                   and _raises(lambda: wc.parse_moving_load_cases({}), "必须是数组")
+                   and _raises(lambda: wc.parse_moving_load_cases([
+                       {"name": "BAD", "label": "E1_M1", "axles": []}]),
+                       "无效")))
+    b_multi = _bridge()
+    dat_multi = b_multi.to_dat()
+    cfg_multi = wc.default_config()
+    cfg_multi["moving_load"]["cases"] = multi_rows
+    rep_multi = wc.apply_config(Holder(b_multi), cfg_multi)
+    checks.append(("多工况完整挂接、顺序保留且不写 .dat",
+                   not rep_multi["errors"]
+                   and [c.name for c in b_multi.moving_load_cases]
+                   == ["V1", "V2"]
+                   and b_multi.moving_load_cases[1].direction == "BACKWARD"
+                   and b_multi.moving_load_cases[1].contact_length_m == 0.5
+                   and b_multi.to_dat() == dat_multi))
 
     m3 = _model3d()
     dat3 = m3.to_dat()
@@ -424,6 +462,17 @@ def main() -> int:
                    and "wb_veh_contact_order" in uw_txt
                    and "contact_length_m" in uw_txt
                    and "contact_order" in uw_txt))
+    checks.append(("工作台支持多工况 JSON 编辑/追加/删除并保留其余工况",
+                   "应用多工况 JSON" in uw_txt
+                   and "wb_veh_append" in uw_txt
+                   and "wb_veh_del" in uw_txt
+                   and "wb_veh_cases_json_" in uw_txt
+                   and "wc.parse_moving_load_cases" in uw_txt
+                   and "updated[selected_idx] = candidate" in uw_txt
+                   and "复制当前工况为新工况" in uw_txt
+                   and "wb_veh_pick_" in uw_txt
+                   and "SS_VEH_REV" in uw_txt
+                   and "SS_VEH_PENDING" in uw_txt))
     checks.append(("app 渲染高级输入", "ui_workbench.render_inputs(doc)" in app_txt))
     checks.append(("app 应用高级配置", "wc.apply_config(doc, wb_cfg)" in app_txt))
     checks.append(("app 专业结果视图",
@@ -457,6 +506,83 @@ def main() -> int:
                    "diagram_tables" in inspect.signature(solve_2d).parameters))
     checks.append(("solver_3d.solve 签名含开关",
                    "diagram_tables" in inspect.signature(solve_3d).parameters))
+
+    # ---- AppTest：多工况 JSON 导入后不截断、表单编辑保留其余工况 --------
+    if importlib.util.find_spec("streamlit") is not None:
+        from streamlit.testing.v1 import AppTest
+
+        with tempfile.TemporaryDirectory(prefix="wb_veh_ui_") as td:
+            smoke = Path(td) / "veh_smoke.py"
+            smoke.write_text(
+                "import sys\n"
+                f"sys.path.insert(0, {str(ROOT)!r})\n"
+                "import streamlit as st\n"
+                "import ui_workbench as uw, workbench_config as wc\n"
+                "if uw.SS_CONFIG not in st.session_state:\n"
+                " cfg = wc.default_config()\n"
+                " cfg['moving_load']['cases'] = [\n"
+                "  {'name':'A','label':'E1_M1','axles':[{'load':100.0,"
+                "'offset':0.0}],'direction':'FORWARD'},\n"
+                "  {'name':'B','label':'D3_2','axles':[{'load':80.0,"
+                "'offset':0.0}],'direction':'BACKWARD',"
+                "'contact_length_m':0.5}]\n"
+                " st.session_state[uw.SS_CONFIG] = cfg\n"
+                "cfg = st.session_state[uw.SS_CONFIG]\n"
+                "uw._tab_vehicle(cfg)\n"
+                "uw._save(cfg)\n",
+                encoding="utf-8")
+            at = AppTest.from_file(str(smoke), default_timeout=60).run()
+            ui_cases = at.session_state["workbench_config"]["moving_load"]["cases"]
+            checks.append(("AppTest 多工况表单保留第 2 条并显示列表 JSON",
+                           not at.exception
+                           and [c["name"] for c in ui_cases] == ["A", "B"]
+                           and len(at.text_area) == 1
+                           and len(json.loads(at.text_area[0].value)) == 2
+                           and any(b.key.startswith("wb_veh_append_")
+                                   for b in at.button)
+                           and any(b.key.startswith("wb_veh_del_")
+                                   for b in at.button)))
+            at.text_input(key="wb_veh_name_0_0").set_value("A2").run()
+            ui_cases = at.session_state["workbench_config"]["moving_load"]["cases"]
+            checks.append(("AppTest 编辑第 1 条不覆盖其余工况",
+                           [c["name"] for c in ui_cases] == ["A2", "B"]
+                           and ui_cases[1]["contact_length_m"] == 0.5))
+            at.selectbox(key="wb_veh_pick_0").select_index(1).run()
+            at.text_input(key="wb_veh_name_0_1").set_value("B2").run()
+            ui_cases = at.session_state["workbench_config"]["moving_load"]["cases"]
+            checks.append(("AppTest 切换后编辑第 2 条、第 1 条保留",
+                           [c["name"] for c in ui_cases] == ["A2", "B2"]
+                           and ui_cases[1]["contact_length_m"] == 0.5))
+            new_json = json.dumps([
+                {"name": "C", "label": "E1_M1",
+                 "axles": [{"load": 75.0, "offset": 0.0}],
+                 "direction": "FORWARD"},
+                {"name": "D", "label": "D3_2",
+                 "axles": [{"load": 90.0, "offset": 0.0}],
+                 "direction": "BACKWARD", "contact_length_m": 0.4},
+            ], ensure_ascii=False)
+            ta = next(t for t in at.text_area
+                      if t.key.startswith("wb_veh_cases_json_"))
+            ta.set_value(new_json).run()
+            next(b for b in at.button
+                 if b.key.startswith("wb_veh_json_apply_")).click().run()
+            ui_cases = at.session_state["workbench_config"]["moving_load"]["cases"]
+            checks.append(("AppTest 应用多工况 JSON 后完整替换为 C/D",
+                           not at.exception
+                           and [c["name"] for c in ui_cases] == ["C", "D"]
+                           and ui_cases[1]["contact_length_m"] == 0.4
+                           and any(t.key == "wb_veh_name_1_0"
+                                   and t.value == "C" for t in at.text_input)))
+            next(b for b in at.button
+                 if b.key.startswith("wb_veh_append_1_")).click().run()
+            ui_cases = at.session_state["workbench_config"]["moving_load"]["cases"]
+            checks.append(("AppTest 复制当前工况自动生成唯一名称并选中新项",
+                           not at.exception
+                           and [c["name"] for c in ui_cases]
+                           == ["C", "D", "C_copy"]
+                           and any(t.key == "wb_veh_name_2_2"
+                                   and t.value == "C_copy"
+                                   for t in at.text_input)))
 
     failed = [n for n, ok in checks if not ok]
     for name in failed:
