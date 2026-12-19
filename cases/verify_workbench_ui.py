@@ -153,7 +153,7 @@ def main() -> int:
         {"name": "V2", "label": "D3_2",
          "axles": [{"load": 80000.0, "offset": 0.0},
                    {"load": 80000.0, "offset": 4.0}],
-         "direction": "BACKWARD", "contact_length_m": 0.5,
+         "direction": "BACKWARD", "lane": 2, "contact_length_m": 0.5,
          "contact_order": 4},
     ]
     parsed_multi = wc.parse_moving_load_cases(multi_rows)
@@ -161,6 +161,8 @@ def main() -> int:
                    [r["name"] for r in parsed_multi] == ["V1", "V2"]
                    and parsed_multi[0]["step_m"] == 0.5
                    and parsed_multi[0]["contact_order"] == 3
+                   and parsed_multi[0]["lane"] == 1
+                   and parsed_multi[1]["lane"] == 2
                    and parsed_multi[1]["contact_length_m"] == 0.5
                    and parsed_multi[1]["contact_order"] == 4))
     checks.append(("2D 车队解析拒绝重复名/非数组/非法轴列",
@@ -180,6 +182,7 @@ def main() -> int:
                    and [c.name for c in b_multi.moving_load_cases]
                    == ["V1", "V2"]
                    and b_multi.moving_load_cases[1].direction == "BACKWARD"
+                   and b_multi.moving_load_cases[1].lane == 2
                    and b_multi.moving_load_cases[1].contact_length_m == 0.5
                    and b_multi.to_dat() == dat_multi))
 
@@ -460,8 +463,9 @@ def main() -> int:
     checks.append(("工作台车辆页含接触长度与积分阶数输入",
                    "wb_veh_contact_len" in uw_txt
                    and "wb_veh_contact_order" in uw_txt
+                   and "wb_veh_lane" in uw_txt
                    and "contact_length_m" in uw_txt
-                   and "contact_order" in uw_txt))
+                   and "contact_order" in uw_txt and "\"lane\"" in uw_txt))
     checks.append(("工作台支持多工况 JSON 编辑/追加/删除并保留其余工况",
                    "应用多工况 JSON" in uw_txt
                    and "wb_veh_append" in uw_txt
@@ -525,7 +529,7 @@ def main() -> int:
                 "'offset':0.0}],'direction':'FORWARD'},\n"
                 "  {'name':'B','label':'D3_2','axles':[{'load':80.0,"
                 "'offset':0.0}],'direction':'BACKWARD',"
-                "'contact_length_m':0.5}]\n"
+                "'lane':2,'contact_length_m':0.5}]\n"
                 " st.session_state[uw.SS_CONFIG] = cfg\n"
                 "cfg = st.session_state[uw.SS_CONFIG]\n"
                 "uw._tab_vehicle(cfg)\n"
@@ -536,6 +540,7 @@ def main() -> int:
             checks.append(("AppTest 多工况表单保留第 2 条并显示列表 JSON",
                            not at.exception
                            and [c["name"] for c in ui_cases] == ["A", "B"]
+                           and ui_cases[1].get("lane") == 2
                            and len(at.text_area) == 1
                            and len(json.loads(at.text_area[0].value)) == 2
                            and any(b.key.startswith("wb_veh_append_")
@@ -552,14 +557,16 @@ def main() -> int:
             ui_cases = at.session_state["workbench_config"]["moving_load"]["cases"]
             checks.append(("AppTest 切换后编辑第 2 条、第 1 条保留",
                            [c["name"] for c in ui_cases] == ["A2", "B2"]
-                           and ui_cases[1]["contact_length_m"] == 0.5))
+                           and ui_cases[1]["contact_length_m"] == 0.5
+                           and ui_cases[1]["lane"] == 2))
             new_json = json.dumps([
                 {"name": "C", "label": "E1_M1",
                  "axles": [{"load": 75.0, "offset": 0.0}],
                  "direction": "FORWARD"},
                 {"name": "D", "label": "D3_2",
                  "axles": [{"load": 90.0, "offset": 0.0}],
-                 "direction": "BACKWARD", "contact_length_m": 0.4},
+                 "direction": "BACKWARD", "lane": 3,
+                 "contact_length_m": 0.4},
             ], ensure_ascii=False)
             ta = next(t for t in at.text_area
                       if t.key.startswith("wb_veh_cases_json_"))
@@ -571,6 +578,7 @@ def main() -> int:
                            not at.exception
                            and [c["name"] for c in ui_cases] == ["C", "D"]
                            and ui_cases[1]["contact_length_m"] == 0.4
+                           and ui_cases[1]["lane"] == 3
                            and any(t.key == "wb_veh_name_1_0"
                                    and t.value == "C" for t in at.text_input)))
             next(b for b in at.button

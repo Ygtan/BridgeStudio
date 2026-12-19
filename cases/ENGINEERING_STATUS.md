@@ -5301,3 +5301,28 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅固定横向单车辆/同步并排且全部目标成功；响应沿用内核单位，不含
      规范承载力、裂缝或正常使用合格判定。
+
+129. **【阶段 2 第五十一批：2D 车辆列阵按 lane 读取多车道影响线（2026-12-19）】**
+
+     此前 2D 车辆列阵固定读取 `_influence_lane1.txt`，与内核已逐车道输出
+     `_influence_lane<N>.txt` 的能力不一致。本轮 `MovingLoadCase2D` 新增正整数
+     `lane`（默认 1），`moving_load_response()` 把车道号写入结果与表注；
+     `apply_vehicle_cases()` 按各工况 `lane` 读取对应文件并缓存多车道曲线，
+     完整状态扫描仍只消费该车道的 FORCE N/M/V 完整组，状态摘要表新增「车道」列。
+     缺失任一引用车道文件时整体显式 `skipped`（单车道 `no_influence_file`；
+     多车道 `missing_lane_influence` 并列出 `missing_lanes/missing_files`），
+     不留部分伪结果。
+
+     `midas_moving_load_transfer` 的 `build_line_case()` / `build_line_cases()` /
+     `build_moving_load_line_cases()` 新增 `lane` 透传（区别于 `ITEMS` 的
+     `lane_index`）；工作台车辆页新增 `wb_veh_lane` 输入，多工况 JSON、复制、
+     删除与 Midas 转换均保留车道号。2D 单工况只选一个车道，多车道联合横向
+     受力仍走 3D 实际轮位入口。
+
+     验证：`cases/verify_vehicle_load_2d.py` 54 → **61/61**（默认 lane=1 与非法
+     值拒绝、lane1/lane2 分流、完整状态仅在 lane2 生效、摘要表车道列、缺文件
+     `skipped`、真实 `example_influence.exe` 两车道分别写出并扫描）；
+     `verify_midas_moving_load.py` 68/68、`verify_workbench_ui.py` 80/80 保持通过。
+
+     边界：`lane` 是内核车道影响线编号，不是 Midas 横向 `ITEMS` 下标；不改变
+     `.dat`，不声称多车道联合横向优化或规范合格判定。

@@ -64,6 +64,7 @@ C 档必须显式标注，不能把「PASS」读成「已通过商业软件校�
 
 | 编号 | 主题 | 驱动脚本 | 校核报告 | 档 |
 |---|---|---|---|---|
+| LANEVEH2D | **2D 车辆列阵按 lane 读取多车道影响线（阶段 2 第五十一批）**：`MovingLoadCase2D.lane` 默认 1，`apply_vehicle_cases` 按工况读取 `_influence_lane<N>.txt`，完整状态摘要表标车道；缺失任一引用车道文件显式 skipped（`no_influence_file`/`missing_lane_influence`）；Midas 2D 转换与工作台保留 lane；单工况只选一车道。守卫 `verify_vehicle_load_2d.py` 61/61（含真实内核双车道文件） | verify_vehicle_load_2d.py | — | **B\*** |
 | SYNCSURF3D | **3D 固定横向多目标同位置并发状态与负值 Tracer 修正（阶段 2 第五十批）**：`surface_load_3d.surface_state_effects/surface_state_effect_states` 在固定横向单车辆/同步并排且目标齐备时按同一车头 x 组装并发状态，可转 EffectState 或施加显式线性泛函；`solver_3d` 消费已算 effects 不重扫，`result_3d/report_3d` 新增 `surface_vehicle_state_table` 与独立小节；独立车道组/横向扫描/目标不齐拒绝伪并发；修复负值影响面 Tracer 夹 0。守卫 `verify_surface_vehicle_3d.py` 36/36、`verify_surface_vehicle_pipeline_3d.py` 53/53 | verify_surface_vehicle_3d.py / verify_surface_vehicle_pipeline_3d.py | — | **B\*** |
 | CB01 | 两跨连续梁 2×20 m，UDL 20 kN/m，闭式解逐点 | run_cases.py（自然语言→映射层） | compare_report.txt | A |
 | NL01 | 自然语言驱动两跨梁（一句话→ModelSpec→BridgeSpec），与 CB01 同几何荷载、.dat 逐位一致 | run_nl_cases.py | compare_report.txt | A |

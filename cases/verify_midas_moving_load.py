@@ -218,11 +218,11 @@ def main() -> int:
 
     # ---- Midas → 2D 纵向影响线工况 ------------------------------------
     line_fwd = mm.build_line_case(
-        veh, mcase, label="E1_M1", direction="FORWARD", lane_index=1,
+        veh, mcase, label="E1_M1", direction="FORWARD", lane=2, lane_index=1,
         step_m=0.25, speed_mps=10.0, contact_length_m=1.0, contact_order=5)
     checks.append(("2D 单工况：轴载/折减/步长/速度/接触长度透传",
                    line_fwd.name == "C" and line_fwd.label == "E1_M1"
-                   and line_fwd.direction == "FORWARD"
+                   and line_fwd.direction == "FORWARD" and line_fwd.lane == 2
                    and [a.load for a in line_fwd.axles] == [90.0, 90.0]
                    and [a.offset for a in line_fwd.axles] == [0.0, 2.0]
                    and close(line_fwd.step_m, 0.25)
@@ -230,15 +230,16 @@ def main() -> int:
                    and close(line_fwd.contact_length_m, 1.0)
                    and line_fwd.contact_order == 5))
     both2 = mm.build_line_cases(
-        veh, mcase, label="E1_M1", direction="BOTH", lane_index=1)
+        veh, mcase, label="E1_M1", direction="BOTH", lane=2, lane_index=1)
     checks.append(("2D BOTH 展开双向并加 _FWD/_BWD 后缀",
                    [c.name for c in both2] == ["C_FWD", "C_BWD"]
                    and [c.direction for c in both2]
                    == ["FORWARD", "BACKWARD"]
+                   and all(c.lane == 2 for c in both2)
                    and all([a.load for a in c.axles] == [90.0, 90.0]
                            for c in both2)))
     batch2 = mm.build_moving_load_line_cases(
-        [veh], [mcase], label="E1_M1", direction="BOTH", lane_index=1)
+        [veh], [mcase], label="E1_M1", direction="BOTH", lane=2, lane_index=1)
     checks.append(("2D 批量入口与单车入口一致",
                    [c.model_dump() for c in batch2]
                    == [c.model_dump() for c in both2]))
@@ -254,7 +255,8 @@ def main() -> int:
               "eta": [0.0, 1.0, 2.0, 1.0, 0.0],
               "max": 2.0, "min": 0.0, "smax": 2.0, "smin": 0.0}
     direct2 = vl.MovingLoadCase2D(
-        name="C_FWD", label="E1_M1", step_m=0.5, direction="FORWARD",
+        name="C_FWD", label="E1_M1", lane=2, step_m=0.5,
+        direction="FORWARD",
         axles=[vl.Axle2D(load=90.0), vl.Axle2D(load=90.0, offset=2.0)])
     r_auto = vl.moving_load_response(curve2, batch2[0])
     r_manual = vl.moving_load_response(curve2, direct2)
@@ -285,6 +287,7 @@ def main() -> int:
                    and [c.name for c in wb_model.moving_load_cases]
                    == ["C_FWD", "C_BWD"]
                    and wb_model.moving_load_cases[0].contact_length_m == 0.0
+                   and wb_model.moving_load_cases[0].lane == 2
                    and wb_model.to_dat() == wb_dat))
     checks.append(("2D 入口拒绝未知/缺失方向、越界车道与零折减",
                    rejects(lambda: mm.build_line_case(
@@ -327,7 +330,11 @@ def main() -> int:
                        label="E1_M1", direction="FORWARD"))
                    and rejects(lambda: mm.build_line_case(
                        veh, mcase, label="E1_M1", direction="FORWARD",
-                       contact_length_m=float("inf")))))
+                       contact_length_m=float("inf")))
+                   and rejects(lambda: mm.build_line_case(
+                       veh, mcase, label="E1_M1", direction="FORWARD", lane=0))
+                   and rejects(lambda: mm.build_line_case(
+                       veh, mcase, label="E1_M1", direction="FORWARD", lane=True))))
 
     # ---- 负例 ----
     checks.append(("标准车辆拒绝", rejects(lambda: mm.parse_vehicles({

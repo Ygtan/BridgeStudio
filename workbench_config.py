@@ -325,6 +325,7 @@ def parse_moving_load_cases(values: Any) -> list[dict[str, Any]]:
 
     返回 ``MovingLoadCase2D.model_dump(mode="json")`` 列表，供 UI 批量 JSON
     编辑与 ``apply_config`` 共用；非法项在这里显式中文拒绝，不静默丢工况。
+    每项 ``lane`` 默认 1，对应 ``_influence_lane<N>.txt`` 的内核车道号。
     空数组合法，表示清空车辆列阵；此函数不写 ``.dat``、不计算影响线。
     """
     if not isinstance(values, list):

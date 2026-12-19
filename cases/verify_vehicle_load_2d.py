@@ -371,6 +371,97 @@ def main() -> int:
               and "2D 车辆列阵完整状态并发包络" in html_s
               and "未把不同位置边际极值拼成角点" in html_s)
 
+    # ---- 每工况 lane 读取对应内核影响线 --------------------------------
+    check("车道号 lane 默认 1，非法 0/布尔值拒绝，结果写回 lane",
+          r1.get("lane") == 1 and "车道 1" in r1["note"]
+          and raises(lambda: vl.MovingLoadCase2D(
+              name="bad", label="1", lane=0,
+              axles=[vl.Axle2D(load=1.0)]), ValidationError)
+          and raises(lambda: vl.MovingLoadCase2D(
+              name="bad", label="1", lane=True,
+              axles=[vl.Axle2D(load=1.0)]), ValidationError))
+
+    def _curve_file(path: Path, curves: dict[str, dict]) -> None:
+        blocks: list[str] = []
+        for lab, cc in curves.items():
+            mm_ = cc["meta"]
+            eta = cc["eta"]
+            blocks.append(
+                f"# FORCE id={lab} elem={mm_['elem']} comp={mm_['comp']} end={mm_['end']}\n"
+                f"# max={max(eta)} @s=2 min={min(eta)} @s=0\ns\teta\n"
+                + "\n".join(f"{s}\t{v}" for s, v in zip(cc["s"], eta)))
+        path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+
+    lane1_curves = {"1": _mc("1", elem_id, 2, "M", [0.0, 1.0, 2.0, 1.0, 0.0])}
+    lane2_curves = {
+        "1": _mc("1", elem_id, 2, "M", [0.0, 2.0, 4.0, 2.0, 0.0]),
+        "2": _mc("2", elem_id, 2, "N", [0.0, 10.0, 20.0, 10.0, 0.0]),
+        "3": _mc("3", elem_id, 2, "V", [0.0, 0.5, 1.0, 0.5, 0.0]),
+    }
+    _curve_file(outdir / "lanes_model_influence_lane1.txt", lane1_curves)
+    _curve_file(outdir / "lanes_model_influence_lane2.txt", lane2_curves)
+    spec_lanes = nl02_spec()
+    if spec_lanes.lanes:
+        spec_lanes.lanes.append(spec_lanes.lanes[0].model_copy(deep=True))
+    spec_lanes.moving_load_cases = [
+        vl.MovingLoadCase2D(
+            name="L1", label="1", lane=1, step_m=0.5,
+            axles=[vl.Axle2D(load=100.0)]),
+        vl.MovingLoadCase2D(
+            name="L2", label="1", lane=2, step_m=0.5,
+            axles=[vl.Axle2D(load=100.0)]),
+    ]
+    res_lanes = Solve2DResult(dat_path=str(outdir / "lanes_model.dat"))
+    vl.apply_vehicle_cases(spec_lanes, res_lanes, outdir)
+    lm = res_lanes.moving_load or {}
+    lcases = lm.get("cases") or []
+    check("多车道按工况 lane 读取 lane1/lane2，峰值与来源各自对应",
+          lm.get("status") == "ok" and lm.get("lanes") == [1, 2]
+          and [c.get("lane") for c in lcases] == [1, 2]
+          and close(lcases[0]["max_N"], 200.0)
+          and close(lcases[1]["max_N"], 400.0)
+          and "车道 1" in lcases[0]["note"]
+          and "车道 2" in lcases[1]["note"]
+          and Path(lm["sources"]["1"]).name.endswith("lane1.txt")
+          and Path(lm["sources"]["2"]).name.endswith("lane2.txt")
+          and vl.validate_moving_load(lm) == [])
+    check("完整状态只在 lane2 三曲线组生效且摘要表标车道",
+          "state_scan" not in lcases[0]
+          and lcases[1].get("state_scan", {}).get("lane") == 2
+          and close(lcases[1]["state_scan"]["extremes"]["My"]["max"], 400.0)
+          and close(lcases[1]["state_scan"]["extremes"]["N"]["max"], 2000.0)
+          and lcases[1]["state_scan"]["stress"]["status"] == "ok")
+    ltabs = vl.moving_load_tables(lm)
+    st_rows = (ltabs.get("vehicle_state_envelope_table") or {}).get("rows") or []
+    check("多车道完整状态摘要表含车道列且 5 行均属 lane2",
+          len(st_rows) == 5 and all(row[1] == "2" for row in st_rows)
+          and "车道" in ltabs["vehicle_state_envelope_table"]["headers"])
+    spec_miss1 = nl02_spec()
+    spec_miss1.moving_load_cases = [vl.MovingLoadCase2D(
+        name="M3", label="1", lane=3, axles=[vl.Axle2D(load=100.0)])]
+    res_m1 = Solve2DResult(dat_path=str(outdir / "lanes_model.dat"))
+    vl.apply_vehicle_cases(spec_miss1, res_m1, outdir)
+    spec_miss2 = nl02_spec()
+    spec_miss2.moving_load_cases = [
+        vl.MovingLoadCase2D(name="M1", label="1", lane=1,
+                            axles=[vl.Axle2D(load=100.0)]),
+        vl.MovingLoadCase2D(name="M4", label="1", lane=4,
+                            axles=[vl.Axle2D(load=100.0)]),
+    ]
+    res_m2 = Solve2DResult(dat_path=str(outdir / "lanes_model.dat"))
+    vl.apply_vehicle_cases(spec_miss2, res_m2, outdir)
+    check("缺失引用车道文件显式 skipped，多车道不留部分伪结果",
+          res_m1.moving_load.get("status") == "skipped"
+          and res_m1.moving_load.get("reason") == "no_influence_file"
+          and res_m1.moving_load.get("lane") == 3
+          and res_m1.moving_load.get("detail", "").endswith("lane3.txt")
+          and any("车道 3" in d for d in res_m1.diagnostics)
+          and res_m2.moving_load.get("status") == "skipped"
+          and res_m2.moving_load.get("reason") == "missing_lane_influence"
+          and res_m2.moving_load.get("missing_lanes") == [4]
+          and "cases" not in res_m2.moving_load
+          and any("lane 4" in d for d in res_m2.diagnostics))
+
     rep = build_2d_document(res2, spec)
     h1 = [b.get("text") for b in rep.blocks if b.get("type") == "h1"]
     check("报告动力章 opt-in 出现", "车辆列阵与移动荷载 Tracer" in h1)
@@ -481,6 +572,36 @@ def main() -> int:
                       == "ok"
                       and len(rc["state_scan"]["tracer"])
                       == len(rc["tracer"]))
+            lane_spec = nl02_spec()
+            if lane_spec.lanes:
+                lane_spec.lanes.append(lane_spec.lanes[0].model_copy(deep=True))
+            (realdir / "vehicle_lanes.dat").write_text(
+                lane_spec.to_dat() + "\n*INFLUENCE\n1 FORCE 1 M 2\n",
+                encoding="utf-8")
+            _run(exe, "vehicle_lanes.dat", realdir, 180)
+            l1p = realdir / "vehicle_lanes_influence_lane1.txt"
+            l2p = realdir / "vehicle_lanes_influence_lane2.txt"
+            check("真跑两车道分别写出 lane1/lane2 影响线",
+                  l1p.is_file() and l2p.is_file(),
+                  f"{l1p.is_file()}/{l2p.is_file()}")
+            if l1p.is_file() and l2p.is_file():
+                lane_spec.moving_load_cases = [
+                    vl.MovingLoadCase2D(
+                        name="RL1", label="1", lane=1, step_m=1.0,
+                        axles=[vl.Axle2D(load=100.0e3)]),
+                    vl.MovingLoadCase2D(
+                        name="RL2", label="1", lane=2, step_m=1.0,
+                        axles=[vl.Axle2D(load=100.0e3)]),
+                ]
+                lstub = Solve2DResult(dat_path=str(realdir / "vehicle_lanes.dat"))
+                vl.apply_vehicle_cases(lane_spec, lstub, realdir)
+                lm = lstub.moving_load
+                check("真跑两车道按 lane 分别扫描且无补零",
+                      lm.get("status") == "ok" and lm.get("lanes") == [1, 2]
+                      and [c["lane"] for c in lm["cases"]] == [1, 2]
+                      and all(math.isfinite(c["max_N"]) and c["max_N"] > 0.0
+                              for c in lm["cases"])
+                      and vl.validate_moving_load(lm) == [])
     else:
         check("可选真跑（2D 内核缺席，跳过）", True)
 

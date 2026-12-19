@@ -3,8 +3,9 @@
 定位
 ----
 **这里不重算影响线。** 单位荷载影响线由 FEM-Eigen `example_influence.exe`
-求出并写到 `<stem>_influence_lane1.txt`；本模块只读取那条曲线，把用户给出的
-轴重列阵沿里程逐位置扫过去，得到响应包络与 Tracer（位置–响应时程）。
+求出并写到 `<stem>_influence_lane<N>.txt`；本模块按工况 `lane`（默认 1）读取
+对应车道曲线，把用户给出的轴重列阵沿里程逐位置扫过去，得到响应包络与
+Tracer（位置–响应时程）。
 
 为什么不是改内核
 ----------------
@@ -14,7 +15,8 @@
 
 诚实边界
 --------
-1. 影响线是 2D 单车道纵向曲线，横向偏载仍按既有 `Lane3D`/`Lane2D` 系数，
+1. 影响线是 2D 逐车道纵向曲线，工况须显式给 `lane`（默认 1，对应内核
+   `_influence_lane1.txt`）；横向偏载仍按既有 `Lane3D`/`Lane2D` 系数，
    不是 Midas 式二维影响面；真正的 2D 网格影响面只在内核探针里，未接主链。
 2. 逐轴荷载按线性叠加；不考虑车–桥耦合、动力冲击、轴重随速度变化。
 3. 响应峰值来自离散步长扫描，步长由用户给定；报告里必须写步长。
@@ -46,7 +48,7 @@ SCOPE_NOTE = (
     "默认点轴载，"
     "可用 contact_length_m/contact_order 做沿程接触长度 Gauss-Legendre 平均；"
     "同 elem/end 的 FORCE N/M/V 三曲线齐备时另给同位置完整状态与线弹性应力，"
-    "不构成规范承载力/裂缝合格判定。"
+    "按 lane 读取对应 _influence_lane<N>.txt（默认 1），不构成规范承载力/裂缝合格判定。"
 )
 
 _RE_HEADER = re.compile(
@@ -71,6 +73,7 @@ class MovingLoadCase2D(BaseModel):
 
     name: str
     label: str
+    lane: int = Field(default=1, ge=1)
     axles: list[Axle2D] = Field(min_length=1)
     step_m: float = Field(default=0.5, gt=0.0)
     speed_mps: float = Field(default=0.0, ge=0.0)
@@ -85,6 +88,13 @@ class MovingLoadCase2D(BaseModel):
         if d not in ("FORWARD", "BACKWARD"):
             raise ValueError(f"移动方向必须是 FORWARD/BACKWARD，收到 {v!r}")
         return d
+
+    @field_validator("lane", mode="before")
+    @classmethod
+    def _lane(cls, v: Any) -> Any:
+        if isinstance(v, bool):
+            raise ValueError("车道号 lane 必须是正整数")
+        return v
 
     @field_validator("contact_length_m")
     @classmethod
@@ -238,14 +248,16 @@ def moving_load_response(curve: dict[str, Any],
         if total < worst[0]:
             worst = (total, s)
     out = {
-        "name": case.name, "label": case.label, "direction": case.direction,
+        "name": case.name, "label": case.label, "lane": int(case.lane),
+        "direction": case.direction,
         "axles": len(axles), "total_load_N": sum(p for p, _ in axles),
         "step_m": case.step_m, "speed_mps": case.speed_mps,
         "s_lo": lo, "s_hi": hi,
         "max_N": best[0], "s_max": best[1],
         "min_N": worst[0], "s_min": worst[1],
         "tracer": tracer,
-        "note": (f"扫描 {len(tracer)} 个位置，步长 {case.step_m:g} m；"
+        "note": (f"车道 {int(case.lane)}；扫描 {len(tracer)} 个位置，"
+                 f"步长 {case.step_m:g} m；"
                  + (f"速度 {case.speed_mps:g} m/s。"
                     if case.speed_mps > 0.0 else "未给速度，Tracer 时间列为 0。")
                  + (f"轴载接触长度 {case.contact_length_m:g} m，"
@@ -489,9 +501,11 @@ def _section_for_element(spec: Any, elem_id: int) -> dict[str, Any] | None:
 
 
 def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
-    """模型声明了车队工况时，从同目录影响线文件算包络并挂 ``res.moving_load``。
+    """模型声明了车队工况时，按各工况 ``lane`` 读取影响线并挂 ``res.moving_load``。
 
-    影响线文件缺失 / 标签不存在时显式写 status=skipped 与 diagnostic，
+    每条工况默认读 ``<stem>_influence_lane1.txt``，``lane=N`` 读
+    ``<stem>_influence_laneN.txt``。任一引用车道文件缺失 / 标签不存在时显式写
+    status=skipped 与 diagnostic，
     不摆一张空表，也不冒充 Midas 移动荷载已验证。
     """
     cases = list(getattr(spec, "moving_load_cases", []) or [])
@@ -500,35 +514,60 @@ def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
     stem = Path(getattr(res, "dat_path", "") or "").stem
     if not stem:
         stem = "model"
-    path = Path(out_dir) / f"{stem}_influence_lane1.txt"
-    if not path.is_file():
-        res.moving_load = {"status": "skipped", "reason": "no_influence_file",
-                           "detail": str(path)}
-        res.diagnostics.append(
-            "车辆列阵工况已声明，但未找到内核影响线文件 "
-            + str(path) + "；未生成车队包络/Tracer。")
+    needed = sorted({int(getattr(c, "lane", 1)) for c in cases})
+    paths = {lane: Path(out_dir) / f"{stem}_influence_lane{lane}.txt"
+             for lane in needed}
+    missing = [lane for lane in needed if not paths[lane].is_file()]
+    if missing:
+        detail = str(paths[missing[0]])
+        if len(needed) == 1:
+            res.moving_load = {
+                "status": "skipped", "reason": "no_influence_file",
+                "detail": detail, "lane": missing[0],
+            }
+            res.diagnostics.append(
+                f"车辆列阵工况已声明，但未找到车道 {missing[0]} 的内核影响线文件 "
+                + detail + "；未生成车队包络/Tracer。")
+        else:
+            res.moving_load = {
+                "status": "skipped", "reason": "missing_lane_influence",
+                "detail": detail, "missing_lanes": missing,
+                "missing_files": [str(paths[l]) for l in missing],
+            }
+            res.diagnostics.append(
+                "车辆列阵工况引用的车道影响线文件缺失："
+                + "、".join(f"lane {l}（{paths[l]}）" for l in missing)
+                + "；未生成部分车队包络/Tracer。")
         return res
-    curves = parse_influence_file(path)
+    curves_by_lane = {lane: parse_influence_file(paths[lane])
+                      for lane in needed}
     results: list[dict[str, Any]] = []
     for c in cases:
+        lane = int(getattr(c, "lane", 1))
+        curves = curves_by_lane[lane]
         curve = curves.get(c.label)
         if curve is None:
             raise ValueError(
-                f"车队工况 {c.name!r} 引用了不存在的影响线标签 {c.label!r}；"
-                f"可用标签：{', '.join(sorted(curves))}")
+                f"车队工况 {c.name!r}（车道 {lane}）引用了不存在的影响线标签 "
+                f"{c.label!r}；可用标签：{', '.join(sorted(curves))}")
         item = moving_load_response(curve, c)
         group = force_state_group(curves, c.label)
         if group is not None:
             sec = _section_for_element(spec, group["elem"])
             state = moving_load_state_response(curves, c, section=sec)
             if state is not None:
+                state["lane"] = lane
                 if sec is not None:
                     state["section_ref"] = {
                         "elem": sec["elem"], "type_id": sec["type_id"],
                     }
                 item["state_scan"] = state
         results.append(item)
-    res.moving_load = {"status": "ok", "source": str(path), "cases": results}
+    res.moving_load = {
+        "status": "ok", "source": str(paths[needed[0]]),
+        "sources": {str(lane): str(paths[lane]) for lane in needed},
+        "lanes": needed, "cases": results,
+    }
     res.diagnostics.append(SCOPE_NOTE)
     return res
 
@@ -542,6 +581,9 @@ def validate_moving_load(moving: dict[str, Any]) -> list[str]:
     out: list[str] = []
     for c in moving.get("cases") or []:
         name = str(c.get("name") or "未命名")
+        lane = c.get("lane", 1)
+        if isinstance(lane, bool) or not isinstance(lane, int) or lane < 1:
+            out.append(f"工况 {name} 的车道号 lane 必须是正整数")
         for key in ("max_N", "min_N"):
             if not math.isfinite(float(c.get(key) or 0.0)):
                 out.append(f"工况 {name} 的 {key} 非有限值")
@@ -625,6 +667,7 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
     tracer: list[list[Any]] = []
     state_rows: list[list[Any]] = []
     for c in cases:
+        lane = int(c.get("lane", 1))
         summary.append([
             c["name"], c["label"], c["direction"], c["axles"],
             _fmt(c["total_load_N"] / 1e3, 1), _fmt(c["step_m"], 3),
@@ -647,7 +690,7 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
             ):
                 e = (st.get("extremes") or {}).get(comp) or {}
                 state_rows.append([
-                    c["name"], f"{label}（{loc}）", unit,
+                    c["name"], str(lane), f"{label}（{loc}）", unit,
                     _fmt(e["min"] / scale, 3), _fmt(e["min_s"], 2),
                     _fmt(e["max"] / scale, 3), _fmt(e["max_s"], 2),
                     "同一车头位置同时计算 N/My/Vz",
@@ -664,7 +707,7 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
                     label, scale, unit = smap.get(comp, (comp, 1.0, "Pa"))
                     e = (stress.get("extremes") or {}).get(comp) or {}
                     state_rows.append([
-                        c["name"], f"{label}（{loc}）", unit,
+                        c["name"], str(lane), f"{label}（{loc}）", unit,
                         _fmt(e["min"] / scale, 4), _fmt(e["min_s"], 2),
                         _fmt(e["max"] / scale, 4), _fmt(e["max_s"], 2),
                         "由同位置 N/My/Vz 线弹性换算",
@@ -686,7 +729,7 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
     if state_rows:
         out["vehicle_state_envelope_table"] = {
             "title": "2D 车辆列阵完整状态并发包络",
-            "headers": ["工况", "响应分量 / 截面", "单位", "最小",
+            "headers": ["工况", "车道", "响应分量 / 截面", "单位", "最小",
                         "位置 s (m)", "最大", "位置 s (m)", "并发口径"],
             "rows": state_rows,
             "note": (

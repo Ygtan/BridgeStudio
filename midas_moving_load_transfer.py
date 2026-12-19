@@ -556,6 +556,7 @@ def build_line_case(
     *,
     label: str,
     direction: str,
+    lane: int = 1,
     lane_index: int = 0,
     step_m: float = 0.5,
     speed_mps: float = 0.0,
@@ -568,6 +569,7 @@ def build_line_case(
     ``MVLDtr`` 只给车道折减系数而不携带 2D 影响线标签或行车方向：``label``
     必须由调用方显式指定（如 ``E1_M1``），``direction`` 必须显式给
     ``FORWARD``/``BACKWARD``；双向请用 ``build_line_cases()``。
+    ``lane`` 是目标 2D 内核车道号（读取 ``_influence_lane<lane>.txt``，默认 1）；
     ``lane_index`` 直接索引 ``ITEMS``，有效轴重为
     ``POINT_LOAD × SCALEFACTOR × ITEMS[lane_index]``。本函数只做单位与数据口径
     转换，不计算影响线，也不替调用方判断多车道横向布置。
@@ -577,6 +579,8 @@ def build_line_case(
             f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
     if isinstance(lane_index, bool) or not isinstance(lane_index, int):
         raise ValueError("lane_index 必须是整数")
+    if isinstance(lane, bool) or not isinstance(lane, int) or lane < 1:
+        raise ValueError("2D 车道号 lane 必须是正整数")
     if not 0 <= lane_index < len(mcase.factors):
         raise ValueError("lane_index 越界")
     scale = float(mcase.scale) * float(mcase.factors[lane_index])
@@ -607,6 +611,7 @@ def build_line_case(
     return MovingLoadCase2D(
         name=base,
         label=label_text,
+        lane=lane,
         axles=axles,
         step_m=float(step_m),
         speed_mps=float(speed_mps),
@@ -622,6 +627,7 @@ def build_line_cases(
     *,
     label: str,
     direction: str,
+    lane: int = 1,
     lane_index: int = 0,
     expand_both: bool = True,
     step_m: float = 0.5,
@@ -654,6 +660,7 @@ def build_line_cases(
             mcase,
             label=label,
             direction=d,
+            lane=lane,
             lane_index=lane_index,
             step_m=step_m,
             speed_mps=speed_mps,
@@ -672,6 +679,7 @@ def build_moving_load_line_cases(
     direction: str,
     label: str | None = None,
     labels_by_case: Mapping[str, str] | None = None,
+    lane: int = 1,
     lane_index: int = 0,
     expand_both: bool = True,
     step_m: float = 0.5,
@@ -687,7 +695,7 @@ def build_moving_load_line_cases(
     某工况解析不到标签时显式拒绝，绝不猜内核标签。方向不由 MVLDtr 推断，
     必须由调用方显式给 FORWARD/BACKWARD/BOTH；BOTH 默认展开并加
     ``_FWD/_BWD`` 后缀。2D 单线模型每次只选一个 ``lane_index``，多车道横向
-    联合受力应使用 3D 实际轮位入口。
+    联合受力应使用 3D 实际轮位入口；``lane`` 选择内核 ``_influence_lane<N>.txt``。
     """
     cases = list(mcases)
     if not cases:
@@ -727,6 +735,7 @@ def build_moving_load_line_cases(
             mcase,
             label=selected,
             direction=direction,
+            lane=lane,
             lane_index=lane_index,
             expand_both=expand_both,
             step_m=step_m,

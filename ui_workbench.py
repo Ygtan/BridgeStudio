@@ -412,6 +412,15 @@ def _tab_vehicle(cfg: dict[str, Any]) -> None:
     label = st.text_input(
         "影响线标签", value=str(existing.get("label", "E1_M1")),
         key=vk("wb_veh_label"))
+    try:
+        lane_val = max(1, int(existing.get("lane", 1) or 1))
+    except (TypeError, ValueError):
+        lane_val = 1
+    lane = st.number_input(
+        "车道号（对应内核影响线 laneN）", value=lane_val, min_value=1,
+        step=1, key=vk("wb_veh_lane"),
+        help="1 对应 <stem>_influence_lane1.txt，N 对应 laneN；属于内核车道编号，"
+             "不同于 Midas ITEMS 的折减下标。")
     step = st.number_input(
         "扫描步长 (m)", value=max(1e-3, _num("step_m", 0.5, 1e-3)),
         min_value=1e-3, step=0.1, key=vk("wb_veh_step"), format="%.3f")
@@ -465,6 +474,7 @@ def _tab_vehicle(cfg: dict[str, Any]) -> None:
     if axles:
         raw_case = {
             "name": name, "label": label,
+            "lane": int(lane),
             "axles": [{"load": float(a["load"]), "offset": float(a["offset"])}
                       for a in axles],
             "step_m": step, "speed_mps": speed, "direction": direction,
@@ -557,7 +567,7 @@ def _tab_vehicle(cfg: dict[str, Any]) -> None:
     edited_json = st.text_area(
         "车辆列阵 cases JSON（数组；[] 表示清空）", value=json_text,
         height=220, key=json_key,
-        help="每项为 MovingLoadCase2D；支持 name/label/axles/step_m/speed_mps/"
+        help="每项为 MovingLoadCase2D；支持 name/label/lane/axles/step_m/speed_mps/"
              "direction/contact_length_m/contact_order。Midas 转换结果 "
              "build_moving_load_line_cases(...) 可直接发布为 JSON 列表。")
     if st.button("应用多工况 JSON", key=vk("wb_veh_json_apply")):
