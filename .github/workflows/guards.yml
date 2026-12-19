@@ -224,7 +224,7 @@ jobs:
       - name: 8h/9 动力后处理守卫（反应谱 SRSS/CQC + 模态叠加时程 + 零污染）
         run: python cases/verify_dynamic_3d.py
 
-      - name: 8i/9 车辆列阵与 Tracer 守卫（多车道 lane + 接触长度 + 完整状态并发 + 内核真跑）
+      - name: 8i/9 车辆列阵与 Tracer 守卫（多车道 lane/分组 + 接触长度 + 完整状态并发 + 内核真跑）
         run: python cases/verify_vehicle_load_2d.py
 
       - name: 8j/9 SFD/BMD 与动态计算书守卫（统一结果表 + 指纹一致性 + 真跑）
@@ -239,7 +239,7 @@ jobs:
       - name: 8m/9 FEM 内部性能基准守卫（三档规模 + 离线扫描 + 不比 Midas）
         run: python cases/verify_performance_benchmark.py
 
-      - name: 8n/9 Streamlit 工作台守卫（结构化输入 + 多工况/车道编辑 + 零污染 + 专业结果视图）
+      - name: 8n/9 Streamlit 工作台守卫（结构化输入 + 多工况/车道/分组编辑 + 零污染 + 专业结果视图）
         run: python cases/verify_workbench_ui.py
 
       - name: 8o/9 梯度温度 FEM↔Midas 守卫（解析锚点 + 可选真跑证据）

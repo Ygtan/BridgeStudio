@@ -5326,3 +5326,31 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：`lane` 是内核车道影响线编号，不是 Midas 横向 `ITEMS` 下标；不改变
      `.dat`，不声称多车道联合横向优化或规范合格判定。
+
+130. **【阶段 2 第五十二批：2D 多车道车辆分组（2026-12-19）】**
+
+     本轮在逐车道 `lane` 基础上新增 `MovingLoadLaneGroup2D` 与
+     `moving_load_group_response()`：`independent` 模式各车道在自身影响线上
+     独立取纵向最不利位置后线性相加并标记 `simultaneous_positions=False`；
+     `synchronous` 模式要求各 lane direction/step_m/speed_mps 与 label 一致，
+     在同一车头位置 s 相加并标记 `simultaneous_positions=True`。同步组内全部
+     车道均具备完整 FORCE N/M/V 且目标截面一致时，输出跨车道 `state_scan`
+     （三分量同位置求和、线弹性应力可加时求和）；缺任一车道完整三曲线时只出
+     标量分组响应，不造并发状态。
+
+     `BridgeSpec.moving_load_groups` 保存为 Python-only 数据（不写 `.dat`）；
+     `moving_load_tables()` 新增 `vehicle_group_envelope_table`（分组+逐车道行），
+     同步并发状态并入 `vehicle_state_envelope_table`（车道列 `1+2`），自动进入
+     2D 报告、CSV 与工作台车辆列阵分组。`workbench_config` 增
+     `moving_load.groups` 与 `parse_moving_load_groups()`；工作台车辆页新增
+     「多车道车辆分组 JSON」编辑/应用入口；`action_combinations_2d` 清空
+     车辆分组，避免组合基准误触发车辆后处理。
+
+     验证：`cases/verify_vehicle_load_2d.py` 61 → **67/67**（分组模型负例、
+     同步标量/并发状态/应力、独立纵向叠加、分组表与报告、缺三曲线只出标量、
+     真实内核两车道同步组）；`cases/verify_workbench_ui.py` 80 → **83/83**
+     （分组解析/负例/挂接/工作台 JSON 入口）；`verify_report_2d.py`
+     151/151、`verify_midas_moving_load.py` 68/68 保持通过。
+
+     边界：两个模式均在显式车道影响线上线性叠加，不乘隐藏横向分布系数，不含
+     车桥耦合或规范承载力/裂缝合格判定。

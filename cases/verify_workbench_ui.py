@@ -185,6 +185,42 @@ def main() -> int:
                    and b_multi.moving_load_cases[1].lane == 2
                    and b_multi.moving_load_cases[1].contact_length_m == 0.5
                    and b_multi.to_dat() == dat_multi))
+    group_cases = [
+        {"name": "G1", "label": "E1_M1", "lane": 1,
+         "axles": [{"load": 100000.0, "offset": 0.0}],
+         "direction": "FORWARD", "step_m": 0.5},
+        {"name": "G2", "label": "E1_M1", "lane": 2,
+         "axles": [{"load": 80000.0, "offset": 0.0}],
+         "direction": "FORWARD", "step_m": 0.5},
+    ]
+    group_raw = [{"name": "G_SYNC", "label": "E1_M1",
+                  "mode": "synchronous", "lanes": group_cases}]
+    parsed_groups = wc.parse_moving_load_groups(group_raw)
+    bad_dir = [{"name": "G_BAD", "label": "E1_M1",
+                "mode": "synchronous", "lanes": [
+                    group_cases[0], {**group_cases[1], "direction": "BACKWARD"}]}]
+    bad_lane = [{"name": "G_BAD", "label": "E1_M1", "mode": "independent",
+                 "lanes": [group_cases[0], {**group_cases[1], "lane": 1}]}]
+    checks.append(("2D 多车道分组解析/规范化，拒绝方向不一致与重复车道",
+                   len(parsed_groups) == 1
+                   and parsed_groups[0]["mode"] == "synchronous"
+                   and [l["lane"] for l in parsed_groups[0]["lanes"]] == [1, 2]
+                   and _raises(lambda: wc.parse_moving_load_groups(
+                       bad_dir), "direction")
+                   and _raises(lambda: wc.parse_moving_load_groups(
+                       bad_lane), "互不重复")
+                   and _raises(lambda: wc.parse_moving_load_groups({}), "必须是数组")))
+    b_grp = _bridge()
+    dat_grp = b_grp.to_dat()
+    cfg_grp = wc.default_config()
+    cfg_grp["moving_load"]["groups"] = group_raw
+    rep_grp = wc.apply_config(Holder(b_grp), cfg_grp)
+    checks.append(("多车道分组完整挂接且不写 .dat",
+                   not rep_grp["errors"]
+                   and len(b_grp.moving_load_groups) == 1
+                   and b_grp.moving_load_groups[0].mode == "synchronous"
+                   and [c.lane for c in b_grp.moving_load_groups[0].lanes] == [1, 2]
+                   and b_grp.to_dat() == dat_grp))
 
     m3 = _model3d()
     dat3 = m3.to_dat()
@@ -477,6 +513,13 @@ def main() -> int:
                    and "wb_veh_pick_" in uw_txt
                    and "SS_VEH_REV" in uw_txt
                    and "SS_VEH_PENDING" in uw_txt))
+    checks.append(("工作台含多车道分组 JSON 入口与分组专业结果键",
+                   "应用车道分组 JSON" in uw_txt
+                   and "wb_veh_groups_json_" in uw_txt
+                   and "parse_moving_load_groups" in uw_txt
+                   and "vehicle_group_envelope_table" in wc.ADVANCED_TABLE_KEYS
+                   and "vehicle_group_envelope_table"
+                   in dict(wc.TABLE_GROUPS)["车辆列阵"]))
     checks.append(("app 渲染高级输入", "ui_workbench.render_inputs(doc)" in app_txt))
     checks.append(("app 应用高级配置", "wc.apply_config(doc, wb_cfg)" in app_txt))
     checks.append(("app 专业结果视图",
@@ -541,8 +584,10 @@ def main() -> int:
                            not at.exception
                            and [c["name"] for c in ui_cases] == ["A", "B"]
                            and ui_cases[1].get("lane") == 2
-                           and len(at.text_area) == 1
+                           and len(at.text_area) == 2
                            and len(json.loads(at.text_area[0].value)) == 2
+                           and any(t.key.startswith("wb_veh_groups_json_")
+                                   for t in at.text_area)
                            and any(b.key.startswith("wb_veh_append_")
                                    for b in at.button)
                            and any(b.key.startswith("wb_veh_del_")

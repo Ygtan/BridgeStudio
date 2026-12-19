@@ -86,7 +86,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "spectrum_cases": [],
         "time_history_cases": [],
     },
-    "moving_load": {"cases": []},
+    "moving_load": {"cases": [], "groups": []},
     "tendons": {
         "items": [],
         "generator": {
@@ -115,6 +115,7 @@ ADVANCED_TABLE_KEYS: tuple[str, ...] = (
     "dynamic_summary_table", "spectrum_mode_table",
     "vehicle_envelope_table", "vehicle_tracer_table",
     "vehicle_state_envelope_table",
+    "vehicle_group_envelope_table",
     "tendon_schedule_table", "tendon_geometry_table",
     "tendon_profile_table", "tendon_equivalence_table",
     "tendon_psc_table", "psc_tendon_table",
@@ -133,7 +134,8 @@ ADVANCED_TABLE_KEYS: tuple[str, ...] = (
 TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("动力工况", ("dynamic_summary_table", "spectrum_mode_table")),
     ("车辆列阵", ("vehicle_envelope_table", "vehicle_tracer_table",
-                "vehicle_state_envelope_table")),
+                "vehicle_state_envelope_table",
+                "vehicle_group_envelope_table")),
     ("钢束 / PSC", ("tendon_schedule_table", "tendon_geometry_table",
                     "tendon_profile_table", "tendon_equivalence_table",
                     "tendon_psc_table", "psc_tendon_table",
@@ -201,6 +203,7 @@ def normalize_config(raw: str | bytes | dict[str, Any] | None) -> dict[str, Any]
         ("dynamic", "spectrum_cases"),
         ("dynamic", "time_history_cases"),
         ("moving_load", "cases"),
+        ("moving_load", "groups"),
         ("tendons", "items"),
     )
     for sec, key in list_fields:
@@ -249,7 +252,8 @@ def has_any_input(cfg: dict[str, Any]) -> bool:
         return True
     if cfg["dynamic"]["spectrum_cases"] or cfg["dynamic"]["time_history_cases"]:
         return True
-    if cfg["moving_load"]["cases"] or cfg["tendons"]["items"]:
+    if (cfg["moving_load"]["cases"] or cfg["moving_load"].get("groups")
+            or cfg["tendons"]["items"]):
         return True
     if (cfg["solver"]["diagram_tables"]
             or cfg["solver"].get("loss_profile_detail")):
@@ -347,6 +351,30 @@ def parse_moving_load_cases(values: Any) -> list[dict[str, Any]]:
                 f"车辆列阵工况名称重复：{case.name!r}")
         seen.add(case.name)
         out.append(case.model_dump(mode="json"))
+    return out
+
+
+def parse_moving_load_groups(values: Any) -> list[dict[str, Any]]:
+    """校验并规范化 2D 多车道车辆分组数组（名称必须唯一）。"""
+    if not isinstance(values, list):
+        raise WorkbenchConfigError("车辆车道分组 groups 必须是数组")
+    from vehicle_load_2d import MovingLoadLaneGroup2D
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for i, row in enumerate(values):
+        if not isinstance(row, dict):
+            raise WorkbenchConfigError(f"车辆车道分组第 {i + 1} 条必须是对象")
+        try:
+            group = MovingLoadLaneGroup2D(**row)
+        except Exception as e:                          # noqa: BLE001
+            raise WorkbenchConfigError(
+                f"车辆车道分组第 {i + 1} 条无效：{e}") from e
+        if group.name in seen:
+            raise WorkbenchConfigError(
+                f"车辆车道分组名称重复：{group.name!r}")
+        seen.add(group.name)
+        out.append(group.model_dump(mode="json"))
     return out
 
 
@@ -583,6 +611,17 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
         else:
             report["notes"].append(
                 "当前模型不是 2D 桥型，车辆列阵未启用；本工作台不建假影响线。")
+    groups = cfg["moving_load"].get("groups") or []
+    if groups:
+        parsed_groups = parse_moving_load_groups(groups)
+        if hasattr(model, "moving_load_groups"):
+            from vehicle_load_2d import MovingLoadLaneGroup2D as _Group
+            model.moving_load_groups = [_Group(**r) for r in parsed_groups]
+            report["applied"].append(
+                "多车道车辆分组（独立/同步，影响线后处理，不写 FEM .dat）")
+        else:
+            report["notes"].append(
+                "当前模型不是 2D 桥型，多车道车辆分组未启用。")
 
     # ---- 钢束几何：3D opt-in 辅助层，不写 .dat ----
     items = cfg["tendons"]["items"]

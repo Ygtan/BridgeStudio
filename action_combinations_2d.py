@@ -505,6 +505,8 @@ def _clean_base(spec: Any) -> Any:
     base = copy.deepcopy(spec)
     base.lanes = []
     base.moving_load_cases = []
+    if hasattr(base, "moving_load_groups"):
+        base.moving_load_groups = []
     base.temp_profiles = []
     base.uniform_temperature = None
     base.element_temperatures = []

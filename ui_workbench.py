@@ -582,6 +582,28 @@ def _tab_vehicle(cfg: dict[str, Any]) -> None:
         except Exception as e:                       # noqa: BLE001
             st.error(f"应用车辆列阵 JSON 失败：{e}")
 
+    st.divider()
+    st.markdown("**多车道车辆分组 JSON（独立纵向叠加 / 同步并排）**")
+    group_items = cfg["moving_load"].get("groups") or []
+    group_text = json.dumps(group_items, ensure_ascii=False, indent=2)
+    group_key = "wb_veh_groups_json_" + hashlib.sha1(
+        group_text.encode("utf-8")).hexdigest()[:12]
+    edited_groups = st.text_area(
+        "车辆车道分组 groups JSON（数组；[] 表示清空）", value=group_text,
+        height=170, key=group_key,
+        help="每项为 MovingLoadLaneGroup2D：name/label/mode(independent|synchronous)/"
+             "lanes[]；各 lane 为 MovingLoadCase2D，车道号与名称组内唯一、label 一致，"
+             "同步模式还要求 direction/step_m/speed_mps 一致。")
+    if st.button("应用车道分组 JSON", key=vk("wb_veh_groups_apply")):
+        try:
+            parsed_groups = wc.parse_moving_load_groups(json.loads(edited_groups))
+            cfg["moving_load"]["groups"] = parsed_groups
+            _save(cfg)
+            st.success(f"已应用 {len(parsed_groups)} 个车辆车道分组")
+            st.rerun()
+        except Exception as e:                       # noqa: BLE001
+            st.error(f"应用车辆车道分组 JSON 失败：{e}")
+
 
 def _tab_tendon(cfg: dict[str, Any]) -> None:
     g = cfg["tendons"]["generator"]

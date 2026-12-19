@@ -462,6 +462,114 @@ def main() -> int:
           and "cases" not in res_m2.moving_load
           and any("lane 4" in d for d in res_m2.diagnostics))
 
+    # ---- 2D 多车道车辆分组：独立纵向叠加 / 同步并排 --------------------
+    gl1 = {
+        "1": _mc("1", elem_id, 2, "M", [0.0, 1.0, 2.0, 1.0, 0.0]),
+        "2": _mc("2", elem_id, 2, "N", [0.0, 10.0, 20.0, 10.0, 0.0]),
+        "3": _mc("3", elem_id, 2, "V", [0.0, 0.5, 1.0, 0.5, 0.0]),
+    }
+    gl2 = {
+        "1": _mc("1", elem_id, 2, "M", [0.0, 2.0, 4.0, 2.0, 0.0]),
+        "2": _mc("2", elem_id, 2, "N", [0.0, 20.0, 40.0, 20.0, 0.0]),
+        "3": _mc("3", elem_id, 2, "V", [0.0, 1.0, 2.0, 1.0, 0.0]),
+    }
+    _curve_file(outdir / "group_model_influence_lane1.txt", gl1)
+    _curve_file(outdir / "group_model_influence_lane2.txt", gl2)
+    gc1 = vl.MovingLoadCase2D(
+        name="G1", label="1", lane=1, step_m=0.5,
+        axles=[vl.Axle2D(load=100.0)])
+    gc2 = vl.MovingLoadCase2D(
+        name="G2", label="1", lane=2, step_m=0.5,
+        axles=[vl.Axle2D(load=100.0)])
+    check("多车道分组模型拒绝重复车道/标签不一致/同步方向不一致",
+          raises(lambda: vl.MovingLoadLaneGroup2D(
+              name="BAD", label="1", mode="independent",
+              lanes=[gc1, gc2.model_copy(update={"lane": 1})]), ValidationError)
+          and raises(lambda: vl.MovingLoadLaneGroup2D(
+              name="BAD", label="1", mode="independent",
+              lanes=[gc1, gc2.model_copy(update={"label": "2"})]), ValidationError)
+          and raises(lambda: vl.MovingLoadLaneGroup2D(
+              name="BAD", label="1", mode="synchronous",
+              lanes=[gc1, gc2.model_copy(update={"direction": "BACKWARD"})]),
+              ValidationError))
+    spec_g = nl02_spec()
+    if spec_g.lanes:
+        spec_g.lanes.append(spec_g.lanes[0].model_copy(deep=True))
+    grp_sync = vl.MovingLoadLaneGroup2D(
+        name="SYNC", label="1", mode="synchronous", lanes=[gc1, gc2])
+    spec_g.moving_load_cases = []
+    spec_g.moving_load_groups = [grp_sync]
+    res_g = Solve2DResult(dat_path=str(outdir / "group_model.dat"))
+    vl.apply_vehicle_cases(spec_g, res_g, outdir)
+    gsync = (res_g.moving_load.get("groups") or [{}])[0]
+    grow2 = next((r for r in (gsync.get("tracer") or []) if close(r[0], 2.0)), [])
+    strow2 = next((r for r in (gsync.get("state_scan", {}).get("tracer") or [])
+                   if close(r[0], 2.0)), [])
+    check("同步多车道组共用同 s，标量/完整状态均为各车道相加",
+          gsync.get("mode") == "synchronous_convoy"
+          and gsync.get("simultaneous_positions") is True
+          and gsync.get("n_lanes") == 2 and close(gsync["max_N"], 600.0)
+          and close(gsync["s_max"], 2.0) and close(grow2[2], 600.0)
+          and gsync.get("state_scan", {}).get("status") == "ok"
+          and strow2[1:] == [6000.0, 600.0, 300.0]
+          and gsync["state_scan"]["stress"]["status"] == "ok"
+          and len(gsync["state_scan"]["stress"]["tracer"]) == 9,
+          f"max={gsync.get('max_N')} state={strow2}")
+    grp_ind = vl.MovingLoadLaneGroup2D(
+        name="IND", label="1", mode="independent", lanes=[gc1, gc2])
+    spec_ind = nl02_spec()
+    if spec_ind.lanes:
+        spec_ind.lanes.append(spec_ind.lanes[0].model_copy(deep=True))
+    spec_ind.moving_load_cases = []
+    spec_ind.moving_load_groups = [grp_ind]
+    res_ind = Solve2DResult(dat_path=str(outdir / "group_model.dat"))
+    vl.apply_vehicle_cases(spec_ind, res_ind, outdir)
+    gind = (res_ind.moving_load.get("groups") or [{}])[0]
+    check("独立纵向多车道组逐车道取 s 极值后求和，不造并发状态",
+          gind.get("mode") == "independent_longitudinal_lanes"
+          and gind.get("simultaneous_positions") is False
+          and close(gind["max_N"], 600.0) and close(gind["min_N"], 0.0)
+          and [l["s_max"] for l in gind["lanes"]] == [2.0, 2.0]
+          and "state_scan" not in gind
+          and vl.validate_moving_load(res_ind.moving_load) == [])
+    gtabs = vl.moving_load_tables(res_g.moving_load)
+    grows = (gtabs.get("vehicle_group_envelope_table") or {}).get("rows") or []
+    gst_rows = (gtabs.get("vehicle_state_envelope_table") or {}).get("rows") or []
+    rep_g = build_2d_document(res_g, spec_g)
+    check("同步多车道组进入分组包络表与完整状态表（车道列 1+2）",
+          "vehicle_envelope_table" not in gtabs
+          and "vehicle_tracer_table" not in gtabs
+          and len(grows) == 3 and grows[0][1] == "合计"
+          and grows[0][2] == "同步并排" and grows[0][3] == 2
+          and len(gst_rows) >= 3 and all(r[0] == "SYNC" and r[1] == "1+2"
+                                         for r in gst_rows)
+          and rep_g.tables.get("vehicle_group_envelope_table")
+          == gtabs["vehicle_group_envelope_table"]
+          and any(b.get("type") == "table"
+                  and b.get("key") == "vehicle_group_envelope_table"
+                  for b in rep_g.blocks)
+          and vl.validate_moving_load(res_g.moving_load) == [])
+    # 一条车道只有 M 曲线、另一条有完整三曲线 -> 组仍可标量叠加，但不造并发状态。
+    spec_inc = nl02_spec()
+    if spec_inc.lanes:
+        spec_inc.lanes.append(spec_inc.lanes[0].model_copy(deep=True))
+    inc_l1 = vl.MovingLoadCase2D(
+        name="G1", label="1", lane=1, step_m=0.5,
+        axles=[vl.Axle2D(load=100.0)])
+    inc_l2 = vl.MovingLoadCase2D(
+        name="G2", label="1", lane=2, step_m=0.5,
+        axles=[vl.Axle2D(load=100.0)])
+    spec_inc.moving_load_cases = []
+    spec_inc.moving_load_groups = [vl.MovingLoadLaneGroup2D(
+        name="SYNC_INC", label="1", mode="synchronous",
+        lanes=[inc_l1, inc_l2])]
+    res_inc = Solve2DResult(dat_path=str(outdir / "lanes_model.dat"))
+    vl.apply_vehicle_cases(spec_inc, res_inc, outdir)
+    ginc = (res_inc.moving_load.get("groups") or [{}])[0]
+    check("同步组缺一车道完整三曲线时只出标量，不造并发状态",
+          close(ginc.get("max_N"), 600.0) and "state_scan" not in ginc
+          and vl.validate_moving_load(res_inc.moving_load) == [])
+
     rep = build_2d_document(res2, spec)
     h1 = [b.get("text") for b in rep.blocks if b.get("type") == "h1"]
     check("报告动力章 opt-in 出现", "车辆列阵与移动荷载 Tracer" in h1)
@@ -602,6 +710,24 @@ def main() -> int:
                       and all(math.isfinite(c["max_N"]) and c["max_N"] > 0.0
                               for c in lm["cases"])
                       and vl.validate_moving_load(lm) == [])
+                lane_spec.moving_load_cases = []
+                lane_spec.moving_load_groups = [vl.MovingLoadLaneGroup2D(
+                    name="RL_SYNC", label="1", mode="synchronous",
+                    lanes=[vl.MovingLoadCase2D(
+                        name="RL1", label="1", lane=1, step_m=1.0,
+                        axles=[vl.Axle2D(load=100.0e3)]),
+                        vl.MovingLoadCase2D(
+                            name="RL2", label="1", lane=2, step_m=1.0,
+                            axles=[vl.Axle2D(load=100.0e3)])])]
+                gstub = Solve2DResult(dat_path=str(realdir / "vehicle_lanes.dat"))
+                vl.apply_vehicle_cases(lane_spec, gstub, realdir)
+                gr = (gstub.moving_load.get("groups") or [{}])[0]
+                check("真跑两车道同步分组叠加且缺完整三曲线时不造并发状态",
+                      gr.get("mode") == "synchronous_convoy"
+                      and gr.get("n_lanes") == 2
+                      and close(gr.get("max_N"), 2.0 * lm["cases"][0]["max_N"])
+                      and "state_scan" not in gr
+                      and vl.validate_moving_load(gstub.moving_load) == [])
     else:
         check("可选真跑（2D 内核缺席，跳过）", True)
 
