@@ -38,6 +38,8 @@ ACTION_BASIS = "linear_elastic_3d_action_superposition"
 VEHICLE_RESPONSE_COMBINATION_SCHEMA = "bridgestudio.vehicle_response_combination_3d"
 VEHICLE_RESPONSE_COMBINATION_VERSION = 1
 VEHICLE_RESPONSE_BASIS = "linear_elastic_3d_vehicle_response_superposition"
+VEHICLE_RESPONSE_PROJECT_SCHEMA = "bridgestudio.vehicle_response_cases_3d"
+VEHICLE_RESPONSE_PROJECT_VERSION = 1
 ACTION_PROJECT_SCHEMA = "bridgestudio.action_cases_3d"
 ACTION_PROJECT_VERSION = 1
 LIVE_IMPACT_MODES = frozenset({"include", "exclude"})
@@ -1462,6 +1464,57 @@ def _validate_rule_action_keys(rules: Sequence[CombinationRule], keys: set[str])
                 f"多余 {sorted(coeffs - keys)}；不使用的作用必须显式给 0 系数")
 
 
+def _serialize_static_action_3d(action: Any, key: str, cat: str) -> dict[str, Any]:
+    """序列化 3D 温度/沉降/附加荷载作用（梁端与目标响应工程共用）。"""
+    if isinstance(action, TemperatureAction3D):
+        _validate_case_ids(action.cases, f"温度作用 {key}")
+        cases = []
+        for c in action.cases:
+            vals = _normalize_temperature_values(
+                c.values, f"温度状态 {c.state_id}.values")
+            els = c.elements
+            if els is not None:
+                if not isinstance(els, str):
+                    raise ActionCombination3DError(
+                        f"温度状态 {c.state_id} 的 elements 必须是字符串或 null")
+                els = els.strip() or None
+            cases.append({"state_id": str(c.state_id), "elements": els,
+                          "values": vals})
+        return {"kind": "temperature", "key": key,
+                "description": action.description, "category": cat,
+                "cases": cases}
+    if isinstance(action, SettlementAction3D):
+        _validate_case_ids(action.cases, f"沉降作用 {key}")
+        cases = []
+        for c in action.cases:
+            vals = _normalize_settlement_values(
+                c.boundary_values, f"沉降状态 {c.state_id}")
+            cases.append({
+                "state_id": str(c.state_id),
+                "boundary_values": [
+                    {"node": nd, "dof": dof, "value": val}
+                    for (nd, dof), val in sorted(vals.items())],
+            })
+        return {"kind": "settlement", "key": key,
+                "description": action.description, "category": cat,
+                "cases": cases}
+    if isinstance(action, LoadDeltaAction3D):
+        _validate_case_ids(action.cases, f"附加荷载作用 {key}")
+        cases = []
+        for c in action.cases:
+            if not c.nodal_loads:
+                raise ActionCombination3DError(
+                    f"荷载状态 {c.state_id} 至少需要一个节点荷载")
+            loads = [_normalize_nodal_load(x).model_dump(mode="json")
+                     for x in c.nodal_loads]
+            cases.append({"state_id": str(c.state_id), "nodal_loads": loads})
+        return {"kind": "load_delta", "key": key,
+                "description": action.description, "category": cat,
+                "cases": cases}
+    raise ActionCombination3DError(
+        f"无法序列化静态作用类型：{type(action).__name__}")
+
+
 def action_project_to_dict(
     permanent_spec: Any,
     actions: Sequence[VariableAction3D],
@@ -1501,50 +1554,9 @@ def action_project_to_dict(
         if cat not in ACTION_CATEGORIES_3D:
             raise ActionCombination3DError(
                 f"作用 {key} 的 category {cat!r} 不受支持")
-        if isinstance(action, TemperatureAction3D):
-            _validate_case_ids(action.cases, f"温度作用 {key}")
-            cases = []
-            for c in action.cases:
-                vals = _normalize_temperature_values(
-                    c.values, f"温度状态 {c.state_id}.values")
-                els = c.elements
-                if els is not None:
-                    if not isinstance(els, str):
-                        raise ActionCombination3DError(
-                            f"温度状态 {c.state_id} 的 elements 必须是字符串或 null")
-                    els = els.strip() or None
-                cases.append({"state_id": str(c.state_id), "elements": els, "values": vals})
-            acts.append({"kind": "temperature", "key": key,
-                         "description": action.description, "category": cat,
-                         "cases": cases})
-        elif isinstance(action, SettlementAction3D):
-            _validate_case_ids(action.cases, f"沉降作用 {key}")
-            cases = []
-            for c in action.cases:
-                vals = _normalize_settlement_values(
-                    c.boundary_values, f"沉降状态 {c.state_id}")
-                cases.append({
-                    "state_id": str(c.state_id),
-                    "boundary_values": [
-                        {"node": nd, "dof": dof, "value": val}
-                        for (nd, dof), val in sorted(vals.items())],
-                })
-            acts.append({"kind": "settlement", "key": key,
-                         "description": action.description, "category": cat,
-                         "cases": cases})
-        elif isinstance(action, LoadDeltaAction3D):
-            _validate_case_ids(action.cases, f"附加荷载作用 {key}")
-            cases = []
-            for c in action.cases:
-                if not c.nodal_loads:
-                    raise ActionCombination3DError(
-                        f"荷载状态 {c.state_id} 至少需要一个节点荷载")
-                loads = [_normalize_nodal_load(x).model_dump(mode="json")
-                         for x in c.nodal_loads]
-                cases.append({"state_id": str(c.state_id), "nodal_loads": loads})
-            acts.append({"kind": "load_delta", "key": key,
-                         "description": action.description, "category": cat,
-                         "cases": cases})
+        if isinstance(action, (TemperatureAction3D, SettlementAction3D,
+                               LoadDeltaAction3D)):
+            acts.append(_serialize_static_action_3d(action, key, cat))
         elif isinstance(action, LiveLoadAction3D):
             lanes = [Lane3D.model_validate(x).model_dump(mode="json")
                      for x in action.lanes]
@@ -1785,10 +1797,352 @@ def run_action_project_3d(
     return result
 
 
+_RESPONSE_SCAN_OPTIONAL_KEYS = (
+    "direction", "speed_mps", "step_x_m", "y_fixed_m", "mode",
+    "interpolation", "target_count", "component_count", "note",
+    "x_positions", "time_s", "contact_patch", "extremes",
+)
+
+
+def _serialize_vehicle_response_scan(scan: Mapping[str, Any]) -> dict[str, Any]:
+    from surface_load_3d import surface_state_effect_states
+
+    comps, cmap = _validate_response_scan(scan)
+    case_name = str(scan.get("case") or "").strip()
+    if not case_name:
+        raise ActionCombination3DError("state_scan 缺少非空 case 名称")
+    try:
+        states = surface_state_effect_states(scan)
+    except ValueError as exc:
+        raise ActionCombination3DError(f"state_scan 非法：{exc}") from exc
+    if not states:
+        raise ActionCombination3DError("state_scan 不含任何状态")
+    tracer: list[list[float]] = []
+    for i, row in enumerate(scan.get("tracer") or []):
+        if not isinstance(row, (list, tuple)) or len(row) != 1 + len(comps):
+            raise ActionCombination3DError(f"state_scan.tracer[{i}] 长度非法")
+        nums = []
+        for raw in row:
+            if isinstance(raw, bool):
+                raise ActionCombination3DError(f"state_scan.tracer[{i}] 含布尔值")
+            try:
+                val = float(raw)
+            except (TypeError, ValueError) as exc:
+                raise ActionCombination3DError(f"state_scan.tracer[{i}] 非数值") from exc
+            if not math.isfinite(val):
+                raise ActionCombination3DError(f"state_scan.tracer[{i}] 含非有限值")
+            nums.append(val)
+        tracer.append(nums)
+    out: dict[str, Any] = {
+        "case": case_name, "status": "ok",
+        "simultaneous_positions": True,
+        "components": list(comps),
+        "component_map": copy.deepcopy(cmap),
+        "tracer": tracer,
+    }
+    for key in _RESPONSE_SCAN_OPTIONAL_KEYS:
+        if key in scan and scan[key] is not None:
+            value = copy.deepcopy(scan[key])
+            try:
+                json.dumps(value, ensure_ascii=False, allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise ActionCombination3DError(
+                    f"state_scan.{key} 不是可序列化 JSON 有限值") from exc
+            out[key] = value
+    return out
+
+
+def _serialize_vehicle_scan_action_3d(action: VehicleScanAction3D) -> dict[str, Any]:
+    key = str(action.key).strip()
+    if not key or key == "G":
+        raise ActionCombination3DError("车辆作用 key 不能为空或保留名 G")
+    mode = str(action.impact_mode or "include").strip().lower()
+    if mode not in LIVE_IMPACT_MODES:
+        raise ActionCombination3DError(
+            f"车辆作用 {key} 的 impact_mode 只能是 include/exclude")
+    cat = _action_category(action)
+    if cat not in ACTION_CATEGORIES_3D:
+        raise ActionCombination3DError(
+            f"作用 {key} 的 category {cat!r} 不受支持")
+    scans = list(action.scans or ())
+    if not scans:
+        raise ActionCombination3DError(f"车辆作用 {key} 至少需要一个 state_scan")
+    canonical: list[dict[str, Any]] = []
+    for i, scan in enumerate(scans):
+        try:
+            canonical.append(_serialize_vehicle_response_scan(scan))
+        except ActionCombination3DError as exc:
+            raise ActionCombination3DError(
+                f"车辆作用 {key} 的第 {i + 1} 个 state_scan 非法：{exc}") from exc
+    checked = VehicleScanAction3D(
+        key=key, scans=tuple(canonical), description=str(action.description or ""),
+        category=cat, impact_mode=mode)
+    _prepare_vehicle_scan_action_3d(checked)
+    return {
+        "kind": "vehicle_scan", "key": key,
+        "description": str(action.description or ""),
+        "category": cat, "impact_mode": mode, "scans": canonical,
+    }
+
+
+def vehicle_response_project_to_dict(
+    permanent_spec: Any,
+    actions: Sequence[VariableAction3D],
+    rules: Sequence[CombinationRule],
+) -> dict[str, Any]:
+    """把 3D 目标响应组合（含已算 state_scan）序列化为可审计工程 JSON。"""
+    from model_spec_3d import ModelSpec3D
+
+    if not isinstance(permanent_spec, ModelSpec3D):
+        raise ActionCombination3DError("permanent_spec 必须是 ModelSpec3D")
+    _validate_base_spec(permanent_spec)
+    if not actions:
+        raise ActionCombination3DError("actions 必须是非空数组")
+    if not rules:
+        raise ActionCombination3DError("rules 必须是非空数组")
+    keys: list[str] = []
+    has_vehicle = False
+    for a in actions:
+        key = str(getattr(a, "key", "")).strip()
+        if not key:
+            raise ActionCombination3DError("可变作用 key 不能为空")
+        if key == "G":
+            raise ActionCombination3DError("可变作用 key 不能使用保留名 G")
+        if key in keys:
+            raise ActionCombination3DError(f"作用 key 重复：{key}")
+        if isinstance(a, LiveLoadAction3D):
+            raise ActionCombination3DError(
+                "目标响应工程不支持 LiveLoadAction3D；请用 VehicleScanAction3D")
+        if isinstance(a, VehicleScanAction3D):
+            has_vehicle = True
+        elif not isinstance(a, (TemperatureAction3D, SettlementAction3D,
+                                LoadDeltaAction3D)):
+            raise ActionCombination3DError(
+                f"无法序列化作用类型：{type(a).__name__}")
+        cat = _action_category(a)
+        if cat not in ACTION_CATEGORIES_3D:
+            raise ActionCombination3DError(
+                f"作用 {key} 的 category {cat!r} 不受支持")
+        keys.append(key)
+    if not has_vehicle:
+        raise ActionCombination3DError(
+            "目标响应工程至少需要一个 VehicleScanAction3D")
+    _validate_rule_action_keys(rules, set(keys))
+    acts: list[dict[str, Any]] = []
+    for action in actions:
+        key = str(action.key).strip()
+        cat = _action_category(action)
+        if isinstance(action, VehicleScanAction3D):
+            acts.append(_serialize_vehicle_scan_action_3d(action))
+        else:
+            acts.append(_serialize_static_action_3d(action, key, cat))
+    return {
+        "schema": VEHICLE_RESPONSE_PROJECT_SCHEMA,
+        "schema_version": VEHICLE_RESPONSE_PROJECT_VERSION,
+        "permanent_spec": permanent_spec.model_dump(mode="json"),
+        "actions": acts,
+        "rules": [_rule_dict(r) for r in rules],
+    }
+
+
+def _load_vehicle_scan_action_3d(obj: Mapping[str, Any], key: str,
+                                 desc: str, label: str) -> VehicleScanAction3D:
+    _exact_keys(obj, {"kind", "key", "scans"},
+                {"description", "category", "impact_mode"}, label)
+    raw_scans = obj.get("scans")
+    if not isinstance(raw_scans, list) or not raw_scans:
+        raise ActionCombination3DError(f"{label} 的 scans 必须是非空数组")
+    canonical: list[dict[str, Any]] = []
+    for j, scan in enumerate(raw_scans):
+        if not isinstance(scan, Mapping):
+            raise ActionCombination3DError(f"{label}.scans[{j}] 必须是对象")
+        try:
+            canonical.append(_serialize_vehicle_response_scan(scan))
+        except ActionCombination3DError as exc:
+            raise ActionCombination3DError(f"{label}.scans[{j}] 非法：{exc}") from exc
+    action = VehicleScanAction3D(
+        key=key, scans=tuple(canonical), description=desc,
+        category=_parse_action_category_3d(obj, "vehicle", label),
+        impact_mode=str(obj.get("impact_mode", "include")).strip().lower())
+    _prepare_vehicle_scan_action_3d(action)
+    return action
+
+
+def _load_vehicle_response_action_3d(
+    obj: Mapping[str, Any], kind: str, key: str, desc: str, label: str,
+    node_ids: set[int],
+) -> VariableAction3D:
+    if kind == "temperature":
+        _exact_keys(obj, {"kind", "key", "cases"},
+                    {"description", "category"}, label)
+        cases = obj.get("cases")
+        if not isinstance(cases, list) or not cases:
+            raise ActionCombination3DError(f"{label} 的 cases 必须是非空数组")
+        parsed = tuple(_load_temperature_case_3d(c, f"{label}.cases[{j}]")
+                       for j, c in enumerate(cases))
+        _validate_case_ids(parsed, label)
+        return TemperatureAction3D(
+            key, parsed, desc, _parse_action_category_3d(obj, "temperature", label))
+    if kind == "settlement":
+        _exact_keys(obj, {"kind", "key", "cases"},
+                    {"description", "category"}, label)
+        cases = obj.get("cases")
+        if not isinstance(cases, list) or not cases:
+            raise ActionCombination3DError(f"{label} 的 cases 必须是非空数组")
+        parsed_s = tuple(_load_settlement_case_3d(c, f"{label}.cases[{j}]")
+                         for j, c in enumerate(cases))
+        _validate_case_ids(parsed_s, label)
+        return SettlementAction3D(
+            key, parsed_s, desc,
+            _parse_action_category_3d(obj, "settlement_concrete", label))
+    if kind == "load_delta":
+        _exact_keys(obj, {"kind", "key", "cases"},
+                    {"description", "category"}, label)
+        cases = obj.get("cases")
+        if not isinstance(cases, list) or not cases:
+            raise ActionCombination3DError(f"{label} 的 cases 必须是非空数组")
+        parsed_l: list[NodalLoadCase3D] = []
+        for j, c in enumerate(cases):
+            clab = f"{label}.cases[{j}]"
+            _exact_keys(c, {"state_id", "nodal_loads"}, set(), clab)
+            sid = str(c["state_id"]).strip()
+            if not sid:
+                raise ActionCombination3DError(f"{clab} 的 state_id 不能为空")
+            raw_loads = c["nodal_loads"]
+            if not isinstance(raw_loads, list) or not raw_loads:
+                raise ActionCombination3DError(f"{clab} 的 nodal_loads 必须是非空数组")
+            loads = tuple(_normalize_nodal_load(x) for x in raw_loads)
+            for ld in loads:
+                if int(ld.node) not in node_ids:
+                    raise ActionCombination3DError(
+                        f"{clab} 的节点荷载引用不存在节点 {ld.node}")
+            parsed_l.append(NodalLoadCase3D(sid, loads))
+        _validate_case_ids(parsed_l, label)
+        return LoadDeltaAction3D(
+            key, tuple(parsed_l), desc,
+            _parse_action_category_3d(obj, "other", label))
+    if kind == "vehicle_scan":
+        return _load_vehicle_scan_action_3d(obj, key, desc, label)
+    if kind == "live":
+        raise ActionCombination3DError(
+            f"{label} 使用了 live 梁端活载；目标响应工程请改用 vehicle_scan")
+    raise ActionCombination3DError(f"未知作用 kind：{kind!r}")
+
+
+def _load_vehicle_response_project_obj_3d(obj: Any) -> tuple[
+        Any, list[VariableAction3D], list[CombinationRule]]:
+    from model_spec_3d import ModelSpec3D
+
+    _exact_keys(obj, {"schema", "schema_version", "permanent_spec",
+                      "actions", "rules"}, set(), "3D 车辆响应组合工程")
+    if obj["schema"] != VEHICLE_RESPONSE_PROJECT_SCHEMA:
+        raise ActionCombination3DError(
+            f"不是 {VEHICLE_RESPONSE_PROJECT_SCHEMA} 工程：{obj['schema']!r}")
+    if isinstance(obj["schema_version"], bool) or \
+            obj["schema_version"] != VEHICLE_RESPONSE_PROJECT_VERSION:
+        raise ActionCombination3DError(
+            f"不支持的车辆响应工程版本：{obj['schema_version']!r}")
+    try:
+        spec = ModelSpec3D.model_validate(obj["permanent_spec"])
+    except Exception as exc:  # noqa: BLE001
+        raise ActionCombination3DError(f"permanent_spec 校验失败：{exc}") from exc
+    _validate_base_spec(spec)
+    node_ids = {int(n.id) for n in spec.nodes}
+    raw_actions = obj["actions"]
+    if not isinstance(raw_actions, list) or not raw_actions:
+        raise ActionCombination3DError("actions 必须是非空数组")
+    actions: list[VariableAction3D] = []
+    seen_keys: set[str] = set()
+    has_vehicle = False
+    for i, a in enumerate(raw_actions):
+        if not isinstance(a, Mapping):
+            raise ActionCombination3DError(f"actions[{i}] 必须是对象")
+        kind = str(a.get("kind", "")).strip().lower()
+        key = str(a.get("key", "")).strip()
+        if not key:
+            raise ActionCombination3DError(f"actions[{i}] 缺少 key")
+        if key == "G":
+            raise ActionCombination3DError(f"actions[{i}] 不能使用保留名 G")
+        if key in seen_keys:
+            raise ActionCombination3DError(f"作用 key 重复：{key}")
+        seen_keys.add(key)
+        desc = str(a.get("description", ""))
+        action = _load_vehicle_response_action_3d(
+            a, kind, key, desc, f"作用 {key}", node_ids)
+        if isinstance(action, VehicleScanAction3D):
+            has_vehicle = True
+        actions.append(action)
+    if not has_vehicle:
+        raise ActionCombination3DError("目标响应工程至少需要一个 vehicle_scan 作用")
+    raw_rules = obj.get("rules")
+    if not isinstance(raw_rules, list) or not raw_rules:
+        raise ActionCombination3DError("rules 必须是非空数组")
+    rules: list[CombinationRule] = []
+    seen_rules: set[str] = set()
+    for i, r in enumerate(raw_rules):
+        rlab = f"rules[{i}]"
+        _exact_keys(r, {"key", "name", "permanent_unfavorable",
+                        "permanent_favorable", "variable_coefficients", "basis"},
+                    {"use"}, rlab)
+        rk = str(r["key"]).strip()
+        if not rk or rk in seen_rules:
+            raise ActionCombination3DError(f"{rlab} 的 key 为空或重复：{rk!r}")
+        seen_rules.add(rk)
+        vc = r["variable_coefficients"]
+        if not isinstance(vc, dict):
+            raise ActionCombination3DError(f"{rlab} 的 variable_coefficients 必须是对象")
+        try:
+            rule = CombinationRule(
+                key=rk, name=str(r["name"]),
+                permanent_unfavorable=float(r["permanent_unfavorable"]),
+                permanent_favorable=float(r["permanent_favorable"]),
+                variable_coefficients={str(k): float(v) for k, v in vc.items()},
+                basis=str(r["basis"]), use=str(r.get("use", "")))
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError(f"{rlab} 规则非法：{exc}") from exc
+        rules.append(rule)
+    _validate_rule_action_keys(rules, seen_keys)
+    return spec, actions, rules
+
+
+def load_vehicle_response_project_3d(
+    source: str | Path | Mapping[str, Any],
+) -> tuple[Any, list[VariableAction3D], list[CombinationRule]]:
+    """读取 bridgestudio.vehicle_response_cases_3d v1 工程。"""
+    if isinstance(source, Mapping):
+        obj = copy.deepcopy(dict(source))
+    else:
+        obj = json.loads(Path(source).read_text(encoding="utf-8"))
+    return _load_vehicle_response_project_obj_3d(obj)
+
+
+def run_vehicle_response_project_3d(
+    project: str | Path | Mapping[str, Any],
+    out_dir: str | Path,
+    output_path: str | Path | None = None,
+    *,
+    timeout: float = 120.0,
+    max_states: int = 200_000,
+) -> VehicleResponseCombination3DResult:
+    """一键运行 3D 车辆目标响应工程；可选原子写审计 JSON。"""
+    spec, actions, rules = load_vehicle_response_project_3d(project)
+    result = combine_vehicle_response_actions_3d(
+        spec, actions, rules, out_dir, timeout=timeout, max_states=max_states)
+    if output_path is not None:
+        atomic_write_text(
+            Path(output_path),
+            json.dumps(result.to_dict(), ensure_ascii=False, indent=2,
+                       allow_nan=False) + "\n")
+    return result
+
+
 def _cli(argv: Sequence[str] | None = None) -> int:
     import argparse
-    ap = argparse.ArgumentParser(description="BridgeStudio 3D 命名作用与完整状态组合")
-    ap.add_argument("project", help="bridgestudio.action_cases_3d v1 JSON")
+    ap = argparse.ArgumentParser(
+        description="BridgeStudio 3D 命名作用/车辆目标响应完整状态组合")
+    ap.add_argument("project", help=(
+        "bridgestudio.action_cases_3d 或 "
+        "bridgestudio.vehicle_response_cases_3d v1 JSON"))
     ap.add_argument("-o", "--output", required=True, help="输出 3D 组合包络审计 JSON")
     ap.add_argument("--work-dir", default=None,
                     help="各作用求解工作目录（默认输出旁 _work）")
@@ -1804,9 +2158,19 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     out = Path(args.output)
     work = (Path(args.work_dir) if args.work_dir else
             out.resolve().parent / (out.stem + "_work"))
+    is_response = False
     try:
-        result = run_action_project_3d(
-            args.project, work, out, timeout=args.timeout, max_states=args.max_states)
+        raw_obj = json.loads(Path(args.project).read_text(encoding="utf-8"))
+        is_response = (isinstance(raw_obj, dict) and
+                       raw_obj.get("schema") == VEHICLE_RESPONSE_PROJECT_SCHEMA)
+        if is_response:
+            result = run_vehicle_response_project_3d(
+                args.project, work, out, timeout=args.timeout,
+                max_states=args.max_states)
+        else:
+            result = run_action_project_3d(
+                args.project, work, out, timeout=args.timeout,
+                max_states=args.max_states)
         if args.report_dir:
             from action_combination_report import write_action_combination_report
             paths = write_action_combination_report(
@@ -1817,8 +2181,12 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             ActionCombination3DError, ValueError) as exc:
         print(f"失败：{type(exc).__name__}: {exc}")
         return 1
-    print(f"OK：{len(result.data['sections'])} 个梁端 × "
-          f"{len(result.data['rules'])} 条规则 -> {out}")
+    if is_response:
+        print(f"OK：{len(result.components)} 个响应目标 × "
+              f"{len(result.data['rules'])} 条规则 -> {out}")
+    else:
+        print(f"OK：{len(result.data['sections'])} 个梁端 × "
+              f"{len(result.data['rules'])} 条规则 -> {out}")
     return 0
 
 

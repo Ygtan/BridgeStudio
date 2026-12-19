@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -218,6 +219,94 @@ def offline_checks() -> None:
         AC._solve_variant = orig
     check("state_scan 引用不存在目标节点在求解前拒绝", bad_node_rejected)
 
+    print("[3] 3D 响应组合工程 JSON / CLI / 主界面入口")
+    project = AC.vehicle_response_project_to_dict(model, actions, [rule])
+    loaded_spec, loaded_actions, loaded_rules = AC.load_vehicle_response_project_3d(project)
+    check("车辆响应工程 JSON 往返保留模型、vehicle_scan 与静态作用/规则",
+          project.get("schema") == AC.VEHICLE_RESPONSE_PROJECT_SCHEMA
+          and project.get("schema_version") == AC.VEHICLE_RESPONSE_PROJECT_VERSION
+          and sorted(a["kind"] for a in project["actions"])
+          == ["load_delta", "settlement", "vehicle_scan"]
+          and len(loaded_actions) == 3 and len(loaded_rules) == 1
+          and isinstance(loaded_actions[0], AC.VehicleScanAction3D)
+          and len(loaded_actions[0].scans) == 2
+          and loaded_rules[0].variable_coefficients == rule.variable_coefficients
+          and loaded_spec.to_dat() == model.to_dat())
+
+    bad_proj = copy.deepcopy(project)
+    bad_proj["rules"][0]["variable_coefficients"].pop("S")
+    no_vehicle = copy.deepcopy(project)
+    no_vehicle["actions"] = [a for a in no_vehicle["actions"]
+                             if a["kind"] != "vehicle_scan"]
+    bad_scan = copy.deepcopy(project)
+    bad_scan["actions"][0]["scans"][0]["component_map"].pop("T34_3")
+    bad_kind = copy.deepcopy(project)
+    bad_kind["actions"][1]["kind"] = "live"
+    check("规则缺作用/无车辆扫描/坏 state_scan/梁端 live 均显式拒绝",
+          raises(lambda: AC.load_vehicle_response_project_3d(bad_proj),
+                 AC.ActionCombination3DError, "可变作用集合不匹配")
+          and raises(lambda: AC.load_vehicle_response_project_3d(no_vehicle),
+                     AC.ActionCombination3DError, "至少需要一个 vehicle_scan")
+          and raises(lambda: AC.load_vehicle_response_project_3d(bad_scan),
+                     AC.ActionCombination3DError, "component_map")
+          and raises(lambda: AC.load_vehicle_response_project_3d(bad_kind),
+                     AC.ActionCombination3DError, "live 梁端活载"))
+
+    orig = AC._solve_variant
+    try:
+        AC._solve_variant = _fake_solve
+        with tempfile.TemporaryDirectory(prefix="bs_vresp3d_project_") as ptd:
+            ptd = Path(ptd)
+            project_path = ptd / "project.json"
+            audit_path = ptd / "audit.json"
+            cli_path = ptd / "cli_audit.json"
+            project_path.write_text(
+                json.dumps(project, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8")
+            run_res = AC.run_vehicle_response_project_3d(
+                project_path, ptd / "work" / "run", audit_path)
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            report_dir = ptd / "cli_report"
+            rc = AC._cli([
+                str(project_path), "-o", str(cli_path),
+                "--report-dir", str(report_dir), "--report-stem", "vresp",
+            ])
+            cli_doc = (json.loads(cli_path.read_text(encoding="utf-8"))
+                       if cli_path.is_file() else {})
+            report_files = sorted(p.name for p in report_dir.iterdir()) if report_dir.is_dir() else []
+            ui_payload = {"actions": project["actions"], "rules": project["rules"]}
+            import ui_action_combinations as UI
+            ui_res = UI.run_from_ui(
+                model, ui_payload, "3d", ptd / "work" / "ui")
+            ui_proj = UI.build_project_payload(model, ui_payload, "3d")
+            ui_tables = UI.result_tables(ui_res)
+            ui_template_rejected = raises(
+                lambda: UI.build_project_payload(
+                    model,
+                    {"actions": project["actions"],
+                     "rule_template": {"standard": "JTG D60-2015",
+                                       "limit_state": "basic"}},
+                    "3d"),
+                UI.ActionCombinationUIError, "只支持显式 rules")
+    finally:
+        AC._solve_variant = orig
+    check("run_vehicle_response_project_3d 与 CLI 输出响应组合审计 JSON",
+          run_res.to_dict().get("schema") == AC.VEHICLE_RESPONSE_COMBINATION_SCHEMA
+          and audit.get("schema") == AC.VEHICLE_RESPONSE_COMBINATION_SCHEMA
+          and audit.get("components") == ["T24_3", "T34_3"]
+          and rc == 0
+          and cli_doc.get("schema") == AC.VEHICLE_RESPONSE_COMBINATION_SCHEMA
+          and any(a.get("source") == "precomputed_surface_vehicle_state_scan"
+                  for a in cli_doc.get("actions") or []))
+    check("CLI 生成响应目标计算书，主界面 3D payload 识别 vehicle_scan",
+          any(n.endswith(".html") for n in report_files)
+          and any(n.endswith(".docx") for n in report_files)
+          and any(n.endswith(".zip") for n in report_files)
+          and ui_proj.get("schema") == AC.VEHICLE_RESPONSE_PROJECT_SCHEMA
+          and ui_res.to_dict().get("schema") == AC.VEHICLE_RESPONSE_COMBINATION_SCHEMA
+          and ui_tables["combination_control_table"]["headers"][0] == "响应目标"
+          and ui_template_rejected)
+
 
 def real_fem_checks() -> None:
     import fem_eigen_3d
@@ -226,7 +315,7 @@ def real_fem_checks() -> None:
     if not (fem_eigen_3d.fem_eigen_3d_available() and caps.get("influence_surface")):
         print("  SKIP 真实 3D 响应组合：3D/影响面内核不可用")
         return
-    print("[3] 真实 FEM-Eigen：3D 车行道面多目标并发状态 → JTG 命名作用组合")
+    print("[4] 真实 FEM-Eigen：3D 车行道面多目标并发状态 → JTG 命名作用组合")
     from influence_surface_2d import SurfaceAxle, SurfaceVehicleCase
     from model_spec_3d import Influence3D, LaneSurface3D
 

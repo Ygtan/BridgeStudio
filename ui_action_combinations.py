@@ -86,9 +86,20 @@ def build_project_payload(
     permanent = model.model_dump(mode="json")
     if not isinstance(permanent, dict) or not permanent:
         raise ActionCombinationUIError("当前模型为空，无法作为作用组合永久基准")
+    is_vehicle_response = (dim == "3d" and any(
+        isinstance(a, Mapping)
+        and str(a.get("kind", "")).strip().lower() == "vehicle_scan"
+        for a in obj["actions"]))
     if dim == "2d":
         from action_combinations_2d import (
             ACTION_PROJECT_SCHEMA, ACTION_PROJECT_VERSION)
+    elif is_vehicle_response:
+        if has_template:
+            raise ActionCombinationUIError(
+                "3D 车辆目标响应工程目前只支持显式 rules，不支持 rule_template")
+        from action_combinations_3d import (
+            VEHICLE_RESPONSE_PROJECT_SCHEMA as ACTION_PROJECT_SCHEMA,
+            VEHICLE_RESPONSE_PROJECT_VERSION as ACTION_PROJECT_VERSION)
     else:
         from action_combinations_3d import (
             ACTION_PROJECT_SCHEMA, ACTION_PROJECT_VERSION)
@@ -116,6 +127,12 @@ def run_from_ui(
 ) -> Any:
     """按当前模型构造工程并调用既有 2D/3D 组合引擎。"""
     project = build_project_payload(model, payload, dimension)
+    from action_combinations_3d import VEHICLE_RESPONSE_PROJECT_SCHEMA
+    if project.get("schema") == VEHICLE_RESPONSE_PROJECT_SCHEMA:
+        from action_combinations_3d import run_vehicle_response_project_3d
+
+        return run_vehicle_response_project_3d(
+            project, out_dir, timeout=timeout, max_states=max_states)
     if str(dimension).lower() == "2d":
         from action_combinations_2d import run_action_project_2d
 
@@ -165,6 +182,8 @@ def render_panel(doc: Any, dimension: str, *, state_prefix: str) -> None:
             "界面只填 actions 与 rules/rule_template；永久模型自动取当前模型。"
             "2D 可选填 vehicle_action_states（由 serialize_vehicle_action_states_2d "
             "生成的已算车辆完整状态）以直接组合车辆状态，不重算活载影响线。"
+            "3D 可把已算固定横向多目标 state_scan 作为 kind='vehicle_scan' 作用并"
+            "提供显式 rules，进入目标节点/DOF 响应组合。"
             "命名作用组合目前只支持一次成桥固定线性 BEAM；若当前模型不满足，"
             "运行时会给出中文拒绝原因，不静默改用恒载组合。")
         if k_payload not in st.session_state:

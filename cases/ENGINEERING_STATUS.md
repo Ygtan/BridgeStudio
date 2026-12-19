@@ -5561,3 +5561,31 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：该工程字段仅用于 2D 预计算车辆完整状态组合；轴载不自动叠加冲击；
      3D 工程 JSON/主界面车辆扫描持久化留后续；不自动判定承载力、裂缝或正常
      使用限值。
+
+139. **【阶段 2 第六十一批：3D 预计算车辆响应工程 JSON / CLI / 主界面入口（2026-12-20）】**
+
+     `action_combinations_3d.py` 新增 `VEHICLE_RESPONSE_PROJECT_SCHEMA`
+     （`bridgestudio.vehicle_response_cases_3d` v1）、
+     `vehicle_response_project_to_dict()`、`load_vehicle_response_project_3d()` 与
+     `run_vehicle_response_project_3d()`：把 `ModelSpec3D` 基准、canonical
+     `VehicleScanAction3D`（case/component_map/tracer/固定横向元数据）、温度/
+     沉降/附加荷载作用及显式 `rules` 固化进工程；加载时重新校验 state_scan
+     目标一致性/唯一状态 ID、规则作用集合与模型节点，拒绝无 vehicle_scan、
+     live 梁端活载、坏扫描与未知字段。抽出 `_serialize_static_action_3d()` 供
+     梁端工程与响应工程共用，原 `action_cases_3d` 序列化输出保持兼容。
+
+     CLI `action_combinations_3d.py` 自动识别 `action_cases_3d` 与
+     `vehicle_response_cases_3d` schema，`--report-dir` 可一次写出响应目标
+     HTML/DOCX/CSV ZIP 计算书；`ui_action_combinations.build_project_payload()`
+     在 3D actions 含 `kind='vehicle_scan'` 时自动构造响应工程（仅显式 rules，
+     拒绝 rule_template），`run_from_ui()` 复用响应组合入口、四表、审计 JSON
+     与计算书展示。
+
+     验证：`cases/verify_vehicle_response_combinations_3d.py` 扩至离线 **13/13**、
+     本机真跑 **17/17**（新增工程往返、规则缺作用/无车辆/坏扫描/live/坏 kind
+     负例、run/CLI/报告/主界面入口）；既有 3D 作用工程 26/26、3D 组合报告
+     14/14、组合 UI 21/21、能力矩阵 417/417 保持通过。
+
+     边界：3D 响应工程只支持显式 rules，暂不自动 rule_template；仍为单阶段
+     固定线性 BEAM 目标响应组合，车辆轴载原值不自动叠加冲击；不自动判定
+     承载力、裂缝或正常使用限值。
