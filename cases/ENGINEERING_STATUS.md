@@ -4861,3 +4861,35 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：参数指纹解决的是结果展示失效与信任问题，不改变 PSC 表的信息性
      定位，不新增逐阶段时变损失、规范承载力/裂缝判定；既有 `.dat` 契约及
      12 格默认黄金哈希保持逐位不变。
+
+114. **【阶段 2 第三十六批：3D 单梁 ps_beam 自动钢束对象与 PSC 辅助表（2026-12-19）】**
+
+     3D 单梁 `ps_beam` 支持 `Ap_mm2/fpk_MPa` 与分项损失，但此前只写入
+     `Prestress3D`，没有 `ModelSpec3D.tendons`，结果层只出阶段预应力和
+     σpe≤0.75fpk 校核，不出钢束几何清单、线形采样与 PSC 应力/伸长量信息表。
+     本轮 `model_doc.DEFAULTS/FIELDS["ps_beam"]` 新增 `Ep_GPa`（默认 195）
+     控件并在 build 前提供 Ap/Ep/fpk 中文校验。`_build_ps_beam` 在
+     `Ap_mm2 > 0` 时自动生成一条与 `Prestress3D` 同源的 Python-only
+     `TendonDef`（x0=0、x1=L、z0=z1=e、sag=s、elems=1..n、stage=1、ordinal=1，
+     写 Ap/Ep/fpk/loss_ref），`Ap=0` 时保持空列表，因此默认模型、默认报告与
+     `.dat` 黄金哈希零变化。
+
+     `result_3d.tables(model)` 通过既有 `tendon_geometry.tables` 自动获得
+     `tendon_schedule_table`、`tendon_geometry_table`、`tendon_profile_table`、
+     `tendon_equivalence_table`、`tendon_psc_table` 五表；`report_3d` 自动输出
+     「钢束几何与 PSC 辅助表（设计辅助）」章；工作台已有白名单和分组直接消费。
+     真实 10 m 曲线预应力单梁（P=1000 kN、e=0、s=-0.3 m、Ap=1400 mm²、
+     Ep=195 GPa、fpk=1860 MPa）实测：束长 10.02395 m、σpe=714.29 MPa、
+     0.75fpk=1395.0 MPa、伸长量 36.72 mm；Ep=200 GPa 时伸长量 35.80 mm，
+     σpe/上限与 `.dat` 不变。
+
+     验证：`verify_stage_prestress.py` 88 → **98/98**（新增 ps_beam TendonDef、
+     DEFAULTS/控件、非法 Ap/Ep/fpk 中文校验、不改 `.dat`、真实 PSC 表锚点、
+     Ep 对伸长量影响、报告章）；`verify_stage_tension_3d.py` 128/128（含 12 格
+     默认 `.dat` 黄金哈希不变）、`verify_model_doc.py` 56/56、
+     `verify_solver_3d.py` 72/72、`verify_app.py` 126/126、
+     `verify_report_3d.py` 149/149、`verify_capability_matrix.py` 393/393（覆盖表
+     `ps_beam` 更新为 20/19/1）、`cases/verify_workbench_ui.py` 69/69 保持通过。
+
+     边界：新增 `TendonDef` 仅驱动几何与 PSC 信息表，不写 `.dat`、不参与求解，
+     不替代逐阶段时变损失、真实钢束单元协同或规范承载力/裂缝合格判定。

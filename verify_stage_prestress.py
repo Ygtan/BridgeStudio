@@ -94,7 +94,7 @@ def _curved_model() -> ModelSpec3D:
 
 def stress_logic() -> None:
     """束面积只活在 Python 模型里。没给面积不得判成通过。"""
-    from model_doc import ModelDoc
+    from model_doc import DEFAULTS, ModelDoc
     from model_spec_3d import Prestress3D, Stage3D
     from result_3d import SolveResult
 
@@ -110,6 +110,37 @@ def stress_logic() -> None:
     check("未写强度时按 1860 MPa",
           spoken.params["fpk_MPa"] == 1860.0
           and any("1860" in n for n in diag.notes), "")
+    from tendon_geometry import TendonDef
+    td0 = spoken.model.tendons[0] if spoken.model.tendons else None
+    check("ps_beam 给出 Ap 时自动生成 TendonDef",
+          isinstance(td0, TendonDef) and len(spoken.model.tendons) == 1
+          and td0.id == "T1" and td0.elems == [1, 2]
+          and abs(td0.Ap - 1400e-6) < 1e-12
+          and abs(td0.Ep - 195e9) < 1.0
+          and abs(td0.fpk - 1860e6) < 1.0
+          and abs(td0.x1 - 10.0) < 1e-12
+          and abs(td0.sag + 0.3) < 1e-12,
+          str(td0)[:100] if td0 else "tendons=[]")
+    check("ps_beam DEFAULTS 含 Ep_GPa=195 且默认模型仍无 TendonDef",
+          DEFAULTS["ps_beam"].get("Ep_GPa") == 195.0
+          and not ModelDoc("beam", dimension="3d").model.tendons)
+    base_ps = dict(DEFAULTS["ps_beam"])
+    base_ps.update(Ap_mm2=1400.0, Ep_GPa=200.0)
+    ps_doc_e = ModelDoc("beam", base_ps, dimension="3d")
+    ps_doc_195 = ModelDoc("beam", {**base_ps, "Ep_GPa": 195.0}, dimension="3d")
+    check("ps_beam Ep_GPa 进入 TendonDef 且不改变 .dat",
+          ps_doc_e.validate() == []
+          and abs(ps_doc_e.model.tendons[0].Ep - 2.0e11) < 1.0
+          and ps_doc_e.to_dat() == ps_doc_195.to_dat()
+          and "1400" not in ps_doc_e.to_dat() and "EP=" not in ps_doc_e.to_dat().upper(),
+          str(ps_doc_e.validate())[:70])
+    for bid, bad, needle in [("Ap_mm2", -1.0, "Ap"),
+                             ("Ep_GPa", 0.0, "Ep"),
+                             ("fpk_MPa", 0.0, "fpk")]:
+        d_bad = ModelDoc("beam", {**base_ps, bid: bad}, dimension="3d")
+        check(f"ps_beam PSC 非法参数中文校验：{needle}",
+              any(needle in e for e in d_bad.validate()),
+              "；".join(d_bad.validate())[:70])
 
     class Holder:
         pass
@@ -523,6 +554,39 @@ def online() -> None:
                                dat_name="area.dat", kind="grillage3d")
     hit = next((c for c in area_res.checks(area_doc.model)
                 if "0.75 fpk" in c.name), None)
+    area_tabs = area_res.tables(area_doc.model)
+    psc_tab = area_tabs.get("tendon_psc_table")
+    check("ps_beam 自动输出钢束清单/几何/候选/PSC 五表",
+          all(k in area_tabs for k in (
+              "tendon_schedule_table", "tendon_geometry_table",
+              "tendon_profile_table", "tendon_equivalence_table",
+              "tendon_psc_table")),
+          str(sorted(k for k in area_tabs if k.startswith("tendon_"))))
+    prow = (psc_tab or {}).get("rows", [[""]])[0]
+    check("ps_beam PSC 表 σpe / 0.75fpk / 伸长量同源",
+          psc_tab is not None and len(psc_tab["rows"]) == 1
+          and prow[:7] == ["T1", "1 / 1", "1400", "1000.0",
+                           "714.29", "1395.0", "36.72"]
+          and prow[-1] == "信息性通过", str(prow)[:120])
+    ps_doc200 = ModelDoc("beam", {**area_doc.params, "Ep_GPa": 200.0},
+                         dimension="3d")
+    ps_res200 = solver_3d.solve(ps_doc200.model,
+                                out_dir="out/verify_prestress",
+                                dat_name="area_ep200.dat", kind="grillage3d")
+    prow200 = ((ps_res200.tables(ps_doc200.model).get("tendon_psc_table")
+                or {}).get("rows") or [[""]])[0]
+    check("ps_beam Ep=200 GPa 只改变伸长量",
+          prow200[4:6] == prow[4:6] and prow200[6] == "35.80"
+          and ps_doc200.to_dat() == area_doc.to_dat(),
+          str(prow200)[:120])
+    from report_3d import build_document as _build_rep3d_ps
+    _rep_ps = _build_rep3d_ps(area_res, area_doc.model,
+                              out_dir="out/verify_prestress/psc_report")
+    check("ps_beam 报告自动出钢束与 PSC 辅助表章",
+          any(b.get("type") == "h1"
+              and b.get("text") == "钢束几何与 PSC 辅助表（设计辅助）"
+              for b in _rep_ps.blocks)
+          and "tendon_psc_table" in _rep_ps.tables)
     lane_doc, _, _ = ModelDoc.from_text(
         "跨度10米简支梁，曲线预应力，张拉力1000千牛，矢高0.3米向下，"
         "车道均布10千牛每米")

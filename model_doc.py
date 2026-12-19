@@ -191,6 +191,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "shrinkage_ecs": 0.0,
         "support": "simple",
         "Ap_mm2": 0.0,
+        "Ep_GPa": 195.0,
         "fpk_MPa": 1860.0,
         # 空 = 用上面的 loss（总损失比）。非空 = 一组 JTG 3362-2018 §6.2
         # 分项损失参数，写成 JSON 对象，见 PrestressLoss3D。
@@ -468,6 +469,9 @@ FIELDS: dict[str, list[list[Field]]] = {
         [
             {"key": "fpk_MPa", "label": "钢束 fpk (MPa)", "type": "float",
              "min": 1000.0, "max": 2200.0, "step": 10.0},
+            {"key": "Ep_GPa", "label": "钢束 Ep (GPa，信息性)", "type": "float",
+             "min": 50.0, "max": 300.0, "step": 5.0,
+             "help": "仅用于 PSC 辅助表伸长量粗估；不写 .dat。"},
             {"key": "creep_chi", "label": "徐变老化系数 χ", "type": "float",
              "min": 0.0, "max": 2.0, "step": 0.05},
             {"key": "lane_impact", "label": "车道冲击系数 1+μ", "type": "float",
@@ -1717,6 +1721,16 @@ class ModelDoc:
                 raise ValueError("分项损失参数 JSON 必须是一个键值对象")
             loss_table = PrestressLoss3D(**data)
         ap_mm2 = float(p.get("Ap_mm2") or 0.0)
+        ep_gpa = (195.0 if p.get("Ep_GPa") is None
+                  else float(p.get("Ep_GPa")))
+        fpk_mpa = (1860.0 if p.get("fpk_MPa") is None
+                   else float(p.get("fpk_MPa")))
+        if not math.isfinite(ap_mm2) or ap_mm2 < 0.0:
+            raise ValueError("Ap_mm2 必须为非负有限数")
+        if not math.isfinite(ep_gpa) or ep_gpa <= 0.0:
+            raise ValueError("Ep_GPa 必须为正有限数")
+        if not math.isfinite(fpk_mpa) or fpk_mpa <= 0.0:
+            raise ValueError("fpk_MPa 必须为正有限数")
         tendon = Prestress3D(
             elems=list(range(1, n + 1)),
             P=float(p["P_kN"]) * 1e3,
@@ -1725,8 +1739,23 @@ class ModelDoc:
             loss=1.0 if loss_table else float(p.get("loss") or 1.0),
             loss_ref=1 if loss_table else 0,
             Ap=ap_mm2 * 1e-6,
-            fpk=float(p.get("fpk_MPa") or 1860.0) * 1e6,
+            fpk=fpk_mpa * 1e6,
         )
+        tendon_defs = []
+        if ap_mm2 > 0.0:
+            from tendon_geometry import TendonDef
+
+            e_val = float(p.get("e") or 0.0)
+            tendon_defs.append(TendonDef(
+                id="T1", label="全梁束", profile="PARABOLIC",
+                x0=0.0, x1=L, y=0.0, z0=e_val, z1=e_val,
+                sag=float(p.get("s") or 0.0),
+                elems=list(range(1, n + 1)), stage=1, ordinal=1,
+                P=float(p["P_kN"]) * 1e3, e=e_val,
+                loss=1.0 if loss_table else float(p.get("loss") or 1.0),
+                loss_ref=1 if loss_table else 0,
+                Ap=ap_mm2 * 1e-6, Ep=ep_gpa * 1e9, fpk=fpk_mpa * 1e6,
+            ))
         stages = [Stage3D(id=1, activate=list(range(1, n + 1)), prestress=[tendon])]
         dphis = [float(x) for x in (p.get("creep_dphis") or [])]
         if not dphis and float(p.get("creep_dphi") or 0.0):
@@ -1762,6 +1791,7 @@ class ModelDoc:
             elements=elements,
             boundaries=bounds,
             stages=stages,
+            tendons=tendon_defs,
             prestress_losses={1: loss_table} if loss_table else {},
             creep_phi=float(p.get("creep_phi") or 0.0),
             creep_chi=float(p.get("creep_chi") or 0.8),
@@ -2280,6 +2310,23 @@ class ModelDoc:
                             + f"；可用键：{'、'.join(PrestressLoss3D.model_fields)}"]
                 if not obj.get("sigma_con"):
                     return ["分项损失参数缺少 sigma_con（张拉控制应力，Pa）"]
+            try:
+                ap = float(self.params.get("Ap_mm2") or 0.0)
+                ep = (195.0 if self.params.get("Ep_GPa") is None
+                      else float(self.params.get("Ep_GPa")))
+                fpk = (1860.0 if self.params.get("fpk_MPa") is None
+                       else float(self.params.get("fpk_MPa")))
+            except (TypeError, ValueError):
+                return ["钢束 Ap / Ep / fpk 必须是有限数值"]
+            psc_errs: list[str] = []
+            if not math.isfinite(ap) or ap < 0.0:
+                psc_errs.append("钢束面积 Ap 必须为非负有限数")
+            if not math.isfinite(ep) or ep <= 0.0:
+                psc_errs.append("钢束 Ep 必须为正有限数")
+            if not math.isfinite(fpk) or fpk <= 0.0:
+                psc_errs.append("钢束 fpk 必须为正有限数")
+            if psc_errs:
+                return psc_errs
         try:
             self.build()
         except Exception as e:                       # 参数缺失/类型错
