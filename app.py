@@ -842,7 +842,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         "同时输出 2D 分项预应力损失明细（默认关闭，需填参数）",
         value=False, key="loss2ddetail_opt",
         help="[PRESTRESSLOSS2D] 段由 FE 内核写出，Python 只解析、不重算 σl1~σl6。"
-             "2D 没有阶段维度，段里不设 STAGE 占位；σl3/σl5/σl6 不进 σpe 与 Pe。"
+             "非阶段段里不设 STAGE 占位；默认 σl3/σl5/σl6 不进 σpe 与 Pe，"
+             "JSON 可显式 final_effective=true（FINAL=1）计入最终有效比。"
              "参数留空只会得到中文「不做」说明，不补零。")
     _loss2d_cfg = ""
     if _loss2d_on:
@@ -851,6 +852,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
             value="", key="loss2d_cfg", height=130,
             help="格式：{\"loss\": {22 键参数表}, \"tendon\": "
                  "{\"elems\": [1,2,3,4], \"P\": 1500000, \"F\": 0.2}}。"
+                 "loss 可加 final_effective:true；阶段束配合 stage_evolve:true "
+                 "（需 final_effective:true、c2d:1 与阶段 TIME>0）启用 2D 龄期演化；"
                  "loss 对应 JTG 3362 §6.2 的 *PRESTRESS_LOSS 表；tendon 是"
                  "非阶段 *PRESTRESS 束，elems / P 必须显式给出。两者都会写进"
                  " .dat，默认留空时一个字节不多写。")

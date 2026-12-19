@@ -4977,3 +4977,36 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：FINAL=1 按给定表值一次性计入后期损失，不等于逐阶段时变损失演化、
      真实钢束单元协同或规范承载力/裂缝合格判定；仅显式启用后改变有效比。
+
+118. **【阶段 2 第四十批：2D 施工阶段龄期演化 STAGEEVOL=1（2026-12-19）】**
+
+     此前 `FINAL=1` 只能把表内 `C_T` 对应的一次性后期损失计入有效比，不能
+     随 2D 施工阶段推进。本轮在 FEM-Eigen `prestress_loss.hpp` 新增
+     `stageEvolve`（解析 `STAGEEVOL=0/1`，默认 0）与
+     `computePrestressLossesAtAge(in,t0,t)`：要求 `FINAL=1`、`C2D=1`、
+     `C_SKIP=0`、`t0>0/t>0` 且 `t≥t0`；`t=t0` 时 σl6=0（`C_SOURCE=1`），
+     后续以 `C_T0=t0`、`C_T=t` 复用附录 C 公式重算 εcs/φ 与 σl6。
+
+     2D `solveModel2DStages` 检测到阶段束引用 `STAGEEVOL=1` 表后，记录每束
+     首次张拉龄期与有效比；后续阶段计算新最终有效比并施加
+     `ΔPe=P·(ratio_new−ratio_old)` 的轴向、端弯矩与曲线 F 增量等效荷载。
+     全部阶段须 `TIME>0`、按阶段号不倒退；已张拉束演化期间若两端轴向约束
+     改变则显式拒绝，防止增量等效荷载在体系转换后失真。3D 手写 `.dat` 与
+     非阶段 `*PRESTRESS` 引用该表均显式拒绝；默认 `STAGEEVOL=0` 逐位不变。
+
+     BridgeStudio `PrestressLoss2D` 新增 `stage_evolve: bool=False`（仅启用时
+     写 `STAGEEVOL=1`），校验缺 FINAL/C2D、`c_skip` 冲突、阶段 TIME 缺失/
+     非有限/倒退与非阶段束误用；3D `ModelDoc` 未知键中文拒绝。
+
+     验证：FEM `test_2d` 141 → **158/158**（t=t0 零 σl6、t0=7→t=100 闭式
+     有效比 0.944836521、阶段轴力 −1000→−944.837 kN、缺参/冲突/原始输入
+     时间倒退/轴向约束变更拒绝）；`test_3d` 128 → **129/129**（手写
+     `STAGEEVOL=1` 拒绝）；`verify_prestress_loss_2d.py` 331 → **345/345**
+     （C_SKIP 冲突 + 真实求解阶段加固定端被中文拒绝）、
+     `verify_stage_prestress.py` 102 → **103/103**；
+     `verify_stage_tension_2d.py` 60/60、`verify_psc_tendon_2d.py` 35/35、
+     `verify_capability_matrix.py` 393/393 保持通过。
+
+     边界：仅 2D 施工阶段 EQUIV；`.stage.force/loss` 仍只输出张拉阶段即时
+     明细，不重复输出后续包络；不建立真实钢束单元，不构成规范承载力或裂缝
+     合格判定；3D 阶段龄期演化留后续。

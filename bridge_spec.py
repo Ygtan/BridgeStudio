@@ -432,8 +432,11 @@ class PrestressLoss2D(BaseModel):
     σl6 默认由 eps_cs / phi 用户直给；opt-in `c2d=1` 时用附录 C 显式表值龄期口径
     （eps0/phi0 由用户按表 C.1.2 / C.2.2 核对录入并自行做 C50 以上 32.4/fck 折减，
     程序只按解析发展公式组装 εcs/φ，不查表、不调用规范拟合函数兜底）；
-    `c_skip=1` 显式声明 σl6 不参与（区别于缺值报错）。σl3 / σl5 / σl6 是后期损失，
-    不进 σpe 与 Pe。
+    `c_skip=1` 显式声明 σl6 不参与（区别于缺值报错）。默认 σl3 / σl5 / σl6 是
+    后期损失，不进 σpe 与 Pe；opt-in `final_effective=True`（`FINAL=1`）时
+    把它们计入最终有效应力，2D 阶段束还可启用 `stage_evolve=True`
+    （`STAGEEVOL=1`，需 `final_effective=True`、`c2d=1` 且阶段 TIME>0）
+    按阶段龄期重算 σl6 并以增量等效荷载更新已张拉束。
     """
 
     sigma_con: float = Field(gt=0)
@@ -471,6 +474,18 @@ class PrestressLoss2D(BaseModel):
     c_ts: float = 0.0       # 收缩开始龄期 ts（d）
     c_t: float = 0.0        # 计算考虑龄期 t（d）
     final_effective: bool = False  # opt-in FINAL=1：后期损失也进入有效预应力比
+    stage_evolve: bool = False     # opt-in STAGEEVOL=1：2D 阶段按 TIME 演化 σl6
+
+    @model_validator(mode="after")
+    def _check_stage_evolve(self) -> "PrestressLoss2D":
+        if self.stage_evolve:
+            if not self.final_effective:
+                raise ValueError("stage_evolve=True 需要 final_effective=True（最终有效预应力口径）")
+            if self.c2d != 1:
+                raise ValueError("stage_evolve=True 需要 c2d=1（附录 C 龄期口径）")
+            if self.c_skip:
+                raise ValueError("stage_evolve=True 不能与 c_skip=1 同时启用")
+        return self
 
     def to_dat(self, table_id: int) -> str:
         """输出 `*PRESTRESS_LOSS` 的一行；键名与 2D / 3D 共用解析器一致。
@@ -500,6 +515,8 @@ class PrestressLoss2D(BaseModel):
             ])
         if self.final_effective:
             kv.append(("FINAL", 1))
+        if self.stage_evolve:
+            kv.append(("STAGEEVOL", 1))
         return f"{table_id} " + " ".join(
             f"{key}={value:.6g}" if isinstance(value, float) else f"{key}={value}"
             for key, value in kv)
@@ -1161,6 +1178,10 @@ class BridgeSpec(BaseModel):
             if ps.loss_ref not in self.prestress_losses:
                 errs.append(
                     f"*PRESTRESS 束 {ps.id} 引用了不存在的 *PRESTRESS_LOSS 表 {ps.loss_ref}")
+            elif self.prestress_losses[ps.loss_ref].stage_evolve:
+                errs.append(
+                    f"*PRESTRESS 束 {ps.id} 引用了 STAGEEVOL=1 损失表；"
+                    "阶段龄期演化仅支持施工阶段束")
             if not ps.elems:
                 errs.append(f"*PRESTRESS 束 {ps.id} 的 ELEM 列表为空")
             for eid in ps.elems:
@@ -1216,6 +1237,23 @@ class BridgeSpec(BaseModel):
         stage_ids = [st.id for st in self.stages]
         if len(set(stage_ids)) != len(stage_ids):
             errs.append("存在重复施工阶段 id")
+        _stage_evolve_used = False
+        for _st in self.stages:
+            for _ps in _st.prestresses:
+                if (_ps.loss_ref in self.prestress_losses
+                        and self.prestress_losses[_ps.loss_ref].stage_evolve):
+                    _stage_evolve_used = True
+        if _stage_evolve_used:
+            _prev_time: float | None = None
+            for _st in sorted(self.stages, key=lambda s: s.id):
+                if not math.isfinite(_st.time) or _st.time <= 0.0:
+                    errs.append(
+                        f"施工阶段 {_st.id} 启用 STAGEEVOL=1 时必须设置 TIME>0")
+                elif _prev_time is not None and _st.time < _prev_time - 1e-12:
+                    errs.append(
+                        f"施工阶段 {_st.id} 的 TIME 不能小于前一阶段")
+                if math.isfinite(_st.time) and _st.time > 0.0:
+                    _prev_time = _st.time
         for st in self.stages:
             for eid in st.activate:
                 if eid not in elem_ids:

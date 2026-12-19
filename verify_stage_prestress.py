@@ -311,6 +311,14 @@ def offline_loss() -> None:
     check("3D final_effective 校验通过并写 FINAL=1",
           doc_fin.validate() == [] and "FINAL=1" in doc_fin.to_dat(),
           "；".join(doc_fin.validate())[:70])
+    p_ev = dict(p)
+    p_ev["loss_json"] = json.dumps({
+        **_loss_table().model_dump(), "stage_evolve": True})
+    doc_ev = ModelDoc("beam", p_ev, dimension="3d")
+    check("3D 暂不支持 stage_evolve，中文拒绝",
+          any("未知键" in e and "stage_evolve" in e
+              for e in doc_ev.validate()),
+          "；".join(doc_ev.validate())[:70])
     check("界面 JSON 参数校验通过", doc.validate() == [], str(doc.validate()))
     p2 = dict(p); p2["loss_json"] = "{bad"
     check("界面非法 JSON 给中文提示",

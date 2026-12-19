@@ -989,6 +989,131 @@ def equiv_psc_contract() -> None:
               str(psc_fin)[:140])
 
 
+def stage_evolve_contract() -> None:
+    """2D STAGEEVOL=1：阶段 TIME 演化 σl6 并以 ΔPe 更新已张拉束。"""
+    print("\n[6e] 2D 施工阶段龄期演化 STAGEEVOL=1")
+    from bridge_spec import Stage2D, StagePrestressDef, StageBoundaryDef
+
+    base = dict(
+        sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+        mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+        t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6,
+        psi=0.0, zeta=0.3, eps_cs=0.0, phi=0.0, rho=0.005,
+        rho_ps=1.0, post=True, rebar=False, c2d=1,
+        eps0=0.529e-3, phi0=2.0, c_rh=55.0, c_h=100.0,
+        c_t0=7.0, c_ts=3.0, c_t=100.0,
+        final_effective=True, stage_evolve=True)
+    line = PrestressLoss2D(**base).to_dat(1)
+    check("STAGEEVOL=1 显式写 FINAL=1 / STAGEEVOL=1",
+          line.endswith(" FINAL=1 STAGEEVOL=1"), line[-50:])
+    try:
+        PrestressLoss2D(**{**base, "final_effective": False})
+        check("STAGEEVOL=1 缺 FINAL=1 被拒绝", False, "静默通过")
+    except ValueError as e:
+        check("STAGEEVOL=1 缺 FINAL=1 被拒绝", "final_effective" in str(e), str(e)[:60])
+    try:
+        PrestressLoss2D(**{**base, "c2d": 0})
+        check("STAGEEVOL=1 缺 C2D=1 被拒绝", False, "静默通过")
+    except ValueError as e:
+        check("STAGEEVOL=1 缺 C2D=1 被拒绝", "c2d" in str(e), str(e)[:60])
+    try:
+        PrestressLoss2D(**{**base, "c_skip": 1})
+        check("STAGEEVOL=1 与 C_SKIP=1 冲突被拒绝", False, "静默通过")
+    except ValueError as e:
+        check("STAGEEVOL=1 与 C_SKIP=1 冲突被拒绝", "c_skip" in str(e), str(e)[:60])
+
+    def make_spec(stage_evolve: bool = True):
+        s = build_beam_bridge(span=30.0, n_spans=1, n_elem=4,
+                              udl_kN=0.0, gravity=0.0)
+        s.prestress_losses = {
+            1: PrestressLoss2D(**{**base, "stage_evolve": stage_evolve})}
+        ps = StagePrestressDef(
+            elems=[1, 2, 3, 4], P=1.0e6, F=0.0, E1=0.0, E2=0.0,
+            loss_ref=1, loss=1.0, Ap=1400e-6, Ep=195e9, fpk=1860e6)
+        s.stages = [
+            Stage2D(id=1, activate=[1, 2, 3, 4], time=7.0, prestresses=[ps]),
+            Stage2D(id=2, time=100.0),
+        ]
+        return s
+
+    spec_ev = make_spec(True)
+    check("STAGEEVOL 正例模型校验通过", not spec_ev.validate_model(),
+          str(spec_ev.validate_model())[:70])
+    bad_t = make_spec(True)
+    bad_t.stages[1].time = 0.0
+    check("STAGEEVOL 阶段缺 TIME 被中文拦下",
+          any("TIME>0" in e for e in bad_t.validate_model()),
+          "；".join(bad_t.validate_model())[:70])
+    bad_rev = make_spec(True)
+    bad_rev.stages[1].time = 5.0
+    check("STAGEEVOL 阶段 TIME 倒退被中文拦下",
+          any("不能小于前一阶段" in e for e in bad_rev.validate_model()),
+          "；".join(bad_rev.validate_model())[:70])
+    bad_non = make_spec(True)
+    bad_non.prestresses = [Prestress2D(
+        id=1, elems=[1, 2, 3, 4], P=1e6, F=0.0, E1=0.0, E2=0.0,
+        loss_ref=1, method="EQUIV", Ap=1400e-6, Ep=195e9)]
+    check("STAGEEVOL 非阶段束被中文拦下",
+          any("仅支持施工阶段束" in e for e in bad_non.validate_model()),
+          "；".join(bad_non.validate_model())[:70])
+
+    # 独立闭式：t=7 张拉（σl6=0），t=100 的 σl6 按附录 C 解析式。
+    def ratio_at(t0: float, t: float) -> float:
+        if t <= t0 + 1e-12:
+            return 1.0
+        den = 350.0 * (100.0 / 100.0) ** 2
+        beta_s = math.sqrt((t - 3.0) / (den + t - 3.0))
+        beta_s0 = math.sqrt((t0 - 3.0) / (den + t0 - 3.0))
+        eps = 0.529e-3 * (beta_s - beta_s0)
+        beta_h = min(150.0 * (1.0 + (1.2 * 55.0 / 100.0) ** 18)
+                     * (100.0 / 100.0) + 250.0, 1500.0)
+        phi = 2.0 * ((t - t0) / (beta_h + t - t0)) ** 0.3
+        l6 = 0.9 * (1.95e11 * eps
+                    + (1.95e11 / 3.45e10) * 8e6 * phi) / (1.0 + 15.0 * 0.005)
+        return 1.0 - l6 / 1395e6
+
+    r1 = ratio_at(7.0, 7.0)
+    r2 = ratio_at(7.0, 100.0)
+    check("STAGEEVOL 独立闭式有效比：t0=7→1、t=100<1",
+          abs(r1 - 1.0) < 1e-12 and 0.94 < r2 < 0.95,
+          f"r2={r2:.9f}")
+    if static_solver_available():
+        r_ev = solve_2d(spec_ev, out_dir=OUT / "stage_evolve",
+                        dat_name="stage_evolve.dat",
+                        stage_force_detail=True, stage_loss_detail=True)
+        n_ev = r_ev.final_beam[(1, "i")]["N"]
+        check("STAGEEVOL 成桥轴力按 t=100 的最终 σl6 演化",
+              abs(n_ev + 1.0e6 * r2) < 5.0,
+              f"N={n_ev:.3f} want={-1.0e6 * r2:.3f}")
+        env_ev = r_ev.beam.get(1, {})
+        check("STAGEEVOL 阶段包络区分 t=7 与 t=100",
+              abs(env_ev.get("Nmin", 0.0) + 1.0e6) < 5.0
+              and abs(env_ev.get("Nmax", 0.0) + 1.0e6 * r2) < 5.0,
+              str(env_ev))
+        check("STAGEEVOL 新张拉阶段 force/loss 仍为 t0 明细",
+              r_ev.prestress_stage_force.get("status") == "force_ok"
+              and r_ev.prestress_stage_loss.get("status") == "stage_ok"
+              and abs(r_ev.prestress_stage_force["rows"][0]["PE"] - 1e6) < 1e-3,
+              str(r_ev.prestress_stage_force.get("rows"))[:100])
+        r_st = solve_2d(make_spec(False), out_dir=OUT / "stage_static",
+                        dat_name="stage_static.dat")
+        env_st = r_st.beam.get(1, {})
+        check("STAGEEVOL=0 静态表两阶段同为 t=100 比值",
+              abs(env_st.get("Nmin", 0.0) + 1.0e6 * r2) < 5.0
+              and abs(env_st.get("Nmax", 0.0) + 1.0e6 * r2) < 5.0,
+              str(env_st))
+        bad_sup = make_spec(True)
+        bad_sup.stages[1].added_boundaries = [StageBoundaryDef(
+            node=bad_sup.nodes[-1].id, dofs="1")]
+        try:
+            solve_2d(bad_sup, out_dir=OUT / "stage_evolve_support",
+                     dat_name="stage_evolve_support.dat")
+            check("STAGEEVOL 演化期间改变轴向约束被内核显式拒绝", False, "静默通过")
+        except Exception as e:
+            check("STAGEEVOL 演化期间改变轴向约束被内核显式拒绝",
+                  "改变两端轴向约束" in str(e), str(e)[:90])
+
+
 def main() -> int:
     print("=" * 78)
     print("2D 分项预应力损失明细段守卫（B2 第十次，纯离线 + 本地内核实跑）")
@@ -1002,6 +1127,7 @@ def main() -> int:
     stage_loss_contract()
     force_contract()
     equiv_psc_contract()
+    stage_evolve_contract()
     docs()
     n_pass = sum(1 for _, ok, _ in PASS if ok)
     print("\n" + "=" * 78)
