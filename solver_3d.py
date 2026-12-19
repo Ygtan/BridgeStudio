@@ -580,9 +580,9 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
                        "status": "ok", "effects": eff, "error": ""}
                 if kind == "single_vehicle":
                     static: dict[str, Any] = {}
-                    for side, hx, hy in (
-                        ("max", eff["x_max"], eff["y_max"]),
-                        ("min", eff["x_min"], eff["y_min"]),
+                    for side, hx, hy, ctrl in (
+                        ("max", eff["x_max"], eff["y_max"], eff["max_N"]),
+                        ("min", eff["x_min"], eff["y_min"], eff["min_N"]),
                     ):
                         try:
                             static[side] = surface_load_3d.vehicle_nodal_loads(
@@ -591,6 +591,9 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
                         except Exception as exc:         # noqa: BLE001
                             static[side] = {"status": "error",
                                             "error": str(exc)}
+                        else:
+                            if static[side].get("status") == "ok":
+                                static[side]["control_response_N"] = float(ctrl)
                     rec["equivalent_static_loads"] = static
                 results.append(rec)
                 n_ok += 1

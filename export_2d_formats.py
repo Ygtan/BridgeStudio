@@ -553,9 +553,15 @@ def write_abaqus_2d(plane: dict[str, Any], path: str | os.PathLike[str]) -> None
 
 
 # ---------------------------------------------------------------- MIDAS (2D)
-def write_midas_2d(plane: dict[str, Any], path: str | os.PathLike[str]) -> None:
+def write_midas_2d(plane: dict[str, Any], path: str | os.PathLike[str], *,
+                   load_case: str = "DL",
+                   load_case_desc: str = "2D 平面刚架导出的荷载工况") -> None:
     """写 MIDAS Civil .mct（平面刚架）。语法必填位都是格式占位，逐条写进注释与 warnings。"""
     _validate_plane(plane)
+    if not isinstance(load_case, str) or not re.fullmatch(
+            r"[A-Za-z][A-Za-z0-9_]*", load_case):
+        raise ValueError(
+            f"Midas 荷载工况名非法：{load_case!r}（需字母开头，仅字母/数字/下划线）")
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     L: list[str] = []
@@ -632,8 +638,8 @@ def write_midas_2d(plane: dict[str, Any], path: str | os.PathLike[str]) -> None:
     if nl:
         A("")
         A("*STLDCASE")
-        A("DL, D, 2D 平面刚架导出的荷载工况")
-        A("*USE-STLD, DL")
+        A(f"{load_case}, D, {load_case_desc}")
+        A(f"*USE-STLD, {load_case}")
         A("*CONLOAD")
         A("; NODE, FX, FY, FZ, MX, MY, MZ, GROUP （FZ/MX/MY 为格式占位 0）")
         for ld in nl:

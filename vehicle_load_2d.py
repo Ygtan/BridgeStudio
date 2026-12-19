@@ -968,11 +968,17 @@ def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
                     }
                 item["state_scan"] = state
         static: dict[str, Any] = {}
-        for side, hs in (("max", item["s_max"]), ("min", item["s_min"])):
+        for side, hs, ctrl in (
+            ("max", item["s_max"], item["max_N"]),
+            ("min", item["s_min"], item["min_N"]),
+        ):
             try:
                 static[side] = moving_load_nodal_loads(spec, c, head_s=hs)
             except Exception as exc:                   # noqa: BLE001
                 static[side] = {"status": "error", "error": str(exc)}
+            else:
+                if static[side].get("status") == "ok":
+                    static[side]["control_response_N"] = float(ctrl)
         item["equivalent_static_loads"] = static
         results.append(item)
     group_results: list[dict[str, Any]] = []
@@ -981,7 +987,10 @@ def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
         if g.mode == "synchronous":
             static_g: dict[str, Any] = {}
             lane_label = "+".join(str(c.lane) for c in g.lanes)
-            for side, hs in (("max", item["s_max"]), ("min", item["s_min"])):
+            for side, hs, ctrl in (
+                ("max", item["s_max"], item["max_N"]),
+                ("min", item["s_min"], item["min_N"]),
+            ):
                 recs: list[dict[str, Any]] = []
                 for lc in g.lanes:
                     try:
@@ -990,6 +999,8 @@ def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
                         recs.append({"status": "error", "error": str(exc)})
                 static_g[side] = _merge_group_static_loads(
                     recs, name=g.name, head_s=hs, lane_label=lane_label)
+                if static_g[side].get("status") == "ok":
+                    static_g[side]["control_response_N"] = float(ctrl)
             item["equivalent_static_loads"] = static_g
         group_results.append(item)
     res.moving_load = {

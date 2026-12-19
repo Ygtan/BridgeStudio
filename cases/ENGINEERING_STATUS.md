@@ -5444,3 +5444,36 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：只生成静力接口荷载数据，不直接做规范组合或承载力/裂缝合格判定，未与
      Midas 静力转换逐值对拍。
+
+135. **【阶段 2 第五十七批：等效静力节点荷载统一导出、静力回代与 Midas 单工况（2026-12-19）】**
+
+     新增 `equivalent_static_loads.py`，统一消费已算出的 2D `res.moving_load` 与
+     3D `res.surface_vehicle`：`from_result()` 自动分派并规范化
+     `bridgestudio.equivalent_static_loads` v1 JSON（唯一 id/load_case、节点/DOF/N
+     节点力、总轮载/已分配/面外汇总、控制位置、目标、接触面/网格与结果指纹）；
+     `validate_document()` 拒绝重复工况、重复节点/DOF、非有限值、越界 DOF、
+     汇总不平衡及模型缺节点；`write_json()`/`read_json()` 完成带换行 UTF-8 往返；
+     `select_set()` 按 id/load_case/index 精确选择。
+
+     `replay_model_2d()`/`replay_model_3d()` 返回不改原模型的纯静力副本：清空
+     恒载、阶段、车道/影响线、温度、预应力与其他永久作用并强制线性；3D 写入
+     全单元激活单阶段并双写顶层 loads，匹配影响面全构件刚度且满足阶段内核读取。
+     `backcheck_response_2d()`/`backcheck_response_3d()` 对照 `control_response_N`
+     返回误差与容差。`export_midas_2d()`/`export_midas_3d()` 按单组导出 Midas
+     `.mct`（`*STLDCASE + *USE-STLD + *CONLOAD`），明确面外未分配、接触面积分与
+     “非移动荷载定义”边界；2D `write_midas_2d()` 支持可选工况名且默认 `DL` 输出
+     不变。`ui_workbench.render_advanced_results()` 新增全量 JSON 下载与单组 `.mct`
+     下载；`Solve2DResult.to_dict()` 增加静力组计数。
+
+     验证：`cases/verify_equivalent_static_loads.py` 离线 **18/18**、本机真跑
+     **24/24**，含真实 `example_influence` 下 2D DISP/FORCE 位移/弯矩回代=扫描
+     峰值、真实 3D 影响面节点位移回代=扫描峰值、MCT 导出回读与负例；
+     `verify_vehicle_load_2d.py` 75/75、`verify_surface_vehicle_3d.py` 40/40、
+     `verify_surface_vehicle_pipeline_3d.py` 58/58、`verify_workbench_ui.py` 83/83、
+     `verify_midas_moving_load.py` 74/74、`verify_mct_io.py` 91/91、
+     `verify_report_2d.py` 151/151、`verify_report_3d.py` 149/149、
+     `verify_capability_matrix.py` 409/409 保持通过。
+
+     边界：只导出已算出的静力接口荷载，不重算影响线、不自动给出承载力/裂缝/
+     正常使用合格判定，不等同 Midas 移动荷载逐值对拍；3D 索承/成桥态模型拒绝
+     静力回代，不把非线性体系静默降为线弹性。

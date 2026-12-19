@@ -470,6 +470,13 @@ class Solve2DResult:
             "n_tendon_elems": len(self.tendon.get("forces") or {})
                               if self.tendon.get("status") == "ok" else 0,
             "n_combinations": len(self.combinations()) if self.final_beam else 0,
+            "n_equivalent_static_load_sets": sum(
+                1
+                for item in ((self.moving_load.get("cases") or [])
+                             + (self.moving_load.get("groups") or []))
+                for side in ("max", "min")
+                if (((item.get("equivalent_static_loads") or {}).get(side) or {})
+                    .get("status") == "ok")),
             "diagnostics": list(self.diagnostics), "lineage": lineage,
         }
 

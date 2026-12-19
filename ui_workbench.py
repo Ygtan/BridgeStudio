@@ -16,6 +16,7 @@ import hashlib
 import io
 import json
 import math
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -846,6 +847,59 @@ def render_advanced_results(doc: Any, res: Any, cfg: dict[str, Any]) -> None:
                     data=_csv_bytes(tb["headers"], tb["rows"]),
                     file_name=f"{key}.csv", mime="text/csv",
                     key=f"wb_dl_{key}")
+    _eq_keys = {"vehicle_static_load_summary_table",
+                "surface_vehicle_static_load_summary_table"}
+    if _eq_keys & set(tables):
+        import equivalent_static_loads as _esl
+
+        try:
+            _eq_title = str(
+                getattr(getattr(doc, "model", None), "title", "")
+                or getattr(doc, "kind", ""))
+            _eq_doc = _esl.from_result(res, title=_eq_title)
+        except Exception as _exc:                    # noqa: BLE001
+            st.warning(f"等效静力节点荷载导出不可用：{_exc}")
+        else:
+            st.markdown("**等效静力节点荷载导出（只消费本次已算结果）**")
+            _eq_kind = str(getattr(doc, "kind", "model") or "model")
+            _eq_fp = str(getattr(res, "fingerprint", "") or "current")
+            _eq_cols = st.columns([1, 1, 1])
+            _eq_cols[0].download_button(
+                "下载全部节点荷载 (.json)",
+                data=_esl.to_json_text(_eq_doc).encode("utf-8"),
+                file_name=f"{_eq_kind}_equivalent_static_loads.json",
+                mime="application/json",
+                key=f"wb_esl_json_{_eq_kind}_{_eq_fp}")
+            _eq_by_id = {s["id"]: s for s in _eq_doc["sets"]}
+            _eq_labels = {
+                sid: f"{s['load_case']} · {s['case']} · {s['control_side']}"
+                for sid, s in _eq_by_id.items()
+            }
+            _eq_sid = _eq_cols[1].selectbox(
+                "选择单组静力工况", list(_eq_labels),
+                format_func=lambda sid: _eq_labels[sid],
+                key=f"wb_esl_pick_{_eq_kind}_{_eq_fp}")
+            _eq_chosen = _eq_by_id[_eq_sid]
+            _eq_model = getattr(doc, "model", None)
+            _eq_tmp = tempfile.TemporaryDirectory(prefix="bs_esl_ui_")
+            try:
+                _eq_path = Path(_eq_tmp.name) / f"{_eq_chosen['load_case']}.mct"
+                if _eq_chosen["dimension"] == "2d":
+                    _esl.export_midas_2d(_eq_model, _eq_chosen, _eq_path)
+                else:
+                    _esl.export_midas_3d(_eq_model, _eq_chosen, _eq_path)
+                _eq_mct = _eq_path.read_bytes()
+            except Exception as _exc:                # noqa: BLE001
+                _eq_cols[2].caption(f"Midas 静力工况生成失败：{_exc}")
+            else:
+                _eq_cols[2].download_button(
+                    f"下载 {_eq_chosen['load_case']} (.mct)",
+                    data=_eq_mct, file_name=_eq_path.name,
+                    mime="application/octet-stream",
+                    key=f"wb_esl_mct_{_eq_kind}_{_eq_fp}_{_eq_sid}")
+            finally:
+                _eq_tmp.cleanup()
+            st.caption(_esl.SCOPE_NOTE)
     with st.expander("同源重生成计算书（当前模型 + 当前结果）", expanded=False):
         if st.button("重生成四出口计算书", key="wb_calcbook_regen"):
             try:
