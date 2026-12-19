@@ -19,6 +19,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence, Union
@@ -31,6 +32,7 @@ ACTION_COMBINATION_VERSION = 1
 ACTION_BASIS = "linear_elastic_2d_action_superposition"
 ACTION_PROJECT_SCHEMA = "bridgestudio.action_cases_2d"
 ACTION_PROJECT_VERSION = 1
+_SECTION_KEY_RE = re.compile(r"^E(\d+)_([ij])$")
 
 
 class ActionCombinationError(ValueError):
@@ -1014,14 +1016,145 @@ def _dump_model_or_dict(x: Any) -> dict[str, Any]:
     raise ActionCombinationError(f"无法序列化对象：{type(x).__name__}")
 
 
+def serialize_vehicle_action_states_2d(
+    states: Mapping[str, Mapping[tuple[int, str], Sequence[EffectState]]],
+) -> dict[str, dict[str, list[dict[str, Any]]]]:
+    """把 ``vehicle_action_states_2d()`` 的结果转为可写入工程 JSON 的结构。
+
+    截面键以 ``E<单元>_<i|j>`` 字符串保存，状态保留 ``state_id`` 与完整
+    ``components``；返回对象可直接作为 ``vehicle_action_states`` 字段写入
+    ``bridgestudio.action_cases_2d`` v1 工程。
+    """
+    if not isinstance(states, Mapping) or not states:
+        raise ActionCombinationError(
+            "vehicle_action_states 必须是非空的 {作用key: {截面: EffectState 列表}} 对象")
+    out: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for raw_key in sorted(states, key=lambda x: str(x)):
+        key = str(raw_key).strip()
+        if not key or key == "G":
+            raise ActionCombinationError("车辆状态作用 key 不能为空或保留名 G")
+        by_section = states[raw_key]
+        if not isinstance(by_section, Mapping) or not by_section:
+            raise ActionCombinationError(f"车辆作用 {key} 的截面状态映射不能为空")
+        norm_sections: dict[str, list[dict[str, Any]]] = {}
+        for raw_sec in sorted(by_section, key=lambda x: repr(x)):
+            sec = _normalize_section_key(raw_sec)
+            sec_text = f"E{sec[0]}_{sec[1]}"
+            if sec_text in norm_sections:
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 重复定义截面 {sec}")
+            raw_states = by_section[raw_sec]
+            if isinstance(raw_states, (str, bytes, Mapping)):
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 截面 {sec_text} 的状态必须是 EffectState 数组")
+            try:
+                items = list(raw_states)
+            except TypeError as exc:
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 截面 {sec_text} 的状态必须是 EffectState 数组") from exc
+            if not items:
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 截面 {sec_text} 至少需要一个 EffectState")
+            rows: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for i, st in enumerate(items):
+                if not isinstance(st, EffectState):
+                    raise ActionCombinationError(
+                        f"车辆作用 {key} 截面 {sec_text} 的第 {i + 1} 个状态不是 EffectState")
+                try:
+                    clean = EffectState(st.state_id, dict(st.components))
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombinationError(
+                        f"车辆作用 {key} 截面 {sec_text} 的状态非法：{exc}") from exc
+                if clean.state_id in seen_ids:
+                    raise ActionCombinationError(
+                        f"车辆作用 {key} 截面 {sec_text} 的状态 ID 重复：{clean.state_id!r}")
+                seen_ids.add(clean.state_id)
+                rows.append({
+                    "state_id": clean.state_id,
+                    "components": dict(clean.components),
+                })
+            norm_sections[sec_text] = rows
+        out[key] = norm_sections
+    return out
+
+
+def parse_vehicle_action_states_2d(
+    raw: Any,
+) -> dict[str, dict[tuple[int, str], list[EffectState]]]:
+    """严格解析工程 JSON 中的 ``vehicle_action_states`` 字段。"""
+    if not isinstance(raw, Mapping) or not raw:
+        raise ActionCombinationError("vehicle_action_states 必须是非空对象")
+    out: dict[str, dict[tuple[int, str], list[EffectState]]] = {}
+    for raw_key, by_section in raw.items():
+        if not isinstance(raw_key, str):
+            raise ActionCombinationError("vehicle_action_states 的作用 key 必须是字符串")
+        key = raw_key.strip()
+        if not key or key == "G":
+            raise ActionCombinationError("车辆状态作用 key 不能为空或保留名 G")
+        if key in out:
+            raise ActionCombinationError(f"车辆状态作用 key 重复：{key!r}")
+        if not isinstance(by_section, Mapping) or not by_section:
+            raise ActionCombinationError(f"车辆作用 {key} 的截面状态映射不能为空")
+        sections: dict[tuple[int, str], list[EffectState]] = {}
+        for raw_sec, rows in by_section.items():
+            if not isinstance(raw_sec, str):
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 的截面键必须是 'E<单元>_<i|j>' 字符串")
+            m = _SECTION_KEY_RE.fullmatch(raw_sec.strip())
+            if m is None:
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 的截面键 {raw_sec!r} 非法（应为 E<单元>_<i|j>）")
+            sec = (int(m.group(1)), m.group(2))
+            if sec[0] <= 0:
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 的截面单元号必须为正：{raw_sec!r}")
+            if sec in sections:
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 重复定义截面 {raw_sec!r}")
+            if not isinstance(rows, list) or not rows:
+                raise ActionCombinationError(
+                    f"车辆作用 {key} 截面 {raw_sec} 的状态必须是非空数组")
+            parsed: list[EffectState] = []
+            seen_ids: set[str] = set()
+            for i, row in enumerate(rows):
+                loc = f"vehicle_action_states.{key}.{raw_sec}[{i}]"
+                _exact_keys(row, {"state_id", "components"}, set(), loc)
+                sid = row["state_id"]
+                if not isinstance(sid, str) or not sid.strip():
+                    raise ActionCombinationError(f"{loc}.state_id 必须是非空字符串")
+                if sid in seen_ids:
+                    raise ActionCombinationError(
+                        f"车辆作用 {key} 截面 {raw_sec} 的状态 ID 重复：{sid!r}")
+                comps = row["components"]
+                if not isinstance(comps, Mapping) or not comps:
+                    raise ActionCombinationError(f"{loc}.components 必须是非空对象")
+                try:
+                    st = EffectState(sid, dict(comps))
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombinationError(f"{loc} 状态非法：{exc}") from exc
+                seen_ids.add(st.state_id)
+                parsed.append(st)
+            sections[sec] = parsed
+        out[key] = sections
+    return out
+
+
 def action_project_to_dict(
     permanent_spec: Any,
     actions: Sequence[VariableAction2D],
     rules: Sequence[CombinationRule] | None = None,
     *,
     rule_template: Mapping[str, Any] | None = None,
+    vehicle_action_states: Mapping[
+        str, Mapping[tuple[int, str], Sequence[EffectState]]
+    ] | None = None,
 ) -> dict[str, Any]:
-    """把基准模型、命名作用和组合规则序列化为可审计 JSON 工程。"""
+    """把基准模型、命名作用和组合规则序列化为可审计 JSON 工程。
+
+    可选 ``vehicle_action_states`` 将已算车辆完整状态写入工程，运行工程时
+    对应 ``LiveLoadAction2D`` 不再重算活载影响线。
+    """
     from bridge_spec import BridgeSpec
     if not isinstance(permanent_spec, BridgeSpec):
         raise ActionCombinationError("permanent_spec 必须是 BridgeSpec")
@@ -1077,6 +1210,14 @@ def action_project_to_dict(
         "permanent_spec": permanent_spec.model_dump(mode="json"),
         "actions": acts,
     }
+    if vehicle_action_states is not None:
+        live_keys = {str(a.key) for a in actions if isinstance(a, LiveLoadAction2D)}
+        serialized = serialize_vehicle_action_states_2d(vehicle_action_states)
+        extra = sorted(set(serialized) - live_keys)
+        if extra:
+            raise ActionCombinationError(
+                f"vehicle_action_states 的作用 key 没有对应 LiveLoadAction2D：{extra}")
+        out["vehicle_action_states"] = serialized
     if rules is not None:
         out["rules"] = [{
             "key": r.key, "name": r.name,
@@ -1152,10 +1293,13 @@ def _parse_action_category(a: Mapping[str, Any], default: str, label: str) -> st
     return cat
 
 
-def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], list[CombinationRule]]:
+def _load_action_project_obj(obj: Any) -> tuple[
+        Any, list[VariableAction2D], list[CombinationRule],
+        dict[str, dict[tuple[int, str], list[EffectState]]] | None]:
     from bridge_spec import (BridgeSpec, ElemLoadDef, Lane2D, NodalLoadDef)
     _exact_keys(obj, {"schema", "schema_version", "permanent_spec", "actions"},
-                {"rules", "rule_template"}, "作用组合工程")
+                {"rules", "rule_template", "vehicle_action_states"},
+                "作用组合工程")
     if obj["schema"] != ACTION_PROJECT_SCHEMA:
         raise ActionCombinationError(
             f"不是 {ACTION_PROJECT_SCHEMA} 工程：{obj['schema']!r}")
@@ -1385,13 +1529,32 @@ def _load_action_project_obj(obj: Any) -> tuple[Any, list[VariableAction2D], lis
                 categories,
                 coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
         rules = generated
-    return spec, actions, rules
+    vehicle_states = None
+    if "vehicle_action_states" in obj:
+        vehicle_states = parse_vehicle_action_states_2d(obj["vehicle_action_states"])
+        live_keys = {str(a.key) for a in actions
+                     if isinstance(a, LiveLoadAction2D)}
+        extra = sorted(set(vehicle_states) - live_keys)
+        if extra:
+            raise ActionCombinationError(
+                "vehicle_action_states 的作用 key 没有对应 LiveLoadAction2D："
+                + str(extra))
+    return spec, actions, rules, vehicle_states
 
 
 def load_action_project_2d(
     source: str | Path | Mapping[str, Any],
 ) -> tuple[Any, list[VariableAction2D], list[CombinationRule]]:
     """读取 bridgestudio.action_cases_2d v1 JSON 或对象，返回 (基准模型, 作用, 规则)。"""
+    spec, actions, rules, _vehicle = load_action_project_2d_full(source)
+    return spec, actions, rules
+
+
+def load_action_project_2d_full(
+    source: str | Path | Mapping[str, Any],
+) -> tuple[Any, list[VariableAction2D], list[CombinationRule],
+           dict[str, dict[tuple[int, str], list[EffectState]]] | None]:
+    """读取工程并额外返回可选 ``vehicle_action_states``（无则 None）。"""
     if isinstance(source, Mapping):
         obj = copy.deepcopy(dict(source))
     else:
@@ -1408,9 +1571,10 @@ def run_action_project_2d(
     max_states: int = 200_000,
 ) -> ActionCombinationResult:
     """一键运行命名作用工程；可选原子写审计 JSON。"""
-    spec, actions, rules = load_action_project_2d(project)
+    spec, actions, rules, vehicle_states = load_action_project_2d_full(project)
     result = solve_action_combinations_2d(
-        spec, actions, rules, out_dir, timeout=timeout, max_states=max_states)
+        spec, actions, rules, out_dir, timeout=timeout, max_states=max_states,
+        vehicle_action_states=vehicle_states)
     if output_path is not None:
         write_action_combination_json(output_path, result)
     return result

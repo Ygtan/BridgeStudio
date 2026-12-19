@@ -67,12 +67,15 @@ def build_project_payload(
         raise ActionCombinationUIError("命名作用输入必须是 JSON 对象或其文本")
     if not isinstance(obj, dict):
         raise ActionCombinationUIError("命名作用 JSON 必须是一个对象")
-    allowed = {"actions", "rules", "rule_template"}
+    allowed = {"actions", "rules", "rule_template", "vehicle_action_states"}
     unknown = sorted(set(obj) - allowed)
     if unknown:
         raise ActionCombinationUIError(
             "界面只需填写 actions 以及 rules 或 rule_template；"
             f"不要填写 {('、'.join(unknown))}（永久基准模型自动取当前模型）")
+    if "vehicle_action_states" in obj and dim != "2d":
+        raise ActionCombinationUIError(
+            "vehicle_action_states 目前只支持 2D 预计算车辆完整状态组合")
     if "actions" not in obj or not isinstance(obj["actions"], list):
         raise ActionCombinationUIError("命名作用 JSON 必须包含 actions 数组")
     has_rules, has_template = "rules" in obj, "rule_template" in obj
@@ -97,6 +100,8 @@ def build_project_payload(
     }
     key = "rules" if has_rules else "rule_template"
     out[key] = copy.deepcopy(obj[key])
+    if "vehicle_action_states" in obj:
+        out["vehicle_action_states"] = copy.deepcopy(obj["vehicle_action_states"])
     return out
 
 
@@ -158,6 +163,8 @@ def render_panel(doc: Any, dimension: str, *, state_prefix: str) -> None:
             "以当前模型为永久作用基准，按 actions 分别求解温度/沉降/附加荷载/"
             "活载完整状态，再按 rules 或 JTG D60-2015 rule_template 组合。"
             "界面只填 actions 与 rules/rule_template；永久模型自动取当前模型。"
+            "2D 可选填 vehicle_action_states（由 serialize_vehicle_action_states_2d "
+            "生成的已算车辆完整状态）以直接组合车辆状态，不重算活载影响线。"
             "命名作用组合目前只支持一次成桥固定线性 BEAM；若当前模型不满足，"
             "运行时会给出中文拒绝原因，不静默改用恒载组合。")
         if k_payload not in st.session_state:

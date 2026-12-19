@@ -5536,3 +5536,28 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仍为单阶段固定线性 BEAM 响应目标组合，不含多阶段/徐变/预应力/
      索/非线性；车辆状态按轴载原值，不自动叠加冲击；当前为 Python API，
      JSON 工程与主界面持久化留后续；不自动判定承载力/裂缝或正常使用限值。
+
+138. **【阶段 2 第六十批：2D 预计算车辆状态工程 JSON / CLI / 主界面入口（2026-12-19）】**
+
+     `action_combinations_2d.py` 新增 `serialize_vehicle_action_states_2d()` /
+     `parse_vehicle_action_states_2d()`：把 `{作用key: {截面: EffectState[]}}`
+     序列化为 `{"Q": {"E2_i": [{"state_id":...,"components":{...}}]}}` 并严格
+     回读；拒绝坏截面键、重复状态 ID、保留名 G、非有限值和空状态。
+     `action_project_to_dict(..., vehicle_action_states=...)` 将已算车辆状态写入
+     `bridgestudio.action_cases_2d` v1 工程的可选字段（默认不传时不写该键）；
+     `load_action_project_2d()` 保持三返回兼容，新增 `load_action_project_2d_full()`
+     返回 `(spec, actions, rules, vehicle_states)`；`run_action_project_2d()`
+     自动向 `solve_action_combinations_2d` 传入工程中的预计算车辆状态，CLI
+     `action_combinations_2d.py project.json -o result.json` 同步生效且不重算
+     活载影响线。`ui_action_combinations.build_project_payload()` 允许 2D
+     payload 透传 `vehicle_action_states`，3D 显式拒绝并更新面板说明。
+
+     验证：`cases/verify_vehicle_action_combinations_2d.py` 扩至离线 **14/14**、
+     本机真跑 **18/18**（新增车辆状态序列化往返、坏截面/重复状态/保留名负例、
+     默认工程零污染、`run_action_project_2d`/`_cli`/主界面入口与真实 2D 车辆
+     列阵组合）；既有 2D 命名作用组合 28/28、组合报告 12/12、组合 UI 21/21、
+     2D 车辆列阵 75/75、3D 响应组合 13/13、能力矩阵 415/415 保持通过。
+
+     边界：该工程字段仅用于 2D 预计算车辆完整状态组合；轴载不自动叠加冲击；
+     3D 工程 JSON/主界面车辆扫描持久化留后续；不自动判定承载力、裂缝或正常
+     使用限值。

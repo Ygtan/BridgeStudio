@@ -215,7 +215,7 @@ jobs:
       - name: 8dc/9 等效静力节点荷载统一导出、静力回代与 Midas 单工况守卫
         run: python cases/verify_equivalent_static_loads.py
 
-      - name: 8dd/9 2D 实际车辆完整状态接入命名作用组合守卫
+      - name: 8dd/9 2D 实际车辆完整状态、工程 JSON/CLI/UI 命名作用组合守卫
         run: python cases/verify_vehicle_action_combinations_2d.py
 
       - name: 8de/9 3D 车行道面实际车辆目标响应接入命名作用组合守卫

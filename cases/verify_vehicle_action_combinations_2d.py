@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import math
 import os
 import sys
@@ -237,13 +238,109 @@ def offline_checks() -> None:
         AC._solve_variant = orig_solve
     check("两个预计算车辆作用截面集合不同时显式拒绝", mismatch_rejected)
 
+    print("[3] 预计算车辆状态工程 JSON / CLI / 主界面入口")
+    ser = AC.serialize_vehicle_action_states_2d(merged)
+    parsed = AC.parse_vehicle_action_states_2d(ser)
+    check("车辆状态序列化/回读保留作用、截面、状态 ID 与全部分量",
+          ser["Q"]["E2_i"][0]["state_id"] == "CAR@s0"
+          and len(ser["Q"]["E2_i"]) == 4
+          and [st.state_id for st in parsed["Q"][sec]]
+          == [st.state_id for st in merged["Q"][sec]]
+          and all(st.components == orig.components
+                  for st, orig in zip(parsed["Q"][sec], merged["Q"][sec]))
+          and raises(lambda: AC.parse_vehicle_action_states_2d(
+              {"Q": {"bad": ser["Q"]["E2_i"]}}),
+              AC.ActionCombinationError, "截面键")
+          and raises(lambda: AC.parse_vehicle_action_states_2d(
+              {"Q": {"E2_i": [ser["Q"]["E2_i"][0], ser["Q"]["E2_i"][0]]}}),
+              AC.ActionCombinationError, "重复")
+          and raises(lambda: AC.parse_vehicle_action_states_2d(
+              {"G": ser["Q"]}), AC.ActionCombinationError, "保留名 G"))
+
+    plain_project = AC.action_project_to_dict(spec, actions, rules)
+    project = AC.action_project_to_dict(
+        spec, actions, rules, vehicle_action_states=merged)
+    loaded_spec, loaded_actions, loaded_rules = AC.load_action_project_2d(project)
+    _, _, _, loaded_vehicle = AC.load_action_project_2d_full(project)
+    bad_project = copy.deepcopy(project)
+    bad_project["vehicle_action_states"]["NOPE"] = copy.deepcopy(ser["Q"])
+    check("工程 JSON 可选车辆状态字段往返，默认工程无该字段且未知 key 拒绝",
+          "vehicle_action_states" not in plain_project
+          and len(loaded_actions) == 2 and len(loaded_rules) == 2
+          and loaded_vehicle is not None
+          and [st.state_id for st in loaded_vehicle["Q"][sec]]
+          == [st.state_id for st in merged["Q"][sec]]
+          and raises(lambda: AC.load_action_project_2d_full(bad_project),
+                     AC.ActionCombinationError, "没有对应"))
+
+    orig_solve = AC._solve_variant
+    try:
+        AC._solve_variant = _fake_solve
+        with tempfile.TemporaryDirectory(prefix="bs_veh_ac_project_") as ptd:
+            ptd = Path(ptd)
+            project_path = ptd / "project.json"
+            audit_path = ptd / "audit.json"
+            cli_path = ptd / "cli_audit.json"
+            project_path.write_text(
+                json.dumps(project, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8")
+            run_res = AC.run_action_project_2d(
+                project_path, ptd / "work" / "run", audit_path)
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            rc = AC._cli([str(project_path), "-o", str(cli_path)])
+            cli_doc = (json.loads(cli_path.read_text(encoding="utf-8"))
+                       if cli_path.is_file() else {})
+            ui_payload = {
+                "actions": [{
+                    "kind": "live", "key": "Q",
+                    "impact_mode": "exclude",
+                }, {
+                    "kind": "load_delta", "key": "P",
+                    "cases": [{
+                        "state_id": "P1",
+                        "nodal_loads": [{"node": 2, "dof": 2,
+                                         "value": -1.0}],
+                    }],
+                }],
+                "rules": [{
+                    "key": "ULS", "name": "test",
+                    "permanent_unfavorable": 1.2,
+                    "permanent_favorable": 1.0,
+                    "variable_coefficients": {"Q": 1.4, "P": 1.0},
+                    "basis": "test",
+                }],
+                "vehicle_action_states": ser,
+            }
+            import ui_action_combinations as UI
+            ui_res = UI.run_from_ui(spec, ui_payload, "2d", ptd / "work" / "ui")
+            ui_proj = UI.build_project_payload(spec, ui_payload, "2d")
+            ui_3d_rejected = raises(
+                lambda: UI.build_project_payload(spec, ui_payload, "3d"),
+                UI.ActionCombinationUIError, "只支持 2D")
+    finally:
+        AC._solve_variant = orig_solve
+    check("工程 JSON 经 run_action_project_2d 与 CLI 运行后保留车辆扫描来源",
+          list(run_res.to_dict()["sections"]) == ["E2_i"]
+          and list(audit.get("sections") or {}) == ["E2_i"]
+          and rc == 0 and list(cli_doc.get("sections") or {}) == ["E2_i"]
+          and any(a.get("source") == "precomputed_vehicle_state_scan"
+                  for a in cli_doc.get("actions") or [])
+          and any(a.get("key") == "Q" and a.get("kind") == "vehicle_scan"
+                  for a in audit.get("actions") or []))
+    check("主界面 payload 透传 vehicle_action_states 运行并拒绝 3D 字段",
+          "vehicle_action_states" in ui_proj
+          and list(ui_res.to_dict()["sections"]) == ["E2_i"]
+          and any(a.get("source") == "precomputed_vehicle_state_scan"
+                  for a in ui_res.to_dict().get("actions") or [])
+          and ui_3d_rejected)
+
 
 def real_fem_checks() -> None:
     from solve_2d import solve_2d, solve_2d_available
     if not solve_2d_available():
         print("  SKIP 真实 2D 车辆状态组合：FEM-Eigen 2D 内核不可用")
         return
-    print("[3] 真实 FEM-Eigen：车辆列阵完整状态 → JTG 命名作用组合")
+    print("[4] 真实 FEM-Eigen：车辆列阵完整状态 → JTG 命名作用组合")
     import vehicle_load_2d as vl
 
     spec = build_beam_bridge(span=20.0, n_spans=2, n_elem=8, udl_kN=10.0,
