@@ -337,6 +337,13 @@ def _write_step_summary(extra: str = "") -> None:
         fh.write("\n".join(lines) + "\n")
 
 
+def _gh_error(title: str, message: str) -> None:
+    """输出 GitHub Actions 错误注解（本地也可见，便于 CI 无日志权限时定位）。"""
+    safe_title = str(title).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    safe_msg = str(message).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title={safe_title}::{safe_msg[:1500]}")
+
+
 def main() -> int:
     print("2D 实际车辆完整状态 → 命名作用组合守卫")
     try:
@@ -348,8 +355,12 @@ def main() -> int:
         print(tb)
         check("守卫执行未抛出未处理异常", False, f"{type(exc).__name__}: {exc}")
         _write_step_summary(tb)
+        _gh_error("车辆状态组合守卫异常", f"{type(exc).__name__}: {exc} | {tb.splitlines()[-3:]} ")
         return 1
     bad = [n for n, ok, _ in CHECKS if not ok]
+    for n, ok, d in CHECKS:
+        if not ok:
+            _gh_error("车辆状态组合守卫失败", f"{n} | {d}")
     print(f"\n汇总: {len(CHECKS) - len(bad)}/{len(CHECKS)} 通过"
           + (f"；失败: {bad}" if bad else ""))
     _write_step_summary()
