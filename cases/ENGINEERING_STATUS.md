@@ -5270,3 +5270,34 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅 2D 单车道 `FORCE` 完整三曲线；应力为线弹性截面换算，不含预应力、
      徐变、动力冲击、车桥耦合或规范承载力/裂缝合格判定。
+
+128. **【阶段 2 第五十批：3D 固定横向多目标同位置并发状态与负值 Tracer 修正（2026-12-19）】**
+
+     此前 3D 实际轮位扫描按「响应目标 × 车辆工况」逐项给包络，多目标之间
+     没有同位置状态向量。本轮 `surface_load_3d.py` 新增
+     `surface_state_effects()`、`surface_state_effects_from_effects()`、
+     `surface_state_effect_states()` 与 `surface_state_table()`：对固定横向位置
+     （`scan_y=False`）的单车辆/同步并排车队，全部目标成功时按同一车头纵向
+     位置 x 组装多目标并发状态；横向扫描（各目标最不利 y 不同）、独立纵向
+     车道组（各车道最不利 x 不同）或目标不齐时不生成，避免伪并发。
+
+     `solver_3d._adapt_surface_vehicle_cases()` 直接消费逐目标已算 effects，
+     不重扫影响面，在 `res.surface_vehicle.state_scans` 写分量映射、同位置
+     Tracer 与极值；`result_3d.tables()` 新增 `surface_vehicle_state_table`，
+     `report_3d` 新增独立「固定横向多目标并发状态」小节并进入 HTML/DOCX/CSV。
+     `surface_state_effect_states()` 可输出完整 `EffectState` 或施加显式线性
+     泛函后交完整状态组合引擎；离线锚点验证 1.4Q 下两个目标极值均来自同一
+     `x=15` 状态。
+
+     同时修复 `influence_surface_2d.scan_surface()` 与
+     `surface_load_3d._scan_surface_patch()` 行最大值初值 0 导致负影响面
+     Tracer 被夹成 0 的缺陷：固定横向与接触面 Tracer 现保留真实负响应，横向
+     扫描 Tracer 保留逐 x 对 y 的真实最大值（不等于有符号极小值）。
+
+     验证：`cases/verify_surface_vehicle_3d.py` 28 → **36/36**、
+     `cases/verify_surface_vehicle_pipeline_3d.py` 43 → **53/53**（含离线并发/
+     组合锚点、独立车道/横向扫描/目标不齐负例、报告三出口、真实 2 目标内核
+     同 x 并发状态和负值 Tracer）。
+
+     边界：仅固定横向单车辆/同步并排且全部目标成功；响应沿用内核单位，不含
+     规范承载力、裂缝或正常使用合格判定。

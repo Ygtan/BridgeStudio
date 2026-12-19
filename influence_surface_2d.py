@@ -229,7 +229,9 @@ def scan_surface(surface: InfluenceSurface2D, case: SurfaceVehicleCase,
     tracer: list[list[float]] = []
     grid: list[list[float]] = []
     for px in xs:
-        row_best = (0.0, ys[0])
+        # 固定横向时唯一 y 的值就是 Tracer 值；横向扫描时是逐 x 最大值。
+        # 负值影响面不能夹到 0，否则 Tracer 会把真实负响应画成 0。
+        row_best = (-math.inf, ys[0])
         for py in ys:
             total = 0.0
             for load, dx, dy in axles:

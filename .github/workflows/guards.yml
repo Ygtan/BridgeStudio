@@ -206,10 +206,10 @@ jobs:
       - name: 8d9/9 3D 命名作用组合计算书四出口守卫（只读结果/状态 ID/四出口；无内核时合成锚点）
         run: python cases/verify_action_combination_report_3d.py
 
-      - name: 8da/9 3D 车行道面实际轮位与独立车道叠加守卫（轴列/并排/独立纵向/Midas 定位；无内核时合成锚点）
+      - name: 8da/9 3D 车行道面实际轮位、独立车道与固定横向并发状态守卫（含负值 Tracer/组合锚点）
         run: python cases/verify_surface_vehicle_3d.py
 
-      - name: 8db/9 3D 实际轮位扫描主链、计算书、Tracer 图与工作台入口守卫（含独立车道分组；无内核时离线锚点）
+      - name: 8db/9 3D 实际轮位扫描主链、并发状态、计算书与工作台入口守卫（含独立车道分组；无内核时离线锚点）
         run: python cases/verify_surface_vehicle_pipeline_3d.py
 
       - name: 8e/9 梁端释放 2D 守卫（FEM 真跑锚点）

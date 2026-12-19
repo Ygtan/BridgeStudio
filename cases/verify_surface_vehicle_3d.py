@@ -197,6 +197,105 @@ def offline_checks() -> None:
               v2, x2, y2, xy2, {"name": "DICT", "lanes": [l1s, l2s]})["max_N"],
               200e3))
 
+    print("[3c] 固定横向多目标同位置并发状态与线性泛函")
+    values_x2 = {k: 2.0 * v for k, v in values.items()}
+    targets = [
+        {"label": "101:3", "node": 101, "dof": 3, "values": values},
+        {"label": "101:1", "node": 101, "dof": 1, "values": values_x2},
+    ]
+    st = SL.surface_state_effects(
+        targets, x_nodes, y_nodes, node_xy, single,
+        component_names={"101:3": "uz", "101:1": "ux"})
+    st_row2 = next(r for r in st["tracer"] if close(r[0], 2.0))
+    check("两目标固定横向并发：同 x=2 同时给 uz=50 kN 与 ux=100 kN",
+          st["status"] == "ok" and st["simultaneous_positions"] is True
+          and st["components"] == ["uz", "ux"]
+          and st["component_map"]["uz"]["label"] == "101:3"
+          and close(st_row2[1], 50e3) and close(st_row2[2], 100e3)
+          and len(st["tracer"]) == 9 and close(st["y_fixed_m"], 1.0)
+          and close(st["extremes"]["uz"]["max_x"], 2.0)
+          and close(st["extremes"]["ux"]["max"], 100e3))
+    from load_combination import (CombinationRule, EffectState,
+                                  combine_state_envelope)
+    st_default = SL.surface_state_effects(
+        targets, x_nodes, y_nodes, node_xy, single)
+    full_states = SL.surface_state_effect_states({**st_default, "case": "SYNC"})
+    check("并发状态可转完整 EffectState（默认 T节点_DOF 分量）",
+          len(full_states) == 9
+          and full_states[4].state_id == "SYNC@x2"
+          and close(full_states[4].components["T101_3"], 50e3)
+          and close(full_states[4].components["T101_1"], 100e3))
+    func_states = SL.surface_state_effect_states(
+        {**st, "case": "SYNC"}, functional={"uz": 1.0, "ux": 0.25}, name="F")
+    frow2 = func_states[4].components["F"]
+    rule = CombinationRule("ULS", "1.4Q", 1.0, 1.0, {"Q": 1.4}, "test")
+    g0 = EffectState("G", {"F": 0.0})
+    envf = combine_state_envelope({"G": [g0]}, {"Q": func_states}, rule)
+    check("显式线性泛函保持同位置并发并接入组合引擎",
+          close(frow2, 75e3) and close(envf.max_values["F"], 105e3)
+          and envf.max_states["F"]["Q"] == "SYNC@x2")
+    eff_a = SL.vehicle_effects(values, x_nodes, y_nodes, node_xy, single)
+    eff_b = SL.vehicle_effects(values_x2, x_nodes, y_nodes, node_xy, single)
+    st_direct = SL.surface_state_effects_from_effects(
+        [eff_a, eff_b], single,
+        target_meta=[{"label": "A", "node": 101, "dof": 3,
+                      "component": "uz"},
+                     {"label": "B", "node": 101, "dof": 1,
+                      "component": "ux"}])
+    check("已算效果直接组装不重扫，与公开入口逐值同源",
+          st_direct["tracer"] == st["tracer"]
+          and st_direct["extremes"] == st["extremes"])
+    pcase = single.model_copy(update={
+        "contact_length_m": 1.0, "contact_width_m": 1.0, "contact_order": 3})
+    pst = SL.surface_state_effects(
+        targets, x_nodes, y_nodes, node_xy, pcase,
+        component_names={"101:3": "uz", "101:1": "ux"})
+    p_expected = SL.vehicle_effects(values, x_nodes, y_nodes, node_xy, pcase)
+    check("接触面并发扫描保留轮迹面积分口径与元数据",
+          pst.get("contact_patch", {}).get("active") is True
+          and close(pst["tracer"][4][1], p_expected["tracer"][4][2])
+          and close(pst["tracer"][4][2], 2.0 * p_expected["tracer"][4][2]))
+    scan_case = SurfaceVehicleCase(
+        name="SCANY", axles=[SurfaceAxle(load_N=1.0)], step_x_m=1.0,
+        step_y_m=1.0, scan_y=True, y_lo_m=-2.0, y_hi_m=2.0)
+    diff_step = SL.vehicle_effects(
+        values_x2, x_nodes, y_nodes, node_xy,
+        single.model_copy(update={"step_x_m": 1.0}))
+    tab_st = SL.surface_state_table({**st, "case": "SYNC"})
+    check("并发状态拒绝横向扫描/单目标/位置不一致/未知泛函分量",
+          raises(lambda: SL.surface_state_effects(
+              targets, x_nodes, y_nodes, node_xy, scan_case), "scan_y")
+          and raises(lambda: SL.surface_state_effects(
+              targets[:1], x_nodes, y_nodes, node_xy, single), "至少需要两个")
+          and raises(lambda: SL.surface_state_effects_from_effects(
+              [eff_a, diff_step], single), "不一致")
+          and raises(lambda: SL.surface_state_effect_states(
+              {**st, "case": "SYNC"}, functional={"BAD": 1.0}), "不存在"))
+    check("并发状态摘要表逐目标给同 x 极值并声明边界",
+          len(tab_st.get("rows") or []) == 2
+          and "同一车头 x" in tab_st.get("note", "")
+          and "不含规范合格判定" in tab_st.get("note", "")
+          and tab_st["rows"][0][0] == "SYNC"
+          and len(tab_st["headers"]) == 9)
+    neg_values = {k: -v for k, v in values.items()}
+    neg_fixed = SL.vehicle_effects(neg_values, x_nodes, y_nodes, node_xy, single)
+    neg_sc = SurfaceVehicleCase(
+        name="NEG_SCAN", axles=[SurfaceAxle(load_N=100e3)],
+        step_x_m=0.5, step_y_m=0.5, scan_y=True,
+        y_lo_m=-2.0, y_hi_m=2.0)
+    neg_scan_values = {k: v - 1.0 for k, v in neg_values.items()}
+    neg_scan = SL.vehicle_effects(
+        neg_scan_values, x_nodes, y_nodes, node_xy, neg_sc)
+    neg_patch = SL.vehicle_effects(
+        neg_values, x_nodes, y_nodes, node_xy, pcase)
+    check("负值影响面 Tracer 不夹到 0（固定 y/横向扫描/接触面）",
+          neg_fixed["min_N"] < 0.0
+          and close(min(r[2] for r in neg_fixed["tracer"]), neg_fixed["min_N"])
+          and neg_scan["min_N"] < 0.0
+          and max(r[2] for r in neg_scan["tracer"]) < 0.0
+          and neg_patch["min_N"] < 0.0
+          and close(min(r[2] for r in neg_patch["tracer"]), neg_patch["min_N"]))
+
     print("[4] Midas 车面中心/轮距定位修正")
     veh = mm.MidasVehicle(
         name="V", code=3, load_num=1, vehicle_type="T",

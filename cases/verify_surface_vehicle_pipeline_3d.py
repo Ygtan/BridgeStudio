@@ -219,6 +219,40 @@ def offline_checks() -> None:
                   for t in sv2["targets"] for r in t["results"] if r["case"] == "MID_AXLE")
           and all(len(r["effects"]["tracer"]) == 16
                   for t in sv2["targets"] for r in t["results"] if r["case"] == "SCAN_Y"))
+    ss2 = sv2.get("state_scans") or []
+    s0 = ss2[0] if ss2 else {}
+    st_key = "surface_vehicle_state_table"
+    st_tab = tabs2.get(st_key) or {}
+    state_vecs = SL.surface_state_effect_states(
+        {**s0, "case": "MID_AXLE"}) if s0 else []
+    check("多目标固定横向工况生成并发 state_scan，横向扫描不混拼",
+          sv2.get("n_state_scans") == 1 and len(ss2) == 1
+          and s0.get("case") == "MID_AXLE" and s0.get("status") == "ok"
+          and s0.get("simultaneous_positions") is True
+          and close(s0.get("y_fixed_m"), 1.5)
+          and len(s0.get("components") or []) == 2
+          and all(cm.get("dof") == 3 for cm in s0.get("component_map", {}).values()))
+    check("同 x=15 两个目标同时取得相反符号峰，可转 EffectState 并组合",
+          len(state_vecs) == 31
+          and close(s0["extremes"][s0["components"][0]]["max_x"], 15.0)
+          and close(s0["extremes"][s0["components"][1]]["min_x"], 15.0)
+          and state_vecs[15].components[s0["components"][0]] > 0.0
+          and state_vecs[15].components[s0["components"][1]] < 0.0)
+    from load_combination import CombinationRule, EffectState, combine_state_envelope
+    c0, c1 = s0["components"] if s0 else ("A", "B")
+    g0 = EffectState("G", {c0: 0.0, c1: 0.0})
+    rule0 = CombinationRule("ULS", "1.4Q", 1.0, 1.0, {"Q": 1.4}, "test")
+    env0 = combine_state_envelope({"G": [g0]}, {"Q": state_vecs}, rule0)
+    check("3D 完整状态组合两目标极值均来自同一车头 x=15",
+          env0.max_states[c0]["Q"] == "MID_AXLE@x15"
+          and env0.min_states[c1]["Q"] == "MID_AXLE@x15"
+          and close(env0.max_values[c0], 1.4 * state_vecs[15].components[c0])
+          and close(env0.min_values[c1], 1.4 * state_vecs[15].components[c1]))
+    check("并发状态摘要表两行、同位置口径与 to_dict 计数同源",
+          len(st_tab.get("rows") or []) == 2
+          and st_tab.get("simultaneous_positions") is True
+          and "同一车头 x" in st_tab.get("note", "")
+          and res2.to_dict().get("n_surface_vehicle_state_scans") == 1)
 
     res3 = _synthetic_result(m, x_ids, y_ids, node_xy, n_targets=1)
     m_part = m.model_copy(deep=True)
@@ -256,6 +290,19 @@ def offline_checks() -> None:
                   and r["effects"].get("mode") == "independent_longitudinal_lanes"
                   and r["effects"].get("simultaneous_positions") is False
                   for t in sv4["targets"] for r in t["results"]))
+    check("独立纵向车道组不生成并发 state_scan/摘要表",
+          "state_scans" not in sv4
+          and not [k for k in res4.tables(m_grp)
+                   if k.startswith("surface_vehicle_state_table")])
+    res_one = _synthetic_result(m, x_ids, y_ids, node_xy, n_targets=2)
+    res_one.influence_surface["targets"][1]["status"] = "empty"
+    m_one = m.model_copy(deep=True)
+    m_one.surface_vehicle_cases = [_case_fixed()]
+    solver_3d._adapt_surface_vehicle_cases(m_one, res_one)
+    check("响应目标不齐时不出并发状态，避免缺分量拼状态",
+          "state_scans" not in (res_one.surface_vehicle or {})
+          and not [k for k in res_one.tables(m_one)
+                   if k.startswith("surface_vehicle_state_table")])
     vals0 = res4.influence_surface["targets"][0]["values"]
     manual_a = SL.vehicle_effects(vals0, x_ids, y_ids, node_xy, group.lanes[0])
     manual_b = SL.vehicle_effects(vals0, x_ids, y_ids, node_xy, group.lanes[1])
@@ -319,6 +366,15 @@ def offline_checks() -> None:
             if b.get("type") == "table":
                 sec_tables.append(str(b.get("key")))
         check("报告小节按顺序挂上 4 张实际轮位表", sec_tables == vk2, str(sec_tables))
+        ss_sec = next((i for i, b in enumerate(rep.blocks)
+                       if b.get("type") == "h2"
+                       and b.get("text") == "固定横向多目标并发状态"), -1)
+        ss_tables = [b.get("key") for b in rep.blocks[ss_sec + 1:]
+                     if ss_sec >= 0 and b.get("type") == "table"] \
+            if ss_sec >= 0 else []
+        check("报告独立小节挂并发状态表，不混入单目标表序列",
+              ss_sec >= 0 and ss_tables[:1] == ["surface_vehicle_state_table"]
+              and "surface_vehicle_state_table" in rep.tables)
         paths = R.write_all(rep, out / "exports", stem="veh3d", pdf=False)
         check("HTML/DOCX/CSV ZIP 三出口写出",
               set(paths) == {"html", "docx", "zip"}
@@ -334,14 +390,25 @@ def offline_checks() -> None:
         check("DOCX 保留同一套章节/车型/边界文本",
               all(s in dx for s in need)
               and "校核完成" not in dx and "验算通过" not in dx)
+        check("HTML/DOCX 含固定横向多目标并发状态小节与同位置口径",
+              "固定横向多目标并发状态" in html
+              and "固定横向多目标并发状态" in dx
+              and "同一车头纵向位置 x" in html
+              and "同一车头纵向位置 x" in dx)
         with zipfile.ZipFile(paths["zip"]) as z:
             names = z.namelist()
             vcsv = [n for n in names if "surface_vehicle_table" in n]
             csv_body = "\n".join(z.read(n).decode("utf-8-sig") for n in vcsv)
+            scsv = [n for n in names if "surface_vehicle_state_table" in n]
+            scsv_body = "\n".join(z.read(n).decode("utf-8-sig") for n in scsv)
         check("CSV ZIP 含 4 张 surface_vehicle_table*.csv 且行内容同源",
               len(vcsv) == 4
               and csv_body.count("最大") == 4 and csv_body.count("最小") == 4
               and "车头 x (m)" in csv_body and "车头 y (m)" in csv_body)
+        check("CSV ZIP 另含并发状态摘要表且数值/位置同源",
+              len(scsv) == 1
+              and "T1:3" in scsv_body and "T2:3" in scsv_body
+              and "15" in scsv_body and "MID_AXLE" in scsv_body)
         tkeys = [f"surface_vehicle_tracer{'' if i == 1 else '_' + str(i)}"
                  for i in range(1, 5)]
         check("2 目标 × 2 车型生成 4 张同号 Tracer 图并按表→图顺序挂接",
@@ -584,6 +651,20 @@ def kernel_checks() -> None:
               and "多车道独立纵向最不利叠加" in str(
                   tabs["surface_vehicle_table_3"].get("title")),
               str(vkeys))
+        rss = sv.get("state_scans") or []
+        rs0 = rss[0] if rss else {}
+        rt0 = sv["targets"][0]["results"][0]["effects"]["tracer"]
+        rt1 = sv["targets"][1]["results"][0]["effects"]["tracer"]
+        r_row = next((r for r in (rs0.get("tracer") or []) if close(r[0], 15.0)), [])
+        check("真实 2 目标固定横向工况生成同 x 并发状态，扫描/独立组被排除",
+              len(rss) == 1 and sv.get("n_state_scans") == 1
+              and rs0.get("case") == "MID_FIXED" and rs0.get("status") == "ok"
+              and len(rs0.get("components") or []) == 2
+              and len(rs0.get("tracer") or []) == 31
+              and len(r_row) == 3 and close(r_row[1], rt0[15][2])
+              and close(r_row[2], rt1[15][2])
+              and "surface_vehicle_state_table" in tabs
+              and len(tabs["surface_vehicle_state_table"].get("rows") or []) == 2)
         rep = R.build_document(res, m, project="真实实际轮位扫描", out_dir=out)
         h2 = [b.get("text") for b in rep.blocks if b.get("type") == "h2"]
         sec0 = next((i for i, b in enumerate(rep.blocks)
@@ -603,12 +684,15 @@ def kernel_checks() -> None:
         # 当成本小节自动判定；只对本小节正文/表注检查“不自动判定”。
         check("真实报告挂上实际轮位小节且三出口含车型/独立分组与边界",
               "实际轴列/轮位影响面扫描" in h2
+              and "固定横向多目标并发状态" in h2
               and all(s in html for s in ("MID_FIXED", "SINGLE_SCAN",
                                           "ML_REAL", "多车道独立纵向最不利叠加",
-                                          "不自动判定承载力"))
+                                          "不自动判定承载力",
+                                          "固定横向多目标并发状态"))
               and all(s in dx for s in ("MID_FIXED", "SINGLE_SCAN",
                                          "ML_REAL", "多车道独立纵向最不利叠加",
-                                         "不自动判定承载力"))
+                                        "不自动判定承载力",
+                                        "固定横向多目标并发状态"))
               and all(s in sec_all for s in ("双线性插值", "不自动判定承载力"))
               and "校核完成" not in sec_all and "验算通过" not in sec_all)
         rtkeys = [f"surface_vehicle_tracer{'' if i == 1 else '_' + str(i)}"

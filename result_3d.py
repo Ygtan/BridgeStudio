@@ -2555,6 +2555,21 @@ class SolveResult:
                               f"{_label} {_svr.get('case', '?')}。"
                               + str(_vt.get("note") or "")),
                         extrema=_ext)
+            _sscans = [s for s in (sv.get("state_scans") or [])
+                       if s.get("status") == "ok"]
+            if _sscans:
+                _si = 0
+                for _ss in _sscans:
+                    _st = _sl.surface_state_table(_ss)
+                    if not _st:
+                        continue
+                    _si += 1
+                    _sk = ("surface_vehicle_state_table" if _si == 1
+                           else f"surface_vehicle_state_table_{_si}")
+                    out[_sk] = dict(
+                        _st, extrema=dict(_ss.get("extremes") or {}),
+                        y_fixed_m=float(_ss.get("y_fixed_m") or 0.0),
+                        simultaneous_positions=True)
         # BEAM7 七自由度：φ（第 7 DOF）与双力矩 B 两张表，直接沿用
         # beam7_results.tables()（与命令行自检/CSV 导出同一份口径）。
         if (self.beam7 or {}).get("status") == "ok":
@@ -3098,6 +3113,9 @@ class SolveResult:
             "n_surface_vehicle_results": sum(
                 len(t.get("results") or [])
                 for t in ((self.surface_vehicle or {}).get("targets") or [])),
+            "n_surface_vehicle_state_scans": sum(
+                1 for s in ((self.surface_vehicle or {}).get("state_scans") or [])
+                if s.get("status") == "ok"),
             "diagnostics": list(self.diagnostics),
             "metrics": [m.to_dict() for m in self.metrics()],
             "checks": [c.to_dict() for c in self.checks()],

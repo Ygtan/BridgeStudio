@@ -2067,6 +2067,21 @@ def _surface_vehicle_paragraph(res: SolveResult, n_tabs: int = 1) -> str:
     return txt
 
 
+def _surface_vehicle_state_paragraph(res: SolveResult, n_tabs: int = 1) -> str:
+    """固定横向多目标并发状态小节引言。"""
+    sv = res.surface_vehicle or {}
+    scans = [s for s in (sv.get("state_scans") or [])
+             if s.get("status") == "ok"]
+    cases = "、".join(str(s.get("case", "?")) for s in scans)
+    return (
+        f"以下 {n_tabs} 张表只针对固定横向位置的单车辆/同步并排车队（{cases}）："
+        "在同一车头纵向位置 x 下同时计算全部响应目标，形成真正的并发状态"
+        "向量，不把不同 x 或不同最不利 y 的边际极值拼在一起。横向扫描工况因各"
+        "目标最不利 y 不同、多车道独立纵向分组因各车道最不利 x 不同，均不进入"
+        "本表；可由 surface_state_effect_states 转为完整状态组合输入。"
+    )
+
+
 def _surface_vehicle_error_text(sv: dict[str, Any]) -> str:
     """汇总实际轮位扫描的失败项；成功项仍保留，失败项不补 0。"""
     items: list[str] = []
@@ -2890,13 +2905,31 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                 "② 显式车辆/车道工况不乘隐藏的横向分布系数/车道折减；同一纵向"
                 "车头基准的并排同步车队须由 `merge_lane_cases` 写出每个实际轮位，"
                 "多车道独立纵向分组则逐车道取自身最不利车头位置后线性叠加，"
-                "**不代表同一纵向位置的同步车队，也不保证不同响应分量并发**；"
+                "**不代表同一纵向位置的同步车队，也不保证不同响应分量并发**"
+                "（固定横向单车辆/同步并排在下一小节另给并发状态，横向扫描的"
+                "各目标最不利 y 不同，不并入）；"
                 "③ **不含**有限尺寸轮迹面接触积分、悬架/轮胎接触、车桥耦合"
                 "与动力放大；"
                 "④ 未与 Midas 移动荷载逐值对拍；"
                 "⑤ 本节只展示已算出的移动荷载响应包络、逐车道控制位置与 Tracer 曲线"
                 "（折线连接离散扫描位置，不是连续轨迹积分）；"
                 "**不自动判定承载力、裂缝或正常使用是否合格**。")})
+            _ss_keys = [k for k in tabs
+                        if k == "surface_vehicle_state_table"
+                        or k.startswith("surface_vehicle_state_table_")]
+            if _ss_keys:
+                blocks.append({"type": "h2", "text": "固定横向多目标并发状态"})
+                blocks.append({"type": "p", "text": (
+                    _surface_vehicle_state_paragraph(res, len(_ss_keys)))})
+                for _k in _ss_keys:
+                    blocks.append({"type": "table", "key": _k})
+                    blocks.append({"type": "note",
+                                   "text": tabs[_k].get("note", "")})
+                blocks.append({"type": "note", "text": (
+                    "并发边界：仅固定横向位置的单车辆或同步并排车队在相同车头 x "
+                    "同时计算全部响应目标；横向扫描工况、多车道独立纵向分组及"
+                    "部分目标失败时不生成本表。响应沿用内核单位，不自动判定"
+                    "承载力、裂缝或正常使用是否合格。")})
         _veh_err = _surface_vehicle_error_text(_sv)
         if _veh_err:
             blocks.append({"type": "note", "text": _veh_err})
@@ -2967,6 +3000,10 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     # （逐迭代残差，几十行）都留在文末明细表。
     for key in CAPACITY_TABLE_KEYS:      # 已跟着「承载力计算书」章走
         rest.pop(key, None)
+    for key in list(rest):
+        if key == "surface_vehicle_state_table" \
+                or key.startswith("surface_vehicle_state_table_"):
+            rest.pop(key, None)          # 已跟着「固定横向多目标并发状态」小节走
     if rest:
         blocks.append({"type": "h1", "text": "明细表"})
         for key in rest:

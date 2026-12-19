@@ -35,7 +35,10 @@
 多响应分量并发）。该路径不乘任何隐藏的 ``lane_count/reduction`` 横向分布
 系数。``SurfaceVehicleCase`` 的 ``contact_length_m`` / ``contact_width_m`` /
 ``contact_order`` 默认关闭；启用后按矩形轮迹面做 Gauss-Legendre 积分，
-仍不等于有限元面接触、车桥耦合或 Midas 逐值对拍。
+仍不等于有限元面接触、车桥耦合或 Midas 逐值对拍。固定横向单车辆/同步并排
+且全部目标成功时，``surface_state_effects*`` 可按同一车头 x 组装多目标并发
+状态；横向扫描与独立纵向车道组不做伪并发。逐 x 行最大值从 -inf 起算，
+负影响面 Tracer 不夹到 0。
 """
 
 from __future__ import annotations
@@ -326,7 +329,8 @@ def _scan_surface_patch(
     tracer: list[list[float]] = []
     grid: list[list[float]] = []
     for px in xs:
-        row_best = (0.0, ys[0])
+        # 与 influence_surface_2d.scan_surface 同口径：负响应不得夹到 0。
+        row_best = (-math.inf, ys[0])
         for py in ys:
             total = 0.0
             for load, dx, dy in axles:
@@ -404,6 +408,234 @@ def vehicle_effects(
         res["interpolation"] = "bilinear_on_3d_lane_surface_eta"
         res["scope"] = "actual_axle_wheel_point_loads_no_lateral_distribution_factor"
     return res
+
+
+def _unique_state_components(target_meta: Sequence[Mapping[str, Any]]) -> tuple[
+        list[str], list[dict[str, Any]]]:
+    comps: list[str] = []
+    mapping: list[dict[str, Any]] = []
+    used: set[str] = set()
+    for i, meta in enumerate(target_meta):
+        label = str(meta.get("label") or f"target_{i + 1}")
+        node, dof = meta.get("node"), meta.get("dof")
+        explicit = meta.get("component")
+        if explicit is not None and str(explicit).strip():
+            base = str(explicit).strip()
+            if base in used:
+                raise ValueError(f"并发状态分量名重复：{base!r}")
+            comp = base
+        else:
+            if node is not None and dof is not None:
+                base = f"T{int(node)}_{int(dof)}"
+            else:
+                body = "".join(ch if ch.isalnum() else "_" for ch in label).strip("_")
+                base = "T" + (body or str(i + 1))
+            comp = base
+            k = 2
+            while comp in used:
+                comp = f"{base}_{k}"
+                k += 1
+        used.add(comp)
+        comps.append(comp)
+        mapping.append({"component": comp, "label": label,
+                        "node": node, "dof": dof})
+    return comps, mapping
+
+
+def surface_state_effects_from_effects(
+    effects: Sequence[Mapping[str, Any]],
+    case: SurfaceVehicleCase | Mapping[str, Any],
+    *,
+    target_meta: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """从同一固定横向位置已算出的多目标 Tracer 组装并发状态。
+
+    ``effects`` 每项是 ``vehicle_effects`` 的返回；全部必须为 ``scan_y=False``、
+    同一组纵向车头位置与同一固定 y。只读取已算 Tracer，不重新插值。
+    """
+    obj = (case if isinstance(case, SurfaceVehicleCase)
+           else SurfaceVehicleCase.model_validate(case))
+    if obj.scan_y:
+        raise ValueError("并发状态要求横向位置固定（scan_y=False）；横向扫描时各响应"
+                         "最不利 y 不同，不能拼成同一车辆位置的状态")
+    seq = list(effects)
+    if len(seq) < 2:
+        raise ValueError("多目标并发状态至少需要两个响应目标")
+    if target_meta is not None and len(target_meta) != len(seq):
+        raise ValueError("target_meta 数量必须与 effects 一致")
+    if target_meta is None:
+        target_meta = [{"label": str(e.get("label") or f"T{i + 1}")}
+                       for i, e in enumerate(seq)]
+    for i, eff in enumerate(seq):
+        if not isinstance(eff, Mapping) or eff.get("scan_y") is not False:
+            raise ValueError(f"第 {i + 1} 个效果不是固定横向扫描结果")
+        if len(eff.get("tracer") or []) < 2:
+            raise ValueError(f"第 {i + 1} 个效果 Tracer 点数不足 2")
+    first_tr = list(seq[0]["tracer"])
+    xs = [float(r[0]) for r in first_tr]
+    ys = [float(r[1]) for r in first_tr]
+    if any(b <= a for a, b in zip(xs, xs[1:])):
+        raise ValueError("并发状态 Tracer 纵向位置非递增")
+    if any(not math.isclose(y, ys[0], rel_tol=0.0, abs_tol=1e-9) for y in ys[1:]):
+        raise ValueError("固定横向扫描的 Tracer y 不一致")
+    vals_by_target: list[list[float]] = []
+    for i, eff in enumerate(seq):
+        tr = list(eff["tracer"])
+        if len(tr) != len(xs):
+            raise ValueError(f"第 {i + 1} 个效果 Tracer 点数不一致")
+        for a, b in zip(xs, [float(r[0]) for r in tr]):
+            if not math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12):
+                raise ValueError("多目标 Tracer 纵向扫描位置不一致，不能按位置并发")
+        for a, b in zip(ys, [float(r[1]) for r in tr]):
+            if not math.isclose(a, b, rel_tol=0.0, abs_tol=1e-9):
+                raise ValueError("多目标 Tracer 横向固定位置不一致")
+        vals_by_target.append([float(r[2]) for r in tr])
+    comps, comp_map = _unique_state_components(target_meta)
+    tracer = [
+        [xs[i]] + [vals_by_target[j][i] for j in range(len(seq))]
+        for i in range(len(xs))
+    ]
+    times = [float(r[3]) if len(r) > 3 else
+             (xs[i] / obj.speed_mps if obj.speed_mps > 0.0 else 0.0)
+             for i, r in enumerate(first_tr)]
+    extremes: dict[str, dict[str, float]] = {}
+    for j, comp in enumerate(comps):
+        vals = vals_by_target[j]
+        imin = min(range(len(vals)), key=lambda i: vals[i])
+        imax = max(range(len(vals)), key=lambda i: vals[i])
+        extremes[comp] = {
+            "min": vals[imin], "min_x": xs[imin],
+            "max": vals[imax], "max_x": xs[imax],
+        }
+    out: dict[str, Any] = {
+        "status": "ok",
+        "mode": "synchronous_fixed_lateral_surface_vehicle_state",
+        "simultaneous_positions": True,
+        "direction": obj.direction, "speed_mps": float(obj.speed_mps),
+        "step_x_m": float(obj.step_x_m), "y_fixed_m": float(obj.y_fixed_m),
+        "x_positions": xs, "time_s": times,
+        "components": comps, "component_map": {m["component"]: m for m in comp_map},
+        "target_count": len(seq), "component_count": len(comps),
+        "extremes": extremes, "tracer": tracer,
+        "interpolation": str(seq[0].get("interpolation") or ""),
+        "note": (
+            "同一车头纵向位置 x 与固定横向位置 y 下同时计算全部响应目标，"
+            "不把不同位置或不同最不利 y 的边际极值拼成并发状态；可经 "
+            "surface_state_effect_states 转为 EffectState 进入完整状态组合。"),
+    }
+    if seq[0].get("contact_patch"):
+        out["contact_patch"] = dict(seq[0]["contact_patch"])
+    return out
+
+
+def surface_state_effects(
+    targets: Sequence[Mapping[str, Any]],
+    x_nodes: Sequence[int], y_nodes: Sequence[int],
+    node_xy: Mapping[Any, Any],
+    case: SurfaceVehicleCase | Mapping[str, Any],
+    *,
+    component_names: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """对多目标车行道面与固定横向车辆工况做同位置并发扫描。"""
+    obj = (case if isinstance(case, SurfaceVehicleCase)
+           else SurfaceVehicleCase.model_validate(case))
+    seq = list(targets)
+    if len(seq) < 2:
+        raise ValueError("多目标并发状态至少需要两个响应目标")
+    if obj.scan_y:
+        raise ValueError("并发状态要求横向位置固定（scan_y=False）")
+    effs: list[dict[str, Any]] = []
+    metas: list[dict[str, Any]] = []
+    for i, target in enumerate(seq):
+        if not isinstance(target, Mapping) or not isinstance(
+                target.get("values"), Mapping):
+            raise ValueError(f"第 {i + 1} 个响应目标缺少 values")
+        label = str(target.get("label") or f"target_{i + 1}")
+        effs.append(vehicle_effects(
+            target["values"], x_nodes, y_nodes, node_xy, obj, label=label))
+        metas.append({
+            "label": label, "node": target.get("node"),
+            "dof": target.get("dof"),
+            "component": (component_names or {}).get(label),
+        })
+    return surface_state_effects_from_effects(effs, obj, target_meta=metas)
+
+
+def surface_state_effect_states(
+    state_scan: Mapping[str, Any], *,
+    functional: Mapping[str, float] | None = None,
+    name: str = "F",
+) -> list[Any]:
+    """把已算并发状态转为 ``EffectState`` 列表；可显式施加线性泛函。"""
+    from load_combination import EffectState
+
+    if not isinstance(state_scan, Mapping) or state_scan.get("status") != "ok":
+        raise ValueError("没有成功的并发状态扫描结果")
+    comps = list(state_scan.get("components") or [])
+    tr = list(state_scan.get("tracer") or [])
+    if not comps or not tr or any(len(r) != 1 + len(comps) for r in tr):
+        raise ValueError("并发状态分量/Tracer 结构不一致")
+    coeffs: dict[str, float] | None = None
+    if functional is not None:
+        if not isinstance(functional, Mapping) or not functional:
+            raise ValueError("functional 必须是非空 {分量: 系数} 映射")
+        unknown = sorted(set(functional) - set(comps))
+        if unknown:
+            raise ValueError(f"functional 引用了不存在的分量：{unknown}")
+        coeffs = {}
+        for key, value in functional.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not math.isfinite(float(value)):
+                raise ValueError(f"functional 系数 {key!r} 非有限")
+            coeffs[str(key)] = float(value)
+    out: list[Any] = []
+    seen: set[str] = set()
+    case_name = str(state_scan.get("case") or "VEHICLE")
+    for i, row in enumerate(tr):
+        x = float(row[0])
+        sid = f"{case_name}@x{x:.12g}"
+        if sid in seen:
+            sid = f"{sid}#{i}"
+        seen.add(sid)
+        if coeffs is None:
+            comp_vals = {comp: float(row[j + 1]) for j, comp in enumerate(comps)}
+        else:
+            comp_vals = {name: sum(coeffs.get(comp, 0.0) * float(row[j + 1])
+                                   for j, comp in enumerate(comps))}
+        out.append(EffectState(sid, comp_vals))
+    return out
+
+
+def surface_state_table(state_scan: Mapping[str, Any]) -> dict[str, Any]:
+    """并发状态摘要表物料：每目标一行极值与同一车头 x。"""
+    if not isinstance(state_scan, Mapping) or state_scan.get("status") != "ok":
+        return {}
+    comps = list(state_scan.get("components") or [])
+    ext = dict(state_scan.get("extremes") or {})
+    cmap = dict(state_scan.get("component_map") or {})
+    rows: list[list[Any]] = []
+    for comp in comps:
+        e = ext.get(comp) or {}
+        m = cmap.get(comp) or {}
+        rows.append([
+            state_scan.get("case", "?"), comp, m.get("label", comp),
+            m.get("node", "—"), m.get("dof", "—"),
+            f"{float(e['min']):.6g}", f"{float(e['min_x']):.4g}",
+            f"{float(e['max']):.6g}", f"{float(e['max_x']):.4g}",
+        ])
+    if not rows:
+        return {}
+    return {
+        "title": f"固定横向多目标并发状态（{state_scan.get('case', '?')}）",
+        "headers": ["工况", "状态分量", "响应目标标签", "节点", "DOF",
+                    "最小", "位置 x (m)", "最大", "位置 x (m)"],
+        "rows": rows,
+        "note": (
+            f"横向固定 y={float(state_scan.get('y_fixed_m') or 0.0):g} m，"
+            f"同一车头 x 同时计算 {len(comps)} 个响应目标；数值沿用内核响应单位"
+            "（不同 DOF 可为 m/rad 等，不互相换算），可转为 EffectState 与永久/"
+            "其他作用组合。仅固定横向单车辆/同步并排，不含规范合格判定。"),
+    }
 
 
 def merge_lane_cases(

@@ -583,13 +583,50 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
             "node": target.get("node"), "dof": target.get("dof"),
             "label": label, "results": results,
         })
+    # 固定横向的单车辆/同步并排车队：把全部成功目标在相同车头 x 处组装为
+    # 并发状态。独立纵向车道组/横向扫描不在此硬拼，避免混用不同位置或不同 y。
+    state_scans: list[dict[str, Any]] = []
+    if len(target_results) >= 2 and len(target_results) == len(targets):
+        tmeta = [{"label": tr["label"], "node": tr["node"], "dof": tr["dof"]}
+                 for tr in target_results]
+        for i, c in enumerate(normalized):
+            if c is None:
+                continue
+            kind, obj = c
+            if kind != "single_vehicle" or bool(getattr(obj, "scan_y", True)):
+                continue
+            effs: list[dict[str, Any]] = []
+            all_ok = True
+            for tr in target_results:
+                rec = tr["results"][i]
+                if rec.get("status") != "ok" or not rec.get("effects"):
+                    all_ok = False
+                    break
+                effs.append(rec["effects"])
+            if not all_ok:
+                continue
+            name = case_meta[i]["name"]
+            try:
+                st = surface_load_3d.surface_state_effects_from_effects(
+                    effs, obj, target_meta=tmeta)
+                state_scans.append({"case": name, "case_index": i, **st})
+            except Exception as exc:                 # noqa: BLE001
+                state_scans.append({
+                    "case": name, "case_index": i, "status": "error",
+                    "error": str(exc),
+                })
     status = ("ok" if n_ok and not n_err else
               "partial" if n_ok else "error")
-    res.surface_vehicle = {
+    sv_out: dict[str, Any] = {
         **base, "status": status, "targets": target_results,
         "n_targets": len(target_results), "n_ok": n_ok, "n_error": n_err,
         "errors": errors,
     }
+    if state_scans:
+        sv_out["state_scans"] = state_scans
+        sv_out["n_state_scans"] = sum(
+            1 for s in state_scans if s.get("status") == "ok")
+    res.surface_vehicle = sv_out
     if n_err:
         res.meta.setdefault("notes", []).append(
             f"实际轮位扫描：{n_ok} 项成功，{n_err} 项未完成；"
