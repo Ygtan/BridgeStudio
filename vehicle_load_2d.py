@@ -18,7 +18,10 @@
    不是 Midas 式二维影响面；真正的 2D 网格影响面只在内核探针里，未接主链。
 2. 逐轴荷载按线性叠加；不考虑车–桥耦合、动力冲击、轴重随速度变化。
 3. 响应峰值来自离散步长扫描，步长由用户给定；报告里必须写步长。
-4. Midas 移动荷载端点未接通，不能写成已与 Midas 对拍。
+4. opt-in `contact_length_m` 为沿行驶方向的轴载接触长度，采用
+   Gauss-Legendre 平均影响线（`contact_order` 1~5）；默认 0 仍为点轴载。
+   二维线模型没有横向接触宽度，不能冒充三维轮迹面。
+5. Midas 移动荷载端点未接通，不能写成已与 Midas 对拍。
 """
 
 from __future__ import annotations
@@ -30,11 +33,14 @@ from typing import Any, Iterable
 
 from pydantic import BaseModel, Field, field_validator
 
+from influence_surface_2d import gauss_legendre_rule
+
 SCOPE_NOTE = (
     "车辆列阵为 opt-in 后处理：单位荷载影响线仍由 FEM-Eigen 内核求出，"
     "这里只按用户给定轴重/轴距逐位置线性叠加，给出响应包络与 Tracer。"
     "响应峰值取决于扫描步长；不含车桥耦合、冲击与二维横向影响面，"
-    "Midas 移动荷载端点未验证，不能写成已与 Midas 对拍。"
+    "Midas 移动荷载端点未验证，不能写成已与 Midas 对拍；默认点轴载，"
+    "可用 contact_length_m/contact_order 做沿程接触长度 Gauss-Legendre 平均。"
 )
 
 _RE_HEADER = re.compile(
@@ -60,6 +66,8 @@ class MovingLoadCase2D(BaseModel):
     step_m: float = Field(default=0.5, gt=0.0)
     speed_mps: float = Field(default=0.0, ge=0.0)
     direction: str = "FORWARD"
+    contact_length_m: float = Field(default=0.0, ge=0.0)
+    contact_order: int = Field(default=3, ge=1, le=5)
 
     @field_validator("direction")
     @classmethod
@@ -68,6 +76,14 @@ class MovingLoadCase2D(BaseModel):
         if d not in ("FORWARD", "BACKWARD"):
             raise ValueError(f"移动方向必须是 FORWARD/BACKWARD，收到 {v!r}")
         return d
+
+    @field_validator("contact_length_m")
+    @classmethod
+    def _contact_len(cls, v: float) -> float:
+        x = float(v)
+        if not math.isfinite(x) or x < 0.0:
+            raise ValueError("轴载接触长度 contact_length_m 必须为非负有限数")
+        return x
 
 
 # ---------------------------------------------------------------- 影响线解析
@@ -143,6 +159,27 @@ def eta_at(curve: dict[str, Any], s: float) -> float:
     return ys[-1]
 
 
+def line_patch_average(
+    curve: dict[str, Any], s: float, length_m: float = 0.0, order: int = 3,
+) -> float:
+    """沿 2D 影响线的有限轴载接触长度平均。
+
+    矩形接触区在纵向为 [s-length/2, s+length/2]；使用 order 点
+    Gauss-Legendre 积分，里程外按零响应。length_m<=0 时退化为单点
+    ``eta_at``，不改变既有移动荷载结果。
+    """
+    x = float(length_m)
+    if not math.isfinite(x) or x < 0.0:
+        raise ValueError("轴载接触长度必须为非负有限数")
+    if x == 0.0:
+        return eta_at(curve, float(s))
+    nodes, weights = gauss_legendre_rule(order)
+    total = 0.0
+    for xi, wi in zip(nodes, weights):
+        total += wi * eta_at(curve, float(s) + 0.5 * x * xi)
+    return 0.5 * total
+
+
 # ---------------------------------------------------------------- 车队扫描
 
 
@@ -155,6 +192,7 @@ def moving_load_response(curve: dict[str, Any],
         raise ValueError("影响线里程区间为空")
     axles: list[tuple[float, float]] = [
         (float(a.load), float(a.offset)) for a in case.axles]
+    active_patch = case.contact_length_m > 0.0
     n = int(math.floor((hi - lo) / case.step_m)) + 1
     positions = [lo + i * case.step_m for i in range(n)]
     if positions[-1] < hi - 1e-12:
@@ -166,14 +204,19 @@ def moving_load_response(curve: dict[str, Any],
         total = 0.0
         for load, off in axles:
             pos = s - off if case.direction == "FORWARD" else s + off
-            total += load * eta_at(curve, pos)
+            if active_patch:
+                eta = line_patch_average(
+                    curve, pos, case.contact_length_m, case.contact_order)
+            else:
+                eta = eta_at(curve, pos)
+            total += load * eta
         t = s / case.speed_mps if case.speed_mps > 0.0 else 0.0
         tracer.append([s, t, total])
         if total > best[0]:
             best = (total, s)
         if total < worst[0]:
             worst = (total, s)
-    return {
+    out = {
         "name": case.name, "label": case.label, "direction": case.direction,
         "axles": len(axles), "total_load_N": sum(p for p, _ in axles),
         "step_m": case.step_m, "speed_mps": case.speed_mps,
@@ -183,8 +226,23 @@ def moving_load_response(curve: dict[str, Any],
         "tracer": tracer,
         "note": (f"扫描 {len(tracer)} 个位置，步长 {case.step_m:g} m；"
                  + (f"速度 {case.speed_mps:g} m/s。"
-                    if case.speed_mps > 0.0 else "未给速度，Tracer 时间列为 0。")),
+                    if case.speed_mps > 0.0 else "未给速度，Tracer 时间列为 0。")
+                 + (f"轴载接触长度 {case.contact_length_m:g} m，"
+                    f"{case.contact_order} 点 Gauss-Legendre 平均，里程外零响应。"
+                    if active_patch else "")),
     }
+    if active_patch:
+        out["contact_patch"] = {
+            "active": True,
+            "length_m": float(case.contact_length_m),
+            "order": int(case.contact_order),
+            "samples_per_axle": int(case.contact_order),
+            "quadrature": "gauss_legendre",
+            "outside_influence": "zero_response",
+            "note": "沿 2D 影响线的一维接触长度平均，不含横向接触宽度。",
+        }
+        out["interpolation"] = "gauss_legendre_contact_length_average_on_influence_line"
+    return out
 
 
 def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:

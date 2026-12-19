@@ -46,7 +46,8 @@ from typing import Any, Mapping, Sequence
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from influence_surface_2d import (InfluenceSurface2D, SurfaceAxle,
-                                  SurfaceVehicleCase, _positions, scan_surface)
+                                  SurfaceVehicleCase, _positions,
+                                  gauss_legendre_rule, scan_surface)
 
 
 class SurfaceLaneGroup(BaseModel):
@@ -283,28 +284,6 @@ def surface_from_nodes(
     return InfluenceSurface2D(label=label, x=xs, y=ys, eta=eta)
 
 
-_GL_RULES: dict[int, tuple[tuple[float, ...], tuple[float, ...]]] = {
-    1: ((0.0,), (2.0,)),
-    2: ((-0.5773502691896257, 0.5773502691896257), (1.0, 1.0)),
-    3: ((-0.7745966692414834, 0.0, 0.7745966692414834),
-        (5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0)),
-    4: ((-0.8611363115940526, -0.3399810435848563,
-         0.3399810435848563, 0.8611363115940526),
-        (0.3478548451374538, 0.6521451548625461,
-         0.6521451548625461, 0.3478548451374538)),
-    5: ((-0.9061798459386640, -0.5384693101056831, 0.0,
-         0.5384693101056831, 0.9061798459386640),
-        (0.2369268850561891, 0.4786286704993665, 0.5688888888888889,
-         0.4786286704993665, 0.2369268850561891)),
-}
-
-
-def _gauss_legendre(order: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    if isinstance(order, bool) or not isinstance(order, int) or order not in _GL_RULES:
-        raise ValueError("接触面积分阶数 contact_order 必须为 1~5 的整数")
-    return _GL_RULES[order]
-
-
 def contact_patch_average(
     surface: InfluenceSurface2D, wheel_x: float, wheel_y: float,
     length_m: float, width_m: float, order: int = 3,
@@ -323,7 +302,7 @@ def contact_patch_average(
         return surface.eta_at(float(wheel_x), float(wheel_y))
     if (length_m > 0.0) != (width_m > 0.0):
         raise ValueError("接触面 length_m 与 width_m 必须同时 >0 或同时为 0")
-    nodes, weights = _gauss_legendre(order)
+    nodes, weights = gauss_legendre_rule(order)
     total = 0.0
     for xi, wi in zip(nodes, weights):
         sx = float(wheel_x) + 0.5 * float(length_m) * xi

@@ -5169,3 +5169,22 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仍是规则影响面上的矩形轮迹面后处理积分，不是有限元面接触、连续
      轨迹积分、悬架/轮胎接触或车桥耦合，不构成规范承载力/裂缝合格判定，也
      不等同 Midas 移动荷载逐值对拍。
+
+124. **【阶段 2 第四十六批：2D 车辆列阵有限轴载接触长度（2026-12-19）】**
+
+     为补齐 2D/3D 移动荷载接触长度口径，本轮在 `vehicle_load_2d.MovingLoadCase2D`
+     新增 opt-in `contact_length_m`（沿行驶方向长度 m，默认 0）与
+     `contact_order`（1~5，默认 3）。默认 0 保持原有点轴载逐位置叠加；启用后
+     新增 `line_patch_average()`，复用 `influence_surface_2d.gauss_legendre_rule()`
+     在 `[s−L/2, s+L/2]` 上平均影响线 η，里程外积分点按零响应，不向桥外外推。
+     结果增加 `contact_patch` 与 `interpolation` 元数据并写入包络表说明；工作台
+     `moving_load.cases` JSON 直接构造 `MovingLoadCase2D(**r)` 接收新键。
+
+     验证：三角峰值影响线连续数值积分参考 1.75，点轴载峰值 2.0，order 3/5
+     为 1.78483/1.76379（高阶趋近参考）；真实内核影响线链路保持通过。
+     `cases/verify_vehicle_load_2d.py` 26 → **31/31**；3D 有限轮迹面
+     `verify_surface_vehicle_3d.py` 28/28、`verify_surface_vehicle_pipeline_3d.py`
+     43/43、Midas 移动荷载 58/58、能力矩阵 393/393、主界面 126/126 保持通过。
+
+     边界：2D 只有一维沿程接触长度，不含横向接触宽度、有限元面接触、车桥耦合
+     或 Midas 逐值对拍，不构成规范净空/承载力/裂缝合格判定。

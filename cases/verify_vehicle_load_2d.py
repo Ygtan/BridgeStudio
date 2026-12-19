@@ -99,6 +99,41 @@ def main() -> int:
         lambda: vl.MovingLoadCase2D(name="x", label="E1_M1", direction="SIDE",
                                     axles=[vl.Axle2D(load=1.0)]),
         ValidationError))
+    check("默认 0 接触长度不写 contact_patch，点轴载逐值不变",
+          "contact_patch" not in r1 and abs(r1["max_N"] - 200.0) < 1e-12)
+    check("非法接触长度/积分阶数拒绝",
+          raises(lambda: vl.MovingLoadCase2D(
+              name="x", label="E1_M1", contact_length_m=-0.1,
+              axles=[vl.Axle2D(load=1.0)]), ValidationError)
+          and raises(lambda: vl.MovingLoadCase2D(
+              name="x", label="E1_M1", contact_length_m=0.6,
+              contact_order=6, axles=[vl.Axle2D(load=1.0)]), ValidationError))
+    ref2 = 0.0
+    nsub = 2000
+    for k in range(nsub):
+        ref2 += vl.eta_at(curve, 2.0 + (k + 0.5 - nsub / 2) / nsub) / nsub
+    a3 = vl.line_patch_average(curve, 2.0, 1.0, 3)
+    a5 = vl.line_patch_average(curve, 2.0, 1.0, 5)
+    check("2D 接触长度沿影响线平均：低于点峰值且高阶趋近参考",
+          abs(ref2 - 1.75) < 1e-3 and a3 < 2.0 and a5 < a3
+          and abs(a5 - ref2) < abs(a3 - ref2) < abs(2.0 - ref2),
+          f"ref={ref2:.5f} o3={a3:.5f} o5={a5:.5f}")
+    patched = vl.MovingLoadCase2D(
+        name="patch2d", label="E1_M1", step_m=0.5,
+        contact_length_m=1.0, contact_order=5,
+        axles=[vl.Axle2D(load=100.0)])
+    rp = vl.moving_load_response(curve, patched)
+    check("2D 轴载接触长度扫描峰值/位置/元数据同源",
+          abs(rp["max_N"] - 100.0 * a5) < 1e-10
+          and abs(rp["s_max"] - 2.0) < 1e-12
+          and rp.get("contact_patch", {}).get("active") is True
+          and rp["contact_patch"]["samples_per_axle"] == 5
+          and rp["interpolation"].startswith("gauss_legendre"),
+          f"{rp['max_N']:.6f} vs {100*a5:.6f}")
+    ptab = vl.moving_load_tables({"status": "ok", "cases": [rp]})
+    check("2D 接触长度写入包络表说明且自检通过",
+          "接触长度" in ptab["vehicle_envelope_table"]["rows"][0][-1]
+          and vl.validate_moving_load({"status": "ok", "cases": [rp]}) == [])
 
     # ---- 内核影响线真文件解析 ------------------------------------------
     baseline = (FEM / "tests" / "regression" / "baselines"

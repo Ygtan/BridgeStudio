@@ -167,6 +167,52 @@ def _positions(lo: float, hi: float, step: float) -> list[float]:
     return out
 
 
+_GL_RULES: dict[int, tuple[tuple[float, ...], tuple[float, ...]]] = {
+    1: ((0.0,), (2.0,)),
+    2: ((-0.5773502691896257, 0.5773502691896257), (1.0, 1.0)),
+    3: ((-0.7745966692414834, 0.0, 0.7745966692414834),
+        (5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0)),
+    4: ((-0.8611363115940526, -0.3399810435848563,
+         0.3399810435848563, 0.8611363115940526),
+        (0.3478548451374538, 0.6521451548625461,
+         0.6521451548625461, 0.3478548451374538)),
+    5: ((-0.9061798459386640, -0.5384693101056831, 0.0,
+         0.5384693101056831, 0.9061798459386640),
+        (0.2369268850561891, 0.4786286704993665, 0.5688888888888889,
+         0.4786286704993665, 0.2369268850561891)),
+}
+
+
+def gauss_legendre_rule(order: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """返回 1~5 阶标准区间 [-1,1] 的 Gauss-Legendre 节点与权重。"""
+    if isinstance(order, bool) or not isinstance(order, int) or order not in _GL_RULES:
+        raise ValueError("接触面积分阶数 contact_order 必须为 1~5 的整数")
+    return _GL_RULES[order]
+
+
+_GL_RULES: dict[int, tuple[tuple[float, ...], tuple[float, ...]]] = {
+    1: ((0.0,), (2.0,)),
+    2: ((-0.5773502691896257, 0.5773502691896257), (1.0, 1.0)),
+    3: ((-0.7745966692414834, 0.0, 0.7745966692414834),
+        (5.0 / 9.0, 8.0 / 9.0, 5.0 / 9.0)),
+    4: ((-0.8611363115940526, -0.3399810435848563,
+         0.3399810435848563, 0.8611363115940526),
+        (0.3478548451374538, 0.6521451548625461,
+         0.6521451548625461, 0.3478548451374538)),
+    5: ((-0.9061798459386640, -0.5384693101056831, 0.0,
+         0.5384693101056831, 0.9061798459386640),
+        (0.2369268850561891, 0.4786286704993665, 0.5688888888888889,
+         0.4786286704993665, 0.2369268850561891)),
+}
+
+
+def gauss_legendre_rule(order: int) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """返回 1~5 阶标准区间 [-1,1] 的 Gauss-Legendre 节点与权重。"""
+    if isinstance(order, bool) or not isinstance(order, int) or order not in _GL_RULES:
+        raise ValueError("接触面积分阶数 contact_order 必须为 1~5 的整数")
+    return _GL_RULES[order]
+
+
 def scan_surface(surface: InfluenceSurface2D, case: SurfaceVehicleCase,
                  *, include_grid: bool = False) -> dict[str, Any]:
     """逐位置扫描车队，返回二维包络、控制位置与 Tracer。"""
