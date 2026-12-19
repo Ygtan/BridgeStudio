@@ -5088,3 +5088,30 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：状态表是工程审计与追溯的只读展示，不重算任何损失、不由成桥
      位移反推预应力，不构成规范承载力或裂缝合格判定；`.stage.force/.loss`
      与 3D force/loss 的张拉即时语义保持不变。
+
+121. **【阶段 2 第四十三批：2D/3D 命名作用完整状态组合 Streamlit 主界面入口（2026-12-19）】**
+
+     此前 2D/3D 命名作用组合、JTG 规则模板和同源计算书已具备，但只能经脚本/
+     API/CLI 使用，Streamlit 结果页只显示内置恒载+活载组合。本轮新增
+     `ui_action_combinations.py`：`build_project_payload()` 只接受用户填写的
+     actions 与 rules/rule_template，严禁重复填写 permanent_spec，并自动把当前
+     ModelDoc 模型注入为 `bridgestudio.action_cases_2d/3d` v1 永久基准；
+     `run_from_ui()` 直接复用既有 `run_action_project_2d/3d`，`result_tables()`
+     复用 `action_combination_tables()`，不另写力学。
+
+     `render_panel()` 接入 `app.py` 2D 结果区与 `ui_3d.py` 3D 结果区：提供
+     JSON 编辑、运行按钮、作用/规则/依据/逐截面控制四张同源表、审计 JSON
+     下载及 HTML/DOCX/CSV ZIP/可选 PDF 计算书生成与下载；以 `doc.content_sha256`
+     隐藏过期结果，当前模型不满足一次成桥固定线性 BEAM 边界时给出引擎中文
+     拒绝原因，不静默退回普通恒载组合。
+
+     验证：新增 `cases/verify_action_combination_ui.py` 并接入 `guards.yml`
+     `8d4b/9`，本地 **21/21**（2D/3D 自动注入并由既有加载器回读、5 类非法输入、
+     四表/JSON/并发状态 ID、Streamlit 源码契约、AppTest 实际渲染烟测、真实
+     2D `run_from_ui` live；CI 无 streamlit/内核时跳过对应项，纯离线 18 项
+     仍运行）；`verify_app.py` 126/126、`cases/verify_action_combinations_2d.py`、
+     `cases/verify_action_combinations_3d.py` 与 2D/3D 报告守卫保持通过。
+
+     边界：界面只收集输入和组织已有结果，不扩展组合前提；当前仍不支持
+     施工阶段/徐变/预应力/索/非线性进入命名作用组合，不构成规范承载力或
+     裂缝合格判定。

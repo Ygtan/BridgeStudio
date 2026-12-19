@@ -1191,6 +1191,11 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
     # ---- 荷载组合（梁格才有；斜拉桥内核不出梁内力）----
     _combination_block(res, doc.model)
 
+    # ---- 命名作用完整状态组合（固定线性单阶段 BEAM 前提；不满足时显式拒绝）----
+    from ui_action_combinations import render_panel as _render_action_combos
+
+    _render_action_combos(doc, "3d", state_prefix="ui_ac3d")
+
     # ---- 三维交互视图（报告里的轴测图出自同一份场景）----
     _scene_block(doc, res)
 

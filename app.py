@@ -1327,6 +1327,11 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                             for r in _rows))
         else:
             st.info("成桥态内力为空，无法组合（内核未产出）。")
+        # 命名作用完整状态组合：复用既有 action_combinations_2d 工程链，
+        # 当前模型作永久基准；不满足固定线性非阶段前提时由引擎中文拒绝。
+        from ui_action_combinations import render_panel as _render_action_combos
+
+        _render_action_combos(doc, "2d", state_prefix="ui_ac2d")
         if _modal2d_on:
             from modal_2d import status_text
 
