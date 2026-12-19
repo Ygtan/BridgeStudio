@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -361,7 +362,8 @@ def _tab_dynamic(cfg: dict[str, Any]) -> None:
 def _tab_vehicle(cfg: dict[str, Any]) -> None:
     cases = cfg["moving_load"]["cases"]
     st.caption("影响线标签必须匹配内核输出（如 E1_M1 / D3_2）。"
-               "本工作台只做车队线性叠加，不是二维影响面。")
+               "本工作台只做车队线性叠加，不是二维影响面；接触长度只沿"
+               "2D 影响线纵向积分，不含横向接触宽度。")
     name = st.text_input("工况名", value="TRUCK", key="wb_veh_name")
     label = st.text_input("影响线标签", value="E1_M1", key="wb_veh_label")
     step = st.number_input("扫描步长 (m)", value=0.5, min_value=1e-3,
@@ -370,6 +372,27 @@ def _tab_vehicle(cfg: dict[str, Any]) -> None:
                             min_value=0.0, step=1.0, key="wb_veh_speed")
     direction = st.selectbox("方向", ["FORWARD", "BACKWARD"],
                              key="wb_veh_dir")
+    existing = cases[0] if cases else {}
+    try:
+        contact_len = float(existing.get("contact_length_m", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        contact_len = 0.0
+    if not math.isfinite(contact_len) or contact_len < 0.0:
+        contact_len = 0.0
+    try:
+        contact_order = int(existing.get("contact_order", 3) or 3)
+    except (TypeError, ValueError):
+        contact_order = 3
+    if contact_order not in (1, 2, 3, 4, 5):
+        contact_order = 3
+    contact_len = st.number_input(
+        "轴载接触长度 (m，0=点轴载)", value=contact_len, min_value=0.0,
+        step=0.1, key="wb_veh_contact_len", format="%.3f",
+        help="沿 2D 影响线的有限接触长度；Gauss-Legendre 平均，里程外零响应。")
+    contact_order = st.selectbox(
+        "接触长度积分阶数", [1, 2, 3, 4, 5],
+        index=contact_order - 1, key="wb_veh_contact_order",
+        help="仅 contact_length_m>0 时生效，高阶更接近连续积分。")
     up = st.file_uploader("导入轴列 CSV（load_N,offset_m）", type=["csv"],
                           key="wb_veh_csv")
     axles = cases[0]["axles"] if cases else []
@@ -393,6 +416,8 @@ def _tab_vehicle(cfg: dict[str, Any]) -> None:
             "axles": [{"load": float(a["load"]), "offset": float(a["offset"])}
                       for a in axles],
             "step_m": step, "speed_mps": speed, "direction": direction,
+            "contact_length_m": float(contact_len),
+            "contact_order": int(contact_order),
         }]
     else:
         cfg["moving_load"]["cases"] = []

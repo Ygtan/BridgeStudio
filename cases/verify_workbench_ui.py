@@ -132,11 +132,15 @@ def main() -> int:
         "axles": [{"load": 100000.0, "offset": 0.0},
                   {"load": 100000.0, "offset": 4.0}],
         "step_m": 0.5, "speed_mps": 0.0, "direction": "FORWARD",
+        "contact_length_m": 0.8, "contact_order": 5,
     }]
     cfg2["boundary"]["midas_links"]["elastic_links"] = [{
         "node_i": 1, "node_j": 2, "stiffness": [1e6] + [0.0] * 5}]
     rep2 = wc.apply_config(Holder(b2), cfg2)
     checks.append(("车辆列阵已挂", len(b2.moving_load_cases) == 1))
+    checks.append(("车辆接触长度/积分阶数透传",
+                   b2.moving_load_cases[0].contact_length_m == 0.8
+                   and b2.moving_load_cases[0].contact_order == 5))
     checks.append(("车辆不写 .dat", b2.to_dat() == dat2))
     checks.append(("ELNK 不写 .dat", "ELNK" not in b2.to_dat()))
     checks.append(("ELNK 明确边界", any("无同构" in n for n in rep2["notes"])))
@@ -415,6 +419,11 @@ def main() -> int:
     md_txt = (ROOT / "model_doc.py").read_text(encoding="utf-8")
     checks.append(("data_editor 参数正确", "column_config=columns" in uw_txt
                    and "columns=columns" not in uw_txt))
+    checks.append(("工作台车辆页含接触长度与积分阶数输入",
+                   "wb_veh_contact_len" in uw_txt
+                   and "wb_veh_contact_order" in uw_txt
+                   and "contact_length_m" in uw_txt
+                   and "contact_order" in uw_txt))
     checks.append(("app 渲染高级输入", "ui_workbench.render_inputs(doc)" in app_txt))
     checks.append(("app 应用高级配置", "wc.apply_config(doc, wb_cfg)" in app_txt))
     checks.append(("app 专业结果视图",

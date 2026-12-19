@@ -9,9 +9,10 @@
 ``LOAD_ITEMS``，标准车辆、均布车道荷载、斜交车道与横向优化一律显式拒绝，
 不替用户猜规范谱。单位与 ``POINT_DIST`` 口径必须由调用方显式声明。
 
-结果落到 ``influence_surface_2d.SurfaceVehicleCase``；不写 BridgeSpec、不写
-`.dat`、不改内核。影响面网格本身仍需调用方提供（解析锚点或外部求解器），
-本模块不宣称与 Midas 影响面结果一致。
+结果可落到 ``influence_surface_2d.SurfaceVehicleCase``（3D 实际轮位）或
+``vehicle_load_2d.MovingLoadCase2D``（2D 纵向影响线）；两者都不写 BridgeSpec、
+不写 `.dat`、不改内核。影响面网格/影响线本身仍需调用方提供（解析锚点或外部
+求解器），本模块不宣称与 Midas 影响面或移动荷载结果一致。
 """
 
 from __future__ import annotations
@@ -22,11 +23,12 @@ from typing import Any, Iterable, Mapping, Sequence
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from influence_surface_2d import SurfaceAxle, SurfaceVehicleCase
+from vehicle_load_2d import Axle2D, MovingLoadCase2D
 
 SCOPE_NOTE = (
     "Midas 移动荷载数据口径层只解析官方端点的车辆/车面/工况字段，"
-    "不调用 Midas、不构造 payload、不计算影响面；结果是可 scanning 的"
-    "车队工况，来源与单位由调用方显式声明，不能写成已与 Midas 对拍。"
+    "不调用 Midas、不构造 payload、不计算影响面或影响线；结果是可扫描的"
+    "2D/3D 车队工况，来源与单位由调用方显式声明，不能写成已与 Midas 对拍。"
 )
 
 # 官方 API Manual 索引页登记的端点（仅登记，不调用）
@@ -542,6 +544,200 @@ def build_moving_load_surface_cases(
     names = [str(getattr(x, "name", "") or "") for x in out]
     if len(names) != len(set(names)):
         raise ValueError(f"生成的实际轮位工况名称重复：{sorted(names)}")
+    return out
+
+
+# ------------------------------------------------------------ 2D 线工况
+
+
+def build_line_case(
+    vehicle: MidasVehicle,
+    mcase: MidasMovingLoadCase,
+    *,
+    label: str,
+    direction: str,
+    lane_index: int = 0,
+    step_m: float = 0.5,
+    speed_mps: float = 0.0,
+    contact_length_m: float = 0.0,
+    contact_order: int = 3,
+    name: str | None = None,
+) -> MovingLoadCase2D:
+    """把一条 Midas 车辆×工况映射为单个方向的 2D 纵向车队工况。
+
+    ``MVLDtr`` 只给车道折减系数而不携带 2D 影响线标签或行车方向：``label``
+    必须由调用方显式指定（如 ``E1_M1``），``direction`` 必须显式给
+    ``FORWARD``/``BACKWARD``；双向请用 ``build_line_cases()``。
+    ``lane_index`` 直接索引 ``ITEMS``，有效轴重为
+    ``POINT_LOAD × SCALEFACTOR × ITEMS[lane_index]``。本函数只做单位与数据口径
+    转换，不计算影响线，也不替调用方判断多车道横向布置。
+    """
+    if vehicle.name != mcase.vehicle_name:
+        raise ValueError(
+            f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
+    if isinstance(lane_index, bool) or not isinstance(lane_index, int):
+        raise ValueError("lane_index 必须是整数")
+    if not 0 <= lane_index < len(mcase.factors):
+        raise ValueError("lane_index 越界")
+    scale = float(mcase.scale) * float(mcase.factors[lane_index])
+    if not math.isfinite(scale) or scale <= 0.0:
+        raise ValueError(f"工况 {mcase.name!r} 的有效折减系数非正")
+    chosen = str(direction).strip().upper()
+    if chosen not in ("FORWARD", "BACKWARD"):
+        raise ValueError(
+            "build_line_case 的 direction 必须是 FORWARD/BACKWARD；"
+            "双向展开请调用 build_line_cases()")
+    label_text = str(label).strip() if isinstance(label, str) else ""
+    if not label_text:
+        raise ValueError("2D 影响线标签 label 不能为空")
+    base = str(name if name is not None else mcase.name).strip()
+    if not base:
+        raise ValueError("2D 移动荷载工况名称不能为空")
+    nums = (("step_m", step_m), ("speed_mps", speed_mps),
+            ("contact_length_m", contact_length_m))
+    for key, value in nums:
+        try:
+            finite = math.isfinite(float(value))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"2D 移动荷载参数 {key} 必须为有限数") from exc
+        if not finite:
+            raise ValueError(f"2D 移动荷载参数 {key} 必须为有限数")
+    axles = [Axle2D(load=a.load_N * scale, offset=a.offset_m)
+             for a in vehicle.axles]
+    return MovingLoadCase2D(
+        name=base,
+        label=label_text,
+        axles=axles,
+        step_m=float(step_m),
+        speed_mps=float(speed_mps),
+        direction=chosen,
+        contact_length_m=float(contact_length_m),
+        contact_order=contact_order,
+    )
+
+
+def build_line_cases(
+    vehicle: MidasVehicle,
+    mcase: MidasMovingLoadCase,
+    *,
+    label: str,
+    direction: str,
+    lane_index: int = 0,
+    expand_both: bool = True,
+    step_m: float = 0.5,
+    speed_mps: float = 0.0,
+    contact_length_m: float = 0.0,
+    contact_order: int = 3,
+    name: str | None = None,
+) -> list[MovingLoadCase2D]:
+    """把车辆×工况映射为 2D 线工况列表；``direction=BOTH`` 可展开双向。"""
+    if vehicle.name != mcase.vehicle_name:
+        raise ValueError(
+            f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
+    chosen = str(direction).strip().upper()
+    if chosen not in ("FORWARD", "BACKWARD", "BOTH"):
+        raise ValueError(
+            f"2D 行车方向必须是 FORWARD/BACKWARD/BOTH，收到 {direction!r}")
+    base = str(name if name is not None else mcase.name).strip()
+    if not base:
+        raise ValueError("2D 移动荷载工况名称不能为空")
+    if chosen == "BOTH":
+        if not expand_both:
+            raise ValueError(
+                "direction=BOTH 时必须显式指定单方向或保持 expand_both=True")
+        dirs = [("FORWARD", "_FWD"), ("BACKWARD", "_BWD")]
+    else:
+        dirs = [(chosen, "")]
+    return [
+        build_line_case(
+            vehicle,
+            mcase,
+            label=label,
+            direction=d,
+            lane_index=lane_index,
+            step_m=step_m,
+            speed_mps=speed_mps,
+            contact_length_m=contact_length_m,
+            contact_order=contact_order,
+            name=f"{base}{suffix}",
+        )
+        for d, suffix in dirs
+    ]
+
+
+def build_moving_load_line_cases(
+    vehicles: Sequence[MidasVehicle],
+    mcases: Sequence[MidasMovingLoadCase],
+    *,
+    direction: str,
+    label: str | None = None,
+    labels_by_case: Mapping[str, str] | None = None,
+    lane_index: int = 0,
+    expand_both: bool = True,
+    step_m: float = 0.5,
+    speed_mps: float = 0.0,
+    contact_length_m: float = 0.0,
+    contact_order: int = 3,
+    name: str | None = None,
+) -> list[MovingLoadCase2D]:
+    """按名称批量解析 Midas 车辆/工况并转为 2D 线工况。
+
+    ``label`` 作为所有工况的公共影响线标签；``labels_by_case`` 为按 Midas
+    工况名指定不同标签（例如同一车队扫 E1_M1 / D3_2 两条响应）。两者都不给或
+    某工况解析不到标签时显式拒绝，绝不猜内核标签。方向不由 MVLDtr 推断，
+    必须由调用方显式给 FORWARD/BACKWARD/BOTH；BOTH 默认展开并加
+    ``_FWD/_BWD`` 后缀。2D 单线模型每次只选一个 ``lane_index``，多车道横向
+    联合受力应使用 3D 实际轮位入口。
+    """
+    cases = list(mcases)
+    if not cases:
+        raise ValueError("mcases 至少需要一个 MidasMovingLoadCase")
+    vmap = _index_unique(vehicles, "车辆")
+    cmap = _index_unique(cases, "移动荷载工况")
+    common_label: str | None = None
+    if label is not None:
+        common_label = label.strip() if isinstance(label, str) else ""
+        if not common_label:
+            raise ValueError("2D 公共影响线标签 label 不能为空")
+    mapping: dict[str, str] = {}
+    if labels_by_case is not None:
+        if not isinstance(labels_by_case, Mapping):
+            raise ValueError("labels_by_case 必须是 {工况名: 影响线标签}")
+        unknown = sorted(set(labels_by_case) - set(cmap))
+        if unknown:
+            raise ValueError(f"labels_by_case 引用了不存在的工况：{unknown}")
+        for key, value in labels_by_case.items():
+            text = str(value).strip() if isinstance(value, str) else ""
+            if not text:
+                raise ValueError(f"工况 {key!r} 的 2D 影响线标签不能为空")
+            mapping[str(key)] = text
+    if common_label is None and not mapping:
+        raise ValueError("必须给公共 label 或 labels_by_case")
+    out: list[MovingLoadCase2D] = []
+    for mcase in cases:
+        veh = vmap.get(mcase.vehicle_name)
+        if veh is None:
+            raise ValueError(
+                f"工况 {mcase.name!r} 引用了不存在的车辆 {mcase.vehicle_name!r}")
+        selected = mapping.get(mcase.name, common_label)
+        if selected is None:
+            raise ValueError(f"工况 {mcase.name!r} 未提供 2D 影响线标签")
+        out.extend(build_line_cases(
+            veh,
+            mcase,
+            label=selected,
+            direction=direction,
+            lane_index=lane_index,
+            expand_both=expand_both,
+            step_m=step_m,
+            speed_mps=speed_mps,
+            contact_length_m=contact_length_m,
+            contact_order=contact_order,
+            name=name,
+        ))
+    names = [str(c.name) for c in out]
+    if len(names) != len(set(names)):
+        raise ValueError(f"生成的 2D 移动荷载工况名称重复：{sorted(names)}")
     return out
 
 

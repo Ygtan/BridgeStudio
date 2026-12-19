@@ -21,7 +21,8 @@
 4. opt-in `contact_length_m` 为沿行驶方向的轴载接触长度，采用
    Gauss-Legendre 平均影响线（`contact_order` 1~5）；默认 0 仍为点轴载。
    二维线模型没有横向接触宽度，不能冒充三维轮迹面。
-5. Midas 移动荷载端点未接通，不能写成已与 Midas 对拍。
+5. Midas 车辆/工况可由 ``midas_moving_load_transfer`` 转成线工况；本模块
+   不调用 Midas API，数据口径转换不等于已与 Midas 结果逐值对拍。
 """
 
 from __future__ import annotations
@@ -39,7 +40,8 @@ SCOPE_NOTE = (
     "车辆列阵为 opt-in 后处理：单位荷载影响线仍由 FEM-Eigen 内核求出，"
     "这里只按用户给定轴重/轴距逐位置线性叠加，给出响应包络与 Tracer。"
     "响应峰值取决于扫描步长；不含车桥耦合、冲击与二维横向影响面，"
-    "Midas 移动荷载端点未验证，不能写成已与 Midas 对拍；默认点轴载，"
+    "Midas 移动荷载端点未验证（仅支持数据口径转换，不能写成已与 Midas 对拍）；"
+    "默认点轴载，"
     "可用 contact_length_m/contact_order 做沿程接触长度 Gauss-Legendre 平均。"
 )
 

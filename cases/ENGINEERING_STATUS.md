@@ -5188,3 +5188,27 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：2D 只有一维沿程接触长度，不含横向接触宽度、有限元面接触、车桥耦合
      或 Midas 逐值对拍，不构成规范净空/承载力/裂缝合格判定。
+
+125. **【阶段 2 第四十七批：Midas 移动荷载批量转换为 2D 纵向工况（2026-12-19）】**
+
+     承接第三十三批 Midas 数据口径层与第四十六批 2D 接触长度，本轮补齐
+     Midas 车辆/工况到 2D `MovingLoadCase2D` 的批量转换入口：
+     `build_line_case()` 转换单方向单车况，`build_line_cases()` 支持
+     `direction=BOTH` 展开为 `_FWD/_BWD`，`build_moving_load_line_cases()`
+     按名称批量解析 `MidasVehicle` / `MidasMovingLoadCase` 并用公共 `label`
+     或 `labels_by_case` 显式绑定 2D 影响线响应标签。
+
+     有效轴重按 `POINT_LOAD × SCALEFACTOR × ITEMS[lane_index]` 计算；
+     `step_m`、`speed_mps`、`contact_length_m`、`contact_order` 透传。
+     `MVLDtr` 不含影响线标签与方向、`LLAN` 方向未解析，因此两者必须显式给；
+     未知车辆、越界车道、零折减、空标签、未知映射键与重复生成名均中文拒绝。
+     工作台 2D 车辆页新增接触长度与积分阶数输入，生成工况可经
+     `workbench_config` JSON 往返且不写 `.dat`。
+
+     验证：`cases/verify_midas_moving_load.py` 58 → **68/68**（含合成三角
+     影响线 180 N 端到端、接触长度改变 Tracer、JSON 往返及负例）；
+     `cases/verify_vehicle_load_2d.py` 31/31、`cases/verify_workbench_ui.py`
+     69 → **71/71**、`cases/verify_surface_vehicle_3d.py` 28/28 保持通过。
+
+     边界：仍是数据口径转换，不调用 Midas API、不计算影响线、不解析 `LLAN`
+     方向、不做 2D 多车道联合横向布置，不宣称与 Midas 移动荷载逐值对拍。

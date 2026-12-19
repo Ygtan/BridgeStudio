@@ -266,7 +266,7 @@ jobs:
       - name: 8v/9 Midas 动力数据口径守卫（端点名 + 单位 + 解析锚点）
         run: python cases/verify_midas_dynamic_transfer.py
 
-      - name: 8w/9 Midas 移动荷载、3D 实际轮位批量转换与二维影响面守卫（端点 + 单位 + 退化一致性）
+      - name: 8w/9 Midas 移动荷载、2D 线工况/3D 实际轮位批量转换与二维影响面守卫（端点 + 单位 + 退化一致性）
         run: python cases/verify_midas_moving_load.py
 
       - name: 8x/9 板单元二维影响面守卫（协调板 + Navier + 互等 + SINF）

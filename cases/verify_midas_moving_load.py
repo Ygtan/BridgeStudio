@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""G05 Midas 移动荷载数据口径层 + 2D 影响面守卫（离线）。
+"""G05 Midas 车辆/工况 → 2D/3D 车队与二维影响面守卫（离线）。
 
 检查官方端点登记、显式单位/间距口径、轴列与车面解析、二维插值与退化一致性、
 负例拒绝、默认零污染；``out/midas_moving_load_result.json`` 存在时锁定解析
@@ -12,6 +12,7 @@ import json
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -23,6 +24,7 @@ import influence_surface_2d as is2  # noqa: E402
 import midas_moving_load_transfer as mm  # noqa: E402
 import surface_load_3d as SL  # noqa: E402
 import vehicle_load_2d as vl  # noqa: E402
+import workbench_config as wc  # noqa: E402
 
 EVIDENCE = ROOT / "out" / "midas_moving_load_result.json"
 LIVE = ROOT / "midas_compare_moving_load.py"
@@ -213,6 +215,119 @@ def main() -> int:
                    and ind_m.get("simultaneous_positions") is False
                    and close(ind_m["max_N"], 190.0)
                    and close(eff_m["max_N"], 100.0)))
+
+    # ---- Midas → 2D 纵向影响线工况 ------------------------------------
+    line_fwd = mm.build_line_case(
+        veh, mcase, label="E1_M1", direction="FORWARD", lane_index=1,
+        step_m=0.25, speed_mps=10.0, contact_length_m=1.0, contact_order=5)
+    checks.append(("2D 单工况：轴载/折减/步长/速度/接触长度透传",
+                   line_fwd.name == "C" and line_fwd.label == "E1_M1"
+                   and line_fwd.direction == "FORWARD"
+                   and [a.load for a in line_fwd.axles] == [90.0, 90.0]
+                   and [a.offset for a in line_fwd.axles] == [0.0, 2.0]
+                   and close(line_fwd.step_m, 0.25)
+                   and close(line_fwd.speed_mps, 10.0)
+                   and close(line_fwd.contact_length_m, 1.0)
+                   and line_fwd.contact_order == 5))
+    both2 = mm.build_line_cases(
+        veh, mcase, label="E1_M1", direction="BOTH", lane_index=1)
+    checks.append(("2D BOTH 展开双向并加 _FWD/_BWD 后缀",
+                   [c.name for c in both2] == ["C_FWD", "C_BWD"]
+                   and [c.direction for c in both2]
+                   == ["FORWARD", "BACKWARD"]
+                   and all([a.load for a in c.axles] == [90.0, 90.0]
+                           for c in both2)))
+    batch2 = mm.build_moving_load_line_cases(
+        [veh], [mcase], label="E1_M1", direction="BOTH", lane_index=1)
+    checks.append(("2D 批量入口与单车入口一致",
+                   [c.model_dump() for c in batch2]
+                   == [c.model_dump() for c in both2]))
+    mcase2 = mcase.model_copy(update={"name": "C2"})
+    mapped = mm.build_moving_load_line_cases(
+        [veh], [mcase, mcase2], direction="FORWARD", label="E1_M1",
+        labels_by_case={"C": "D3_2"})
+    checks.append(("2D labels_by_case 覆盖单工况、公共 label 兜底其余工况",
+                   [(c.name, c.label) for c in mapped]
+                   == [("C", "D3_2"), ("C2", "E1_M1")]))
+    curve2 = {"kind": "FORCE", "meta": {},
+              "s": [0.0, 1.0, 2.0, 3.0, 4.0],
+              "eta": [0.0, 1.0, 2.0, 1.0, 0.0],
+              "max": 2.0, "min": 0.0, "smax": 2.0, "smin": 0.0}
+    direct2 = vl.MovingLoadCase2D(
+        name="C_FWD", label="E1_M1", step_m=0.5, direction="FORWARD",
+        axles=[vl.Axle2D(load=90.0), vl.Axle2D(load=90.0, offset=2.0)])
+    r_auto = vl.moving_load_response(curve2, batch2[0])
+    r_manual = vl.moving_load_response(curve2, direct2)
+    checks.append(("Midas→2D 扫描端到端：峰值 180 N 且与手建工况逐值一致",
+                   close(r_auto["max_N"], 180.0)
+                   and r_auto["tracer"] == r_manual["tracer"]))
+    r_patch = vl.moving_load_response(curve2, line_fwd)
+    r_point = vl.moving_load_response(
+        curve2, line_fwd.model_copy(update={"contact_length_m": 0.0}))
+    checks.append(("Midas→2D 接触长度进入扫描元数据并实际改变 Tracer",
+                   r_patch.get("contact_patch", {}).get("active") is True
+                   and r_patch["contact_patch"]["order"] == 5
+                   and r_patch["s_max"] != r_point["s_max"]
+                   and vl.validate_moving_load(
+                       {"status": "ok", "cases": [r_patch]}) == []))
+    from nl_parser import parse_full
+    from nl_to_bridge import model_spec_to_bridge
+    wb_notes: list[str] = []
+    wb_model, _ = model_spec_to_bridge(parse_full(
+        "40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 车道荷载", wb_notes), notes=wb_notes)
+    wb_dat = wb_model.to_dat()
+    wb_cfg = wc.default_config()
+    wb_cfg["moving_load"]["cases"] = [
+        c.model_dump(mode="json") for c in batch2]
+    wb_rep = wc.apply_config(SimpleNamespace(model=wb_model), wb_cfg)
+    checks.append(("Midas→2D 工况经工作台 JSON 往返且不写 .dat",
+                   not wb_rep["errors"]
+                   and [c.name for c in wb_model.moving_load_cases]
+                   == ["C_FWD", "C_BWD"]
+                   and wb_model.moving_load_cases[0].contact_length_m == 0.0
+                   and wb_model.to_dat() == wb_dat))
+    checks.append(("2D 入口拒绝未知/缺失方向、越界车道与零折减",
+                   rejects(lambda: mm.build_line_case(
+                       veh, mcase, label="E1_M1", direction="SIDE"))
+                   and rejects(lambda: mm.build_line_case(
+                       veh, mcase, label="E1_M1", direction="BOTH"))
+                   and rejects(lambda: mm.build_line_case(
+                       veh, mcase, label="E1_M1", direction="FORWARD",
+                       lane_index=3))
+                   and rejects(lambda: mm.build_line_case(
+                       veh, mcase.model_copy(update={"factors": [1.0, 0.0, 0.0]}),
+                       label="E1_M1", direction="FORWARD", lane_index=1))
+                   and rejects(lambda: mm.build_line_case(
+                       veh, mcase, label="E1_M1", direction="FORWARD",
+                       lane_index=True))))
+    checks.append(("2D 批量入口拒绝空标签/未知车辆/未知标签映射与重名",
+                   rejects(lambda: mm.build_line_case(
+                       veh, mcase, label=" ", direction="FORWARD"))
+                   and rejects(lambda: mm.build_moving_load_line_cases(
+                       [veh], [mcase], direction="FORWARD"))
+                   and rejects(lambda: mm.build_moving_load_line_cases(
+                       [veh], [], label="E1_M1", direction="FORWARD"))
+                   and rejects(lambda: mm.build_moving_load_line_cases(
+                       [veh, veh], [mcase], label="E1_M1", direction="FORWARD"))
+                   and rejects(lambda: mm.build_moving_load_line_cases(
+                       [veh], [mcase, mcase2], label="E1_M1", direction="FORWARD",
+                       labels_by_case={"NO": "E1_M1"}))
+                   and rejects(lambda: mm.build_moving_load_line_cases(
+                       [veh], [mcase], direction="FORWARD",
+                       labels_by_case={"NO": "E1_M1"}))
+                   and rejects(lambda: mm.build_moving_load_line_cases(
+                       [veh], [mcase, mcase2], label="E1_M1", direction="BOTH",
+                       name="DUP"))
+                   and rejects(lambda: mm.build_moving_load_line_cases(
+                       [veh], [mcase], label="E1_M1", direction="BOTH",
+                       expand_both=False))))
+    checks.append(("2D 入口拒绝未知车辆与非有限接触长度",
+                   rejects(lambda: mm.build_line_case(
+                       veh.model_copy(update={"name": "X"}), mcase,
+                       label="E1_M1", direction="FORWARD"))
+                   and rejects(lambda: mm.build_line_case(
+                       veh, mcase, label="E1_M1", direction="FORWARD",
+                       contact_length_m=float("inf")))))
 
     # ---- 负例 ----
     checks.append(("标准车辆拒绝", rejects(lambda: mm.parse_vehicles({
