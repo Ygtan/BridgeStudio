@@ -470,6 +470,7 @@ class PrestressLoss2D(BaseModel):
     c_t0: float = 0.0       # 加载/传力锚固龄期 t0（d）
     c_ts: float = 0.0       # 收缩开始龄期 ts（d）
     c_t: float = 0.0        # 计算考虑龄期 t（d）
+    final_effective: bool = False  # opt-in FINAL=1：后期损失也进入有效预应力比
 
     def to_dat(self, table_id: int) -> str:
         """输出 `*PRESTRESS_LOSS` 的一行；键名与 2D / 3D 共用解析器一致。
@@ -497,6 +498,8 @@ class PrestressLoss2D(BaseModel):
                 ("C_RH", self.c_rh), ("C_H", self.c_h), ("C_T0", self.c_t0),
                 ("C_TS", self.c_ts), ("C_T", self.c_t),
             ])
+        if self.final_effective:
+            kv.append(("FINAL", 1))
         return f"{table_id} " + " ".join(
             f"{key}={value:.6g}" if isinstance(value, float) else f"{key}={value}"
             for key, value in kv)

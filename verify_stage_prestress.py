@@ -303,6 +303,14 @@ def offline_loss() -> None:
     t = doc.build().model.to_dat()
     check("界面 JSON 生成表 + LOSSREF",
           "*PRESTRESS_LOSS" in t and "LOSSREF=1" in t, "")
+    check("3D 默认损失表不写 FINAL", "FINAL=" not in t, "")
+    p_fin = dict(p)
+    p_fin["loss_json"] = json.dumps({
+        **_loss_table().model_dump(), "final_effective": True})
+    doc_fin = ModelDoc("beam", p_fin, dimension="3d")
+    check("3D final_effective 校验通过并写 FINAL=1",
+          doc_fin.validate() == [] and "FINAL=1" in doc_fin.to_dat(),
+          "；".join(doc_fin.validate())[:70])
     check("界面 JSON 参数校验通过", doc.validate() == [], str(doc.validate()))
     p2 = dict(p); p2["loss_json"] = "{bad"
     check("界面非法 JSON 给中文提示",
@@ -331,6 +339,21 @@ def online_loss() -> None:
     pe = raw.get("stage_prestress", {}).get((1, 1), {}).get("Pe", 0.0)
     check("Pe = P·(σpe/σcon)",
           abs(pe - 1.0e6 * want["RATIO"]) < 1.0, f"Pe={pe}")
+    m_fin = _loss_model()
+    m_fin.prestress_losses[1].final_effective = True
+    raw_fin = solve_3d(m_fin, out_dir="out/verify_prestress",
+                       dat_name="loss3d_final.dat")
+    got_fin = raw_fin.get("stage_prestress_loss", {}).get((1, 1), {})
+    final_spe = want["SPE"] - want["SL3"] - want["SL5"] - want["SL6"]
+    final_ratio = final_spe / 1395e6
+    pe_fin = raw_fin.get("stage_prestress", {}).get((1, 1), {}).get("Pe", 0.0)
+    check("3D FINAL=1 SPE/RATIO 含 σl3/σl5/σl6",
+          abs(got_fin.get("SPE", 0.0) - final_spe) < 1.0
+          and abs(got_fin.get("RATIO", 0.0) - final_ratio) < 1e-9,
+          f"SPE={got_fin.get('SPE')} RATIO={got_fin.get('RATIO')}")
+    check("3D FINAL=1 Pe=P·最终有效比",
+          abs(pe_fin - 1.0e6 * final_ratio) < 1.0,
+          f"Pe={pe_fin}")
 
     import solver_3d
     res = solver_3d.solve(m, out_dir="out/verify_prestress", kind="grillage3d")

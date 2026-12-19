@@ -4950,3 +4950,30 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：结果层仅整理内核已算出的 RATIO/SPE 与模型输入；不重算损失、不反推
      位移、不建立真实钢束单元，仍不替代逐阶段时变损失、规范承载力或裂缝验算。
+
+117. **【阶段 2 第三十九批：FINAL=1 最终有效预应力 opt-in（2026-12-19）】**
+
+     此前 `*PRESTRESS_LOSS` + `LOSSREF=` 的 `SPE/RATIO` 只表示传力锚固应力
+     （σcon−σl1−σl2−σl4 或先张 σcon−σl2），σl3/σl5/σl6 明确为不进 Pe 的
+     后期损失。本轮在 FEM-Eigen 共用 `prestress_loss.hpp::PrestressLossInput`
+     新增 `finalEffective`（解析 `FINAL=0/1`，默认 0）：`FINAL=1` 时在传力
+     锚固应力上扣 σl3/σl5/σl6，`sigmaPe` 与 `effectivePrestressRatio` 改报
+     最终有效量；若扣后 ≤0 显式抛错。默认 `FINAL=0` 的 σl1~σl6/SPE/RATIO
+     与既有 `.dat` 逐位不变。
+
+     BridgeStudio 的 `bridge_spec.PrestressLoss2D` 与
+     `model_spec_3d.PrestressLoss3D` 新增 `final_effective: bool=False`，仅
+     启用时在 `*PRESTRESS_LOSS` 行尾追加 `FINAL=1`；2D/3D 面板 JSON 的未知键
+     校验自动接受该字段。LOSSREF 的等效预加力、分项损失段、σl2(x) 与 PSC
+     信息表都自动消费最终 `RATIO/Pe`，无需另写口径。
+
+     验证：FEM `test_2d` 139 → **141/141**（新增 FINAL=1 最终应力/有效比闭式
+     检查）；`verify_prestress_loss_2d.py` 328 → **331/331**（2D FINAL=1 真实
+     求解 SPE=975.98 MPa、RATIO=0.699628，PSC 表 Pe=1366.4 kN、σpe=975.98 MPa、
+     伸长量 60.79 mm，默认 0 仍为 1144.99 MPa/0.820783/65.13 mm）；
+     `verify_stage_prestress.py` 98 → **102/102**（3D 阶段 FINAL=1 同值
+     SPE=975.98 MPa、RATIO=0.699628、Pe=699.628 kN；默认不写 FINAL，启用写
+     FINAL=1）。两仓共同验证：2D/3D 一致、独立闭式解对拍通过，默认零污染。
+
+     边界：FINAL=1 按给定表值一次性计入后期损失，不等于逐阶段时变损失演化、
+     真实钢束单元协同或规范承载力/裂缝合格判定；仅显式启用后改变有效比。

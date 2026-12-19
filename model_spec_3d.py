@@ -511,6 +511,7 @@ class PrestressLoss3D(BaseModel):
     c_t0: float = 0.0                       # 加载龄期 t0（d）
     c_ts: float = 0.0                       # 收缩开始龄期 ts（d）
     c_t: float = 0.0                        # 计算龄期 t（d）
+    final_effective: bool = False            # opt-in FINAL=1：后期损失也进入有效预应力比
 
     def to_dat(self, table_id: int) -> str:
         """输出内核 `*PRESTRESS_LOSS` 的一行。
@@ -538,6 +539,8 @@ class PrestressLoss3D(BaseModel):
                 ("C_RH", self.c_rh), ("C_H", self.c_h), ("C_T0", self.c_t0),
                 ("C_TS", self.c_ts), ("C_T", self.c_t),
             ])
+        if self.final_effective:
+            kv.append(("FINAL", 1))
         return f"{table_id} " + " ".join(f"{k}={fmt(v)}" for k, v in kv)
 
 

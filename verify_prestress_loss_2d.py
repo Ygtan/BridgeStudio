@@ -888,6 +888,10 @@ def equiv_psc_contract() -> None:
     check("Solve2DResult 默认 EQUIV PSC 为 not_requested",
           Solve2DResult().prestress_equiv_psc.get("status") == "not_requested"
           and not Solve2DResult().prestress_equiv_psc_tables())
+    line0 = PrestressLoss2D(**CFG).to_dat(1)
+    line_fin = PrestressLoss2D(**{**CFG, "final_effective": True}).to_dat(1)
+    check("PrestressLoss2D final_effective 仅显式追加 FINAL=1",
+          "FINAL=" not in line0 and line_fin.endswith(" FINAL=1"))
     spec = build_beam_bridge(span=10.0, n_spans=1, n_elem=4,
                              udl_kN=0.0, gravity=0.0)
     spec.prestress_losses = {1: PrestressLoss2D(**CFG)}
@@ -962,6 +966,27 @@ def equiv_psc_contract() -> None:
         check("默认不请求 loss_detail 不生成 EQUIV PSC 表",
               rd.prestress_equiv_psc.get("status") == "not_requested"
               and not rd.prestress_equiv_psc_tables())
+        # FINAL=1：把 σl3/σl5/σl6 也计入最终有效预应力比，默认路径不变。
+        o = oracle(CFG)
+        final_spe = o["SPE"] - o["SL3"] - o["SL5"] - o["SL6"]
+        final_ratio = final_spe / CFG["sigma_con"]
+        spec_fin = spec.model_copy(deep=True)
+        spec_fin.prestress_losses = {
+            1: PrestressLoss2D(**{**CFG, "final_effective": True})}
+        r_fin = solve_2d(spec_fin, out_dir=OUT / "equiv_psc_final",
+                         dat_name="equiv_psc_final.dat", loss_detail=True)
+        row_fin = (r_fin.prestress_loss.get("rows") or [{}])[0]
+        psc_fin = (r_fin.prestress_equiv_psc_tables().get(
+            "prestress_equiv_psc_table") or {}).get("rows", [[""]])[0]
+        check("2D FINAL=1 内核 SPE/RATIO 含后期损失",
+              abs(float(row_fin.get("SPE", 0.0)) - final_spe) < 1.0
+              and abs(float(row_fin.get("RATIO", 0.0)) - final_ratio) < 1e-9,
+              str(row_fin)[:120])
+        check("2D FINAL=1 派生 PSC 表按最终有效预加力",
+              r_fin.prestress_equiv_psc.get("status") == "ok"
+              and abs(float(psc_fin[3]) - p_n * final_ratio / 1e3) < 0.05
+              and abs(float(psc_fin[4]) - final_spe / 1e6) < 0.05,
+              str(psc_fin)[:140])
 
 
 def main() -> int:
