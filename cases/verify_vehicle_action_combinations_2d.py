@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import math
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -197,19 +198,20 @@ def offline_checks() -> None:
           and len(rep.tables) == 4 and rep.kind == "2d_action_combination"
           and all(b.get("key") in rep.tables for b in rep.blocks
                   if b.get("type") == "table"))
-    check("未知作用 key/不存在截面/空状态/作用截面不一致均拒绝",
-          raises(lambda: AC.solve_action_combinations_2d(
-              spec, actions, rules, tempfile.gettempdir(),
-              vehicle_action_states={"NOPE": q_states["Q"]}),
-              AC.ActionCombinationError, "没有对应")
-          and raises(lambda: AC.solve_action_combinations_2d(
-              spec, actions, rules, tempfile.gettempdir(),
-              vehicle_action_states={"Q": {(99, "i"): q_states["Q"][sec]}}),
-              AC.ActionCombinationError, "没有的 BEAM")
-          and raises(lambda: AC.solve_action_combinations_2d(
-              spec, actions, rules, tempfile.gettempdir(),
-              vehicle_action_states={"Q": {sec: []}}),
-              AC.ActionCombinationError, "至少需要一个"))
+    with tempfile.TemporaryDirectory(prefix="bs_veh_ac_neg_") as neg_td:
+        check("未知作用 key/不存在截面/空状态/作用截面不一致均拒绝",
+              raises(lambda: AC.solve_action_combinations_2d(
+                  spec, actions, rules, neg_td,
+                  vehicle_action_states={"NOPE": q_states["Q"]}),
+                  AC.ActionCombinationError, "没有对应")
+              and raises(lambda: AC.solve_action_combinations_2d(
+                  spec, actions, rules, neg_td,
+                  vehicle_action_states={"Q": {(99, "i"): q_states["Q"][sec]}}),
+                  AC.ActionCombinationError, "没有的 BEAM")
+              and raises(lambda: AC.solve_action_combinations_2d(
+                  spec, actions, rules, neg_td,
+                  vehicle_action_states={"Q": {sec: []}}),
+                  AC.ActionCombinationError, "至少需要一个"))
     # 两个覆盖作用给出不同截面集合 → 在组合前拒绝，避免某截面被补零。
     two_actions = [
         AC.LiveLoadAction2D(key="Q1", impact_mode="exclude"),
@@ -223,15 +225,16 @@ def offline_checks() -> None:
     q2_states = {(3, "i"): [EffectState(
         s.state_id, dict(s.components)) for s in q_states["Q"][sec]]}
     orig_solve = AC._solve_variant
-    try:
-        AC._solve_variant = _fake_solve
-        mismatch_rejected = raises(
-            lambda: AC.solve_action_combinations_2d(
-                spec, two_actions, two_rules, tempfile.gettempdir(),
-                vehicle_action_states={"Q1": q_states["Q"], "Q2": q2_states}),
-            AC.ActionCombinationError, "截面集合必须一致")
-    finally:
-        AC._solve_variant = orig_solve
+    with tempfile.TemporaryDirectory(prefix="bs_veh_ac_scope_") as scope_td:
+        try:
+            AC._solve_variant = _fake_solve
+            mismatch_rejected = raises(
+                lambda: AC.solve_action_combinations_2d(
+                    spec, two_actions, two_rules, scope_td,
+                    vehicle_action_states={"Q1": q_states["Q"], "Q2": q2_states}),
+                AC.ActionCombinationError, "截面集合必须一致")
+        finally:
+            AC._solve_variant = orig_solve
     check("两个预计算车辆作用截面集合不同时显式拒绝", mismatch_rejected)
 
 
@@ -319,13 +322,37 @@ def real_fem_checks() -> None:
                       if r[0] == "Q"))
 
 
+def _write_step_summary(extra: str = "") -> None:
+    """在 GitHub Actions 中把逐项结果写入 check-run summary（不依赖管理员日志权限）。"""
+    dest = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not dest:
+        return
+    lines = ["## 2D 实际车辆完整状态 → 命名作用组合守卫", ""]
+    for name, ok, detail in CHECKS:
+        lines.append(f"- {'PASS' if ok else 'FAIL'} {name}" +
+                     (f" — {detail}" if detail else ""))
+    if extra:
+        lines.extend(["", "```", extra, "```"])
+    with open(dest, "a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
 def main() -> int:
     print("2D 实际车辆完整状态 → 命名作用组合守卫")
-    offline_checks()
-    real_fem_checks()
+    try:
+        offline_checks()
+        real_fem_checks()
+    except Exception as exc:                       # noqa: BLE001
+        import traceback
+        tb = traceback.format_exc()
+        print(tb)
+        check("守卫执行未抛出未处理异常", False, f"{type(exc).__name__}: {exc}")
+        _write_step_summary(tb)
+        return 1
     bad = [n for n, ok, _ in CHECKS if not ok]
     print(f"\n汇总: {len(CHECKS) - len(bad)}/{len(CHECKS)} 通过"
           + (f"；失败: {bad}" if bad else ""))
+    _write_step_summary()
     return 1 if bad else 0
 
 
