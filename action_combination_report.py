@@ -16,7 +16,8 @@ from typing import Any, Mapping
 from action_combinations_2d import (
     ACTION_COMBINATION_SCHEMA as ACTION_COMBINATION_SCHEMA_2D)
 from action_combinations_3d import (
-    ACTION_COMBINATION_SCHEMA as ACTION_COMBINATION_SCHEMA_3D)
+    ACTION_COMBINATION_SCHEMA as ACTION_COMBINATION_SCHEMA_3D,
+    VEHICLE_RESPONSE_COMBINATION_SCHEMA)
 
 
 class ActionCombinationReportError(ValueError):
@@ -40,6 +41,16 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
             "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
             "3D 完整状态覆盖 N/My/Vz 及对应线性应力/剪力；扭曲/Vy/Mz 未纳入。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
+            "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+        ],
+    },
+    VEHICLE_RESPONSE_COMBINATION_SCHEMA: {
+        "title": "3D 车行道面车辆目标响应完整状态组合计算书",
+        "kind": "3d_vehicle_response_combination",
+        "boundaries": [
+            "只消费 3D 固定横向多目标并发 state_scan；横向扫描、独立纵向车道组、目标不齐或失败项不进入并发状态。",
+            "永久/温度/沉降/附加荷载按同一目标节点/DOF 的静力响应差值生成；同一控制状态保存 G 与全部可变作用状态 ID。",
+            "预计算车辆状态按已给轴载口径，不自动叠加冲击；规则系数以调用方 basis 为准。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ],
     },
@@ -105,6 +116,7 @@ def action_combination_tables(
     if not isinstance(max_control_rows, int) or max_control_rows < 0:
         raise ActionCombinationReportError("max_control_rows 必须是非负整数")
     data = _as_data(result)
+    is_response = data.get("schema") == VEHICLE_RESPONSE_COMBINATION_SCHEMA
     sections = data["sections"]
     rule_keys = [str(x) for x in data["rules"]]
     rule_defs: dict[str, dict[str, Any]] = {}
@@ -120,7 +132,8 @@ def action_combination_tables(
         extra_parts: list[str] = []
         if a.get("impact_mode"):
             extra_parts.append(f"冲击口径={a.get('impact_mode')}")
-        if a.get("source") == "precomputed_vehicle_state_scan":
+        if a.get("source") in ("precomputed_vehicle_state_scan",
+                                "precomputed_surface_vehicle_state_scan"):
             extra_parts.append("来源=已算车辆完整状态扫描（未重算影响线）")
         if a.get("load_layout"):
             extra_parts.append(f"加载方式={a.get('load_layout')}")
@@ -143,9 +156,13 @@ def action_combination_tables(
         "title": "命名作用与完整状态",
         "headers": ["作用", "类型", "JTG 类别", "状态数", "冲击口径/说明"],
         "rows": action_rows,
-        "note": ("每个作用的状态均为同一工况下的完整 N/My/Vz 向量及线性应力分量；"
-                 "活载 impact_mode=exclude 表示已逐车道去除冲击，供频遇/准永久组合使用；"
-                 "预计算车辆作用保留已算工况/分组与车头位置状态 ID，不补零未覆盖截面。"),
+        "note": (
+            "每个作用的状态均为同一工况下的完整目标响应向量（固定横向车辆状态 "
+            "保留同一车头位置 x 的全部目标分量）；组合规则系数由 basis 说明。"
+            if is_response else
+            "每个作用的状态均为同一工况下的完整 N/My/Vz 向量及线性应力分量；"
+            "活载 impact_mode=exclude 表示已逐车道去除冲击，供频遇/准永久组合使用；"
+            "预计算车辆作用保留已算工况/分组与车头位置状态 ID，不补零未覆盖截面。"),
     }
 
     factor_rows: list[list[Any]] = []
@@ -176,6 +193,7 @@ def action_combination_tables(
 
     control_rows: list[list[Any]] = []
     truncated = False
+    component_map = dict(data.get("component_map") or {}) if is_response else {}
     for skey in sorted(sections, key=_section_sort_key):
         for rk in rule_keys:
             env = (sections[skey] or {}).get(rk)
@@ -190,8 +208,10 @@ def action_combination_tables(
                 if max_control_rows and len(control_rows) >= max_control_rows:
                     truncated = True
                     break
+                target_label = (str((component_map.get(str(comp)) or {}).get("label")
+                                    or comp) if is_response else skey)
                 control_rows.append([
-                    skey, rk, str(comp), _num(mins.get(comp)), _num(maxs.get(comp)),
+                    target_label, rk, str(comp), _num(mins.get(comp)), _num(maxs.get(comp)),
                     _state_text(min_ids.get(comp)), _state_text(max_ids.get(comp)),
                 ])
             if truncated:
@@ -204,8 +224,10 @@ def action_combination_tables(
     if truncated:
         note += f" 表格仅显示前 {max_control_rows} 行，完整结果见 JSON。"
     control_table = {
-        "title": "逐截面完整状态组合控制结果",
-        "headers": ["截面", "规则", "分量", "最小值", "最大值",
+        "title": ("逐响应目标完整状态组合控制结果" if is_response
+                  else "逐截面完整状态组合控制结果"),
+        "headers": [("响应目标" if is_response else "截面"), "规则", "分量",
+                    "最小值", "最大值",
                     "最小控制状态", "最大控制状态"],
         "rows": control_rows,
         "note": note,
@@ -225,6 +247,7 @@ def build_action_combination_document(
     from report_3d import Report
     data = _as_data(result)
     info = _schema_info(data)
+    is_response = data.get("schema") == VEHICLE_RESPONSE_COMBINATION_SCHEMA
     title = title or info["title"]
     boundaries = list(data.get("boundaries") or info["boundaries"])
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
@@ -232,11 +255,14 @@ def build_action_combination_document(
                            separators=(",", ":"), allow_nan=False)
     fp = hashlib.sha1(canonical.encode("utf-8")).hexdigest()[:12]
     n_sections = len(data["sections"])
+    n_targets = len(data.get("components") or []) if is_response else n_sections
     n_rules = len(data["rules"])
+    scope_label = "目标" if is_response else "梁端截面"
+    scope_meta = "作用数 / 目标数 / 规则数" if is_response else "作用数 / 截面数 / 规则数"
     meta = [
         ("结果模式", f"{data.get('schema')} v{data.get('schema_version')}"),
         ("计算口径", str(data.get("basis", ""))),
-        ("作用数 / 截面数 / 规则数", f"{len(data['actions'])} / {n_sections} / {n_rules}"),
+        (scope_meta, f"{len(data['actions'])} / {n_targets} / {n_rules}"),
         ("并发状态", "是（marginal_component_corners=false）"
          if data.get("concurrent_states") else "否"),
         ("结果指纹", fp),
@@ -244,7 +270,7 @@ def build_action_combination_document(
     blocks: list[dict[str, Any]] = [
         {"type": "h1", "text": "计算概要"},
         {"type": "p", "text": (
-            f"本报告整理 {len(data['actions'])} 个命名作用、{n_sections} 个梁端截面、"
+            f"本报告整理 {len(data['actions'])} 个命名作用、{n_targets} 个{scope_label}、"
             f"{n_rules} 条组合规则的完整状态组合结果。组合在笛卡尔积完整状态上计算并"
             "记录每个控制分量的真实参与状态，不把不同作用/加载位置的边际极值拼成"
             "伪并发工况。全部数值来自已完成的求解与组合结果，本报告不重新求解。")},

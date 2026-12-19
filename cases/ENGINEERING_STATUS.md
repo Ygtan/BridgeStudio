@@ -5506,3 +5506,33 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：预计算车辆状态按轴载原值，不自动叠加冲击；仍是 2D 线性完整状态
      组合，不自动判定承载力/裂缝；当前为 Python API，JSON 工程与主界面持久化
      留后续；3D 车行道面目标位移状态组合另立。
+
+137. **【阶段 2 第五十九批：3D 车行道面实际车辆目标响应接入命名作用组合（2026-12-19）】**
+
+     `action_combinations_3d.py` 新增 `VehicleScanAction3D`、
+     `vehicle_scan_action_3d()` 与 `combine_vehicle_response_actions_3d()`，形成
+     `bridgestudio.vehicle_response_combination_3d` v1。只消费
+     `SolveResult.surface_vehicle.state_scans` 中 `status=ok` 的固定横向多目标
+     并发状态，保留 `component_map` 的目标节点/DOF/标签与 `case@x` 状态 ID；
+     横向扫描、独立纵向车道组、目标不齐、error 项、重复 case、目标分量或
+     节点/DOF 不一致均显式拒绝。
+
+     永久基准、`TemperatureAction3D`、`SettlementAction3D`、
+     `LoadDeltaAction3D` 在同一组目标节点/DOF 上按静力解差值生成完整
+     `EffectState`，与车辆 `state_scan` 一起交给 `load_combination.combine_rules`；
+     `LiveLoadAction3D` 的梁端 N/My/Vz 通道与目标响应通道显式分离。
+     `VehicleResponseCombination3DResult` 保留 `permanent_state`、`action_states`、
+     `component_map` 与 `envelopes`；`action_combination_report.py` 新增该 schema
+     分支，控制表首列改为“响应目标”、概要写“目标数”、作用表标注预计算车辆
+     来源。
+
+     验证：`cases/verify_vehicle_response_combinations_3d.py` 离线 **9/9**、
+     本机真跑 **13/13**，含真实 FEM-Eigen 3D 箱梁梁格双目标固定横向车辆并发
+     状态 + JTG 基本规则（`vehicle_impact_factor=1.3`）+ 附加节点荷载，控制
+     状态 `G/P/Q` 独立回算、原模型 `.dat` 与车辆登记未改、同源四表计算书
+     正确；既有 3D 命名作用组合 26/26、3D 组合报告 14/14、2D 组合报告 12/12、
+     组合 UI 21/21、能力矩阵 413/413 保持通过。
+
+     边界：仍为单阶段固定线性 BEAM 响应目标组合，不含多阶段/徐变/预应力/
+     索/非线性；车辆状态按轴载原值，不自动叠加冲击；当前为 Python API，
+     JSON 工程与主界面持久化留后续；不自动判定承载力/裂缝或正常使用限值。

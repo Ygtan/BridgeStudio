@@ -35,6 +35,9 @@ from load_combination import (CombinationRule, CombinedEnvelope, EffectState,
 ACTION_COMBINATION_SCHEMA = "bridgestudio.action_combination_3d"
 ACTION_COMBINATION_VERSION = 1
 ACTION_BASIS = "linear_elastic_3d_action_superposition"
+VEHICLE_RESPONSE_COMBINATION_SCHEMA = "bridgestudio.vehicle_response_combination_3d"
+VEHICLE_RESPONSE_COMBINATION_VERSION = 1
+VEHICLE_RESPONSE_BASIS = "linear_elastic_3d_vehicle_response_superposition"
 ACTION_PROJECT_SCHEMA = "bridgestudio.action_cases_3d"
 ACTION_PROJECT_VERSION = 1
 LIVE_IMPACT_MODES = frozenset({"include", "exclude"})
@@ -162,8 +165,20 @@ class LiveLoadAction3D:
     lane_group_factor: float = 1.0
 
 
+@dataclass(frozen=True)
+class VehicleScanAction3D:
+    """已算出的固定横向车行道面多目标并发状态扫描（``state_scan``）。"""
+
+    key: str = "Q"
+    scans: tuple[Mapping[str, Any], ...] = ()
+    description: str = ""
+    category: str = "vehicle"
+    impact_mode: str = "include"
+
+
 VariableAction3D = Union[
-    TemperatureAction3D, SettlementAction3D, LoadDeltaAction3D, LiveLoadAction3D
+    TemperatureAction3D, SettlementAction3D, LoadDeltaAction3D, LiveLoadAction3D,
+    VehicleScanAction3D,
 ]
 
 
@@ -175,6 +190,21 @@ class ActionCombination3DResult:
     envelopes: dict[tuple[int, str], dict[str, CombinedEnvelope]] = field(default_factory=dict)
     permanent_states: dict[tuple[int, str], list[EffectState]] = field(default_factory=dict)
     action_states: dict[str, dict[tuple[int, str], list[EffectState]]] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return copy.deepcopy(self.data)
+
+
+@dataclass
+class VehicleResponseCombination3DResult:
+    """3D 车行道面多目标响应的完整状态组合结果与审计状态。"""
+
+    data: dict[str, Any]
+    envelopes: dict[str, CombinedEnvelope] = field(default_factory=dict)
+    permanent_state: EffectState | None = None
+    action_states: dict[str, list[EffectState]] = field(default_factory=dict)
+    components: tuple[str, ...] = ()
+    component_map: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return copy.deepcopy(self.data)
@@ -631,6 +661,434 @@ def combine_section_action_states_3d(
         {"G": list(permanent)}, {k: list(v) for k, v in variable.items()},
         rules, max_states=max_states)
     return {env.rule.key: env for env in envs}
+
+
+def _validate_response_scan(scan: Mapping[str, Any]) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    if not isinstance(scan, Mapping) or scan.get("status") != "ok":
+        raise ActionCombination3DError("车行道面目标响应必须使用 status='ok' 的 state_scan")
+    if scan.get("simultaneous_positions") is False:
+        raise ActionCombination3DError("state_scan 不是同位置并发状态，不能进入完整状态组合")
+    comps = list(scan.get("components") or [])
+    tracer = list(scan.get("tracer") or [])
+    raw_map = scan.get("component_map") or {}
+    if not comps or len(comps) != len(set(comps)):
+        raise ActionCombination3DError("state_scan 的 components 为空或重复")
+    if not tracer or any(len(row) != 1 + len(comps) for row in tracer):
+        raise ActionCombination3DError("state_scan 的 tracer 与 components 数量不一致")
+    if not isinstance(raw_map, Mapping):
+        raise ActionCombination3DError("state_scan 缺少 component_map")
+    cmap: dict[str, dict[str, Any]] = {}
+    for comp in comps:
+        meta = raw_map.get(comp)
+        if not isinstance(meta, Mapping):
+            raise ActionCombination3DError(f"state_scan 的 component_map 缺分量 {comp!r}")
+        try:
+            node = int(meta["node"])
+            dof = int(meta["dof"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ActionCombination3DError(
+                f"state_scan 分量 {comp!r} 缺少有效目标节点/DOF") from exc
+        if not 1 <= dof <= 6:
+            raise ActionCombination3DError(
+                f"state_scan 分量 {comp!r} 的 DOF={dof} 越界（应为 1~6）")
+        item = copy.deepcopy(dict(meta))
+        item["component"] = str(comp)
+        item["node"] = node
+        item["dof"] = dof
+        item.setdefault("label", str(meta.get("label") or comp))
+        cmap[str(comp)] = item
+    return comps, cmap
+
+
+def _response_scan_signature(scan: Mapping[str, Any]) -> tuple[
+        tuple[str, ...], tuple[tuple[str, int, int], ...]]:
+    comps, cmap = _validate_response_scan(scan)
+    sig = tuple((comp, int(cmap[comp]["node"]), int(cmap[comp]["dof"]))
+                for comp in comps)
+    return tuple(comps), sig
+
+
+def vehicle_scan_action_3d(
+    vehicle_result: Any,
+    *,
+    key: str = "Q",
+    names: Sequence[str] | None = None,
+    description: str = "",
+    impact_mode: str = "include",
+) -> VehicleScanAction3D:
+    """从已算出的 3D 车行道面结果提取固定横向多目标并发状态。
+
+    ``vehicle_result`` 可为 ``SolveResult`` 或含 ``surface_vehicle`` 的字典；
+    只接受 ``surface_vehicle.state_scans`` 中 ``status='ok'`` 的扫描。横向扫描、
+    独立纵向车道组、目标不齐或 error 项不会伪装成并发状态。
+    """
+    action_key = str(key).strip()
+    if not action_key or action_key == "G":
+        raise ActionCombination3DError("车辆作用 key 不能为空或保留名 G")
+    mode = str(impact_mode or "include").strip().lower()
+    if mode not in LIVE_IMPACT_MODES:
+        raise ActionCombination3DError(
+            f"车辆作用 {action_key} 的 impact_mode 只能是 include/exclude")
+    if isinstance(vehicle_result, Mapping):
+        sv = vehicle_result.get("surface_vehicle", vehicle_result)
+    else:
+        sv = getattr(vehicle_result, "surface_vehicle", None)
+    if not isinstance(sv, Mapping):
+        raise ActionCombination3DError("车辆结果缺少 surface_vehicle，无法提取并发状态")
+    raw = [s for s in (sv.get("state_scans") or []) if isinstance(s, Mapping)]
+    by_name: dict[str, Mapping[str, Any]] = {}
+    for scan in raw:
+        name = str(scan.get("case") or "").strip()
+        if not name:
+            raise ActionCombination3DError("state_scan 缺少非空 case 名称")
+        if name in by_name:
+            raise ActionCombination3DError(f"state_scan 的 case 名称重复：{name!r}")
+        by_name[name] = scan
+    available = sorted(by_name)
+    selected: list[Mapping[str, Any]] = []
+    if names is None:
+        selected = [by_name[n] for n in available
+                    if by_name[n].get("status") == "ok"]
+        if not selected:
+            reason = str(sv.get("reason") or "无可用固定横向多目标并发状态")
+            raise ActionCombination3DError(
+                "surface_vehicle 没有可用的 state_scan：" + reason +
+                "；可用 case：" + (", ".join(available) if available else "无"))
+    else:
+        if isinstance(names, (str, bytes)):
+            raise ActionCombination3DError("names 必须是 case 名称数组，不能是单个字符串")
+        requested: list[str] = []
+        for raw_name in names:
+            name = str(raw_name).strip()
+            if not name:
+                raise ActionCombination3DError("names 不能含空名称")
+            if name in requested:
+                raise ActionCombination3DError(f"names 含重复名称：{name!r}")
+            requested.append(name)
+        if not requested:
+            raise ActionCombination3DError("names 不能为空数组")
+        for name in requested:
+            if name not in by_name:
+                raise ActionCombination3DError(
+                    f"surface_vehicle 找不到 case {name!r}；可用："
+                    + (", ".join(available) if available else "无"))
+            scan = by_name[name]
+            if scan.get("status") != "ok":
+                raise ActionCombination3DError(
+                    f"case {name!r} 的 state_scan 未成功：{scan.get('error') or 'status != ok'}")
+            selected.append(scan)
+    first_sig = None
+    for scan in selected:
+        sig = _response_scan_signature(scan)
+        if first_sig is None:
+            first_sig = sig
+        elif sig != first_sig:
+            raise ActionCombination3DError(
+                "同一车辆作用的多个 state_scan 目标分量或节点/DOF 不一致")
+    return VehicleScanAction3D(
+        key=action_key, scans=tuple(copy.deepcopy(dict(s)) for s in selected),
+        description=str(description or ""), impact_mode=mode)
+
+
+def _prepare_vehicle_scan_action_3d(action: VehicleScanAction3D) -> tuple[
+        list[str], dict[str, dict[str, Any]], list[EffectState], list[str]]:
+    from surface_load_3d import surface_state_effect_states
+
+    key = str(action.key).strip()
+    if not key or key == "G":
+        raise ActionCombination3DError("车辆作用 key 不能为空或保留名 G")
+    mode = str(action.impact_mode or "include").strip().lower()
+    if mode not in LIVE_IMPACT_MODES:
+        raise ActionCombination3DError(
+            f"车辆作用 {key} 的 impact_mode 只能是 include/exclude")
+    scans = list(action.scans or ())
+    if not scans:
+        raise ActionCombination3DError(f"车辆作用 {key} 至少需要一个 state_scan")
+    comps_ref: list[str] | None = None
+    cmap_ref: dict[str, dict[str, Any]] | None = None
+    states: list[EffectState] = []
+    seen: set[str] = set()
+    cases: list[str] = []
+    for i, scan in enumerate(scans):
+        if not isinstance(scan, Mapping):
+            raise ActionCombination3DError(f"车辆作用 {key} 的第 {i + 1} 个 state_scan 不是对象")
+        comps, cmap = _validate_response_scan(scan)
+        if comps_ref is None:
+            comps_ref, cmap_ref = comps, cmap
+        elif comps != comps_ref or cmap != cmap_ref:
+            raise ActionCombination3DError(
+                f"车辆作用 {key} 的多个 state_scan 目标分量或节点/DOF 不一致")
+        try:
+            converted = surface_state_effect_states(scan)
+        except ValueError as exc:
+            raise ActionCombination3DError(
+                f"车辆作用 {key} 的第 {i + 1} 个 state_scan 非法：{exc}") from exc
+        for st in converted:
+            if set(st.components) != set(comps):
+                raise ActionCombination3DError(
+                    f"车辆作用 {key} 状态 {st.state_id} 的分量模式与目标不一致")
+            if st.state_id in seen:
+                raise ActionCombination3DError(
+                    f"车辆作用 {key} 的状态 ID 重复：{st.state_id!r}")
+            seen.add(st.state_id)
+            states.append(st)
+        cases.append(str(scan.get("case") or key))
+    if not states:
+        raise ActionCombination3DError(f"车辆作用 {key} 未生成任何完整状态")
+    _validate_case_ids(states, f"车辆作用 {key}")
+    assert comps_ref is not None and cmap_ref is not None
+    return comps_ref, cmap_ref, states, cases
+
+
+def _target_value_from_raw_3d(result: Any, node: int, dof: int) -> float:
+    if not isinstance(result, Mapping):
+        raise ActionCombination3DError("3D 静力变体结果必须是字典")
+    key = (int(node), int(dof))
+    final = result.get("final_disp") or {}
+    if isinstance(final, Mapping) and key in final:
+        try:
+            val = float(final[key])
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError(f"目标 {key} 的位移非数值") from exc
+    else:
+        disp = result.get("disp") or {}
+        if not isinstance(disp, Mapping) or key not in disp:
+            raise ActionCombination3DError(f"3D 静力结果缺少目标节点/DOF {key}")
+        pair = disp[key]
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ActionCombination3DError(f"目标 {key} 的位移包络格式非法")
+        lo, hi = float(pair[0]), float(pair[1])
+        if not math.isclose(lo, hi, rel_tol=1e-9, abs_tol=1e-12 * max(1.0, abs(hi))):
+            raise ActionCombination3DError(
+                f"目标 {key} 的位移包络存在多个状态且无 final_disp，无法唯一对照")
+        val = lo
+    if not math.isfinite(val):
+        raise ActionCombination3DError(f"目标 {key} 的位移为非有限值")
+    return val
+
+
+def _target_delta_from_3d(base_res: Any, variant_res: Any,
+                          comp_map: Mapping[str, Mapping[str, Any]]) -> dict[str, float]:
+    return {
+        str(comp): (_target_value_from_raw_3d(
+            variant_res, int(meta["node"]), int(meta["dof"]))
+            - _target_value_from_raw_3d(
+                base_res, int(meta["node"]), int(meta["dof"])))
+        for comp, meta in comp_map.items()
+    }
+
+
+def combine_vehicle_response_actions_3d(
+    permanent_spec: Any,
+    actions: Sequence[VariableAction3D],
+    rules: Sequence[CombinationRule],
+    out_dir: str | Path,
+    *,
+    timeout: float = 120.0,
+    max_states: int = 200_000,
+) -> VehicleResponseCombination3DResult:
+    """组合 3D 固定横向车辆多目标响应与永久/温度/沉降/附加荷载作用。
+
+    该入口处理的是**车行道面响应目标**（任意节点/DOF 分量），不是梁端
+    N/My/Vz；永久作用与静态变体在相同 ``component_map`` 的目标节点/DOF 上
+    读取位移（或转动）响应并取变体差值，车辆作用直接消费已算出的
+    ``state_scan``。一个控制状态覆盖全部目标分量，绝不把不同车头位置的
+    目标极值拼成伪并发状态。
+    """
+    from temperature_gradient import apply_profile_to_model3d
+
+    _validate_base_spec(permanent_spec)
+    if not actions:
+        raise ActionCombination3DError("至少需要一个车辆/静态可变作用")
+    if not rules:
+        raise ActionCombination3DError("至少需要一个 CombinationRule")
+    keys: list[str] = []
+    for a in actions:
+        key = str(getattr(a, "key", "")).strip()
+        if not key:
+            raise ActionCombination3DError("可变作用 key 不能为空")
+        if key == "G":
+            raise ActionCombination3DError("可变作用 key 不能使用保留名 G")
+        if isinstance(a, LiveLoadAction3D):
+            raise ActionCombination3DError(
+                "combine_vehicle_response_actions_3d 处理目标节点/DOF 响应；"
+                "LiveLoadAction3D 只用于梁端 N/My/Vz 组合，请把已算 vehicle "
+                "state_scan 包装为 VehicleScanAction3D")
+        if not isinstance(a, (VehicleScanAction3D, TemperatureAction3D,
+                              SettlementAction3D, LoadDeltaAction3D)):
+            raise ActionCombination3DError(
+                f"不支持的作用类型：{type(a).__name__}")
+        cat = _action_category(a)
+        if cat not in ACTION_CATEGORIES_3D:
+            raise ActionCombination3DError(
+                f"作用 {key} 的 category {cat!r} 不受支持")
+        keys.append(key)
+    if len(keys) != len(set(keys)):
+        raise ActionCombination3DError("可变作用 key 重复")
+    if not any(isinstance(a, VehicleScanAction3D) for a in actions):
+        raise ActionCombination3DError(
+            "至少需要一个 VehicleScanAction3D（已算出的固定横向多目标 state_scan）")
+    _validate_rule_action_keys(rules, set(keys))
+
+    prepared_vehicle: dict[str, list[EffectState]] = {}
+    vehicle_cases: dict[str, list[str]] = {}
+    components: list[str] | None = None
+    comp_map: dict[str, dict[str, Any]] | None = None
+    for a in actions:
+        if not isinstance(a, VehicleScanAction3D):
+            continue
+        comps, cmap, states, case_names = _prepare_vehicle_scan_action_3d(a)
+        if components is None:
+            components, comp_map = comps, cmap
+        elif comps != components or cmap != comp_map:
+            raise ActionCombination3DError(
+                "不同车辆作用的 state_scan 目标分量或节点/DOF 必须一致")
+        prepared_vehicle[str(a.key)] = states
+        vehicle_cases[str(a.key)] = case_names
+    if components is None or comp_map is None:
+        raise ActionCombination3DError(
+            "至少需要一个 VehicleScanAction3D（已算出的固定横向多目标 state_scan）")
+    node_ids = {int(n.id) for n in (getattr(permanent_spec, "nodes", []) or [])}
+    missing_nodes = sorted({int(meta["node"]) for meta in comp_map.values()
+                            if int(meta["node"]) not in node_ids})
+    if missing_nodes:
+        raise ActionCombination3DError(
+            f"state_scan component_map 引用了模型中不存在的节点：{missing_nodes}")
+
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    base_spec = _clean_base(permanent_spec)
+    base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
+    permanent_values = {
+        comp: _target_value_from_raw_3d(base_res, int(meta["node"]), int(meta["dof"]))
+        for comp, meta in comp_map.items()
+    }
+    permanent_state = EffectState("G:base", permanent_values)
+    action_states: dict[str, list[EffectState]] = {}
+    action_meta: list[dict[str, Any]] = []
+    for action in actions:
+        key = str(action.key)
+        action_dir = out / key
+        action_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(action, VehicleScanAction3D):
+            states = list(prepared_vehicle[key])
+            action_states[key] = states
+            action_meta.append({
+                "key": key, "kind": "vehicle_scan",
+                "source": "precomputed_surface_vehicle_state_scan",
+                "description": action.description,
+                "category": _action_category(action),
+                "impact_mode": str(action.impact_mode or "include").strip().lower(),
+                "state_count": len(states), "component_count": len(components),
+                "case_names": list(vehicle_cases.get(key) or []),
+            })
+        elif isinstance(action, TemperatureAction3D):
+            _validate_case_ids(action.cases, f"温度作用 {key}")
+            states: list[EffectState] = []
+            for ci, case in enumerate(action.cases):
+                spec = copy.deepcopy(base_spec)
+                try:
+                    apply_profile_to_model3d(
+                        spec, dict(case.values), elements=case.elements,
+                        target="final")
+                except (TypeError, ValueError, KeyError) as exc:
+                    raise ActionCombination3DError(
+                        f"温度状态 {case.state_id} 参数非法：{exc}") from exc
+                variant = _solve_variant(spec, action_dir / f"case_{ci}",
+                                         f"{key}_{ci}", timeout)
+                states.append(EffectState(
+                    str(case.state_id),
+                    _target_delta_from_3d(base_res, variant, comp_map)))
+            action_states[key] = states
+            action_meta.append({
+                "key": key, "kind": "temperature",
+                "description": action.description,
+                "category": _action_category(action),
+                "state_count": len(states),
+            })
+        elif isinstance(action, SettlementAction3D):
+            _validate_case_ids(action.cases, f"沉降作用 {key}")
+            states = []
+            for ci, case in enumerate(action.cases):
+                spec = copy.deepcopy(base_spec)
+                _apply_settlement_deltas(spec, case.boundary_values)
+                variant = _solve_variant(spec, action_dir / f"case_{ci}",
+                                         f"{key}_{ci}", timeout)
+                states.append(EffectState(
+                    str(case.state_id),
+                    _target_delta_from_3d(base_res, variant, comp_map)))
+            action_states[key] = states
+            action_meta.append({
+                "key": key, "kind": "settlement",
+                "description": action.description,
+                "category": _action_category(action),
+                "state_count": len(states),
+            })
+        elif isinstance(action, LoadDeltaAction3D):
+            _validate_case_ids(action.cases, f"附加荷载作用 {key}")
+            states = []
+            for ci, case in enumerate(action.cases):
+                if not case.nodal_loads:
+                    raise ActionCombination3DError(
+                        f"荷载状态 {case.state_id} 至少需要一个节点荷载")
+                spec = copy.deepcopy(base_spec)
+                _add_nodal_loads(spec, case.nodal_loads)
+                variant = _solve_variant(spec, action_dir / f"case_{ci}",
+                                         f"{key}_{ci}", timeout)
+                states.append(EffectState(
+                    str(case.state_id),
+                    _target_delta_from_3d(base_res, variant, comp_map)))
+            action_states[key] = states
+            action_meta.append({
+                "key": key, "kind": "load_delta",
+                "description": action.description,
+                "category": _action_category(action),
+                "state_count": len(states),
+            })
+        else:                                      # pragma: no cover
+            raise ActionCombination3DError(
+                f"不支持的作用类型：{type(action).__name__}")
+        if not action_states[key]:
+            raise ActionCombination3DError(f"可变作用 {key} 未生成完整状态")
+        if any(set(st.components) != set(components)
+               for st in action_states[key]):
+            raise ActionCombination3DError(
+                f"可变作用 {key} 的响应分量模式与目标不一致")
+
+    envs = combine_rules(
+        {"G": [permanent_state]},
+        {k: action_states[k] for k in keys},
+        rules, max_states=max_states)
+    env_by_rule = {env.rule.key: env for env in envs}
+    section_key = "TARGETS"
+    data = {
+        "schema": VEHICLE_RESPONSE_COMBINATION_SCHEMA,
+        "schema_version": VEHICLE_RESPONSE_COMBINATION_VERSION,
+        "basis": VEHICLE_RESPONSE_BASIS,
+        "concurrent_states": True,
+        "marginal_component_corners": False,
+        "components": list(components),
+        "component_map": copy.deepcopy(comp_map),
+        "permanent_key": "G",
+        "sections": {section_key: {rk: env.to_dict()
+                                   for rk, env in env_by_rule.items()}},
+        "actions": action_meta,
+        "rules": [r.key for r in rules],
+        "rule_details": [_rule_dict(r) for r in rules],
+        "boundaries": [
+            "只消费 3D 固定横向多目标并发 state_scan；横向扫描、独立纵向车道组、"
+            "目标不齐或失败项不进入并发状态，未覆盖目标不补零。",
+            "永久/温度/沉降/附加荷载按同一目标节点/DOF 的静力响应差值生成；"
+            "同一控制状态保存 G 与全部可变作用的状态 ID，禁止拼边际角点。",
+            "预计算车辆状态按已给轴载口径，不自动叠加冲击；组合规则系数由调用方"
+            "显式给出并写 basis。",
+            "本结果不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+        ],
+    }
+    return VehicleResponseCombination3DResult(
+        data=data, envelopes=env_by_rule, permanent_state=permanent_state,
+        action_states=action_states, components=tuple(components),
+        component_map=copy.deepcopy(comp_map))
 
 
 def solve_action_combinations_3d(
