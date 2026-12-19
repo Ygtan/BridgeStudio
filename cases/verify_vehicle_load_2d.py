@@ -38,6 +38,10 @@ def raises(fn, exc=Exception) -> bool:
     return False
 
 
+def close(a: float, b: float, rtol: float = 1e-9) -> bool:
+    return math.isclose(float(a), float(b), rel_tol=rtol, abs_tol=1e-9)
+
+
 def triangular() -> dict:
     return {"kind": "FORCE", "meta": {}, "s": [0.0, 1.0, 2.0, 3.0, 4.0],
             "eta": [0.0, 1.0, 2.0, 1.0, 0.0],
@@ -137,6 +141,116 @@ def main() -> int:
           "接触长度" in ptab["vehicle_envelope_table"]["rows"][0][-1]
           and vl.validate_moving_load({"status": "ok", "cases": [rp]}) == [])
 
+    # ---- 同位置完整状态 N/My/Vz 与并发线弹性应力 ------------------------
+    def _mc(label: str, elem: int, end: int, comp: str,
+            eta: list[float], *, s_vals: list[float] | None = None) -> dict:
+        return {"kind": "FORCE",
+                "meta": {"elem": str(elem), "end": str(end), "comp": comp},
+                "s": list(s_vals if s_vals is not None else curve["s"]),
+                "eta": list(eta), "max": max(eta), "min": min(eta),
+                "smax": 2.0, "smin": 0.0}
+
+    state_curves = {
+        "MV": _mc("MV", 2, 2, "M", [0.0, -2.0, -4.0, -2.0, 0.0]),
+        "NV": _mc("NV", 2, 2, "N", [0.0, 10.0, 20.0, 10.0, 0.0]),
+        "VV": _mc("VV", 2, 2, "V", [0.0, 0.5, 1.0, 0.5, 0.0]),
+    }
+    state_case = vl.MovingLoadCase2D(
+        name="STATE", label="MV", step_m=0.5,
+        axles=[vl.Axle2D(load=100.0)])
+    section = {"A": 2.0, "WT": 0.5, "WB": 0.5, "AW": 0.2}
+    group = vl.force_state_group(state_curves, "MV")
+    check("FORCE 完整状态组按 elem/end 识别 N/M/V 三曲线",
+          group is not None and group["elem"] == 2 and group["end"] == 2
+          and group["labels"] == {"N": "NV", "My": "MV", "Vz": "VV"}
+          and vl.force_state_group({"MV": state_curves["MV"]}, "MV") is None)
+    state = vl.moving_load_state_response(state_curves, state_case, section=section)
+    row_s2 = next(r for r in state["tracer"] if abs(r[0] - 2.0) < 1e-12)
+    check("同位置完整状态：s=2 得 N=2000 N / My=-400 N·m / Vz=100 N",
+          state["status"] == "ok"
+          and close(row_s2[1], 2000.0) and close(row_s2[2], -400.0)
+          and close(row_s2[3], 100.0)
+          and state["extremes"]["N"]["max_s"] == 2.0
+          and state["extremes"]["My"]["min_s"] == 2.0
+          and state["extremes"]["Vz"]["max_s"] == 2.0)
+    stress = state["stress"]
+    srow2 = next(r for r in stress["tracer"] if abs(r[0] - 2.0) < 1e-12)
+    check("由同位置 N/My/Vz 派生上/下缘正应力与有符号剪应力",
+          stress["status"] == "ok"
+          and stress["components"]
+          == ["sigma_top_pa", "sigma_bot_pa", "signed_shear_pa"]
+          and close(srow2[1], 1800.0) and close(srow2[2], 200.0)
+          and close(srow2[3], 500.0)
+          and close(stress["extremes"]["sigma_top_pa"]["max"], 1800.0))
+    case_result = {"name": "STATE", "state_scan": state}
+    force_states = vl.moving_load_effect_states(case_result)
+    stress_states = vl.moving_load_effect_states(case_result, stress=True)
+    check("完整状态可转为 EffectState 列表（内力与应力两套）",
+          len(force_states) == 9 and len(stress_states) == 9
+          and force_states[4].state_id == "STATE@s2"
+          and close(force_states[4].components["N"], 2000.0)
+          and close(stress_states[4].components["sigma_top_pa"], 1800.0))
+    from load_combination import (CombinationRule, EffectState,
+                                  combine_state_envelope)
+    rule = CombinationRule(
+        "ULS", "1.4Q", 1.0, 1.0, {"Q": 1.4}, "verify vehicle state")
+    perm_f = EffectState("G", {"N": 0.0, "My": 0.0, "Vz": 0.0})
+    env_f = combine_state_envelope(
+        {"G": [perm_f]}, {"Q": force_states}, rule)
+    perm_s = EffectState("G", {
+        "sigma_top_pa": 0.0, "sigma_bot_pa": 0.0, "signed_shear_pa": 0.0})
+    env_s = combine_state_envelope(
+        {"G": [perm_s]}, {"Q": stress_states}, rule)
+    check("完整状态接入既有组合引擎：1.4Q 并发极值同来自 s=2",
+          close(env_f.max_values["N"], 2800.0)
+          and close(env_f.min_values["My"], -560.0)
+          and close(env_f.max_values["Vz"], 140.0)
+          and env_f.max_states["N"]["Q"] == "STATE@s2"
+          and env_f.min_states["My"]["Q"] == "STATE@s2"
+          and close(env_s.max_values["sigma_top_pa"], 2520.0)
+          and close(env_s.max_values["sigma_bot_pa"], 280.0)
+          and close(env_s.max_values["signed_shear_pa"], 700.0)
+          and env_s.max_states["sigma_top_pa"]["Q"] == "STATE@s2")
+    pc = vl.MovingLoadCase2D(
+        name="PATCHSTATE", label="MV", step_m=0.5,
+        contact_length_m=1.0, contact_order=5,
+        axles=[vl.Axle2D(load=100.0)])
+    pstate = vl.moving_load_state_response(state_curves, pc, section=section)
+    prow2 = next(r for r in pstate["tracer"] if abs(r[0] - 2.0) < 1e-12)
+    check("接触长度对 N/My/Vz 使用同一车头位置与同一高斯积分",
+          close(prow2[1], 100.0 * vl.line_patch_average(
+              state_curves["NV"], 2.0, 1.0, 5))
+          and close(prow2[2], 100.0 * vl.line_patch_average(
+              state_curves["MV"], 2.0, 1.0, 5))
+          and close(prow2[3], 100.0 * vl.line_patch_average(
+              state_curves["VV"], 2.0, 1.0, 5))
+          and pstate["extremes"]["N"]["max_s"] == 2.0)
+    no_sec = vl.moving_load_state_response(state_curves, state_case)
+    check("无截面参数仅出内力且应力显式 unavailable；无状态组不造零值",
+          no_sec["stress"]["status"] == "unavailable"
+          and raises(lambda: vl.moving_load_effect_states(
+              {"name": "STATE", "state_scan": no_sec}, stress=True), ValueError)
+          and vl.moving_load_state_response(
+              {"MV": state_curves["MV"]}, state_case) is None)
+    bad_grid = dict(state_curves)
+    bad_grid["NV"] = _mc("NV", 2, 2, "N", [0.0, 10.0, 20.0, 10.0, 0.0],
+                         s_vals=[0.0, 1.0, 2.1, 3.0, 4.0])
+    dup_curves = {**state_curves, "MV2": _mc(
+        "MV2", 2, 2, "M", [0.0, -1.0, -2.0, -1.0, 0.0])}
+    check("完整状态拒绝不一致里程网格与重复分量",
+          raises(lambda: vl.force_state_group(bad_grid, "MV"), ValueError)
+          and raises(lambda: vl.force_state_group(dup_curves, "MV"), ValueError))
+    state_case_result = {
+        **vl.moving_load_response(state_curves["MV"], state_case),
+        "state_scan": state,
+    }
+    st_tabs = vl.moving_load_tables({"status": "ok", "cases": [state_case_result]})
+    check("完整状态摘要表含 3 内力和 3 应力分量行且自检通过",
+          "vehicle_state_envelope_table" in st_tabs
+          and len(st_tabs["vehicle_state_envelope_table"]["rows"]) == 6
+          and vl.validate_moving_load(
+              {"status": "ok", "cases": [state_case_result]}) == [])
+
     # ---- 内核影响线真文件解析 ------------------------------------------
     baseline = (FEM / "tests" / "regression" / "baselines"
                 / "verify_influence_influence_lane1.txt")
@@ -188,11 +302,75 @@ def main() -> int:
     tabs = vl.moving_load_tables(res2.moving_load)
     check("包络表与 Tracer 表齐全",
           {"vehicle_envelope_table", "vehicle_tracer_table"} <= set(tabs))
+    check("单曲线旧结果不增加完整状态表",
+          "vehicle_state_envelope_table" not in tabs)
     check("结果层同源表",
           "vehicle_envelope_table" in res2.moving_load_tables())
 
     import report_2d
     from report_2d import build_2d_document
+
+    # ---- 完整状态文件 → apply_vehicle_cases → 报告/工作台 ---------------
+    spec_state = nl02_spec()
+    elem_id = int(spec_state.elements[0].id)
+    state_file = outdir / "state_model_influence_lane1.txt"
+    blocks = []
+    for lab, elem, comp, eta in (
+        ("1", elem_id, "M", [0.0, -2.0, -4.0, -2.0, 0.0]),
+        ("2", elem_id, "N", [0.0, 10.0, 20.0, 10.0, 0.0]),
+        ("3", elem_id, "V", [0.0, 0.5, 1.0, 0.5, 0.0]),
+    ):
+        blocks.append(
+            f"# FORCE id={lab} elem={elem} comp={comp} end=2\n"
+            f"# max={max(eta)} @s=2 min={min(eta)} @s=0\ns\teta\n"
+            + "\n".join(f"{s}\t{v}" for s, v in zip(curve["s"], eta)))
+    state_file.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+    spec_state.moving_load_cases = [vl.MovingLoadCase2D(
+        name="FULL", label="1", step_m=0.5,
+        axles=[vl.Axle2D(load=100.0)])]
+    res_state = Solve2DResult(dat_path=str(outdir / "state_model.dat"))
+    vl.apply_vehicle_cases(spec_state, res_state, outdir)
+    full = res_state.moving_load["cases"][0]
+    check("同文件完整三曲线自动产出 state_scan 与截面应力",
+          full.get("state_scan", {}).get("status") == "ok"
+          and full["state_scan"]["stress"]["status"] == "ok"
+          and full["state_scan"]["section_ref"]["elem"] == elem_id
+          and close(next(r for r in full["state_scan"]["tracer"]
+                        if abs(r[0] - 2.0) < 1e-12)[1], 2000.0)
+          and vl.validate_moving_load(res_state.moving_load) == [])
+    full_tabs = vl.moving_load_tables(res_state.moving_load)
+    check("结果表新增完整状态并发包络且原两表保持",
+          {"vehicle_envelope_table", "vehicle_tracer_table",
+           "vehicle_state_envelope_table"} == set(full_tabs))
+    import workbench_config as wc
+    adv = wc.collect_advanced_tables(res_state, spec_state, is_3d=False)
+    check("完整状态表进入工作台车辆列阵专业结果分组",
+          adv.get("vehicle_state_envelope_table")
+          == full_tabs["vehicle_state_envelope_table"]
+          and "vehicle_state_envelope_table"
+          in wc.group_tables(adv).get("车辆列阵", []))
+    rep_state = build_2d_document(res_state, spec_state)
+    check("2D 报告挂出完整状态并发包络表",
+          rep_state.tables.get("vehicle_state_envelope_table")
+          == full_tabs["vehicle_state_envelope_table"]
+          and any(b.get("type") == "table"
+                  and b.get("key") == "vehicle_state_envelope_table"
+                  for b in rep_state.blocks))
+    with tempfile.TemporaryDirectory(prefix="bs_vehstate_") as td:
+        paths_s = report_2d.write_2d_all(
+            rep_state, Path(td), stem="state", pdf=False)
+        tbl_i = next(i for i, b in enumerate(rep_state.blocks)
+                     if b.get("type") == "table"
+                     and b.get("key") == "vehicle_state_envelope_table")
+        fig_i = next(i for i, b in enumerate(rep_state.blocks)
+                     if b.get("type") == "figure"
+                     and b.get("key") == "vehicle_tracer")
+        html_s = paths_s["html"].read_text(encoding="utf-8")
+        check("完整状态表位于 Tracer 图前并进入 HTML/CSV",
+              tbl_i < fig_i
+              and "2D 车辆列阵完整状态并发包络" in html_s
+              and "未把不同位置边际极值拼成角点" in html_s)
+
     rep = build_2d_document(res2, spec)
     h1 = [b.get("text") for b in rep.blocks if b.get("type") == "h1"]
     check("报告动力章 opt-in 出现", "车辆列阵与移动荷载 Tracer" in h1)
@@ -274,7 +452,8 @@ def main() -> int:
         # 真跑时在临时 .dat 末尾追加一条 opt-in 影响线请求，不碰归档。
         realdir = outdir / "real"
         realdir.mkdir(parents=True, exist_ok=True)
-        dat_text = plain.to_dat() + "\n*INFLUENCE\n1 FORCE 1 M 2\n"
+        dat_text = (plain.to_dat()
+                    + "\n*INFLUENCE\n1 FORCE 1 M 2\n2 FORCE 1 N 2\n3 FORCE 1 V 2\n")
         (realdir / "vehicle_real.dat").write_text(dat_text, encoding="utf-8")
         _run(exe, "vehicle_real.dat", realdir, 180)
         infl = realdir / "vehicle_real_influence_lane1.txt"
@@ -295,6 +474,13 @@ def main() -> int:
                 check("真跑峰值有限且为正",
                       math.isfinite(rc["max_N"]) and rc["max_N"] > 0.0,
                       f"{rc['max_N']:.6g}")
+                check("真跑同文件三条影响线自动形成完整状态与截面应力",
+                      rc.get("state_scan", {}).get("status") == "ok"
+                      and rc["state_scan"].get("group", {}).get("elem") == 1
+                      and rc["state_scan"].get("stress", {}).get("status")
+                      == "ok"
+                      and len(rc["state_scan"]["tracer"])
+                      == len(rc["tracer"]))
     else:
         check("可选真跑（2D 内核缺席，跳过）", True)
 

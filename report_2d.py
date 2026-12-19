@@ -426,12 +426,23 @@ def attach_vehicle_tracer_figures(rep: R.Report, out_dir: str | Path) -> list[st
         if add_blocks:
             blocks: list[dict[str, Any]] = []
             inserted = False
-            for block in rep.blocks:
+            i = 0
+            while i < len(rep.blocks):
+                block = rep.blocks[i]
                 blocks.append(block)
                 if (not inserted and block.get("type") == "table"
                         and block.get("key") == "vehicle_tracer_table"):
+                    pos = i + 1
+                    while (pos < len(rep.blocks)
+                           and rep.blocks[pos].get("type") == "table"
+                           and str(rep.blocks[pos].get("key", "")).startswith("vehicle_")):
+                        blocks.append(rep.blocks[pos])
+                        pos += 1
                     blocks.extend(add_blocks)
                     inserted = True
+                    i = pos
+                else:
+                    i += 1
             if not inserted:
                 blocks.extend(add_blocks)
             rep.blocks[:] = blocks
@@ -517,8 +528,8 @@ def build_2d_document(res: Any, spec: Any,
     vt = res.moving_load_tables() if hasattr(res, "moving_load_tables") else {}
     if vt:
         blocks.append({"type": "h1", "text": "车辆列阵与移动荷载 Tracer"})
-        add("vehicle_envelope_table", vt.get("vehicle_envelope_table"))
-        add("vehicle_tracer_table", vt.get("vehicle_tracer_table"))
+        for key, tb in vt.items():
+            add(key, tb)
         blocks.append({"type": "note",
                        "text": vehicle_load_2d.SCOPE_NOTE})
 

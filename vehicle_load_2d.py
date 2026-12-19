@@ -23,6 +23,8 @@
    二维线模型没有横向接触宽度，不能冒充三维轮迹面。
 5. Midas 车辆/工况可由 ``midas_moving_load_transfer`` 转成线工况；本模块
    不调用 Midas API，数据口径转换不等于已与 Midas 结果逐值对拍。
+6. 同一 ``(elem,end)`` 的 FORCE N/M/V 三曲线齐备时，额外输出同一车头位置
+   完整状态与线弹性截面应力；单曲线路径不变，不构成规范合格判定。
 """
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -42,7 +44,9 @@ SCOPE_NOTE = (
     "响应峰值取决于扫描步长；不含车桥耦合、冲击与二维横向影响面，"
     "Midas 移动荷载端点未验证（仅支持数据口径转换，不能写成已与 Midas 对拍）；"
     "默认点轴载，"
-    "可用 contact_length_m/contact_order 做沿程接触长度 Gauss-Legendre 平均。"
+    "可用 contact_length_m/contact_order 做沿程接触长度 Gauss-Legendre 平均；"
+    "同 elem/end 的 FORCE N/M/V 三曲线齐备时另给同位置完整状态与线弹性应力，"
+    "不构成规范承载力/裂缝合格判定。"
 )
 
 _RE_HEADER = re.compile(
@@ -50,6 +54,9 @@ _RE_HEADER = re.compile(
 _RE_KV = re.compile(r"([A-Za-z]\w*)=(\S+)")
 _RE_MAXMIN = re.compile(
     r"^#\s*max=(\S+)\s+@s=(\S+)\s+min=(\S+)\s+@s=(\S+)")
+
+_STATE_COMPONENTS = ("N", "My", "Vz")
+_FORCE_COMP_MAP = {"N": "N", "M": "My", "V": "Vz"}
 
 
 class Axle2D(BaseModel):
@@ -185,33 +192,45 @@ def line_patch_average(
 # ---------------------------------------------------------------- 车队扫描
 
 
+def _scan_positions(case: MovingLoadCase2D, lo: float, hi: float) -> list[float]:
+    if hi <= lo:
+        raise ValueError("影响线里程区间为空")
+    n = int(math.floor((hi - lo) / case.step_m)) + 1
+    positions = [lo + i * case.step_m for i in range(n)]
+    if positions[-1] < hi - 1e-12:
+        positions.append(hi)
+    return positions
+
+
+def _curve_response_at(curve: dict[str, Any], case: MovingLoadCase2D,
+                       s: float) -> float:
+    active_patch = case.contact_length_m > 0.0
+    total = 0.0
+    for a in case.axles:
+        pos = s - float(a.offset) if case.direction == "FORWARD" else s + float(a.offset)
+        if active_patch:
+            eta = line_patch_average(
+                curve, pos, case.contact_length_m, case.contact_order)
+        else:
+            eta = eta_at(curve, pos)
+        total += float(a.load) * eta
+    return total
+
+
 def moving_load_response(curve: dict[str, Any],
                          case: MovingLoadCase2D) -> dict[str, Any]:
     """逐位置扫描车队，返回包络与 Tracer（里程、时间、响应）。"""
     xs = curve["s"]
     lo, hi = xs[0], xs[-1]
-    if hi <= lo:
-        raise ValueError("影响线里程区间为空")
     axles: list[tuple[float, float]] = [
         (float(a.load), float(a.offset)) for a in case.axles]
     active_patch = case.contact_length_m > 0.0
-    n = int(math.floor((hi - lo) / case.step_m)) + 1
-    positions = [lo + i * case.step_m for i in range(n)]
-    if positions[-1] < hi - 1e-12:
-        positions.append(hi)
+    positions = _scan_positions(case, lo, hi)
     tracer: list[list[float]] = []
     best = (0.0, lo)
     worst = (0.0, lo)
     for s in positions:
-        total = 0.0
-        for load, off in axles:
-            pos = s - off if case.direction == "FORWARD" else s + off
-            if active_patch:
-                eta = line_patch_average(
-                    curve, pos, case.contact_length_m, case.contact_order)
-            else:
-                eta = eta_at(curve, pos)
-            total += load * eta
+        total = _curve_response_at(curve, case, s)
         t = s / case.speed_mps if case.speed_mps > 0.0 else 0.0
         tracer.append([s, t, total])
         if total > best[0]:
@@ -247,6 +266,228 @@ def moving_load_response(curve: dict[str, Any],
     return out
 
 
+def force_state_group(curves: Mapping[str, dict[str, Any]],
+                      label: str) -> dict[str, Any] | None:
+    """找 ``label`` 所在梁端的完整 FORCE ``N/M/V`` 同截面影响线组。
+
+    只有同一 ``(elem, end)`` 的 N、M、V 三条曲线齐备且里程网格一致时才返回；
+    单条曲线模型仍走原标量 Tracer，不因缺少分量而造零值。重复分量显式拒绝。
+    """
+    primary = curves.get(label)
+    if not primary or str(primary.get("kind") or "").upper() != "FORCE":
+        return None
+    meta = primary.get("meta") or {}
+    try:
+        elem = int(meta["elem"])
+        end = int(meta["end"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if end not in (1, 2):
+        return None
+    found: dict[str, tuple[str, dict[str, Any]]] = {}
+    for lab, curve in curves.items():
+        if str(curve.get("kind") or "").upper() != "FORCE":
+            continue
+        m = curve.get("meta") or {}
+        try:
+            ce, cend = int(m["elem"]), int(m["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if ce != elem or cend != end:
+            continue
+        comp = str(m.get("comp") or m.get("component") or "").upper()
+        key = _FORCE_COMP_MAP.get(comp)
+        if key is None:
+            continue
+        if key in found:
+            raise ValueError(
+                f"单元 {elem} 端 {end} 的 {comp} 影响线重复："
+                f"{found[key][0]!r} 与 {lab!r}")
+        found[key] = (str(lab), curve)
+    if any(k not in found for k in _STATE_COMPONENTS):
+        return None
+    base_s = [float(x) for x in primary.get("s") or []]
+    for key in _STATE_COMPONENTS:
+        lab, curve = found[key]
+        ss = [float(x) for x in curve.get("s") or []]
+        if len(ss) != len(base_s) or any(
+                abs(a - b) > 1e-12 * max(1.0, abs(a), abs(b))
+                for a, b in zip(base_s, ss)):
+            raise ValueError(
+                f"单元 {elem} 端 {end} 的完整状态影响线里程网格不一致"
+                f"（{lab!r} 与 {label!r}）")
+    return {
+        "kind": "FORCE", "elem": elem, "end": end,
+        "labels": {k: found[k][0] for k in _STATE_COMPONENTS},
+        "curves": {k: found[k][1] for k in _STATE_COMPONENTS},
+    }
+
+
+def _extremes(s_positions: list[float], values: list[float]) -> dict[str, float]:
+    if not s_positions or len(s_positions) != len(values):
+        raise ValueError("位置与响应序列长度不一致或为空")
+    i_min = min(range(len(values)), key=lambda i: values[i])
+    i_max = max(range(len(values)), key=lambda i: values[i])
+    return {
+        "min": float(values[i_min]), "min_s": float(s_positions[i_min]),
+        "max": float(values[i_max]), "max_s": float(s_positions[i_max]),
+    }
+
+
+def _section_values(section: Any) -> dict[str, float] | None:
+    if section is None:
+        return None
+    if isinstance(section, Mapping):
+        getter = lambda key, default=None: section.get(key, default)
+    else:
+        getter = lambda key, default=None: getattr(section, key, default)
+    try:
+        A = float(getter("A"))
+        WT = float(getter("WT", 0.0) or 0.0)
+        WB = float(getter("WB", 0.0) or 0.0)
+        AW = float(getter("AW", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return None
+    vals = (A, WT, WB, AW)
+    if not all(math.isfinite(v) for v in vals) or A <= 0.0 or min(WT, WB, AW) < 0.0:
+        return None
+    return {"A": A, "WT": WT, "WB": WB, "AW": AW}
+
+
+def moving_load_state_response(
+    curves: Mapping[str, dict[str, Any]],
+    case: MovingLoadCase2D,
+    *,
+    section: Any = None,
+) -> dict[str, Any] | None:
+    """扫描同一梁端完整 N/My/Vz 状态，并可选派生并发线弹性应力。
+
+    当 ``case.label`` 所在 ``(elem,end)`` 的 FORCE ``N/M/V`` 三条影响线齐备时，
+    对每个车头位置用完全相同的轴列、方向与接触长度同时计算 N/My/Vz。返回
+    ``None`` 表示该目标不是完整状态组，调用方保持原标量结果且不造零值。
+    ``section`` 提供 A/WT/WB/AW 时复用 ``live_state_concurrent.to_stress_state``
+    算线性应力；不作规范承载力/裂缝合格判定。
+    """
+    group = force_state_group(curves, case.label)
+    if group is None:
+        return None
+    xs = [float(x) for x in group["curves"]["My"].get("s") or []]
+    positions = _scan_positions(case, xs[0], xs[-1])
+    arrays: dict[str, list[float]] = {}
+    for comp in _STATE_COMPONENTS:
+        curve = group["curves"][comp]
+        arrays[comp] = [_curve_response_at(curve, case, s) for s in positions]
+    tracer = [
+        [float(s), arrays["N"][i], arrays["My"][i], arrays["Vz"][i]]
+        for i, s in enumerate(positions)
+    ]
+    times = [s / case.speed_mps if case.speed_mps > 0.0 else 0.0
+             for s in positions]
+    out: dict[str, Any] = {
+        "status": "ok", "components": list(_STATE_COMPONENTS),
+        "group": {"kind": group["kind"], "elem": group["elem"],
+                  "end": group["end"], "labels": dict(group["labels"])},
+        "extremes": {
+            comp: _extremes(positions, arrays[comp])
+            for comp in _STATE_COMPONENTS
+        },
+        "tracer": tracer,
+        "time_s": times,
+        "note": (
+            "同一车头位置 s 同时计算 N/My/Vz，不把不同位置的边际极值拼成并发"
+            "状态；可按位置直接交给完整状态组合引擎，不构成规范合格判定。"),
+    }
+    sec = _section_values(section)
+    if sec is None:
+        out["stress"] = {
+            "status": "unavailable", "reason": "no_valid_section",
+            "note": "未提供有效 A/WT/WB/AW 截面参数，仅输出完整内力状态。",
+        }
+        return out
+    from load_combination import EffectState
+    from live_state_concurrent import to_stress_state
+    from types import SimpleNamespace
+
+    sec_obj = SimpleNamespace(**sec)
+    stress_states = [
+        to_stress_state(
+            EffectState(f"{case.name}@s{s:.12g}", {
+                "N": row[1], "My": row[2], "Vz": row[3],
+            }), sec_obj)
+        for s, row in zip(positions, tracer)
+    ]
+    stress_comps = list(stress_states[0].components)
+    stress_arrays = {
+        comp: [st.components[comp] for st in stress_states]
+        for comp in stress_comps
+    }
+    out["stress"] = {
+        "status": "ok", "source": "live_state_concurrent.to_stress_state",
+        "section": sec, "components": stress_comps,
+        "extremes": {
+            comp: _extremes(positions, stress_arrays[comp])
+            for comp in stress_comps
+        },
+        "tracer": [
+            [float(s)] + [stress_arrays[comp][i] for comp in stress_comps]
+            for i, s in enumerate(positions)
+        ],
+        "note": (
+            "由同一位置完整 N/My/Vz 按线弹性截面换算上/下缘正应力与有符号"
+            "剪应力；不含预应力、徐变、动力与规范承载力/裂缝合格判定。"),
+    }
+    return out
+
+
+def moving_load_effect_states(case_result: dict[str, Any], *,
+                              stress: bool = False) -> list[Any]:
+    """把一条已算 ``state_scan`` 转为 ``load_combination.EffectState`` 列表。
+
+    ``stress=False`` 取完整 ``N/My/Vz``；``stress=True`` 取并发线弹性应力分量，
+    要求截面有效且已产出 stress。只读已算结果，不重新扫描或补零。
+    """
+    from load_combination import EffectState
+
+    scan = case_result.get("state_scan") or {}
+    if scan.get("status") != "ok":
+        raise ValueError(f"工况 {case_result.get('name', '?')} 无完整状态扫描结果")
+    source = scan.get("stress") if stress else scan
+    if stress and (not isinstance(source, dict) or source.get("status") != "ok"):
+        raise ValueError(f"工况 {case_result.get('name', '?')} 无并发应力结果")
+    comps = list(source["components"])
+    tracer = list(source["tracer"])
+    out: list[Any] = []
+    seen: set[str] = set()
+    for i, row in enumerate(tracer):
+        s = float(row[0])
+        sid = f"{case_result['name']}@s{s:.12g}"
+        if sid in seen:
+            sid = f"{sid}#{i}"
+        seen.add(sid)
+        out.append(EffectState(sid, {
+            comp: float(row[j + 1]) for j, comp in enumerate(comps)
+        }))
+    return out
+
+
+def _section_for_element(spec: Any, elem_id: int) -> dict[str, Any] | None:
+    """从 2D BridgeSpec 取单元实常数 A/WT/WB/AW，缺失则不猜截面。"""
+    elems = getattr(spec, "elements", None) or []
+    e = next((x for x in elems if int(getattr(x, "id", -1)) == int(elem_id)), None)
+    if e is None:
+        return None
+    type_id = int(getattr(e, "type_id", -1))
+    etypes = (getattr(spec, "elem_types", None)
+              or getattr(spec, "etypes", None) or [])
+    et = next((x for x in etypes if int(getattr(x, "id", -1)) == type_id), None)
+    if et is None:
+        return None
+    vals = _section_values(et)
+    if vals is None:
+        return None
+    return {**vals, "elem": int(elem_id), "type_id": type_id}
+
+
 def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
     """模型声明了车队工况时，从同目录影响线文件算包络并挂 ``res.moving_load``。
 
@@ -275,7 +516,18 @@ def apply_vehicle_cases(spec: Any, res: Any, out_dir: str | Path) -> Any:
             raise ValueError(
                 f"车队工况 {c.name!r} 引用了不存在的影响线标签 {c.label!r}；"
                 f"可用标签：{', '.join(sorted(curves))}")
-        results.append(moving_load_response(curve, c))
+        item = moving_load_response(curve, c)
+        group = force_state_group(curves, c.label)
+        if group is not None:
+            sec = _section_for_element(spec, group["elem"])
+            state = moving_load_state_response(curves, c, section=sec)
+            if state is not None:
+                if sec is not None:
+                    state["section_ref"] = {
+                        "elem": sec["elem"], "type_id": sec["type_id"],
+                    }
+                item["state_scan"] = state
+        results.append(item)
     res.moving_load = {"status": "ok", "source": str(path), "cases": results}
     res.diagnostics.append(SCOPE_NOTE)
     return res
@@ -299,6 +551,61 @@ def validate_moving_load(moving: dict[str, Any]) -> list[str]:
             continue
         if tr[-1][0] <= tr[0][0]:
             out.append(f"工况 {name} 的 Tracer 里程非递增")
+        state = c.get("state_scan")
+        if state is None:
+            continue
+        if not isinstance(state, dict) or state.get("status") != "ok":
+            out.append(f"工况 {name} 的完整状态扫描结构无效")
+            continue
+        comps = state.get("components")
+        if comps != list(_STATE_COMPONENTS):
+            out.append(f"工况 {name} 的完整状态分量必须为 N/My/Vz")
+            continue
+        st_tr = state.get("tracer") or []
+        if len(st_tr) != len(tr):
+            out.append(f"工况 {name} 的完整状态 Tracer 点数与标量 Tracer 不一致")
+            continue
+        bad = False
+        prev_s = -math.inf
+        for row in st_tr:
+            if (not isinstance(row, list) or len(row) != 4
+                    or any(not isinstance(v, (int, float)) or not math.isfinite(float(v))
+                           for v in row)
+                    or float(row[0]) <= prev_s):
+                bad = True
+                break
+            prev_s = float(row[0])
+        if bad:
+            out.append(f"工况 {name} 的完整状态 Tracer 含非有限值或里程非递增")
+        ext = state.get("extremes") or {}
+        for comp in _STATE_COMPONENTS:
+            e = ext.get(comp) if isinstance(ext, dict) else None
+            if not isinstance(e, dict) or any(
+                    not isinstance(e.get(k), (int, float))
+                    or not math.isfinite(float(e.get(k)))
+                    for k in ("min", "min_s", "max", "max_s")):
+                out.append(f"工况 {name} 的完整状态极值 {comp} 缺失或非有限")
+        stress = state.get("stress")
+        if isinstance(stress, dict) and stress.get("status") == "ok":
+            scomps = stress.get("components") or []
+            s_tr = stress.get("tracer") or []
+            if not scomps or len(s_tr) != len(st_tr):
+                out.append(f"工况 {name} 的并发应力分量/点数无效")
+            elif any(
+                    not isinstance(row, list) or len(row) != 1 + len(scomps)
+                    or any(not isinstance(v, (int, float))
+                           or not math.isfinite(float(v)) for v in row)
+                    for row in s_tr):
+                out.append(f"工况 {name} 的并发应力 Tracer 含非有限值")
+            else:
+                sx = stress.get("extremes") or {}
+                for comp in scomps:
+                    e = sx.get(comp) if isinstance(sx, dict) else None
+                    if not isinstance(e, dict) or any(
+                            not isinstance(e.get(k), (int, float))
+                            or not math.isfinite(float(e.get(k)))
+                            for k in ("min", "min_s", "max", "max_s")):
+                        out.append(f"工况 {name} 的并发应力极值 {comp} 无效")
     return out
 
 
@@ -316,6 +623,7 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
         return {}
     summary: list[list[Any]] = []
     tracer: list[list[Any]] = []
+    state_rows: list[list[Any]] = []
     for c in cases:
         summary.append([
             c["name"], c["label"], c["direction"], c["axles"],
@@ -328,7 +636,40 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
             tracer.append([c["name"], _fmt(s, 3),
                            _fmt(t, 3) if c["speed_mps"] > 0 else "—",
                            _fmt(r / 1e3, 3)])
-    return {
+        st = c.get("state_scan") or {}
+        if st.get("status") == "ok":
+            grp = st.get("group") or {}
+            loc = f"E{grp.get('elem', '?')}·端{grp.get('end', '?')}"
+            for comp, label, unit, scale in (
+                ("N", "轴力 N", "kN", 1e3),
+                ("My", "弯矩 My", "kN·m", 1e3),
+                ("Vz", "剪力 Vz", "kN", 1e3),
+            ):
+                e = (st.get("extremes") or {}).get(comp) or {}
+                state_rows.append([
+                    c["name"], f"{label}（{loc}）", unit,
+                    _fmt(e["min"] / scale, 3), _fmt(e["min_s"], 2),
+                    _fmt(e["max"] / scale, 3), _fmt(e["max_s"], 2),
+                    "同一车头位置同时计算 N/My/Vz",
+                ])
+            stress = st.get("stress") or {}
+            if stress.get("status") == "ok":
+                smap = {
+                    "sigma_top_pa": ("上缘正应力 σtop", 1e6, "MPa"),
+                    "sigma_bot_pa": ("下缘正应力 σbot", 1e6, "MPa"),
+                    "sigma_axial_pa": ("轴向正应力 σa", 1e6, "MPa"),
+                    "signed_shear_pa": ("有符号剪应力 τ", 1e6, "MPa"),
+                }
+                for comp in stress.get("components") or []:
+                    label, scale, unit = smap.get(comp, (comp, 1.0, "Pa"))
+                    e = (stress.get("extremes") or {}).get(comp) or {}
+                    state_rows.append([
+                        c["name"], f"{label}（{loc}）", unit,
+                        _fmt(e["min"] / scale, 4), _fmt(e["min_s"], 2),
+                        _fmt(e["max"] / scale, 4), _fmt(e["max_s"], 2),
+                        "由同位置 N/My/Vz 线弹性换算",
+                    ])
+    out: dict[str, dict[str, Any]] = {
         "vehicle_envelope_table": {
             "title": "车辆列阵响应包络",
             "headers": ["工况", "影响线", "方向", "轴数", "总轴重 (kN)",
@@ -342,3 +683,15 @@ def moving_load_tables(moving: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "rows": tracer,
         },
     }
+    if state_rows:
+        out["vehicle_state_envelope_table"] = {
+            "title": "2D 车辆列阵完整状态并发包络",
+            "headers": ["工况", "响应分量 / 截面", "单位", "最小",
+                        "位置 s (m)", "最大", "位置 s (m)", "并发口径"],
+            "rows": state_rows,
+            "note": (
+                "内力 N/My/Vz 在同一车头位置同时扫描；应力由同位置完整内力按"
+                "线弹性截面换算，未把不同位置边际极值拼成角点。本表只给效应包络，"
+                "不含预应力、徐变、动力与规范承载力/裂缝合格判定。"),
+        }
+    return out

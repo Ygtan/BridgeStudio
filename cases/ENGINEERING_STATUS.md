@@ -5239,3 +5239,34 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：Tracer 仍连接离散扫描点，只反映 2D 纵向影响线叠加，不含横向接触
      宽度、有限元面接触、车桥耦合或规范承载力/裂缝合格判定。
+
+127. **【阶段 2 第四十九批：2D 车辆列阵同位置完整状态与并发线弹性应力（2026-12-19）】**
+
+     为关闭 2D 车辆列阵只能逐曲线取边际包络、无法构造同一车头位置 N/My/Vz
+     完整状态的缺口，`vehicle_load_2d.py` 新增 `force_state_group()`、
+     `moving_load_state_response()` 与 `moving_load_effect_states()`。当同一
+     `(elem,end)` 的 FORCE `N/M/V` 三条影响线齐备且里程网格一致时，
+     `apply_vehicle_cases()` 在原标量包络/Tracer 外自动增加 `state_scan`：每个
+     车头位置按同一轴列、方向与接触长度高斯积分同时计算 N/My/Vz；缺一条
+     曲线时不造零值，重复分量或网格不一致显式拒绝。
+
+     若 `BridgeSpec.elem_types` 提供 A/WT/WB/AW，复用
+     `live_state_concurrent.to_stress_state()` 从同位置完整内力换算上/下缘
+     线弹性正应力与可选有符号剪应力；无有效截面时只出内力并写
+     `stress.status=unavailable`。`moving_load_effect_states()` 将逐位置状态
+     转成 `load_combination.EffectState` 列表（内力或应力两套），可直接进入
+     已有完整状态组合引擎；合成锚点验证 1.4Q 的 N/My/Vz、上下缘应力极值均
+     来自 s=2 同一状态，而非不同位置角点。
+
+     `moving_load_tables()` 在完整状态存在时新增 `vehicle_state_envelope_table`
+     并入 `report_2d`、CSV ZIP 与工作台「车辆列阵」分组；单曲线旧结果不增加
+     此表。报告仍先列全部车队表再挂 Tracer 图，`build_2d_document()` 不写文件。
+
+     验证：`cases/verify_vehicle_load_2d.py` 38 → **54/54**（完整状态解析锚点、
+     组合引擎 1.4Q 并发状态 ID、接触长度三响应同积分、缺截面/坏网格/重复分量
+     负例、报告图表顺序以及真实内核一次写出 M/N/V 三条 `*INFLUENCE` 的真跑）；
+     `verify_report_2d.py` 151/151、`verify_workbench_ui.py` 80/80、
+     `verify_midas_moving_load.py` 68/68 保持通过。
+
+     边界：仅 2D 单车道 `FORCE` 完整三曲线；应力为线弹性截面换算，不含预应力、
+     徐变、动力冲击、车桥耦合或规范承载力/裂缝合格判定。

@@ -114,6 +114,7 @@ SECTIONS = tuple(k for k in DEFAULT_CONFIG if k != "schema")
 ADVANCED_TABLE_KEYS: tuple[str, ...] = (
     "dynamic_summary_table", "spectrum_mode_table",
     "vehicle_envelope_table", "vehicle_tracer_table",
+    "vehicle_state_envelope_table",
     "tendon_schedule_table", "tendon_geometry_table",
     "tendon_profile_table", "tendon_equivalence_table",
     "tendon_psc_table", "psc_tendon_table",
@@ -131,7 +132,8 @@ ADVANCED_TABLE_KEYS: tuple[str, ...] = (
 
 TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("动力工况", ("dynamic_summary_table", "spectrum_mode_table")),
-    ("车辆列阵", ("vehicle_envelope_table", "vehicle_tracer_table")),
+    ("车辆列阵", ("vehicle_envelope_table", "vehicle_tracer_table",
+                "vehicle_state_envelope_table")),
     ("钢束 / PSC", ("tendon_schedule_table", "tendon_geometry_table",
                     "tendon_profile_table", "tendon_equivalence_table",
                     "tendon_psc_table", "psc_tendon_table",
