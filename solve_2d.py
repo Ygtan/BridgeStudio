@@ -267,6 +267,11 @@ class Solve2DResult:
     tendon: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": psc_tendon_2d.SOURCE})
+    # 2D METHOD=TENDON 的 PSC 应力/伸长量信息表（只读同批协同筋力）：
+    # 默认 not_requested；有同批筋力时由 psc_tendon_2d.evaluate_psc 派生。
+    tendon_psc: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": psc_tendon_2d.PSC_SOURCE})
     # 2D 内层 Newton 逐迭代过程量（opt-in）：newton_2d.parse_newton_txt 的结果。
     # 默认 "not_requested"；不重算 K·ΔU=R、不由位移反推残差、缺段不补零。
     newton: dict[str, Any] = field(
@@ -383,7 +388,13 @@ class Solve2DResult:
     def tendon_tables(self) -> dict[str, dict[str, Any]]:
         if (self.tendon or {}).get("status") != "ok":
             return {}
-        return {"psc_tendon_table": psc_tendon_2d.table(self.tendon)}
+        out: dict[str, dict[str, Any]] = {
+            "psc_tendon_table": psc_tendon_2d.table(self.tendon),
+        }
+        psc = psc_tendon_2d.psc_table(self.tendon_psc)
+        if psc:
+            out["tendon_psc_table"] = psc
+        return out
 
     def newton_tables(self) -> dict[str, dict[str, Any]]:
         """2D 内层 Newton 过程量表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
@@ -1225,6 +1236,10 @@ def solve_2d(
             res.tendon = psc_tendon_2d.analyze(
                 tendon_forces, generated_non_tendon=generated_other)
             res.diagnostics.append(res.tendon.get("note") or psc_tendon_2d.BOUNDARY_NOTE)
+            res.tendon_psc = psc_tendon_2d.evaluate_psc(spec, res.tendon)
+            if res.tendon_psc.get("status") != "not_requested":
+                res.diagnostics.append(
+                    psc_tendon_2d.psc_status_text(res.tendon_psc))
         res.final_disp = {(int(n), 2): float(v["v"]) for n, v in r["nodes"].items()}
         res.diagnostics.append("一次性静力（无施工阶段）：成桥态即当前模型的全荷载解。")
 

@@ -4795,3 +4795,39 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：PSC 表是信息性设计辅助，只消费已算出的阶段 Pe 与模型显式录入的
      Ap/Ep/fpk；伸长量按 ELEM 梁链几何长度粗估，不含曲线矢高、孔道摩阻、锚具
      回缩、松弛收缩徐变、真实钢束单元协同、次内力或设计承载力/裂缝合格判定。
+
+112. **【阶段 2 第三十四批：2D METHOD=TENDON 真实协同筋力接入 PSC 应力/伸长量信息表（2026-12-19）】**
+
+     承接第三批 2D TENDON 协同主链与第三十三批 PSC 信息表，本轮补齐
+     `METHOD=TENDON` 一次线性静力结果到 `Ap/Ep/fpk` 信息表的闭环。
+     `psc_tendon_2d.py` 新增 `PSC_SOURCE` / `PSC_BOUNDARY_NOTE` /
+     `psc_status_text()` / `evaluate_psc()` / `psc_table()`：从
+     `Solve2DResult.tendon.forces` 读取内核自动生成的 CABLE 单元端力，按模型
+     `prestresses` 中有效方式为 `TENDON` 的束链长度顺序分组（`AUTO` 按
+     `analysis` 是否 `NONLINEAR` 判定）；以同一批端力积分
+     `Σ[0.5(N1+N2)·Lseg/(Ap·Ep)]` 计算弹性伸长量，束段长度按内核同式由梁链
+     节点坐标与控制点 `profile` 或 `E1/E2/F` 偏移点重建；取同束轴力中位值
+     计算 `σpe=Fmed/Ap`，并与 `0.75fpk` 作信息性比较。`Ap=0` 写
+     「未做：未给 Ap」，自动筋单元数与束链期望不符写 `bad_mapping` 并拒绝
+     猜测分组，非 `ok` 状态不摆空表、不补零。
+
+     `Solve2DResult` 新增 `tendon_psc` 字段与 `tendon_tables()` 表键
+     `tendon_psc_table`（保留原 `psc_tendon_table` 逐筋单元力表）；
+     `solve_2d` 在一次线性静力分支自动调用 `evaluate_psc` 并写 diagnostics；
+     `report_2d` 的「2D 预应力筋—混凝土协同（METHOD=TENDON 静力）」章自动
+     挂出应力/伸长量信息表和边界注；工作台白名单/「钢束 / PSC」分组已有键名
+     直接消费 `tendon_tables()`，无需新增开关。默认无 TENDON 模型保持
+     `not_requested`、无表、报告与 `.dat` 逐字节不变。
+
+     验证：`verify_psc_tendon_2d.py` 扩至 **35/35**（原 18 + 17）：离线束链/
+     控制点/抛物线几何、同束中位与端力积分、多束顺序与 EQUIV 隔离、Ap=0、
+     超 0.75fpk、筋单元数量不符负例；真实三跨单跨 TENDON 筋力锚点
+     σpe=289.42 MPa、0.75fpk=1395.0 MPa、伸长量 44.47 mm、曲线束长 30.022 m、
+     三跨每跨一束 30 m，报告/工作台与 `Solve2DResult` 同源。
+     `cases/verify_workbench_ui.py` 扩至 **69/69**；`verify_capability_matrix.py`
+     393/393、`verify_tendon_profile.py` 34/34、`verify_stage_tension_2d.py`
+     43/43、`verify_report_2d.py` 151/151 等既有守卫保持通过。
+
+     边界：PSC 表只整理一次线性静力 `METHOD=TENDON` 的协同筋力，不代表逐阶段
+     时变损失、松弛/收缩徐变/锚固回缩迭代更新、次内力时效重分布或设计承载力/
+     裂缝合格判定；束长是内核离散筋节点折线长，不替代曲线精确弧长或规范验算。

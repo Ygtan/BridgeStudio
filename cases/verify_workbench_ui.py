@@ -351,6 +351,26 @@ def main() -> int:
                        "prestress_loss_table",
                        "prestress_stage_loss_table",
                        "prestress_stage_force_table"}))
+    # 2D METHOD=TENDON 的真实 PSC 信息表：与筋力表同属「钢束 / PSC」，
+    # 从 Solve2DResult 的同一取表口消费，不重算力学。
+    b_psc2 = build_beam_bridge(span=20.0, n_spans=1, n_elem=2,
+                               udl_kN=0.0, gravity=0.0)
+    b_psc2.prestress_losses = {1: PrestressLoss2D(sigma_con=1395e6)}
+    b_psc2.prestresses = [Prestress2D(
+        id=1, elems=[1, 2], P=1.0e6, F=0.0, E1=0.0, E2=0.0,
+        loss_ref=1, method="TENDON", Ap=1400e-6, Ep=1.95e11)]
+    st_psc2 = psc2.analyze({1: {"N1": 9.5e5, "N2": 9.5e5},
+                            2: {"N1": 9.6e5, "N2": 9.6e5}})
+    r2p = Solve2DResult(
+        tendon=st_psc2, tendon_psc=psc2.evaluate_psc(b_psc2, st_psc2))
+    tabs2p = wc.collect_advanced_tables(r2p, b_psc2, is_3d=False)
+    checks.append(("2D TENDON PSC 表进入工作台高级结果",
+                   set(tabs2p) == {"psc_tendon_table", "tendon_psc_table"}
+                   and tabs2p.get("tendon_psc_table")
+                   == r2p.tendon_tables().get("tendon_psc_table")))
+    checks.append(("2D TENDON PSC 表进入钢束 / PSC 分组",
+                   {"psc_tendon_table", "tendon_psc_table"}
+                   <= set(wc.group_tables(tabs2p).get("钢束 / PSC", []))))
     checks.append(("2D 默认结果不产生空表",
                    wc.collect_advanced_tables(
                        Solve2DResult(), b2, is_3d=False) == {}))

@@ -484,8 +484,17 @@ def build_2d_document(res: Any, spec: Any,
         tt = res.tendon_tables() if hasattr(res, "tendon_tables") else {}
         if tt:
             add("psc_tendon_table", tt.get("psc_tendon_table"))
+            if tt.get("tendon_psc_table"):
+                add("tendon_psc_table", tt.get("tendon_psc_table"))
         else:
             blocks.append({"type": "note", "text": str(td.get("note") or "未产出筋力")})
+        tpsc = getattr(res, "tendon_psc", None) or {}
+        if tpsc.get("status") not in (None, "not_requested", "ok"):
+            blocks.append({"type": "note",
+                           "text": str(psc_tendon_2d.psc_status_text(tpsc))})
+        if tt.get("tendon_psc_table"):
+            blocks.append({"type": "note",
+                           "text": psc_tendon_2d.PSC_BOUNDARY_NOTE})
         blocks.append({"type": "note", "text": psc_tendon_2d.BOUNDARY_NOTE})
 
     # ⑦a σl2(x) 沿程分布（阶段 C opt-in）：设计辅助表，不接 σpe/Pe。
