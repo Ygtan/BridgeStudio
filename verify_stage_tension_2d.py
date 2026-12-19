@@ -25,6 +25,7 @@ from console_utf8 import setup_console
 setup_console()
 
 import sys
+import math
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -59,6 +60,31 @@ def _prestress_block(dat: str) -> list[str]:
             if l.strip() and not l.strip().startswith(("!", "*"))]
 
 
+def _tendon_curve_length(spec, ps) -> float:
+    """独立按节点坐标与 E1/E2/F 重建 2D 离散束线折线长度（m）。"""
+    nodes = {n.id: (n.x, n.y) for n in spec.nodes}
+    elems = {e.id: e for e in spec.elements}
+    chain: list[int] = []
+    for i, eid in enumerate(ps.elems):
+        e = elems[eid]
+        chain = [e.n1, e.n2] if i == 0 else chain + [e.n2]
+    p0, p1 = nodes[chain[0]], nodes[chain[-1]]
+    span = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+    tx, ty = (p1[0] - p0[0]) / span, (p1[1] - p0[1]) / span
+    nx, ny = -ty, tx
+    pts = []
+    for nid in chain:
+        bx, by = nodes[nid]
+        s = max(0.0, min(span, (bx - p0[0]) * tx + (by - p0[1]) * ty))
+        xi = s / span
+        ev = ((1.0 - xi) * ps.E1 + xi * ps.E2
+              + 4.0 * ps.F * xi * (1.0 - xi))
+        pts.append((bx - ev * nx, by - ev * ny))
+    return sum(math.hypot(pts[k + 1][0] - pts[k][0],
+                          pts[k + 1][1] - pts[k][1])
+               for k in range(len(pts) - 1))
+
+
 def offline() -> None:
     print("\n[1] 离线：默认口径、段格式与非法参数")
     plain = build_beam_bridge(**BASE, staged=True)
@@ -88,6 +114,32 @@ def offline() -> None:
           rows[0][:60] if rows else "—")
     check("端部偏心 E1=E2=e 写出",
           all("E1=0.4" in r and "E2=0.4" in r and "F=0" in r for r in rows))
+    spec_f = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_e=0.0, stage_tension_loss=0.85,
+        stage_tension_F=0.5, stage_tension_Ap_mm2=1400.0,
+        stage_tension_Ep_GPa=195.0, stage_tension_fpk_MPa=1860.0)
+    frows = _prestress_block(spec_f.to_dat())
+    check("stage_tension_F 进入 StagePrestressDef 并写 F=0.5",
+          all(abs(s.prestresses[0].F - 0.5) < 1e-12 for s in spec_f.stages)
+          and len(frows) == 3 and all("F=0.5" in r for r in frows),
+          frows[0][:80] if frows else "—")
+    spec_f0 = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_e=0.4, stage_tension_loss=0.85,
+        stage_tension_F=0.0)
+    check("F 默认 0 不改变既有 .dat", spec_f0.to_dat() == spec.to_dat())
+    l_curve = _tendon_curve_length(spec_f, spec_f.stages[0].prestresses[0])
+    psc_f = psc_stage_2d.evaluate(spec_f, {"status": "force_ok", "rows": [
+        {"stage": k + 1, "id": 1, "P": 1.0e6, "PE": 0.85e6}
+        for k in range(3)]})
+    frow = (psc_f.get("rows") or [[""]])[0]
+    elong_f = 0.5 * (PE + 0.85 * PE) * l_curve / (0.0014 * 1.95e11) * 1000.0
+    check("2D 阶段 PSC 曲线束长度按离散束线重建",
+          l_curve > 30.0 and psc_f.get("status") == "ok"
+          and abs(float(frow[6]) - l_curve) < 1e-3
+          and abs(float(frow[7]) - elong_f) < 0.05,
+          f"L={frow[6]} vs {l_curve:.4f}, dl={frow[7]} vs {elong_f:.2f}")
     check("每阶段恰好挂一条 prestress",
           len(spec.stages) == 3 and all(len(s.prestresses) == 1 for s in spec.stages))
     check("有效系数进数据类",
@@ -132,6 +184,12 @@ def offline() -> None:
               stage_tension_loss=1.5), "loss>1"),
         (dict(staged=True, n_spans=3, stage_tension_kN=1000.0,
               stage_tension_loss=0.0), "loss=0"),
+        (dict(staged=True, n_spans=3, stage_tension_kN=1000.0,
+              stage_tension_F=float("nan")), "F 非有限"),
+        (dict(staged=True, n_spans=3, stage_tension_kN=1000.0,
+              stage_tension_e=0.4, stage_tension_F=0.8), "e+F 超半高"),
+        (dict(staged=True, n_spans=3, stage_tension_kN=1000.0,
+              stage_tension_F=1.2), "F 超半高"),
     ]
     for kw, label in bad:
         try:
@@ -147,6 +205,7 @@ def doc_chain() -> None:
     check("DEFAULTS 三个张拉键且默认不改口径",
           d.get("stage_tension_kN") == 0.0
           and d.get("stage_tension_e") == 0.0
+          and d.get("stage_tension_F") == 0.0
           and d.get("stage_tension_loss") == 1.0
           and d.get("stage_tension_Ap_mm2") == 0.0
           and d.get("stage_tension_Ep_GPa") == 195.0
@@ -160,6 +219,7 @@ def doc_chain() -> None:
     doc.params["n_spans"] = 3
     check("开了逐跨施工后三个控件齐全",
           all(k in keys(doc) for k in ("stage_tension_kN", "stage_tension_e",
+                                       "stage_tension_F",
                                        "stage_tension_loss",
                                        "stage_tension_Ap_mm2",
                                        "stage_tension_Ep_GPa",
@@ -170,6 +230,22 @@ def doc_chain() -> None:
     check("validate 通过", not doc.validate(), str(doc.validate())[:60])
     check("ModelDoc.to_dat 写出同一段",
           len(_prestress_block(doc.to_dat())) == 3)
+    doc.params["stage_tension_F"] = 0.5
+    check("ModelDoc F=0.5 validate 通过且写 F=0.5",
+          not doc.validate()
+          and all("F=0.5" in r for r in _prestress_block(doc.to_dat())))
+    doc.params["stage_tension_F"] = 0.8
+    check("ModelDoc e+F 超半高被拦下",
+          any("e+F" in e or "跨中偏心" in e for e in doc.validate()),
+          "；".join(doc.validate())[:70])
+    doc.params["stage_tension_e"] = 0.0
+    doc.params["stage_tension_F"] = 1.2
+    check("ModelDoc F 超半高被拦下",
+          any("曲线束下垂" in e and "半高" in e for e in doc.validate()),
+          "；".join(doc.validate())[:70])
+    doc.params["stage_tension_e"] = 0.4
+    doc.params["stage_tension_F"] = 0.0
+    check("ModelDoc 恢复 F=0 后重建", not doc.validate())
     dat_before_psc = doc.to_dat()
     doc.params.update(stage_tension_Ap_mm2=1400.0,
                       stage_tension_Ep_GPa=195.0,
@@ -287,6 +363,42 @@ def live() -> None:
           and tb_psc["rows"][0][-1] == "信息性通过"
           and abs(float(tb_psc["rows"][0][7]) - 101.65) < 0.05,
           str(tb_psc["rows"][0] if tb_psc else None)[:130])
+    # 曲线阶段束：F 让阶段等效荷载产生竖向作用，并进入 PSC 束线长度/伸长量。
+    spec_f = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_e=0.0, stage_tension_loss=0.85,
+        stage_tension_F=0.5, stage_tension_Ap_mm2=1400.0,
+        stage_tension_Ep_GPa=195.0, stage_tension_fpk_MPa=1860.0)
+    spec_fn = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_e=0.0, stage_tension_loss=0.85,
+        stage_tension_F=-0.5)
+    r_f = solve_2d(spec_f, out_dir=OUT / "curved_pos",
+                   dat_name="curved_pos.dat", stage_force_detail=True)
+    r_fn = solve_2d(spec_fn, out_dir=OUT / "curved_neg",
+                    dat_name="curved_neg.dat")
+    mid_ids = [n.id for n in spec_f.nodes
+               if any(abs(n.x - target) < 1e-6
+                      for target in (15.0, 45.0, 75.0))]
+    upos = [r_f.final_disp.get((nid, 2), 0.0) for nid in mid_ids]
+    uneg = [r_fn.final_disp.get((nid, 2), 0.0) for nid in mid_ids]
+    check("阶段曲线束 F=+0.5/-0.5 产生反向竖向位移",
+          len(mid_ids) == 3 and all(x > 1.0e-5 for x in upos)
+          and all(x < -1.0e-5 for x in uneg),
+          f"upos={upos}, uneg={uneg}")
+    nf = [v["N"] for (_, end), v in r_f.final_beam.items() if end == "i"]
+    check("阶段曲线束不改变成桥态轴压",
+          bool(nf) and max(abs(x + 0.85 * PE) for x in nf) < 1e-3 * PE,
+          f"max|N+0.85Pe|={max((abs(x + 0.85 * PE) for x in nf), default=0):.3g}")
+    tb_f = r_f.prestress_stage_psc_tables().get("prestress_stage_psc_table")
+    frow = (tb_f or {}).get("rows", [[""]])[0]
+    l_want = _tendon_curve_length(spec_f, spec_f.stages[0].prestresses[0])
+    dl_want = 0.5 * (PE + 0.85 * PE) * l_want / (0.0014 * 1.95e11) * 1000.0
+    check("曲线阶段束 PSC 表 L / 伸长量按离散束线",
+          tb_f is not None and l_want > 30.0
+          and abs(float(frow[6]) - l_want) < 1e-3
+          and abs(float(frow[7]) - dl_want) < 0.05,
+          f"L={frow[6]} vs {l_want:.4f}, dl={frow[7]} vs {dl_want:.2f}")
     rep_psc = report_2d.build_2d_document(r_psc, spec_psc)
     check("2D 报告自动消费阶段 PSC 信息表",
           "prestress_stage_psc_table" in rep_psc.tables

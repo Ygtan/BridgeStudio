@@ -4893,3 +4893,31 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：新增 `TendonDef` 仅驱动几何与 PSC 信息表，不写 `.dat`、不参与求解，
      不替代逐阶段时变损失、真实钢束单元协同或规范承载力/裂缝合格判定。
+
+115. **【阶段 2 第三十七批：2D 阶段曲线钢束 F 输入与离散束线 PSC 几何（2026-12-19）】**
+
+     2D 内核 `*STAGE_PRESTRESS F=` 早已支持曲线束跨中下垂量，但
+     `build_beam_bridge` 与 `ModelDoc` 的 2D 梁桥参数链只暴露端部偏心 `e`，
+     阶段 PSC 表也仍按直线梁链长度粗估。本轮 `build_beam_bridge` 新增
+     `stage_tension_F`（默认 0，向下为正）并写入 `StagePrestressDef.F`；
+     `ModelDoc.DEFAULTS/FIELDS["beam_bridge"]` 增控件与中文校验：F 必须有限、
+     |F| ≤ h/2、|e+F| ≤ h/2；F=0 时 `.dat` 逐位不变。
+
+     `psc_tendon_2d.tendon_polyline_geometry` 公开为共享几何口径，
+     `psc_stage_2d` 改用它按 ELEM 链节点坐标与 E1/E2/F 重建离散束线折线长度
+     （F=0 退化为梁链长度），PSC 表头标注「束线 L (m)」并同步伸长量；
+     `psc_tendon_2d.evaluate_psc` 仍用同一几何函数，2D TENDON 与阶段 EQUIV
+     的束长口径保持一致。
+
+     验证：`verify_stage_tension_2d.py` 47 → **60/60**：F=0.5 进入数据类并写
+     `F=0.5`、F=0 不改变既有 `.dat`、F 非有限/|F|>h/2/|e+F|>h/2 中文拒绝、
+     ModelDoc 控件与校验、三跨 live 模型 F=±0.5 m 产生等值反向竖向位移且
+     成桥轴压仍为 −P·loss，曲线 PSC 表 L=30.022 m、伸长量 101.72 mm；F=0
+     保持原锚点 L=30.000 m、伸长量 101.65 mm。`verify_psc_tendon_2d.py` 35/35、
+     `verify_capability_matrix.py` 393/393（覆盖表 `beam_bridge` 更新为
+     19/19/0）、`cases/verify_workbench_ui.py` 69/69、`verify_app.py` 126/126
+     等既有守卫保持通过。
+
+     边界：F 是 2D 阶段 EQUIV 等效荷载法已有的曲线束参数，本次只补齐前处理/
+     信息表入口；仍不建立真实钢束单元，不含孔道摩阻、锚具回缩、松弛收缩徐变/
+     逐阶段时变损失或规范承载力/裂缝合格判定。

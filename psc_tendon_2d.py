@@ -65,7 +65,7 @@ def _effective_method(spec: Any, ps: Any) -> str:
     return m
 
 
-def _tendon_geometry(spec: Any, ps: Any) -> tuple[list[float], float] | None:
+def tendon_polyline_geometry(spec: Any, ps: Any) -> tuple[list[float], float] | None:
     """按内核同一线形规则重建自动筋节点与逐段长度；缺几何不猜。"""
     nodes = {int(getattr(n, "id", 0)): (
         float(getattr(n, "x", 0.0) or 0.0),
@@ -164,7 +164,7 @@ def evaluate_psc(spec: Any, tendon_state: Mapping[str, Any] | None) -> dict[str,
             fpk = float(getattr(lt, "fpk", 0.0) or 0.0) if lt is not None else 0.0
         if fpk <= 0.0:
             fpk = PSC_DEFAULT_FPK
-        geo = _tendon_geometry(spec, ps)
+        geo = tendon_polyline_geometry(spec, ps)
         segs, total_len = geo if geo is not None else (None, None)
         sigma = limit = elong = None
         if ap <= 0.0:

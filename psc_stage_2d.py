@@ -8,14 +8,17 @@
 * 平均力弹性伸长量粗估 Δl ≈ (P+Pe)·L / (2·Ap·Ep)。
 
 不反算 Pe、不重算损失、不建立真实筋单元、不改变任何求解结果，也不构成
-规范承载力/裂缝或正常使用合格判定。L 取 ELEM 链按模型节点坐标求和的
-梁链长度（直梁链近似；曲线矢高、摩阻与锚固回缩不另加）。
+规范承载力/裂缝或正常使用合格判定。L 由同一 ELEM 链按模型节点坐标与
+E1/E2/F 重建为离散束线折线长度（F=0 退化为梁链长度；摩阻与锚固回缩
+不另加）。
 """
 
 from __future__ import annotations
 
 import math
 from typing import Any
+
+from psc_tendon_2d import tendon_polyline_geometry
 
 SOURCE = ("BridgeSpec.stages[].prestresses(Ap/Ep/fpk) + "
           "Solve2DResult.prestress_stage_force")
@@ -24,7 +27,7 @@ CONTROL_RATIO = 0.75
 BOUNDARY_NOTE = (
     "本表为 2D 阶段等效荷载束的 PSC 信息性辅助表：Pe 取自内核同一次 "
     "stage prestress force 段，σpe=Pe/Ap 与 0.75fpk 仅作张拉控制应力层面的"
-    "信息性比较；伸长量按 P/Pe 平均力与 ELEM 梁链长度粗估，未计曲线矢高、"
+    "信息性比较；伸长量按 P/Pe 平均力与离散束线长度（含 E1/E2/F）粗估，未计"
     "孔道摩阻、锚具回缩、松弛收缩徐变与真实筋—混凝土协同，也不是 Midas PSC "
     "验算或规范合格判定。Ap=0 时写「未做：未给 Ap」，不猜面积。"
 )
@@ -76,6 +79,14 @@ def _chain_length(spec: Any, elems: list[int] | None) -> float | None:
     return total if found and total > 0.0 else None
 
 
+def _stage_length(spec: Any, ps: Any) -> float | None:
+    """优先用与内核同式的离散束线长度；几何不完整时回退梁链弦长。"""
+    geo = tendon_polyline_geometry(spec, ps)
+    if geo is not None:
+        return geo[1]
+    return _chain_length(spec, getattr(ps, "elems", None) or [])
+
+
 def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
     """从模型阶段束 + 已解析 stage force 生成信息表状态与行。"""
     force = stage_force or {}
@@ -110,7 +121,7 @@ def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
                 fpk = DEFAULT_FPK
             p_val = float(f["P"]) if (f is not None and f.get("P") is not None) else None
             pe_val = float(f["PE"]) if (f is not None and f.get("PE") is not None) else None
-            chain_len = _chain_length(spec, getattr(ps, "elems", None) or [])
+            chain_len = _stage_length(spec, ps)
             sig = lim = elong = None
             if ap <= 0.0:
                 status = "未做：未给 Ap"
@@ -146,7 +157,7 @@ def table(d: dict[str, Any] | None) -> dict[str, Any] | None:
     return {
         "title": "2D 阶段 PSC 应力/伸长量辅助表（信息性）",
         "headers": ["阶段 / 束", "Ap (mm²)", "P (kN)", "Pe (kN)",
-                    "σpe (MPa)", "0.75fpk (MPa)", "梁链长 L (m)",
+                    "σpe (MPa)", "0.75fpk (MPa)", "束线 L (m)",
                     "弹性伸长量 (mm)", "状态"],
         "rows": d["rows"],
         "note": BOUNDARY_NOTE + " 来源：" + SOURCE + "。",

@@ -261,6 +261,7 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # loss 是总损失系数（不是 JTG 3362 分项损失），1.0 = 不扣损失。
         "stage_tension_kN": 0.0,
         "stage_tension_e": 0.0,
+        "stage_tension_F": 0.0,
         "stage_tension_loss": 1.0,
         # 信息性 PSC 参数（不写 .dat）：单束面积 mm² / 弹模 GPa / fpk MPa。
         "stage_tension_Ap_mm2": 0.0,
@@ -619,6 +620,12 @@ FIELDS: dict[str, list[list[Field]]] = {
             {"key": "stage_tension_e", "label": "钢束偏心 e (m，向下为正)", "type": "float",
              "min": -5.0, "max": 5.0, "step": 0.05,
              "when": lambda p: p.get("staged")},
+            {"key": "stage_tension_F",
+             "label": "曲线束下垂 F (m，向下为正)", "type": "float",
+             "min": -2.0, "max": 2.0, "step": 0.05,
+             "when": lambda p: p.get("staged"),
+             "help": "0=直线筋；非 0 时写入 *STAGE_PRESTRESS F=，"
+                     "按内核等效荷载法产生曲线束竖向作用，不改变默认 .dat。"},
             {"key": "stage_tension_loss", "label": "总损失系数 loss", "type": "float",
              "min": 0.1, "max": 1.0, "step": 0.05,
              "when": lambda p: p.get("staged")},
@@ -1896,6 +1903,7 @@ class ModelDoc:
             q2_kN=float(p.get("q2_kN", 0.0) or 0.0),
             stage_tension_kN=float(p.get("stage_tension_kN", 0.0) or 0.0),
             stage_tension_e=float(p.get("stage_tension_e", 0.0) or 0.0),
+            stage_tension_F=float(p.get("stage_tension_F") or 0.0),
             stage_tension_loss=float(p.get("stage_tension_loss", 1.0) or 1.0),
             stage_tension_Ap_mm2=float(p.get("stage_tension_Ap_mm2") or 0.0),
             stage_tension_Ep_GPa=(
@@ -2696,9 +2704,20 @@ class ModelDoc:
                     errs.append("钢束 fpk 必须为正有限数")
                 h = float(p.get("h") or 0.0)
                 e = float(p.get("stage_tension_e") or 0.0)
+                sf = float(p.get("stage_tension_F") or 0.0)
+                if not math.isfinite(sf):
+                    errs.append("曲线束下垂 F 必须为有限数")
                 if h > 0 and abs(e) > h / 2:
                     errs.append(
                         f"钢束偏心 |e|={abs(e):g} m 超出截面半高 {h / 2:g} m")
+                if math.isfinite(sf) and h > 0:
+                    if abs(sf) > h / 2:
+                        errs.append(
+                            f"曲线束下垂 |F|={abs(sf):g} m 超出截面半高 {h / 2:g} m")
+                    elif abs(e + sf) > h / 2:
+                        errs.append(
+                            f"钢束跨中偏心 |e+F|={abs(e + sf):g} m "
+                            f"超出截面半高 {h / 2:g} m")
         return errs
 
     # ------------------------------------------------------------ 契约

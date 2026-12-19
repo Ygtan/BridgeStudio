@@ -2197,6 +2197,7 @@ def build_beam_bridge(
     creep_t0: float = 7.0,
     creep_t_end: float = 0.0,
     shrinkage_ts: float = 0.0,
+    stage_tension_F: float = 0.0,
 ) -> BridgeSpec:
     """简支 / 连续梁桥。用于与拱桥、桁架桥在同一内核上做对比。
 
@@ -2207,6 +2208,8 @@ def build_beam_bridge(
     `stage_tension_kN > 0`：每个逐跨阶段给该跨挂一条 `*STAGE_PRESTRESS`
     （等效荷载法）。`stage_tension_e` 是钢束端部偏心（m，向下为正），
     `stage_tension_loss` 是**总**损失系数（Pe = P·loss，默认 1.0 不扣损失）。
+    `stage_tension_F` 是曲线束跨中下垂量（m，向下为正，写入内核
+    `*STAGE_PRESTRESS F=`；0=直线筋）。
     默认 0 时完全不写该段，既有 `.dat` 逐位不变。
     `stage_tension_Ap_mm2` / `stage_tension_Ep_GPa` / `stage_tension_fpk_MPa`
     只写入 Python 侧 `StagePrestressDef` 供阶段 PSC 辅助表使用，不写 `.dat`。
@@ -2217,11 +2220,23 @@ def build_beam_bridge(
         raise ValueError("stage_tension_Ep_GPa 必须为正有限数")
     if not math.isfinite(stage_tension_fpk_MPa) or stage_tension_fpk_MPa <= 0.0:
         raise ValueError("stage_tension_fpk_MPa 必须为正有限数")
+    if not math.isfinite(stage_tension_F):
+        raise ValueError("stage_tension_F 必须为有限数")
     if stage_tension_kN > 0.0:
         if not staged or n_spans < 2:
             raise ValueError("逐跨张拉要求 staged=True 且 n_spans>=2")
         if not 0.0 < stage_tension_loss <= 1.0:
             raise ValueError("stage_tension_loss 必须在 (0, 1]")
+        if abs(stage_tension_e) > h / 2:
+            raise ValueError(
+                f"钢束偏心 |e|={abs(stage_tension_e):g} m 超出截面半高 {h/2:g} m")
+        if abs(stage_tension_F) > h / 2:
+            raise ValueError(
+                f"曲线束下垂 |F|={abs(stage_tension_F):g} m 超出截面半高 {h/2:g} m")
+        if abs(stage_tension_e + stage_tension_F) > h / 2:
+            raise ValueError(
+                f"钢束跨中偏心 |e+F|={abs(stage_tension_e + stage_tension_F):g} m "
+                f"超出截面半高 {h/2:g} m")
     n_elem = n_elem or max(20, int(round(span / 1.0)))
     n_elem = max(4, n_elem)
     # 连续梁要保证中间支座落在节点上：单元数取跨数的整数倍
@@ -2268,6 +2283,7 @@ def build_beam_bridge(
                 # 只有本跨受压，外围阶段不承担附加轴力。
                 s.prestresses.append(StagePrestressDef(
                     elems=seg, P=abs(stage_tension_kN) * 1000.0,
+                    F=stage_tension_F,
                     E1=stage_tension_e, E2=stage_tension_e,
                     loss=stage_tension_loss,
                     Ap=stage_tension_Ap_mm2 * 1e-6,
