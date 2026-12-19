@@ -5589,3 +5589,29 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：3D 响应工程只支持显式 rules，暂不自动 rule_template；仍为单阶段
      固定线性 BEAM 目标响应组合，车辆轴载原值不自动叠加冲击；不自动判定
      承载力、裂缝或正常使用限值。
+
+140. **【阶段 2 第六十二批：3D 车辆目标响应工程 JTG D60-2015 规则模板闭环（2026-12-20）】**
+
+     `action_combinations_3d.py` 新增 `_parse_rule_template_header()`（梁端与
+     目标响应工程共用模板头校验）与 `_rules_from_template_response_3d()`；
+     `vehicle_response_project_to_dict(..., rule_template=...)`、
+     `load_vehicle_response_project_3d()` 与 `run_vehicle_response_project_3d()`
+     现支持 JTG D60-2015 `basic/frequent/quasi/all` 模板，显式 `rules` 与模板
+     必须且只能给一个。
+
+     `VehicleScanAction3D.impact_mode='exclude'` 的基本组合须显式给
+     `vehicle_impact_factor`（预计算 state_scan 不自动推算车道冲击系数）；频遇/
+     准永久要求 `exclude` 且拒绝冲击系数；`include` 模式不允许再叠加冲击系数；
+     `limit_state='all'` + exclude + 显式系数会生成 ULS/频遇/准永久规则并写 basis
+     （Q=1.4×1.3=1.82、频遇 0.7、准永久 0.4）。
+     `ui_action_combinations.build_project_payload()` 在 3D `vehicle_scan` 模式
+     下不再拒绝 `rule_template`，`run_from_ui()` 与 CLI/计算书同源。
+
+     验证：`cases/verify_vehicle_response_combinations_3d.py` 扩至离线 **15/15**、
+     本机真跑 **19/19**（新增 all 模板系数/依据、缺冲击系数/含冲击 SLS/include
+     叠加冲击负例与 UI 模板运行）；既有 3D 作用工程 26/26、3D 组合报告 14/14、
+     组合 UI 21/21、能力矩阵 419/419 保持通过。
+
+     边界：规则模板只生成显式系数与 basis，不构成规范合格判定；3D 目标响应
+     仍限单阶段固定线性 BEAM，车辆轴载原值不自动叠加冲击；不自动判定承载力、
+     裂缝或正常使用限值。

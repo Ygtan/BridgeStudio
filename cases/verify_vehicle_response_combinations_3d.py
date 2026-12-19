@@ -233,6 +233,25 @@ def offline_checks() -> None:
           and loaded_rules[0].variable_coefficients == rule.variable_coefficients
           and loaded_spec.to_dat() == model.to_dat())
 
+    tpl_all = {
+        "standard": "JTG D60-2015", "limit_state": "all",
+        "safety_class": "II", "vehicle_impact_factor": 1.3,
+    }
+    tpl_project = AC.vehicle_response_project_to_dict(
+        model, actions, rule_template=tpl_all)
+    _, _, tpl_rules = AC.load_vehicle_response_project_3d(tpl_project)
+    tpl_by_key = {r.key: r for r in tpl_rules}
+    check("车辆响应工程支持 JTG all 模板（ULS/频遇/准永久）与显式冲击系数",
+          "rule_template" in tpl_project and "rules" not in tpl_project
+          and {"JTG_D60_2015_ULS__Q", "JTG_D60_2015_SL_FREQUENT",
+               "JTG_D60_2015_SL_QUASI"} <= set(tpl_by_key)
+          and close(tpl_by_key["JTG_D60_2015_ULS__Q"]
+                    .variable_coefficients["Q"], 1.82, 1e-12)
+          and close(tpl_by_key["JTG_D60_2015_SL_FREQUENT"]
+                    .variable_coefficients["Q"], 0.7, 1e-12)
+          and close(tpl_by_key["JTG_D60_2015_SL_QUASI"]
+                    .variable_coefficients["Q"], 0.4, 1e-12))
+
     bad_proj = copy.deepcopy(project)
     bad_proj["rules"][0]["variable_coefficients"].pop("S")
     no_vehicle = copy.deepcopy(project)
@@ -251,6 +270,24 @@ def offline_checks() -> None:
                      AC.ActionCombination3DError, "component_map")
           and raises(lambda: AC.load_vehicle_response_project_3d(bad_kind),
                      AC.ActionCombination3DError, "live 梁端活载"))
+
+    actions_inc = [copy.copy(actions[0]), actions[1], actions[2]]
+    actions_inc[0] = AC.VehicleScanAction3D(
+        key="Q", scans=actions[0].scans, impact_mode="include")
+    check("响应模板拒绝缺冲击系数/含冲击 SLS/include 叠加冲击系数",
+          raises(lambda: AC.vehicle_response_project_to_dict(
+              model, actions, rule_template={
+                  "standard": "JTG D60-2015", "limit_state": "basic"}),
+              AC.ActionCombination3DError, "vehicle_impact_factor")
+          and raises(lambda: AC.vehicle_response_project_to_dict(
+              model, actions_inc, rule_template={
+                  "standard": "JTG D60-2015", "limit_state": "frequent"}),
+              AC.ActionCombination3DError, "仍含冲击")
+          and raises(lambda: AC.vehicle_response_project_to_dict(
+              model, actions_inc, rule_template={
+                  "standard": "JTG D60-2015", "limit_state": "basic",
+                  "vehicle_impact_factor": 1.3}),
+              AC.ActionCombination3DError, "已含冲击"))
 
     orig = AC._solve_variant
     try:
@@ -280,14 +317,13 @@ def offline_checks() -> None:
                 model, ui_payload, "3d", ptd / "work" / "ui")
             ui_proj = UI.build_project_payload(model, ui_payload, "3d")
             ui_tables = UI.result_tables(ui_res)
-            ui_template_rejected = raises(
-                lambda: UI.build_project_payload(
-                    model,
-                    {"actions": project["actions"],
-                     "rule_template": {"standard": "JTG D60-2015",
-                                       "limit_state": "basic"}},
-                    "3d"),
-                UI.ActionCombinationUIError, "只支持显式 rules")
+            ui_tpl_payload = {
+                "actions": project["actions"], "rule_template": tpl_all,
+            }
+            ui_tpl_proj = UI.build_project_payload(model, ui_tpl_payload, "3d")
+            ui_tpl_res = UI.run_from_ui(
+                model, ui_tpl_payload, "3d", ptd / "work" / "ui_tpl")
+            ui_tpl_tables = UI.result_tables(ui_tpl_res)
     finally:
         AC._solve_variant = orig
     check("run_vehicle_response_project_3d 与 CLI 输出响应组合审计 JSON",
@@ -305,7 +341,12 @@ def offline_checks() -> None:
           and ui_proj.get("schema") == AC.VEHICLE_RESPONSE_PROJECT_SCHEMA
           and ui_res.to_dict().get("schema") == AC.VEHICLE_RESPONSE_COMBINATION_SCHEMA
           and ui_tables["combination_control_table"]["headers"][0] == "响应目标"
-          and ui_template_rejected)
+          and ui_tpl_proj.get("schema") == AC.VEHICLE_RESPONSE_PROJECT_SCHEMA
+          and "rule_template" in ui_tpl_proj
+          and ui_tpl_res.to_dict().get("schema") == AC.VEHICLE_RESPONSE_COMBINATION_SCHEMA
+          and {"JTG_D60_2015_ULS__Q", "JTG_D60_2015_SL_FREQUENT",
+               "JTG_D60_2015_SL_QUASI"} <= set(ui_tpl_res.to_dict()["rules"])
+          and ui_tpl_tables["combination_control_table"]["headers"][0] == "响应目标")
 
 
 def real_fem_checks() -> None:

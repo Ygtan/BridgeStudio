@@ -218,7 +218,7 @@ jobs:
       - name: 8dd/9 2D 实际车辆完整状态、工程 JSON/CLI/UI 命名作用组合守卫
         run: python cases/verify_vehicle_action_combinations_2d.py
 
-      - name: 8de/9 3D 车行道面实际车辆目标响应、工程 JSON/CLI/UI 命名作用组合守卫
+      - name: 8de/9 3D 车行道面实际车辆目标响应、工程 JSON/CLI/UI 与 JTG 规则模板守卫
         run: python cases/verify_vehicle_response_combinations_3d.py
 
       - name: 8e/9 梁端释放 2D 守卫（FEM 真跑锚点）

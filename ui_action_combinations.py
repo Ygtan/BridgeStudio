@@ -94,9 +94,6 @@ def build_project_payload(
         from action_combinations_2d import (
             ACTION_PROJECT_SCHEMA, ACTION_PROJECT_VERSION)
     elif is_vehicle_response:
-        if has_template:
-            raise ActionCombinationUIError(
-                "3D 车辆目标响应工程目前只支持显式 rules，不支持 rule_template")
         from action_combinations_3d import (
             VEHICLE_RESPONSE_PROJECT_SCHEMA as ACTION_PROJECT_SCHEMA,
             VEHICLE_RESPONSE_PROJECT_VERSION as ACTION_PROJECT_VERSION)
@@ -183,7 +180,9 @@ def render_panel(doc: Any, dimension: str, *, state_prefix: str) -> None:
             "2D 可选填 vehicle_action_states（由 serialize_vehicle_action_states_2d "
             "生成的已算车辆完整状态）以直接组合车辆状态，不重算活载影响线。"
             "3D 可把已算固定横向多目标 state_scan 作为 kind='vehicle_scan' 作用并"
-            "提供显式 rules，进入目标节点/DOF 响应组合。"
+            "提供显式 rules 或 JTG D60-2015 rule_template，进入目标节点/DOF "
+            "响应组合（不含冲击推断，impact_mode=exclude 时用 "
+            "vehicle_impact_factor 显式给 1+μ）。"
             "命名作用组合目前只支持一次成桥固定线性 BEAM；若当前模型不满足，"
             "运行时会给出中文拒绝原因，不静默改用恒载组合。")
         if k_payload not in st.session_state:
