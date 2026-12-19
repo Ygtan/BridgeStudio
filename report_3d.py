@@ -2908,7 +2908,8 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                 "**不代表同一纵向位置的同步车队，也不保证不同响应分量并发**"
                 "（固定横向单车辆/同步并排在下一小节另给并发状态，横向扫描的"
                 "各目标最不利 y 不同，不并入）；"
-                "③ **不含**有限尺寸轮迹面接触积分、悬架/轮胎接触、车桥耦合"
+                "③ 点轮位采用双线性插值，opt-in 有限矩形轮迹面按 Gauss-"
+                "Legendre 积分；不含连续轨迹积分、悬架/轮胎接触、车桥耦合"
                 "与动力放大；"
                 "④ 未与 Midas 移动荷载逐值对拍；"
                 "⑤ 本节只展示已算出的移动荷载响应包络、逐车道控制位置与 Tracer 曲线"
@@ -2930,6 +2931,26 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                     "同时计算全部响应目标；横向扫描工况、多车道独立纵向分组及"
                     "部分目标失败时不生成本表。响应沿用内核单位，不自动判定"
                     "承载力、裂缝或正常使用是否合格。")})
+            _sl_sum = tabs.get("surface_vehicle_static_load_summary_table")
+            _sl_det = tabs.get("surface_vehicle_static_load_table")
+            if _sl_sum or _sl_det:
+                blocks.append({"type": "h2",
+                               "text": "移动荷载控制轮位 → 等效静力节点荷载"})
+                blocks.append({"type": "p", "text": (
+                    "本节只消费 solver_3d 已算出的单车辆/同步并排控制位置，"
+                    "把该位置的实际轮载按车行道面网格双线性形函数分配到相邻"
+                    "节点，供静力对照或组合调用；多车道独立纵向分组因各车道"
+                    "最不利位置不同，不合成单一静力轮位。面外轮载不分配到节点。")})
+                for _sk, _st in ((
+                    "surface_vehicle_static_load_summary_table", _sl_sum),
+                    ("surface_vehicle_static_load_table", _sl_det),
+                ):
+                    if _st:
+                        blocks.append({"type": "table", "key": _sk})
+                        blocks.append({"type": "note", "text": _st.get("note", "")})
+                blocks.append({"type": "note", "text": (
+                    "对双线性影响面，节点荷载加权响应与原轮载扫描同值；这组"
+                    "节点荷载只作为静力接口数据，不含规范承载力/裂缝合格判定。")})
         _veh_err = _surface_vehicle_error_text(_sv)
         if _veh_err:
             blocks.append({"type": "note", "text": _veh_err})
@@ -3004,6 +3025,8 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         if key == "surface_vehicle_state_table" \
                 or key.startswith("surface_vehicle_state_table_"):
             rest.pop(key, None)          # 已跟着「固定横向多目标并发状态」小节走
+    rest.pop("surface_vehicle_static_load_summary_table", None)
+    rest.pop("surface_vehicle_static_load_table", None)
     if rest:
         blocks.append({"type": "h1", "text": "明细表"})
         for key in rest:

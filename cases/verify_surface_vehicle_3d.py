@@ -296,6 +296,82 @@ def offline_checks() -> None:
           and neg_patch["min_N"] < 0.0
           and close(min(r[2] for r in neg_patch["tracer"]), neg_patch["min_N"]))
 
+    print("[3d] 控制轮位等效静力节点荷载")
+    # 真实规则网格每个交点都要有节点，节点号可与 x/y 参考线编号不同。
+    x_ref = [101, 102, 103]          # (0,0) (2,0) (4,0)
+    y_ref = [201, 101, 203]          # (0,-2) (0,0) (0,2)
+    node_xy_full = {
+        201: (0.0, -2.0), 203: (0.0, 2.0),
+        101: (0.0, 0.0), 102: (2.0, 0.0), 103: (4.0, 0.0),
+        211: (2.0, -2.0), 212: (2.0, 2.0),
+        213: (4.0, -2.0), 214: (4.0, 2.0),
+    }
+    xc = {101: 0.0, 102: 2.0, 103: 4.0}
+    yc = {201: -2.0, 101: 0.0, 203: 2.0}
+    vals_full = {
+        (xn, yn): (xc[xn] / 4.0 + 0.1) * (1.0 - 0.04 * yc[yn] ** 2)
+        for xn in x_ref for yn in y_ref
+    }
+    surf_full = SL.surface_from_nodes(
+        vals_full, x_ref, y_ref, node_xy_full, label="STATIC")
+    ncase = SurfaceVehicleCase(
+        name="STATIC", axles=[SurfaceAxle(load_N=100e3)],
+        step_x_m=1.0, step_y_m=1.0, scan_y=False, y_fixed_m=1.0,
+        direction="FORWARD")
+    nl = SL.vehicle_nodal_loads(
+        x_ref, y_ref, node_xy_full, ncase, head_x=1.5, head_y=1.0)
+    nloads = {(n, d): f for n, d, f in nl["loads"]}
+    static_eta = sum(f * surf_full.eta_at(*node_xy_full[n])
+                     for (n, _), f in nloads.items())
+    direct_eta = 100e3 * surf_full.eta_at(1.5, 1.0)
+    check("单轮位双线性分配：四节点权重/总和/DOF/与影响面响应同值",
+          nl["status"] == "ok" and nl["nodes_loaded"] == 4
+          and nl["dof"] == 3 and close(nl["assigned_load_N"], 100e3)
+          and close(nl["outside_load_N"], 0.0)
+          and sorted(f for _, f in nloads.items())
+          == [12_500.0, 12_500.0, 37_500.0, 37_500.0]
+          and close(static_eta, direct_eta, 1e-10, 1e-6)
+          and all(d == 3 for _, d in nloads))
+    truck2 = SurfaceVehicleCase(
+        name="T2", axles=[SurfaceAxle(load_N=60e3, dx_m=0.0, dy_m=-0.5),
+                           SurfaceAxle(load_N=40e3, dx_m=1.0, dy_m=0.5)],
+        step_x_m=1.0, step_y_m=1.0, scan_y=False, y_fixed_m=0.0,
+        direction="BACKWARD")
+    tload = SL.vehicle_nodal_loads(
+        x_ref, y_ref, node_xy_full, truck2, head_x=2.4, head_y=0.0)
+    t_eta = sum(f * surf_full.eta_at(*node_xy_full[n])
+                for n, _, f in tload["loads"])
+    t_manual = (60e3 * surf_full.eta_at(2.4, -0.5)
+                + 40e3 * surf_full.eta_at(3.4, 0.5))
+    check("双轴反向多轮位分配：总荷载与影响面加权响应手算同值",
+          tload["nodes_loaded"] >= 4
+          and close(tload["total_wheel_load_N"] + tload["outside_load_N"], 100e3)
+          and close(t_eta, t_manual, 1e-10, 1e-6))
+    pc_static = SurfaceVehicleCase(
+        name="PC", axles=[SurfaceAxle(load_N=100e3)],
+        step_x_m=2.0, step_y_m=1.0, scan_y=False, y_fixed_m=0.0,
+        contact_length_m=1.0, contact_width_m=1.0, contact_order=3)
+    p_l = SL.vehicle_nodal_loads(
+        x_ref, y_ref, node_xy_full, pc_static, head_x=2.0, head_y=0.0)
+    p_eta = sum(f * surf_full.eta_at(*node_xy_full[n])
+                for n, _, f in p_l["loads"])
+    p_ref = SL.vehicle_effects(
+        vals_full, x_ref, y_ref, node_xy_full, pc_static)["tracer"][1][2]
+    check("接触面高斯积分点逐点分配：对双线性影响面与扫描响应同值",
+          p_l.get("contact_patch", {}).get("quadrature_points_per_axle") == 9
+          and close(p_eta, p_ref, 1e-10, 1e-6))
+    out_l = SL.vehicle_nodal_loads(
+        x_ref, y_ref, node_xy_full, ncase, head_x=-9.0, head_y=1.0)
+    missing_xy = dict(node_xy_full); missing_xy.pop(212)
+    check("面外轮载显式记未分配；网格缺交点/非法 DOF 显式拒绝",
+          out_l["nodes_loaded"] == 0
+          and close(out_l["assigned_load_N"], 0.0)
+          and close(out_l["outside_load_N"], 100e3)
+          and raises(lambda: SL.vehicle_nodal_loads(
+              x_ref, y_ref, missing_xy, ncase, head_x=1.5, head_y=1.0), "缺少唯一节点")
+          and raises(lambda: SL.vehicle_nodal_loads(
+              x_ref, y_ref, node_xy_full, ncase, head_x=1.5, head_y=1.0, dof=7), "dof"))
+
     print("[4] Midas 车面中心/轮距定位修正")
     veh = mm.MidasVehicle(
         name="V", code=3, load_num=1, vehicle_type="T",

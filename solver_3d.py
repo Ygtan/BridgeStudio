@@ -542,6 +542,7 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
     y_nodes = list(getattr(surf, "y_nodes", []) or [])
     node_xy = {int(n.id): (float(n.x), float(n.y))
                for n in (getattr(model, "nodes", []) or [])}
+    surface_dof = int((sf.get("load") or {}).get("dof") or 3)
     target_results: list[dict[str, Any]] = []
     errors: list[str] = []
     n_ok = n_err = 0
@@ -575,9 +576,23 @@ def _adapt_surface_vehicle_cases(model: Any, res: SolveResult) -> None:
                 errors.append(f"{label}/{name}: {exc}")
                 n_err += 1
             else:
-                results.append({"case": name, "case_index": i,
-                                "kind": kind,
-                                "status": "ok", "effects": eff, "error": ""})
+                rec = {"case": name, "case_index": i, "kind": kind,
+                       "status": "ok", "effects": eff, "error": ""}
+                if kind == "single_vehicle":
+                    static: dict[str, Any] = {}
+                    for side, hx, hy in (
+                        ("max", eff["x_max"], eff["y_max"]),
+                        ("min", eff["x_min"], eff["y_min"]),
+                    ):
+                        try:
+                            static[side] = surface_load_3d.vehicle_nodal_loads(
+                                x_nodes, y_nodes, node_xy, obj,
+                                head_x=hx, head_y=hy, dof=surface_dof)
+                        except Exception as exc:         # noqa: BLE001
+                            static[side] = {"status": "error",
+                                            "error": str(exc)}
+                    rec["equivalent_static_loads"] = static
+                results.append(rec)
                 n_ok += 1
         target_results.append({
             "node": target.get("node"), "dof": target.get("dof"),

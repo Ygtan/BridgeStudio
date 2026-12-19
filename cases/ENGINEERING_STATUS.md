@@ -5398,3 +5398,27 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅 Midas 用户自定义 Truck/GC 轴列的数据口径转换，不调用 Midas API，
      不替代 3D 车面实际轮位或 Midas 移动荷载结果逐值对拍。
+
+133. **【阶段 2 第五十五批：3D 移动荷载控制轮位 → 等效静力节点荷载（2026-12-19）】**
+
+     本轮补齐移动荷载到静力接口的批量转换：`surface_load_3d.vehicle_nodal_loads()`
+     按车行道面双线性形函数把给定控制车头位置的轮载分配到真实网格节点（DOF 取
+     影响面加载自由度，默认 3）；有限轮迹面沿用 Gauss-Legendre 积分点逐点分配，
+     面外轮载单列 `outside_load_N`，不伪造节点力。对任一与网格双线性一致的线性
+     影响面，节点荷载加权响应与原轮载扫描值一致；缺交点或非法 DOF 显式拒绝。
+
+     `solver_3d._adapt_surface_vehicle_cases()` 对每个单车辆（含 `scan_y=True` 的
+     逐目标控制位置）在最大/最小控制位置生成 `equivalent_static_loads`；独立纵向
+     车道组因各车道最不利位置不同，不生成单一静力轮位。`result_3d.tables()` 新增
+     `surface_vehicle_static_load_summary_table` 与 `surface_vehicle_static_load_table`，
+     `report_3d` 新增「移动荷载控制轮位 → 等效静力节点荷载」小节并写入 HTML/DOCX/
+     CSV；`to_dict` 记录静力荷载组数。
+
+     验证：`cases/verify_surface_vehicle_3d.py` 36 → **40/40**（单轮位四节点权重、
+     双轴反向、接触面积分、面外/缺交点/非法 DOF 负例）；
+     `cases/verify_surface_vehicle_pipeline_3d.py` 53 → **58/58**（多目标固定/横向扫描
+     节点荷载加权响应=扫描极值、独立组排除、汇总/明细表与报告三出口、真实内核
+     控制轮位节点荷载同值）。
+
+     边界：只生成静力接口荷载数据，不直接做规范组合或承载力/裂缝合格判定，未与
+     Midas 静力转换逐值对拍。

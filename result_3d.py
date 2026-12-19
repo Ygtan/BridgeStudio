@@ -2570,6 +2570,56 @@ class SolveResult:
                         _st, extrema=dict(_ss.get("extremes") or {}),
                         y_fixed_m=float(_ss.get("y_fixed_m") or 0.0),
                         simultaneous_positions=True)
+            _static_summary: list[list[Any]] = []
+            _static_detail: list[list[Any]] = []
+            for _svt in (sv.get("targets") or []):
+                for _svr in (_svt.get("results") or []):
+                    _esl = _svr.get("equivalent_static_loads") or {}
+                    for _side, _side_label in (("max", "最大控制"),
+                                               ("min", "最小控制")):
+                        _rec = _esl.get(_side) or {}
+                        if _rec.get("status") != "ok":
+                            continue
+                        _static_summary.append([
+                            _svt.get("label", "?"), _svr.get("case", "?"),
+                            _side_label,
+                            f"{float(_rec.get('head_x_m', 0.0)):.6g}",
+                            f"{float(_rec.get('head_y_m', 0.0)):.6g}",
+                            int(_rec.get("dof", 3)),
+                            f"{float(_rec.get('total_wheel_load_N', 0.0)):.6g}",
+                            f"{float(_rec.get('assigned_load_N', 0.0)):.6g}",
+                            f"{float(_rec.get('outside_load_N', 0.0)):.6g}",
+                            int(_rec.get("nodes_loaded", 0)),
+                        ])
+                        for _nid, _dof, _force in (_rec.get("loads") or []):
+                            _static_detail.append([
+                                _svt.get("label", "?"), _svr.get("case", "?"),
+                                _side_label, int(_nid), int(_dof),
+                                f"{float(_force):.6g}",
+                            ])
+            if _static_summary:
+                out["surface_vehicle_static_load_summary_table"] = {
+                    "title": "移动荷载控制轮位 → 等效静力节点荷载（汇总）",
+                    "headers": ["响应目标", "工况", "控制侧", "车头 x (m)",
+                                "车头 y (m)", "DOF", "轮载合计 (N)",
+                                "已分配节点荷载 (N)", "面外轮载 (N)",
+                                "加载节点数"],
+                    "rows": _static_summary,
+                    "note": (
+                        "每个响应目标/工况在其最大/最小控制车头位置，按车行道面"
+                        "双线性形函数将实际轮载分配到网格节点；面外轮载不计入节点。"
+                        "用于静力对照/组合的荷载数据，不含规范合格判定。"),
+                }
+                out["surface_vehicle_static_load_table"] = {
+                    "title": "移动荷载控制轮位 → 等效静力节点荷载（明细）",
+                    "headers": ["响应目标", "工况", "控制侧", "节点",
+                                "DOF", "荷载 (N)"],
+                    "rows": _static_detail,
+                    "note": (
+                        "节点荷载按双线性形函数分配，对双线性影响面其加权响应与"
+                        "原轮载扫描同值；有限轮迹面按 Gauss-Legendre 积分点分别分配。"
+                        "不是规范设计荷载组合。"),
+                }
         # BEAM7 七自由度：φ（第 7 DOF）与双力矩 B 两张表，直接沿用
         # beam7_results.tables()（与命令行自检/CSV 导出同一份口径）。
         if (self.beam7 or {}).get("status") == "ok":
@@ -3116,6 +3166,12 @@ class SolveResult:
             "n_surface_vehicle_state_scans": sum(
                 1 for s in ((self.surface_vehicle or {}).get("state_scans") or [])
                 if s.get("status") == "ok"),
+            "n_surface_vehicle_static_load_sets": sum(
+                1 for t in ((self.surface_vehicle or {}).get("targets") or [])
+                for r in (t.get("results") or [])
+                for side in ("max", "min")
+                if ((r.get("equivalent_static_loads") or {}).get(side) or {})
+                .get("status") == "ok"),
             "diagnostics": list(self.diagnostics),
             "metrics": [m.to_dict() for m in self.metrics()],
             "checks": [c.to_dict() for c in self.checks()],

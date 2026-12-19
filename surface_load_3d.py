@@ -315,6 +315,150 @@ def contact_patch_average(
     return 0.25 * total
 
 
+def _grid_nodes_by_coord(
+    x_nodes: Sequence[int], y_nodes: Sequence[int],
+    node_xy: Mapping[Any, Any], *, tol: float = 1e-7,
+) -> tuple[list[float], list[float], list[list[int]]]:
+    """把车行道面规则网格还原为 ``x坐标×y坐标→真实节点号``；缺交点拒绝。"""
+    xs_in = [int(n) for n in x_nodes]
+    ys_in = [int(n) for n in y_nodes]
+    if len(xs_in) < 2 or len(ys_in) < 1:
+        raise ValueError("车行道面网格至少需要 2 个纵向节点与 1 个横向节点")
+    if len(set(xs_in)) != len(xs_in) or len(set(ys_in)) != len(ys_in):
+        raise ValueError("车行道面 x_nodes/y_nodes 不能重复")
+    x_pairs = sorted((_node_xy(node_xy, n)[0], n) for n in xs_in)
+    y_pairs = sorted((_node_xy(node_xy, n)[1], n) for n in ys_in)
+    xs = [p[0] for p in x_pairs]
+    ys = [p[0] for p in y_pairs]
+    if any(b <= a for a, b in zip(xs, xs[1:])):
+        raise ValueError("车行道面纵向节点坐标必须互异")
+    if len(ys) > 1 and any(b <= a for a, b in zip(ys, ys[1:])):
+        raise ValueError("车行道面横向节点坐标必须互异")
+    coords: list[tuple[float, float, int]] = []
+    for nid, raw in node_xy.items():
+        x, y = _node_xy(node_xy, nid)
+        coords.append((x, y, int(nid)))
+    grid: list[list[int]] = []
+    for x in xs:
+        row: list[int] = []
+        for y in ys:
+            hits = [nid for nx, ny, nid in coords
+                    if abs(nx - x) <= tol and abs(ny - y) <= tol]
+            if len(hits) != 1:
+                raise ValueError(
+                    f"车行道面交点 ({x:g}, {y:g}) 缺少唯一节点，无法分配等效静力荷载")
+            row.append(hits[0])
+        grid.append(row)
+    return xs, ys, grid
+
+
+def _bilinear_nodal_weights(
+    xs: Sequence[float], ys: Sequence[float], grid: Sequence[Sequence[int]],
+    px: float, py: float,
+) -> list[tuple[int, float]]:
+    """单个轮位在规则网格上的双线性形函数节点权重；面外返回空。"""
+    tol = 1e-9
+    if (px < xs[0] - tol or px > xs[-1] + tol
+            or py < ys[0] - tol or py > ys[-1] + tol):
+        return []
+    px = min(max(float(px), xs[0]), xs[-1])
+    py = min(max(float(py), ys[0]), ys[-1])
+    i = 0
+    while i < len(xs) - 2 and xs[i + 1] < px:
+        i += 1
+    x0, x1 = xs[i], xs[i + 1]
+    rx = (px - x0) / (x1 - x0) if x1 > x0 else 0.0
+    if len(ys) == 1:
+        return [(grid[i][0], 1.0 - rx), (grid[i + 1][0], rx)]
+    j = 0
+    while j < len(ys) - 2 and ys[j + 1] < py:
+        j += 1
+    y0, y1 = ys[j], ys[j + 1]
+    ry = (py - y0) / (y1 - y0) if y1 > y0 else 0.0
+    vals = (
+        (grid[i][j], (1.0 - rx) * (1.0 - ry)),
+        (grid[i + 1][j], rx * (1.0 - ry)),
+        (grid[i][j + 1], (1.0 - rx) * ry),
+        (grid[i + 1][j + 1], rx * ry),
+    )
+    return [(node, w) for node, w in vals if abs(w) > 1e-15]
+
+
+def vehicle_nodal_loads(
+    x_nodes: Sequence[int], y_nodes: Sequence[int],
+    node_xy: Mapping[Any, Any],
+    case: SurfaceVehicleCase | Mapping[str, Any],
+    *, head_x: float, head_y: float | None = None, dof: int = 3,
+) -> dict[str, Any]:
+    """把某控制车头位置的实际轮载分配为静态节点荷载。
+
+    每个轮位按车行道面网格的双线性形函数分配到相邻节点；有限轮迹面沿用
+    ``contact_length_m/contact_width_m/contact_order`` 高斯积分点分别分配。
+    对任一与网格双线性一致的线性影响面，节点荷载加权响应严格等于原轮载响应。
+    """
+    obj = (case if isinstance(case, SurfaceVehicleCase)
+           else SurfaceVehicleCase.model_validate(case))
+    if isinstance(dof, bool) or not isinstance(dof, int) or not 1 <= dof <= 6:
+        raise ValueError("静力节点荷载 dof 必须是 1~6 的整数")
+    if not math.isfinite(float(head_x)):
+        raise ValueError("控制车头 head_x 必须为有限数")
+    if head_y is None:
+        head_y_val = float(obj.y_fixed_m)
+    else:
+        if not math.isfinite(float(head_y)):
+            raise ValueError("控制车头 head_y 必须为有限数")
+        head_y_val = float(head_y)
+    xs, ys, grid = _grid_nodes_by_coord(x_nodes, y_nodes, node_xy)
+    active_patch = obj.contact_length_m > 0.0 and obj.contact_width_m > 0.0
+    nodes_r, nodes_w = (gauss_legendre_rule(obj.contact_order)
+                        if active_patch else ((0.0,), (2.0,)))
+    acc: dict[int, float] = {}
+    total = 0.0
+    for axle in obj.axles:
+        total += float(axle.load_N)
+        wheel_x = (float(head_x) - float(axle.dx_m)
+                   if obj.direction == "FORWARD"
+                   else float(head_x) + float(axle.dx_m))
+        wheel_y = head_y_val + float(axle.dy_m)
+        if active_patch:
+            for xi, wi in zip(nodes_r, nodes_w):
+                for eta, wj in zip(nodes_r, nodes_w):
+                    px = wheel_x + 0.5 * obj.contact_length_m * xi
+                    py = wheel_y + 0.5 * obj.contact_width_m * eta
+                    part = float(axle.load_N) * wi * wj * 0.25
+                    for node, w in _bilinear_nodal_weights(xs, ys, grid, px, py):
+                        acc[node] = acc.get(node, 0.0) + part * w
+        else:
+            for node, w in _bilinear_nodal_weights(xs, ys, grid, wheel_x, wheel_y):
+                acc[node] = acc.get(node, 0.0) + float(axle.load_N) * w
+    loads = [[int(node), int(dof), float(force)]
+             for node, force in sorted(acc.items()) if abs(force) > 1e-12]
+    assigned = sum(row[2] for row in loads)
+    out: dict[str, Any] = {
+        "status": "ok", "case": obj.name, "direction": obj.direction,
+        "head_x_m": float(head_x), "head_y_m": head_y_val,
+        "dof": int(dof), "axles": len(obj.axles),
+        "total_wheel_load_N": total,
+        "assigned_load_N": assigned,
+        "outside_load_N": max(0.0, total - assigned),
+        "nodes_loaded": len(loads), "loads": loads,
+        "grid": {"x": xs, "y": ys},
+        "note": (
+            "按车行道面网格双线性形函数分配轮载；面外轮载计为未分配到节点。"
+            "对双线性影响面响应与原轮载扫描同值；节点荷载用于静力对照/组合，"
+            "不含动力冲击或规范合格判定。"),
+    }
+    if active_patch:
+        out["contact_patch"] = {
+            "active": True, "length_m": float(obj.contact_length_m),
+            "width_m": float(obj.contact_width_m),
+            "order": int(obj.contact_order),
+            "quadrature_points_per_axle": int(obj.contact_order) ** 2,
+            "quadrature": "gauss_legendre",
+        }
+    return out
+
+
 def _scan_surface_patch(
     surface: InfluenceSurface2D, case: SurfaceVehicleCase,
     *, include_grid: bool = False,

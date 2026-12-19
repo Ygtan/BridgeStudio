@@ -176,6 +176,23 @@ def offline_checks() -> None:
           and close(eff1["x_max"], manual1["x_max"])
           and close(eff1["y_max"], 1.5)
           and eff1["tracer"] == manual1["tracer"])
+    surf1 = SL.surface_from_nodes(
+        res1.influence_surface["targets"][0]["values"],
+        x_ids, y_ids, node_xy, label="T1:3")
+
+    def _static_response(rec: dict) -> float:
+        return sum(float(force) * surf1.eta_at(*node_xy[int(node)])
+                   for node, _dof, force in (rec.get("loads") or []))
+
+    es1 = got1.get("equivalent_static_loads") or {}
+    s1max, s1min = es1.get("max") or {}, es1.get("min") or {}
+    check("控制轮位等效静力节点荷载：加权影响面响应=扫描极值",
+          s1max.get("status") == "ok" and s1min.get("status") == "ok"
+          and s1max.get("nodes_loaded", 0) > 0
+          and close(_static_response(s1max), eff1["max_N"])
+          and close(_static_response(s1min), eff1["min_N"])
+          and close(s1max["total_wheel_load_N"]
+                    + 0.0, 200e3))
 
     tabs1 = res1.tables(m)
     vk1 = [k for k in tabs1 if k.startswith("surface_vehicle_table")]
@@ -193,7 +210,8 @@ def offline_checks() -> None:
     check("to_dict 暴露 surface_vehicle 状态与计数",
           d1.get("surface_vehicle_status") == "ok"
           and d1.get("n_surface_vehicle_cases") == 1
-          and d1.get("n_surface_vehicle_results") == 1)
+          and d1.get("n_surface_vehicle_results") == 1
+          and d1.get("n_surface_vehicle_static_load_sets") == 2)
 
     print("[4] 多目标 × 多车辆与部分失败")
     res2 = _synthetic_result(m, x_ids, y_ids, node_xy, n_targets=2)
@@ -209,6 +227,26 @@ def offline_checks() -> None:
           vk2 == ["surface_vehicle_table", "surface_vehicle_table_2",
                   "surface_vehicle_table_3", "surface_vehicle_table_4"],
           str(vk2))
+    summary2 = tabs2.get("surface_vehicle_static_load_summary_table") or {}
+    detail2 = tabs2.get("surface_vehicle_static_load_table") or {}
+    stat_ok = True
+    for ti, t in enumerate(sv2["targets"]):
+        sft = SL.surface_from_nodes(
+            res2.influence_surface["targets"][ti]["values"],
+            x_ids, y_ids, node_xy)
+        for r in t["results"]:
+            if r.get("status") != "ok" or r.get("kind") != "single_vehicle":
+                continue
+            for side, keyval in (("max", "max_N"), ("min", "min_N")):
+                rec = (r.get("equivalent_static_loads") or {}).get(side) or {}
+                val = sum(float(force) * sft.eta_at(*node_xy[int(node)])
+                          for node, _dof, force in (rec.get("loads") or []))
+                stat_ok = stat_ok and rec.get("status") == "ok" and close(
+                    val, r["effects"][keyval], 1e-10, 1e-5)
+    check("多目标×固定/横向扫描均生成等效静力节点荷载并精确复原极值",
+          stat_ok and len(summary2.get("rows") or []) == 8
+          and len(detail2.get("rows") or []) >= 8
+          and all(row[5] == 3 for row in (summary2.get("rows") or [])))
     pairs = [(t.get("label"), r.get("case"))
              for t in sv2["targets"] for r in t["results"]]
     titles = [str(tabs2[k].get("title")) for k in vk2]
@@ -292,6 +330,8 @@ def offline_checks() -> None:
                   for t in sv4["targets"] for r in t["results"]))
     check("独立纵向车道组不生成并发 state_scan/摘要表",
           "state_scans" not in sv4
+          and all("equivalent_static_loads" not in r
+                  for t in sv4["targets"] for r in t["results"])
           and not [k for k in res4.tables(m_grp)
                    if k.startswith("surface_vehicle_state_table")])
     res_one = _synthetic_result(m, x_ids, y_ids, node_xy, n_targets=2)
@@ -390,6 +430,11 @@ def offline_checks() -> None:
         check("DOCX 保留同一套章节/车型/边界文本",
               all(s in dx for s in need)
               and "校核完成" not in dx and "验算通过" not in dx)
+        check("HTML/DOCX 含控制轮位→等效静力节点荷载小节与双表",
+              "移动荷载控制轮位 → 等效静力节点荷载" in html
+              and "移动荷载控制轮位 → 等效静力节点荷载" in dx
+              and "等效静力节点荷载（汇总）" in html
+              and "等效静力节点荷载（明细）" in dx)
         check("HTML/DOCX 含固定横向多目标并发状态小节与同位置口径",
               "固定横向多目标并发状态" in html
               and "固定横向多目标并发状态" in dx
@@ -401,6 +446,12 @@ def offline_checks() -> None:
             csv_body = "\n".join(z.read(n).decode("utf-8-sig") for n in vcsv)
             scsv = [n for n in names if "surface_vehicle_state_table" in n]
             scsv_body = "\n".join(z.read(n).decode("utf-8-sig") for n in scsv)
+            slsum = [n for n in names
+                     if "surface_vehicle_static_load_summary_table" in n]
+            sldet = [n for n in names
+                     if "surface_vehicle_static_load_table" in n]
+            slbody = "\n".join(
+                z.read(n).decode("utf-8-sig") for n in slsum + sldet)
         check("CSV ZIP 含 4 张 surface_vehicle_table*.csv 且行内容同源",
               len(vcsv) == 4
               and csv_body.count("最大") == 4 and csv_body.count("最小") == 4
@@ -409,6 +460,10 @@ def offline_checks() -> None:
               len(scsv) == 1
               and "T1:3" in scsv_body and "T2:3" in scsv_body
               and "15" in scsv_body and "MID_AXLE" in scsv_body)
+        check("CSV ZIP 含等效静力节点荷载汇总与明细且同源",
+              len(slsum) == 1 and len(sldet) == 1
+              and "已分配节点荷载" in slbody and "面外轮载" in slbody
+              and "荷载 (N)" in slbody and "MID_AXLE" in slbody)
         tkeys = [f"surface_vehicle_tracer{'' if i == 1 else '_' + str(i)}"
                  for i in range(1, 5)]
         check("2 目标 × 2 车型生成 4 张同号 Tracer 图并按表→图顺序挂接",
@@ -633,6 +688,15 @@ def kernel_checks() -> None:
               and close(got["x_max"], manual["x_max"])
               and close(got["y_max"], 1.5)
               and got["tracer"] == manual["tracer"])
+        surf_real = SL.surface_from_nodes(
+            sf["targets"][0]["values"], x_ids, y_ids, node_xy)
+        er = sv["targets"][0]["results"][0].get(
+            "equivalent_static_loads", {}).get("max") or {}
+        rv = sum(float(force) * surf_real.eta_at(*node_xy[int(node)])
+                 for node, _dof, force in (er.get("loads") or []))
+        check("真实内核控制轮位节点荷载加权响应=扫描极值",
+              er.get("status") == "ok" and er.get("nodes_loaded", 0) > 0
+              and close(rv, got["max_N"], 1e-10, 1e-5))
         got_g = sv["targets"][0]["results"][2]["effects"]
         manual_g = SL.independent_lane_effects(
             sf["targets"][0]["values"], x_ids, y_ids, node_xy, case_group)
