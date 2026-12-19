@@ -22,6 +22,8 @@ from psc_tendon_2d import tendon_polyline_geometry
 
 SOURCE = ("BridgeSpec.stages[].prestresses(Ap/Ep/fpk) + "
           "Solve2DResult.prestress_stage_force")
+STATE_SOURCE = ("BridgeSpec.stages[].prestresses(Ap/Ep/fpk) + "
+                "Solve2DResult.prestress_stage_state（STAGEEVOL 最后阶段当前状态）")
 DEFAULT_FPK = 1.86e9
 CONTROL_RATIO = 0.75
 BOUNDARY_NOTE = (
@@ -31,12 +33,24 @@ BOUNDARY_NOTE = (
     "孔道摩阻、锚具回缩、松弛收缩徐变与真实筋—混凝土协同，也不是 Midas PSC "
     "验算或规范合格判定。Ap=0 时写「未做：未给 Ap」，不猜面积。"
 )
+STATE_BOUNDARY_NOTE = (
+    "本表为 STAGEEVOL=1 模型在最后施工阶段末的 PSC 信息性辅助表：Pe 取自同一次"
+    "阶段求解的 prestress_stage_state（不是张拉阶段即时值），σpe=Pe/Ap 与"
+    "0.75fpk 仅作当前状态的张拉控制应力层面比较；伸长量仍按平均力与离散束线"
+    "长度粗估，未计真实筋—混凝土协同或迭代耦合，也不构成规范合格判定。"
+)
 
 STATUS_TEXT: dict[str, str] = {
     "not_requested": "本次未请求 2D 阶段 PSC 应力/伸长量信息表（默认关闭），不出表。",
     "no_force": "本次没有可用的阶段有效预加力明细；需开启「2D 阶段有效预加力明细」并产生 force_ok，才出 PSC 信息表。",
     "no_stage_prestress": "模型没有施工阶段预应力束，无法生成 2D 阶段 PSC 信息表。",
     "ok": "2D 阶段 PSC 信息表：{n} 束，σpe=Pe/Ap 与 0.75fpk 仅作信息性比较。",
+}
+STATE_STATUS_TEXT: dict[str, str] = {
+    "not_requested": "本次未启用 STAGEEVOL=1，不生成最终状态 PSC 信息表。",
+    "no_state": "没有可用的阶段预应力演化状态，无法生成最终状态 PSC 信息表。",
+    "no_stage_prestress": "模型没有施工阶段预应力束，无法生成最终状态 PSC 信息表。",
+    "ok": "2D 最终状态 PSC 信息表：{n} 束，Pe 取自 STAGEEVOL 最后阶段当前值。",
 }
 
 
@@ -150,6 +164,51 @@ def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
     return {"status": "ok", "source": SOURCE, "rows": rows}
 
 
+def evaluate_state(spec: Any, stage_state: dict[str, Any] | None) -> dict[str, Any]:
+    """用 STAGEEVOL 最后阶段当前状态生成 PSC 辅助表；不重算损失/力学。"""
+    state = stage_state or {}
+    st = str(state.get("status") or "state_not_requested")
+    if st in ("state_not_requested", "state_no_section", "not_requested"):
+        return {"status": "not_requested", "source": STATE_SOURCE, "rows": []}
+    if st != "state_ok":
+        return {"status": "no_state", "source": STATE_SOURCE, "rows": [],
+                "reason": st + (": " + str(state.get("reason"))
+                                if state.get("reason") else "")}
+    final: dict[tuple[int, int], dict[str, Any]] = {}
+    for r in state.get("rows") or []:
+        key = (int(r["tension_stage"]), int(r["id"]))
+        old = final.get(key)
+        if old is None or int(r["stage"]) > int(old["stage"]):
+            final[key] = r
+    if not final:
+        return {"status": "no_state", "source": STATE_SOURCE, "rows": [],
+                "reason": "state_ok 但无数据行"}
+    force_rows = [
+        {"stage": key[0], "id": key[1], "P": r["P"], "PE": r["PE"]}
+        for key, r in sorted(final.items())
+    ]
+    res = evaluate(spec, {"status": "force_ok", "rows": force_rows})
+    if res.get("status") == "ok":
+        wanted = {f"{sid} / {idx}" for sid, idx in final}
+        res["rows"] = [row for row in res.get("rows") or [] if row[0] in wanted]
+        if not res["rows"]:
+            return {"status": "no_state", "source": STATE_SOURCE, "rows": [],
+                    "reason": "最后阶段状态没有可匹配的模型阶段束"}
+        res["source"] = STATE_SOURCE
+        res["basis"] = "last_stage_evolved_state"
+    return res
+
+
+def state_status_text(d: dict[str, Any] | None) -> str:
+    d = d or {}
+    st = str(d.get("status") or "not_requested")
+    text = STATE_STATUS_TEXT.get(st, "2D 最终状态 PSC 信息表状态未知，不出表、不补零。")
+    if st == "ok":
+        return text.format(n=len(d.get("rows") or []))
+    reason = d.get("reason")
+    return text + (" 信息：" + str(reason)[-160:] if reason else "")
+
+
 def table(d: dict[str, Any] | None) -> dict[str, Any] | None:
     """信息表字典；状态非 ok 返回 None，不摆空表。"""
     if not d or d.get("status") != "ok" or not d.get("rows"):
@@ -161,4 +220,18 @@ def table(d: dict[str, Any] | None) -> dict[str, Any] | None:
                     "弹性伸长量 (mm)", "状态"],
         "rows": d["rows"],
         "note": BOUNDARY_NOTE + " 来源：" + SOURCE + "。",
+    }
+
+
+def state_table(d: dict[str, Any] | None) -> dict[str, Any] | None:
+    """STAGEEVOL 最后阶段当前状态 PSC 表；状态非 ok 返回 None。"""
+    if not d or d.get("status") != "ok" or not d.get("rows"):
+        return None
+    return {
+        "title": "2D 阶段 PSC 应力/伸长量辅助表（STAGEEVOL 最终状态，信息性）",
+        "headers": ["阶段 / 束", "Ap (mm²)", "P (kN)", "Pe (kN)",
+                    "σpe (MPa)", "0.75fpk (MPa)", "束线 L (m)",
+                    "弹性伸长量 (mm)", "状态"],
+        "rows": d["rows"],
+        "note": STATE_BOUNDARY_NOTE + " 来源：" + STATE_SOURCE + "。",
     }

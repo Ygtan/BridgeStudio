@@ -1131,6 +1131,21 @@ def stage_evolve_contract() -> None:
               "prestress_stage_state_table" in wbt
               and "prestress_stage_state_table" in wc.group_tables(wbt).get(
                   "7DOF / 预应力", []))
+        psp = r_ev.prestress_stage_state_psc
+        prow = (psp.get("rows") or [None])[0]
+        check("STAGEEVOL 最终状态 PSC 表按最后阶段 Pe 计算 σpe",
+              psp.get("status") == "ok" and prow is not None
+              and prow[0] == "1 / 1" and prow[2] == "1000.0"
+              and prow[3] == f"{1e3 * r2:.1f}"
+              and prow[4] == f"{r2 / 0.0014:.2f}"
+              and prow[8] == "信息性通过",
+              str(prow)[:120] if prow else "空")
+        wbt_psp = wc.collect_advanced_tables(r_ev, spec_ev, is_3d=False)
+        check("STAGEEVOL 最终状态 PSC 表进报告与工作台",
+              "prestress_state_psc_table" in rep_ev.tables
+              and "prestress_state_psc_table" in wbt_psp
+              and "prestress_state_psc_table" in wc.group_tables(wbt_psp).get(
+                  "7DOF / 预应力", []))
         good_txt = (OUT / "stage_evolve" / "stage_evolve.stage.state.txt").read_text(
             encoding="utf-8")
         check("STAGEEVOL 状态段可独立解析",
@@ -1160,6 +1175,9 @@ def stage_evolve_contract() -> None:
         check("STAGEEVOL=0 不请求也不生成状态历史表",
               r_st.prestress_stage_state.get("status") == "state_not_requested"
               and not r_st.prestress_stage_state_tables())
+        check("STAGEEVOL=0 不请求也不生成最终状态 PSC 表",
+              r_st.prestress_stage_state_psc.get("status") == "not_requested"
+              and not r_st.prestress_stage_state_psc_tables())
         bad_sup = make_spec(True)
         bad_sup.stages[1].added_boundaries = [StageBoundaryDef(
             node=bad_sup.nodes[-1].id, dofs="1")]

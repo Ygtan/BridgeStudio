@@ -5115,3 +5115,31 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：界面只收集输入和组织已有结果，不扩展组合前提；当前仍不支持
      施工阶段/徐变/预应力/索/非线性进入命名作用组合，不构成规范承载力或
      裂缝合格判定。
+
+122. **【阶段 2 第四十四批：STAGEEVOL 最后阶段当前状态的 PSC 信息表（2026-12-19）】**
+
+     第四十二批已留下逐阶段 `prestress_stage_state_table`，但既有 PSC 辅助表
+     仍消费张拉阶段即时 `stage_prestress`，对 STAGEEVOL 模型会显示较高的
+     t0 Pe 而非最后阶段实际 Pe。本轮新增 `prestress_state_psc_table`：2D
+     `psc_stage_2d.evaluate_state()` 按稳定束键 `(tension_stage,id)` 取最后
+     阶段当前状态，转换成既有 `evaluate()` 的输入复用其几何/伸长量/信息比较，
+     不重算损失；3D `tendon_geometry.evolved_psc_check_table()` 用
+     `TendonDef(stage,ordinal)` 匹配最后阶段状态并复用 `psc_check_table()`。
+
+     `Solve2DResult.prestress_stage_state_psc` + 表口、`result_3d.tables()`
+     均已派生；2D/3D 计算书在施工阶段预应力章自动挂表，工作台
+     「7DOF / 预应力」分组可下载 CSV，`app.py` 显示最终状态 PSC 信息摘要。
+     原 `psc_stage_2d` 与 `tendon_psc_table` 的张拉阶段即时语义保持不变，
+     默认未启用 STAGEEVOL 时不请求、不出表。
+
+     验证：真实锚点 t0=7→t=100 d 的最后阶段 `Pe=944.8 kN`、
+     `σpe=674.88 MPa`、`0.75fpk=1395.0 MPa`、平均力伸长量约 106.86 mm（2D）
+     与 35.62 mm（3D 10m 单梁测试束）；`verify_prestress_loss_2d.py` 355 →
+     **358/358**、`verify_stage_prestress.py` 118 → **120/120**、
+     `verify_capability_matrix.py` 393/393、`verify_report_2d.py` 151/151、
+     `verify_report_3d.py` 149/149、`verify_workbench_ui.py` 69/69、
+     `verify_app.py` 126/126 通过。
+
+     边界：仍是信息性辅助表，σpe=Pe/Ap 与 0.75fpk 仅作当前状态比较，伸长量
+     按平均力粗估，不建立真实钢束单元、不迭代耦合、不构成规范承载力或裂缝
+     合格判定。

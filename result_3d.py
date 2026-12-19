@@ -2793,6 +2793,10 @@ class SolveResult:
                 out.update(tendon_geometry.tables(
                     tendons, self.stage_prestress,
                     loss_tables=getattr(model, "prestress_losses", None)))
+                state_psc = tendon_geometry.evolved_psc_check_table(
+                    tendons, self.stage_prestress_state)
+                if state_psc is not None:
+                    out["prestress_state_psc_table"] = state_psc
 
         # ---- 施工阶段：索力全过程 ----------------------------------------
         # 行 = 索，列 = 各阶段末索力。这个形状是刻意的：施工控制问的是

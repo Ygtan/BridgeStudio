@@ -645,6 +645,35 @@ def psc_check_table(
     }
 
 
+def evolved_psc_check_table(
+    tendons: list[TendonDef],
+    stage_state: dict[str, Any] | None,
+    *,
+    control_ratio: float = DEFAULT_CONTROL_RATIO,
+) -> dict[str, Any] | None:
+    """STAGEEVOL=1 最后阶段当前状态 PSC 信息表；无有效状态时返回 None。"""
+    state = stage_state or {}
+    if state.get("status") != "state_ok" or not tendons:
+        return None
+    final: dict[tuple[int, int], dict[str, Any]] = {}
+    for r in state.get("rows") or []:
+        key = (int(r["tension_stage"]), int(r["id"]))
+        old = final.get(key)
+        if old is None or int(r["stage"]) > int(old["stage"]):
+            final[key] = r
+    subset = [t for t in tendons if (t.stage, t.ordinal) in final]
+    if not subset:
+        return None
+    state_pe = {key: {"Pe": float(r["PE"])} for key, r in final.items()}
+    out = psc_check_table(subset, state_pe, control_ratio=control_ratio)
+    out["title"] = "PSC 钢束应力与伸长量辅助表（STAGEEVOL 最终状态，信息性）"
+    out["note"] = (
+        "Pe 取自 FEM-Eigen stage prestress state 的最后一阶段当前值（不是张拉"
+        "阶段即时值）；σpe=Pe/Ap；弹性伸长量按平均力粗估 (P+Pe)·L/(2·Ap·Ep)，"
+        "未计真实筋—混凝土协同、迭代耦合与规范合格判定。" + SCOPE_NOTE)
+    return out
+
+
 def tables(
     tendons: list[TendonDef],
     stage_prestress: dict[tuple[int, int], dict[str, Any]] | None = None,

@@ -245,6 +245,13 @@ def _aged_model() -> ModelSpec3D:
                                        loss=1.0, loss_ref=1)]),
         Stage3D(id=2, time=100.0),
     ]
+    from tendon_geometry import TendonDef
+
+    m.tendons = [TendonDef(
+        id="T1", label="全梁束", profile="PARABOLIC", x0=0.0, x1=10.0,
+        y=0.0, z0=-0.5, z1=-0.5, sag=0.0, elems=[1],
+        stage=1, ordinal=1, P=1.0e6, e=-0.5, loss=1.0, loss_ref=1,
+        Ap=0.0014, Ep=195e9, fpk=1860e6)]
     return m
 
 
@@ -504,6 +511,21 @@ def online_loss() -> None:
     check("3D STAGEEVOL 状态表进入工作台 7DOF / 预应力分组",
           "prestress_stage_state_table" in wbt_age
           and "prestress_stage_state_table" in wc.group_tables(wbt_age).get(
+              "7DOF / 预应力", []))
+    psc_state = res_age.tables(_aged_model()).get("prestress_state_psc_table")
+    ps_row = (psc_state or {}).get("rows", [None])[0]
+    check("3D STAGEEVOL 最终状态 PSC 表按最后阶段 Pe",
+          psc_state is not None and ps_row is not None
+          and ps_row[0] == "T1" and ps_row[3] == "944.8"
+          and ps_row[4] == "674.88" and ps_row[-1] == "信息性通过",
+          str(ps_row)[:120] if ps_row else "空")
+    check("3D STAGEEVOL 最终状态 PSC 表进报告与工作台",
+          "prestress_state_psc_table" in rep_age.tables
+          and any(b.get("type") == "table"
+                  and b.get("key") == "prestress_state_psc_table"
+                  for b in rep_age.blocks)
+          and "prestress_state_psc_table" in wbt_age
+          and "prestress_state_psc_table" in wc.group_tables(wbt_age).get(
               "7DOF / 预应力", []))
 
 

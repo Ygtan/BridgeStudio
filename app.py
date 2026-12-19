@@ -1430,6 +1430,15 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 st.caption("2D 阶段预应力龄期演化状态："
                            + stage_state2d_status_text(_psst2)
                            + " 明细表见下方「专业结果视图」。")
+            _pspst = getattr(_r2d, "prestress_stage_state_psc", None) or {}
+            if _pspst.get("status") not in (None, "not_requested"):
+                from psc_stage_2d import state_status_text as state_psc_status
+
+                if _pspst.get("status") != "ok":
+                    st.warning(state_psc_status(_pspst))
+                else:
+                    st.caption("2D 最终状态 PSC 信息：" + state_psc_status(_pspst)
+                               + " 辅助表见下方「专业结果视图」。")
         if _newton2d_on:
             from newton_2d import status_text as newton2d_status_text
 

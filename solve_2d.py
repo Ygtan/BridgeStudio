@@ -269,6 +269,10 @@ class Solve2DResult:
     prestress_stage_state: dict[str, Any] = field(
         default_factory=lambda: {"status": "state_not_requested",
                                  "source": prestress_stage_state.SOURCE_2D})
+    # STAGEEVOL=1 最后阶段当前状态的 PSC 信息表（信息性，复用 psc_stage_2d）。
+    prestress_stage_state_psc: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": psc_stage_2d.STATE_SOURCE})
     # 2D 阶段 PSC 应力/伸长量信息表（opt-in 设计辅助）：只在 stage_force_detail
     # 产生 force_ok 后由 psc_stage_2d.evaluate 只读整理；默认 not_requested。
     prestress_stage_psc: dict[str, Any] = field(
@@ -401,6 +405,11 @@ class Solve2DResult:
         """STAGEEVOL=1 阶段状态历史表：非 state_ok 时为空 dict。"""
         t = prestress_stage_state.table(self.prestress_stage_state)
         return {"prestress_stage_state_table": t} if t else {}
+
+    def prestress_stage_state_psc_tables(self) -> dict[str, dict[str, Any]]:
+        """STAGEEVOL=1 最后阶段当前状态 PSC 辅助表：非 ok 时为空 dict。"""
+        t = psc_stage_2d.state_table(self.prestress_stage_state_psc)
+        return {"prestress_state_psc_table": t} if t else {}
 
     def prestress_stage_psc_tables(self) -> dict[str, dict[str, Any]]:
         """2D 阶段 PSC 应力/伸长量信息表：状态非 ok 时为空 dict。"""
@@ -1118,6 +1127,10 @@ def solve_2d(
                                                 errors="replace"))
             res.diagnostics.append(
                 prestress_stage_state.status_text(res.prestress_stage_state))
+            res.prestress_stage_state_psc = psc_stage_2d.evaluate_state(
+                spec, res.prestress_stage_state)
+            res.diagnostics.append(
+                psc_stage_2d.state_status_text(res.prestress_stage_state_psc))
         # 迭代/反算模式下内核写的是另一个文件名，不能再去读 _stages.txt。
         if camber_iterate:
             stages_path = out / (dat_path.stem + "_stages_camber_iterated.txt")

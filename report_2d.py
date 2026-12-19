@@ -623,6 +623,22 @@ def build_2d_document(res: Any, spec: Any,
                                "写出的当前 Pe/σpe/σl6，不重新求解；行首 T<t0阶段> "
                                "P<束号> 是跨阶段稳定束键，不是重复张拉记录。"})
 
+    pssp = getattr(res, "prestress_stage_state_psc", None) or {}
+    if pssp.get("status") not in ("not_requested", None):
+        blocks.append({"type": "h1",
+                       "text": "2D 阶段 PSC 应力/伸长量信息表（STAGEEVOL 最终状态）"})
+        pst = (res.prestress_stage_state_psc_tables()
+               if hasattr(res, "prestress_stage_state_psc_tables") else {})
+        for key, tb in pst.items():
+            add(key, tb)
+        if not pst:
+            from psc_stage_2d import state_status_text as state_psc_status
+
+            blocks.append({"type": "note", "text": str(state_psc_status(pssp))})
+        from psc_stage_2d import STATE_BOUNDARY_NOTE as _STATE_PSC_NOTE
+
+        blocks.append({"type": "note", "text": _STATE_PSC_NOTE})
+
     # ⑧ 2D 内层 Newton 逐迭代过程量（第十一次 opt-in）：只覆盖内层 Newton，
     #    3D 的 [LENGTH] / [OPT] 两层力学（三层迭代）仍没有移植、不造占位、
     #    不冒充 3D 三层迭代；2D 的 [LENGTH2D] / [OPT2D] 是各自独立的

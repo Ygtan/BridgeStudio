@@ -126,6 +126,7 @@ ADVANCED_TABLE_KEYS: tuple[str, ...] = (
     "prestress_equiv_psc_table",
     "prestress_stage_loss_table", "prestress_stage_force_table",
     "prestress_stage_psc_table", "prestress_stage_state_table",
+    "prestress_state_psc_table",
 )
 
 TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -143,7 +144,7 @@ TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
                        "prestress_stage_loss_table",
                        "prestress_stage_force_table", "l2_profile_table",
                        "l2_stage_profile_table", "prestress_stage_psc_table",
-                       "prestress_stage_state_table")),
+                       "prestress_stage_state_table", "prestress_state_psc_table")),
 )
 
 
@@ -699,6 +700,7 @@ _TABLE_METHODS_2D: tuple[str, ...] = (
     "prestress_stage_force_tables",
     "prestress_stage_psc_tables",
     "prestress_stage_state_tables",
+    "prestress_stage_state_psc_tables",
 )
 
 
