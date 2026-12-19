@@ -993,6 +993,8 @@ def stage_evolve_contract() -> None:
     """2D STAGEEVOL=1：阶段 TIME 演化 σl6 并以 ΔPe 更新已张拉束。"""
     print("\n[6e] 2D 施工阶段龄期演化 STAGEEVOL=1")
     from bridge_spec import Stage2D, StagePrestressDef, StageBoundaryDef
+    import prestress_stage_state as S
+    import workbench_config as wc
 
     base = dict(
         sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
@@ -1095,6 +1097,59 @@ def stage_evolve_contract() -> None:
               and r_ev.prestress_stage_loss.get("status") == "stage_ok"
               and abs(r_ev.prestress_stage_force["rows"][0]["PE"] - 1e6) < 1e-3,
               str(r_ev.prestress_stage_force.get("rows"))[:100])
+        srows = r_ev.prestress_stage_state.get("rows") or []
+        check("STAGEEVOL 自动读取两阶段当前状态历史",
+              r_ev.prestress_stage_state.get("status") == "state_ok"
+              and len(srows) == 2
+              and srows[0]["stage"] == 1 and srows[1]["stage"] == 2
+              and srows[1]["tension_stage"] == 1 and srows[1]["id"] == 1,
+              str(r_ev.prestress_stage_state.get("status")))
+        check("STAGEEVOL 阶段2 状态 t0/t/PE/σl6 同源闭式",
+              len(srows) == 2
+              and abs(srows[1]["T0"] - 7.0) < 1e-12
+              and abs(srows[1]["T"] - 100.0) < 1e-12
+              and abs(srows[1]["PE"] - 1e6 * r2) < 1e-3
+              and abs(srows[1]["LOSS"] - r2) < 1e-9
+              and srows[1]["SL6"] > 0.0,
+              str(srows[-1])[:130] if srows else "空")
+        stab = r_ev.prestress_stage_state_tables().get(
+            "prestress_stage_state_table")
+        check("STAGEEVOL 状态表 10 列且数值与解析同源",
+              stab is not None and len(stab["headers"]) == 10
+              and len(stab["rows"]) == 2 and stab["rows"][1][1] == "T1 / P1"
+              and abs(float(stab["rows"][1][7]) - 1e3 * r2) < 0.1,
+              str(stab["rows"][-1] if stab else None)[:120])
+        from report_2d import build_2d_document
+        rep_ev = build_2d_document(r_ev, spec_ev)
+        check("STAGEEVOL 报告自动挂演化状态章与表",
+              "prestress_stage_state_table" in rep_ev.tables
+              and any(b.get("type") == "h1"
+                      and b.get("text") == "2D 阶段预应力龄期演化状态"
+                      for b in rep_ev.blocks))
+        wbt = wc.collect_advanced_tables(r_ev, spec_ev, is_3d=False)
+        check("STAGEEVOL 状态表进入工作台 7DOF / 预应力分组",
+              "prestress_stage_state_table" in wbt
+              and "prestress_stage_state_table" in wc.group_tables(wbt).get(
+                  "7DOF / 预应力", []))
+        good_txt = (OUT / "stage_evolve" / "stage_evolve.stage.state.txt").read_text(
+            encoding="utf-8")
+        check("STAGEEVOL 状态段可独立解析",
+              S.parse_state_txt(good_txt).get("status") == "state_ok")
+        check("STAGEEVOL 状态段 PE 不一致显式拒绝",
+              S.parse_state_txt(good_txt.replace(
+                  "PE=944836.520574", "PE=999")).get("status")
+              == "state_inconsistent_pe")
+        check("STAGEEVOL 状态段 LOSS 不一致显式拒绝",
+              S.parse_state_txt(good_txt.replace(
+                  "LOSS=0.944836520574", "LOSS=0.5").replace(
+                  "PE=944836.520574", "PE=500000")).get("status")
+              == "state_inconsistent_ratio")
+        check("STAGEEVOL 状态段行数不符拒绝且不出表",
+              S.parse_state_txt(good_txt.replace(
+                  "NSTATE=2", "NSTATE=3")).get("status")
+              == "state_row_count_mismatch"
+              and S.table(S.parse_state_txt(good_txt.replace(
+                  "NSTATE=2", "NSTATE=3"))) is None)
         r_st = solve_2d(make_spec(False), out_dir=OUT / "stage_static",
                         dat_name="stage_static.dat")
         env_st = r_st.beam.get(1, {})
@@ -1102,6 +1157,9 @@ def stage_evolve_contract() -> None:
               abs(env_st.get("Nmin", 0.0) + 1.0e6 * r2) < 5.0
               and abs(env_st.get("Nmax", 0.0) + 1.0e6 * r2) < 5.0,
               str(env_st))
+        check("STAGEEVOL=0 不请求也不生成状态历史表",
+              r_st.prestress_stage_state.get("status") == "state_not_requested"
+              and not r_st.prestress_stage_state_tables())
         bad_sup = make_spec(True)
         bad_sup.stages[1].added_boundaries = [StageBoundaryDef(
             node=bad_sup.nodes[-1].id, dofs="1")]

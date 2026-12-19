@@ -104,6 +104,7 @@ def parse_summary(path: Path) -> dict:
         # 新段必须登记：不登记的段头会留在上一个 section 里，
         # STAGE/P 行会被 stage prestress force 的正则收走，污染旧段。
         "stage prestress loss",
+        "stage prestress state",
         "modal",
         "buckling",
         # 协作体系专属段（cable_solver SYSTEM=COOP 才写）。段头必须登记，
@@ -123,6 +124,7 @@ def parse_summary(path: Path) -> dict:
     re_live = re.compile(r"^STAGE(\d+) max=(\S+) min=(\S+)$")
     re_stage_cable = re.compile(r"^STAGE(\d+)\s+E(\d+)\s+(.*)$")
     re_stage_prestress = re.compile(r"^STAGE(\d+)\s+P(\d+)\s+(.*)$")
+    stage_prestress_state_lines: list[str] | None = None
 
     def _beam_row(rest: str) -> dict[str, float]:
         vals: dict[str, float] = {}
@@ -144,6 +146,8 @@ def parse_summary(path: Path) -> dict:
                 modal_lines = []
             elif hit == "buckling":
                 buckling_lines = []
+            elif hit == "stage prestress state":
+                stage_prestress_state_lines = []
             continue
         if section == "stage displacement envelope":
             m = re_disp.match(line)
@@ -203,6 +207,10 @@ def parse_summary(path: Path) -> dict:
                 vals = _beam_row(m.group(3))
                 if vals:
                     stage_prestress_loss[(int(m.group(1)), int(m.group(2)))] = vals
+        elif section == "stage prestress state" and stage_prestress_state_lines is not None:
+            # STAGEEVOL=1 逐阶段当前状态；行首 T<t0阶段> P<束号> 是稳定束键。
+            # 具体字段与完整性由 prestress_stage_state 统一解析。
+            stage_prestress_state_lines.append(line)
         elif section == "modal" and modal_lines is not None:
             # 模态段的行格式由 modal_3d.py 统一解析（与 cable_solver 共用），
             # 这里只负责收行——两个求解器不各写一套正则。
@@ -216,12 +224,16 @@ def parse_summary(path: Path) -> dict:
     buckling = parse_buckling_section(buckling_lines or [])
     if buckling_lines is None:
         buckling["error"] = "no_buckling_section"
+    from prestress_stage_state import parse_summary_lines
+
+    stage_prestress_state = parse_summary_lines(stage_prestress_state_lines)
     return {"disp": disp, "beam": beam, "live": live,
             "final_beam": final_beam, "final_disp": final_disp,
             "live_beam": live_beam, "lane_impact": lane_impact,
             "stage_cables": stage_cables,
             "stage_prestress": stage_prestress,
             "stage_prestress_loss": stage_prestress_loss,
+            "stage_prestress_state": stage_prestress_state,
             "modal": modal, "buckling": buckling}
 
 

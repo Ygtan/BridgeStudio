@@ -605,6 +605,24 @@ def build_2d_document(res: Any, spec: Any,
                            "text": str(psc_stage_2d.status_text(psp))})
         blocks.append({"type": "note", "text": psc_stage_2d.BOUNDARY_NOTE})
 
+    # ⑦e STAGEEVOL=1 逐阶段演化状态（自动随模型演化开关生成）：报每个已张拉
+    #     束在当前阶段的 t0/t、有效比、Pe、σpe/σl6；只读内核状态历史。
+    psst = getattr(res, "prestress_stage_state", None) or {}
+    if psst.get("status") not in ("state_not_requested", None):
+        blocks.append({"type": "h1", "text": "2D 阶段预应力龄期演化状态"})
+        sst = (res.prestress_stage_state_tables()
+               if hasattr(res, "prestress_stage_state_tables") else {})
+        for key, tb in sst.items():
+            add(key, tb)
+        if not sst:
+            from prestress_stage_state import status_text as state_status
+
+            blocks.append({"type": "note", "text": str(state_status(psst))})
+        blocks.append({"type": "note",
+                       "text": "演化状态表只消费内核 STAGEEVOL=1 同一次阶段求解"
+                               "写出的当前 Pe/σpe/σl6，不重新求解；行首 T<t0阶段> "
+                               "P<束号> 是跨阶段稳定束键，不是重复张拉记录。"})
+
     # ⑧ 2D 内层 Newton 逐迭代过程量（第十一次 opt-in）：只覆盖内层 Newton，
     #    3D 的 [LENGTH] / [OPT] 两层力学（三层迭代）仍没有移植、不造占位、
     #    不冒充 3D 三层迭代；2D 的 [LENGTH2D] / [OPT2D] 是各自独立的

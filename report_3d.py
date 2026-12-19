@@ -2625,6 +2625,11 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         blocks.append({"type": "table", "key": "stage_prestress_table"})
         blocks.append({"type": "note",
                        "text": tabs["stage_prestress_table"]["note"]})
+        if "prestress_stage_state_table" in tabs:
+            blocks.append({"type": "table",
+                           "key": "prestress_stage_state_table"})
+            blocks.append({"type": "note",
+                           "text": tabs["prestress_stage_state_table"]["note"]})
 
     # §45：板壳静力章只在 SolveResult.plate 非空（模型显式给板工况）时出现。
     # 结果与 plate_shell_3d 同源；与 Midas 本体按网格收敛对拍，不作粗网格

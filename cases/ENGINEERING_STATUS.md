@@ -5049,3 +5049,42 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：3D 仍为等效荷载近似，不建立真实钢束单元；结果 PSC 信息表与
      `stage prestress force` 仍报张拉阶段即时 Pe，成桥态内力按最终演化值；
      不构成规范承载力或裂缝合格判定。
+
+120. **【阶段 2 第四十二批：STAGEEVOL=1 逐阶段当前状态留痕（2026-12-19）】**
+
+     第四十/四十一批已把 2D/3D 阶段龄期演化接入求解，但结果段仍只报
+     张拉当阶段的即时明细，后续阶段的当前 Pe/σl6 只能由结构内力间接印证。
+     本轮在内核 `prestress_loss.hpp` 新增共用 `StagePrestressState`，并在
+     2D `StageResult`、3D `StageResult3D`、非线性 `NLStageResult3D` 新增
+     `prestressStates`；线性/非线性阶段求解器每阶段末记录全部已张拉演化束
+     的当前 t0/t、稳定束键 T&lt;t0阶段&gt; P&lt;id&gt;、P/LOSS/PE/SPE/SL6，
+     默认无 STAGEEVOL 时保持空向量、旧结果与哈希逐位不变。
+
+     输出层新增：2D `example_stage --stage-prestress-state` 写
+     `<stem>.stage.state.txt`（`[PRESTRESSSTATE2D]`，NSTATE/BASIS 头与 12 位
+     有效数字）；3D `example_3d_grillage` 在 summary 追加 `stage prestress
+     state`；`example_3d_stage_nl` 在每阶段追加 `[PRESTRESSSTATE]`。
+
+     BridgeStudio 新增 `prestress_stage_state.py` 统一解析/校验/10 列状态表
+     （PE=P·LOSS、LOSS=SPE/σcon、T≥T0、stage≥tension_stage、重复键与行数
+     检查，任一坏行不出半表）；`Solve2DResult` 对 STAGEEVOL 模型自动请求
+     并读 `<stem>.stage.state.txt`，`fem_eigen_3d.parse_summary` →
+     `solver_3d` → `result_3d.tables` 承接 3D summary 段；`report_2d` /
+     `report_3d` 自动挂表，`workbench_config`「7DOF / 预应力」分组可用，
+     `app.py` 展示状态摘要。
+
+     验证：FEM `test_2d` 158 → **162/162**、`test_3d` 137 → **140/140**、
+     `test_3d_nl` 99 → **100/100**；单梁阶段1/2 `PE=1000→944.837 kN`、
+     `σl6=0→76.953 MPa`；三跨梁格输出 18 行（3+6+9）并按 t0=7/30/100 区分。
+     `verify_prestress_loss_2d.py` 345 → **355/355**（自动读取、报告/工作台
+     同源、坏行/不一致/行数拒绝与静态不请求）、`verify_stage_prestress.py`
+     114 → **118/118**（3D summary、表格、报告、工作台）、
+     `verify_stage_tension_3d.py` 143 → **145/145**（多跨历史与阶段3状态
+     对拍）；既有 `verify_report_2d.py` 151/151、`verify_report_3d.py`
+     149/149、`verify_stage_tension_2d.py` 60/60、`verify_workbench_ui.py`
+     69/69、`verify_capability_matrix.py` 393/393、`verify_app.py` 126/126
+     保持通过。
+
+     边界：状态表是工程审计与追溯的只读展示，不重算任何损失、不由成桥
+     位移反推预应力，不构成规范承载力或裂缝合格判定；`.stage.force/.loss`
+     与 3D force/loss 的张拉即时语义保持不变。

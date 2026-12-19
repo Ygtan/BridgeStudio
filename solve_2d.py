@@ -117,6 +117,7 @@ import psc_equiv_2d
 import psc_tendon_2d
 import prestress_loss_2d as loss2d
 import prestress_loss_profile_2d as l2prof
+import prestress_stage_state
 import strength_2d
 import vehicle_load_2d
 import diagram_tables as dg_tables
@@ -263,6 +264,11 @@ class Solve2DResult:
     prestress_stage_force: dict[str, Any] = field(
         default_factory=lambda: {"status": "force_not_requested",
                                  "source": loss2d.FORCE_SOURCE})
+    # STAGEEVOL=1 逐阶段当前状态（opt-in）：自动读 <stem>.stage.state.txt。
+    # 只保存内核逐阶段状态历史，不把张拉即时明细冒充后续演化。
+    prestress_stage_state: dict[str, Any] = field(
+        default_factory=lambda: {"status": "state_not_requested",
+                                 "source": prestress_stage_state.SOURCE_2D})
     # 2D 阶段 PSC 应力/伸长量信息表（opt-in 设计辅助）：只在 stage_force_detail
     # 产生 force_ok 后由 psc_stage_2d.evaluate 只读整理；默认 not_requested。
     prestress_stage_psc: dict[str, Any] = field(
@@ -390,6 +396,11 @@ class Solve2DResult:
         """2D 阶段有效预加力表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
         t = loss2d.stage_force_table(self.prestress_stage_force)
         return {"prestress_stage_force_table": t} if t else {}
+
+    def prestress_stage_state_tables(self) -> dict[str, dict[str, Any]]:
+        """STAGEEVOL=1 阶段状态历史表：非 state_ok 时为空 dict。"""
+        t = prestress_stage_state.table(self.prestress_stage_state)
+        return {"prestress_stage_state_table": t} if t else {}
 
     def prestress_stage_psc_tables(self) -> dict[str, dict[str, Any]]:
         """2D 阶段 PSC 应力/伸长量信息表：状态非 ok 时为空 dict。"""
@@ -982,9 +993,16 @@ def solve_2d(
         # 默认同样不追加、不删除，两个开关互不依赖。
         _stage_loss_path = out / (dat_path.stem + ".stage.loss.txt")
         _stage_force_path = out / (dat_path.stem + ".stage.force.txt")
+        _stage_state_path = out / (dat_path.stem + ".stage.state.txt")
         _stage_has_prestresses = any(
             getattr(st, "prestresses", None)
             for st in (getattr(spec, "stages", None) or []))
+        _stage_has_evolve = any(
+            getattr(tb, "stage_evolve", False)
+            for st in (getattr(spec, "stages", None) or [])
+            for ps in (getattr(st, "prestresses", None) or [])
+            for tb in [getattr(spec, "prestress_losses", {}).get(ps.loss_ref)])
+        _want_stage_state = bool(_stage_has_evolve and not backward_stages)
         _want_stage_loss = bool(
             stage_loss_detail
             or (loss_profile_detail and _stage_has_prestresses))
@@ -992,11 +1010,15 @@ def solve_2d(
             _stage_loss_path.unlink()   # 不读上一次求解的残留
         if stage_force_detail and _stage_force_path.exists():
             _stage_force_path.unlink()
+        if _want_stage_state and _stage_state_path.exists():
+            _stage_state_path.unlink()
         _flags: list[str] = []
         if _want_stage_loss:
             _flags.append("--stage-loss-detail")
         if stage_force_detail:
             _flags.append("--stage-prestress-force")
+        if _want_stage_state:
+            _flags.append("--stage-prestress-state")
         # 三个互斥的迭代/反算模式：内核是 if/else 链，同时给只会跑第一个。
         _modes = [n for n, v in (("camber_iterate", camber_iterate),
                                  ("feedback", feedback),
@@ -1084,6 +1106,18 @@ def solve_2d(
                 spec, res.prestress_stage_force)
             res.diagnostics.append(psc_stage_2d.status_text(
                 res.prestress_stage_psc))
+        if _want_stage_state:
+            _ssrc = prestress_stage_state.SOURCE_2D
+            if not _stage_state_path.is_file():
+                res.prestress_stage_state = {
+                    "status": "state_no_output", "source": _ssrc,
+                    "stdout": (stdout or "")[-500:]}
+            else:
+                res.prestress_stage_state = prestress_stage_state.parse_state_txt(
+                    _stage_state_path.read_text(encoding="utf-8",
+                                                errors="replace"))
+            res.diagnostics.append(
+                prestress_stage_state.status_text(res.prestress_stage_state))
         # 迭代/反算模式下内核写的是另一个文件名，不能再去读 _stages.txt。
         if camber_iterate:
             stages_path = out / (dat_path.stem + "_stages_camber_iterated.txt")

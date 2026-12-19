@@ -630,6 +630,23 @@ def live() -> None:
           and all(abs(v.get("SL6", -1.0)) < 1e-9
                   for v in r_age["stage_prestress_loss"].values()),
           str(r_age["stage_prestress"].get((1, 1))))
+    st_rows = r_age.get("stage_prestress_state", {}).get("rows") or []
+    st_last = {(r["tension_stage"], r["id"]): r
+               for r in st_rows if r["stage"] == 3}
+    check("3D STAGEEVOL 逐阶段状态历史 18 行（3+6+9）",
+          r_age.get("stage_prestress_state", {}).get("status") == "state_ok"
+          and len(st_rows) == 18
+          and [sum(1 for r in st_rows if r["stage"] == k) for k in (1, 2, 3)]
+          == [3, 6, 9],
+          str(len(st_rows)))
+    check("3D STAGEEVOL 阶段3 状态按各跨 t0 区分 Pe/LOSS",
+          len(st_last) == 9
+          and all(abs(st_last[(k + 1, 1)]["PE"] - P_LINE * want_ratios[k])
+                  < 1e-4 * P_LINE for k in range(3))
+          and all(abs(st_last[(k + 1, 1)]["LOSS"] - want_ratios[k]) < 1e-8
+                  for k in range(3)),
+          " ".join(f"T{k+1} PE={st_last[(k+1,1)]['PE']:.1f}"
+                   for k in range(3) if (k + 1, 1) in st_last))
 
     # 结果层 → 报告层：明细表、校核、专章、HTML 出口。
     import solver_3d

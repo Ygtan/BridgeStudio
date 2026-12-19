@@ -53,6 +53,7 @@ import envelope_3d
 import modal_3d
 import newton_3d
 import prestress_loss_profile_3d
+import prestress_stage_state
 import section_strength
 import tendon_geometry
 
@@ -345,6 +346,10 @@ class SolveResult:
     # LOSSREF 路径的分项损失明细：{(阶段号, 束号): {SIGMA_CON, SL1..SL6, SPE, RATIO}}。
     # 只给 LOSS= 的束没有这份数据；内核也不会输出零值冒充「各项损失为 0」。
     stage_prestress_loss: dict[tuple[int, int], dict[str, float]] = field(default_factory=dict)
+    # STAGEEVOL=1 逐阶段当前状态（2D/3D 共用解析模块）；默认未请求。
+    stage_prestress_state: dict[str, Any] = field(
+        default_factory=lambda: {"status": "state_no_section",
+                                 "source": prestress_stage_state.SOURCE_3D})
     # σl2(x) 沿程分布（opt-in 设计辅助）：solver_3d 显式请求时由
     # prestress_loss_profile_3d.parse_stage_profile 从同批中间量展开；
     # 不接 σpe/Pe，默认 profile_not_requested 时报告/界面完全无痕。
@@ -2775,6 +2780,9 @@ class SolveResult:
                             "s (m)", "loss", "Pe (kN)"],
                 "rows": rows,
             }
+        pstate = prestress_stage_state.table(self.stage_prestress_state)
+        if pstate is not None:
+            out["prestress_stage_state_table"] = pstate
 
         # ---- P1-5 钢束几何 / PSC 辅助表（opt-in）-------------------------
         # 模型没有显式 tendons 时一张表也不给：默认算例逐位不变。

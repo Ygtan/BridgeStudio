@@ -479,6 +479,32 @@ def online_loss() -> None:
           and abs(res_age.stage_prestress.get((1, 1), {}).get("Pe", 0.0)
                   - 1.0e6) < 1e-6,
           str(res_age.stage_prestress_loss.get((1, 1)))[:90])
+    srows = raw_ev.get("stage_prestress_state", {}).get("rows") or []
+    check("3D STAGEEVOL summary 输出两阶段当前状态",
+          raw_ev.get("stage_prestress_state", {}).get("status") == "state_ok"
+          and len(srows) == 2
+          and abs(srows[1]["T0"] - 7.0) < 1e-12
+          and abs(srows[1]["T"] - 100.0) < 1e-12
+          and abs(srows[1]["PE"] - 1.0e6 * r_age2) < 5.0
+          and srows[1]["SL6"] > 0.0,
+          str(srows[-1])[:120] if srows else "空")
+    state_tab = res_age.tables(_aged_model()).get("prestress_stage_state_table")
+    check("SolveResult 3D STAGEEVOL 派生状态表",
+          res_age.stage_prestress_state.get("status") == "state_ok"
+          and state_tab is not None and len(state_tab["rows"]) == 2
+          and state_tab["rows"][1][1] == "T1 / P1",
+          str(state_tab["rows"][-1] if state_tab else None)[:120])
+    rep_age = build_document(res_age, _aged_model())
+    check("3D 报告施工阶段章挂演化状态表",
+          any(b.get("type") == "table"
+              and b.get("key") == "prestress_stage_state_table"
+              for b in rep_age.blocks))
+    import workbench_config as wc
+    wbt_age = wc.collect_advanced_tables(res_age, _aged_model(), is_3d=True)
+    check("3D STAGEEVOL 状态表进入工作台 7DOF / 预应力分组",
+          "prestress_stage_state_table" in wbt_age
+          and "prestress_stage_state_table" in wc.group_tables(wbt_age).get(
+              "7DOF / 预应力", []))
 
 
 def online() -> None:
