@@ -5477,3 +5477,32 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：只导出已算出的静力接口荷载，不重算影响线、不自动给出承载力/裂缝/
      正常使用合格判定，不等同 Midas 移动荷载逐值对拍；3D 索承/成桥态模型拒绝
      静力回代，不把非线性体系静默降为线弹性。
+
+136. **【阶段 2 第五十八批：2D 实际车辆完整状态接入命名作用组合（2026-12-19）】**
+
+     `action_combinations_2d.py` 新增 `vehicle_action_states_2d(spec, vehicle_result,
+     *, names=None, include_groups=True, action_key=None)`：只消费已算出的
+     `Solve2DResult.moving_load` 中 `state_scan.status=ok` 的单车/同步分组，经
+     `moving_load_effect_states()` 与 `_effect_state()` 转成与永久状态同模式的
+     N/My/Vz、上下缘线性应力和有值剪应力；状态 ID 保留工况/分组与车头位置
+     （如 `CAR@s17`）。标量包络项不伪装成完整状态，缺失/重复/非完整扫描名称
+     显式拒绝；`action_key` 可把多个工况合并为同一组合作用。
+
+     `solve_action_combinations_2d(..., vehicle_action_states=...)` 可让对应
+     `LiveLoadAction2D` 直接消费预计算车辆状态而不重算活载影响线；提供预计算
+     状态时组合截面收敛到这些状态覆盖的 BEAM 梁端，未覆盖截面不补零，多个
+     覆盖作用截面集合不一致显式拒绝。`ActionCombinationResult` 新增
+     `permanent_states` / `action_states` 审计字段；`_clean_base()` 清空
+     `influences` 避免含 `*INFLUENCE` 的基准模型被无车道校验拒绝；
+     `action_combination_report.py` 作用表标注“来源=已算车辆完整状态扫描
+     （未重算影响线）”。
+
+     验证：`cases/verify_vehicle_action_combinations_2d.py` 离线 **10/10**、
+     本机真跑 **14/14**（真实 FEM-Eigen 车辆列阵完整状态 + JTG 基本规则
+     `vehicle_impact_factor=1.3` + 附加荷载，控制状态 G/Q/P 独立回算，计算书
+     四表同源）；既有 2D 命名作用组合 28/28、组合报告 12/12、组合 UI 21/21、
+     2D 车辆列阵 75/75、能力矩阵 411/411 保持通过。
+
+     边界：预计算车辆状态按轴载原值，不自动叠加冲击；仍是 2D 线性完整状态
+     组合，不自动判定承载力/裂缝；当前为 Python API，JSON 工程与主界面持久化
+     留后续；3D 车行道面目标位移状态组合另立。

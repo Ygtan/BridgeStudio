@@ -6,6 +6,10 @@
 做组合。每个状态同时包含 N / My / Vz 以及由同一截面属性换算的线性应力分量，
 不会把不同加载位置的分量极值拼成伪并发工况。
 
+已算出的 2D 实际车辆列阵完整状态可经 ``vehicle_action_states_2d()`` 接入对应
+``LiveLoadAction2D``（``vehicle_action_states=``），此时不重算活载影响线，组合
+截面收敛到车辆状态覆盖的 BEAM 梁端，未覆盖截面不补零。
+
 边界：仅支持非施工阶段、``analysis='LINEAR'``、且不含 CABLE/STRUT 活动集的
 二维模型；规范组合系数由调用方以 ``CombinationRule`` 显式给出并写 basis，
 本模块不猜系数。
@@ -385,6 +389,8 @@ class ActionCombinationResult:
 
     data: dict[str, Any]
     envelopes: dict[tuple[int, str], dict[str, CombinedEnvelope]] = field(default_factory=dict)
+    permanent_states: dict[tuple[int, str], list[EffectState]] = field(default_factory=dict)
+    action_states: dict[str, dict[tuple[int, str], list[EffectState]]] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return copy.deepcopy(self.data)
@@ -465,6 +471,156 @@ def _effect_state(section: Any, raw: Mapping[str, float], state_id: str) -> Effe
     return EffectState(state_id, comps)
 
 
+def _normalize_section_key(raw: Any) -> tuple[int, str]:
+    if isinstance(raw, (tuple, list)) and len(raw) == 2:
+        if isinstance(raw[0], bool) or isinstance(raw[1], bool):
+            raise ActionCombinationError(f"非法截面键：{raw!r}")
+        try:
+            elem = int(raw[0])
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError(f"非法截面单元号：{raw!r}") from exc
+        end_raw = raw[1]
+        if end_raw in (1, "1", "i", "I"):
+            return (elem, "i")
+        if end_raw in (2, "2", "j", "J"):
+            return (elem, "j")
+    raise ActionCombinationError(
+        f"截面键必须是 (单元号, 'i'|'j') 或 (单元号, 1|2)，收到 {raw!r}")
+
+
+def vehicle_action_states_2d(
+    spec: Any,
+    vehicle_result: Any,
+    *,
+    names: Sequence[str] | None = None,
+    include_groups: bool = True,
+    action_key: str | None = None,
+) -> dict[str, dict[tuple[int, str], list[EffectState]]]:
+    """把已算出的 2D 车辆完整状态扫描转为组合用 ``EffectState``。
+
+    只消费 ``vehicle_result.moving_load`` 中带 ``state_scan.status='ok'``
+    的单车工况或同步并排分组（同一 ``(elem,end)`` 必须有 FORCE N/M/V 三曲线）。
+    状态 ID 保留工况/分组名与车头位置（如 ``CAR@s2``），并与该截面的
+    A/WT/WB/AW 线性应力分量一起交给 ``solve_action_combinations_2d``。
+
+    - ``names=None``：收集所有可用的完整状态工况/分组；标量包络项不进入组合，
+      若一项完整状态都没有则显式拒绝；
+    - ``names`` 指定：每一项都必须存在且具备完整 ``state_scan``，缺一项即报错；
+    - ``include_groups=False``：忽略多车道分组，只收单车工况；
+    - ``action_key`` 给出时把所选工况合并到同一组合作用 key 下（默认每个工况/
+      分组各作为一个作用 key）。
+
+    车辆轴载按 ``MovingLoadCase2D`` 原值扫描，本函数不自动叠加冲击；基本组合
+    可通过 ``jtg_d60_2015_basic_rules(..., vehicle_impact_factor=1+μ)`` 计入。
+    """
+    from vehicle_load_2d import moving_load_effect_states
+
+    moving = getattr(vehicle_result, "moving_load", None)
+    if not isinstance(moving, Mapping) or moving.get("status") != "ok":
+        reason = (moving.get("detail") if isinstance(moving, Mapping) else None)
+        raise ActionCombinationError(
+            "车辆列阵结果不可用，无法提取完整状态："
+            + str(reason or "需先完成 2D 移动荷载求解且影响线文件存在"))
+    if not isinstance(include_groups, bool):
+        raise ActionCombinationError("include_groups 必须为布尔值")
+    if action_key is not None:
+        action_key = str(action_key).strip()
+        if not action_key or action_key == "G":
+            raise ActionCombinationError("action_key 不能为空或保留名 G")
+
+    entries: list[tuple[str, dict[str, Any]]] = []
+    for raw in moving.get("cases") or []:
+        if isinstance(raw, Mapping):
+            entries.append(("case", dict(raw)))
+    if include_groups:
+        for raw in moving.get("groups") or []:
+            if isinstance(raw, Mapping):
+                entries.append(("group", dict(raw)))
+
+    by_name: dict[str, tuple[str, dict[str, Any]]] = {}
+    for kind, item in entries:
+        name = str(item.get("name") or "").strip()
+        if not name:
+            raise ActionCombinationError("车辆工况/分组缺少非空 name")
+        if name in by_name:
+            raise ActionCombinationError(f"车辆工况/分组 name 重复：{name!r}")
+        by_name[name] = (kind, item)
+
+    available = sorted(by_name)
+    selected: list[tuple[str, str, dict[str, Any]]] = []
+    if names is None:
+        for name in available:
+            kind, item = by_name[name]
+            scan = item.get("state_scan") or {}
+            if isinstance(scan, Mapping) and scan.get("status") == "ok":
+                selected.append((name, kind, item))
+        if not selected:
+            raise ActionCombinationError(
+                "车辆列阵结果中没有可用的完整状态扫描（需要同一 elem/end 的 "
+                "FORCE N/M/V 三曲线）；可用名称："
+                + (", ".join(available) if available else "无"))
+    else:
+        if isinstance(names, (str, bytes)):
+            raise ActionCombinationError("names 必须是名称数组，不能是单个字符串")
+        requested: list[str] = []
+        for raw in names:
+            name = str(raw).strip()
+            if not name:
+                raise ActionCombinationError("names 不能含空名称")
+            if name in requested:
+                raise ActionCombinationError(f"names 含重复名称：{name!r}")
+            requested.append(name)
+        if not requested:
+            raise ActionCombinationError("names 不能为空数组")
+        for name in requested:
+            if name not in by_name:
+                raise ActionCombinationError(
+                    f"车辆结果中找不到 {name!r}；可用名称："
+                    + (", ".join(available) if available else "无"))
+            kind, item = by_name[name]
+            scan = item.get("state_scan") or {}
+            if not isinstance(scan, Mapping) or scan.get("status") != "ok":
+                reason = (scan.get("reason") if isinstance(scan, Mapping) else None)
+                raise ActionCombinationError(
+                    f"车辆工况/分组 {name!r} 没有可用的完整状态扫描"
+                    + (f"（{reason}）" if reason else "") +
+                    "；标量包络不能直接进入完整状态组合")
+            selected.append((name, kind, item))
+
+    out: dict[str, dict[tuple[int, str], list[EffectState]]] = {}
+    for name, _kind, item in selected:
+        scan = item["state_scan"]
+        group = scan.get("group") or {}
+        try:
+            elem = int(group["elem"])
+            end = int(group["end"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ActionCombinationError(
+                f"车辆工况/分组 {name!r} 的 state_scan 缺少有效 elem/end") from exc
+        if end not in (1, 2):
+            raise ActionCombinationError(
+                f"车辆工况/分组 {name!r} 的 state_scan 端号 {end} 非法")
+        section = (elem, "i" if end == 1 else "j")
+        sec_obj = _section_for_elem(spec, elem)
+        raw_states = moving_load_effect_states(item)
+        if not raw_states:
+            raise ActionCombinationError(
+                f"车辆工况/分组 {name!r} 的 state_scan 不含任何状态")
+        converted = [
+            _effect_state(sec_obj, st.components, st.state_id)
+            for st in raw_states
+        ]
+        _validate_case_ids(converted, f"车辆状态 {name}")
+        target_key = action_key or name
+        bucket = out.setdefault(target_key, {})
+        bucket.setdefault(section, []).extend(converted)
+
+    for key, by_section in out.items():
+        for sec, states in by_section.items():
+            _validate_case_ids(states, f"车辆作用 {key} 截面 {sec}")
+    return out
+
+
 def _validate_case_ids(cases: Sequence[Any], label: str) -> None:
     if not cases:
         raise ActionCombinationError(f"{label} 至少需要一个完整状态")
@@ -504,6 +660,7 @@ def _clean_base(spec: Any) -> Any:
     """只保留结构与永久作用；清空基准中不应参与单作用求解的可变输入。"""
     base = copy.deepcopy(spec)
     base.lanes = []
+    base.influences = []
     base.moving_load_cases = []
     if hasattr(base, "moving_load_groups"):
         base.moving_load_groups = []
@@ -573,8 +730,17 @@ def solve_action_combinations_2d(
     *,
     timeout: float = 120.0,
     max_states: int = 200_000,
+    vehicle_action_states: Mapping[
+        str, Mapping[tuple[int, str], Sequence[EffectState]]
+    ] | None = None,
 ) -> ActionCombinationResult:
-    """求解永久基准与各可变作用，返回逐截面的完整状态组合结果。"""
+    """求解永久基准与各可变作用，返回逐截面的完整状态组合结果。
+
+    ``vehicle_action_states`` 可把 ``vehicle_action_states_2d()`` 从已算车辆
+    结果提取的完整状态直接交给对应的 ``LiveLoadAction2D``，无需重做活载影响线
+    求解。此时组合截面范围收敛到这些车辆状态覆盖的 BEAM 梁端，未覆盖截面不会
+    被补零；多个覆盖作用必须给出相同的截面集合。
+    """
     from solve_2d import solve_2d
     import live_state_concurrent as lsc
     from temperature_gradient import apply_profile_to_bridge_spec
@@ -595,6 +761,37 @@ def solve_action_combinations_2d(
     if len(keys) != len(set(keys)):
         raise ActionCombinationError("可变作用 key 重复")
 
+    vehicle_overrides: dict[str, dict[tuple[int, str], list[EffectState]]] = {}
+    if vehicle_action_states is not None:
+        if not isinstance(vehicle_action_states, Mapping):
+            raise ActionCombinationError(
+                "vehicle_action_states 必须是 {作用key: {截面: EffectState 列表}} 对象")
+        live_keys = {str(a.key) for a in actions if isinstance(a, LiveLoadAction2D)}
+        for raw_key, raw_map in vehicle_action_states.items():
+            key = str(raw_key).strip()
+            if key not in live_keys:
+                raise ActionCombinationError(
+                    f"vehicle_action_states 的 {key!r} 没有对应的 LiveLoadAction2D")
+            if not isinstance(raw_map, Mapping) or not raw_map:
+                raise ActionCombinationError(
+                    f"预计算车辆作用 {key} 的截面状态映射不能为空")
+            norm_map: dict[tuple[int, str], list[EffectState]] = {}
+            for raw_sec, raw_states in raw_map.items():
+                sec = _normalize_section_key(raw_sec)
+                if isinstance(raw_states, (str, bytes)):
+                    raise ActionCombinationError(
+                        f"预计算车辆作用 {key} 截面 {sec} 的状态必须是 EffectState 数组")
+                states = list(raw_states)
+                if not states or any(not isinstance(st, EffectState) for st in states):
+                    raise ActionCombinationError(
+                        f"预计算车辆作用 {key} 截面 {sec} 至少需要一个 EffectState")
+                _validate_case_ids(states, f"预计算车辆作用 {key} 截面 {sec}")
+                if sec in norm_map:
+                    raise ActionCombinationError(
+                        f"预计算车辆作用 {key} 重复定义截面 {sec}")
+                norm_map[sec] = states
+            vehicle_overrides[key] = norm_map
+
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     base_spec = _clean_base(permanent_spec)
@@ -606,6 +803,20 @@ def solve_action_combinations_2d(
     sections = sorted(k for k in base_res.final_beam if int(k[0]) in beam_ids)
     if not sections:
         raise ActionCombinationError("模型中没有任何可组合的 BEAM 单元")
+    if vehicle_overrides:
+        scopes = [set(m) for m in vehicle_overrides.values()]
+        scope = scopes[0]
+        if any(other != scope for other in scopes[1:]):
+            raise ActionCombinationError(
+                "多个预计算车辆作用覆盖的截面集合必须一致，"
+                "否则部分截面会缺少某个可变作用")
+        missing = sorted(scope - set(sections))
+        if missing:
+            raise ActionCombinationError(
+                f"预计算车辆状态含基准模型中没有的 BEAM 梁端截面：{missing}")
+        sections = sorted(s for s in sections if s in scope)
+        if not sections:
+            raise ActionCombinationError("预计算车辆状态未覆盖任何可组合的 BEAM 梁端")
     section_obj = {eid: _section_for_elem(permanent_spec, eid)
                    for eid in sorted({int(s[0]) for s in sections})}
 
@@ -626,36 +837,53 @@ def solve_action_combinations_2d(
             sec: [] for sec in sections
         }
         if isinstance(action, LiveLoadAction2D):
-            lanes = list(action.lanes) if action.lanes else list(permanent_spec.lanes)
-            if not lanes:
-                raise ActionCombinationError(
-                    f"活载作用 {key} 未给 lanes，且基准模型没有 *LANE_LOAD")
             impact_mode = str(action.impact_mode or "include").strip().lower()
             if impact_mode not in LIVE_IMPACT_MODES:
                 raise ActionCombinationError(
                     f"活载作用 {key} 的 impact_mode 只能是 include/exclude")
-            spec = copy.deepcopy(base_spec)
-            spec.lanes = lanes
-            res = solve_2d(spec, out_dir=action_dir, dat_name=f"{key}.dat",
-                           timeout=timeout, live_state_influence=True)
-            data = res.live_state_data()
-            if data is None:
-                raise ActionCombinationError(f"活载作用 {key} 未产出完整状态影响线")
-            for sec in sections:
-                eid, end = sec
-                sec_obj = section_obj[int(eid)]
-                raw_states = lsc.generate_linear_response_states(
-                    data, int(eid), str(end), _section_functionals(sec_obj),
-                    include_impact=(impact_mode != "exclude"))
-                by_section[sec] = [
-                    _effect_state(sec_obj, st.components, st.state_id)
-                    for st in raw_states
-                ]
-            action_meta.append({"key": key, "kind": "live", "description": action.description,
-                                "lane_count": len(lanes),
-                                "category": _action_category(action),
-                                "impact_mode": impact_mode,
-                                "state_count": len(by_section[sections[0]])})
+            if key in vehicle_overrides:
+                supplied = vehicle_overrides[key]
+                for sec in sections:
+                    if sec not in supplied:
+                        raise ActionCombinationError(
+                            f"预计算车辆作用 {key} 缺少截面 {sec} 的完整状态")
+                    by_section[sec] = list(supplied[sec])
+                action_meta.append({
+                    "key": key, "kind": "vehicle_scan",
+                    "source": "precomputed_vehicle_state_scan",
+                    "description": action.description,
+                    "category": _action_category(action),
+                    "impact_mode": impact_mode,
+                    "state_count": len(by_section[sections[0]]),
+                    "section_count": len(sections),
+                })
+            else:
+                lanes = list(action.lanes) if action.lanes else list(permanent_spec.lanes)
+                if not lanes:
+                    raise ActionCombinationError(
+                        f"活载作用 {key} 未给 lanes，且基准模型没有 *LANE_LOAD")
+                spec = copy.deepcopy(base_spec)
+                spec.lanes = lanes
+                res = solve_2d(spec, out_dir=action_dir, dat_name=f"{key}.dat",
+                               timeout=timeout, live_state_influence=True)
+                data = res.live_state_data()
+                if data is None:
+                    raise ActionCombinationError(f"活载作用 {key} 未产出完整状态影响线")
+                for sec in sections:
+                    eid, end = sec
+                    sec_obj = section_obj[int(eid)]
+                    raw_states = lsc.generate_linear_response_states(
+                        data, int(eid), str(end), _section_functionals(sec_obj),
+                        include_impact=(impact_mode != "exclude"))
+                    by_section[sec] = [
+                        _effect_state(sec_obj, st.components, st.state_id)
+                        for st in raw_states
+                    ]
+                action_meta.append({"key": key, "kind": "live", "description": action.description,
+                                    "lane_count": len(lanes),
+                                    "category": _action_category(action),
+                                    "impact_mode": impact_mode,
+                                    "state_count": len(by_section[sections[0]])})
         elif isinstance(action, TemperatureAction2D):
             _validate_case_ids(action.cases, f"温度作用 {key}")
             for ci, case in enumerate(action.cases):
@@ -749,7 +977,9 @@ def solve_action_combinations_2d(
         "permanent_key": "G",
         "rules": [r.key for r in rules],
     }
-    return ActionCombinationResult(data=data, envelopes=envelopes)
+    return ActionCombinationResult(
+        data=data, envelopes=envelopes,
+        permanent_states=permanent_states, action_states=action_states)
 
 
 def write_action_combination_json(path: str | Path, result: ActionCombinationResult) -> Path:

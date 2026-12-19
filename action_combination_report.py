@@ -120,6 +120,8 @@ def action_combination_tables(
         extra_parts: list[str] = []
         if a.get("impact_mode"):
             extra_parts.append(f"冲击口径={a.get('impact_mode')}")
+        if a.get("source") == "precomputed_vehicle_state_scan":
+            extra_parts.append("来源=已算车辆完整状态扫描（未重算影响线）")
         if a.get("load_layout"):
             extra_parts.append(f"加载方式={a.get('load_layout')}")
         if a.get("joint_lane_ids") is not None:
@@ -142,7 +144,8 @@ def action_combination_tables(
         "headers": ["作用", "类型", "JTG 类别", "状态数", "冲击口径/说明"],
         "rows": action_rows,
         "note": ("每个作用的状态均为同一工况下的完整 N/My/Vz 向量及线性应力分量；"
-                 "活载 impact_mode=exclude 表示已逐车道去除冲击，供频遇/准永久组合使用。"),
+                 "活载 impact_mode=exclude 表示已逐车道去除冲击，供频遇/准永久组合使用；"
+                 "预计算车辆作用保留已算工况/分组与车头位置状态 ID，不补零未覆盖截面。"),
     }
 
     factor_rows: list[list[Any]] = []

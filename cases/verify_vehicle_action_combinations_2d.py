@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""实际 2D 车辆完整状态 → 命名作用组合守卫。
+
+离线部分用合成 state_scan + 替身静力结果验证提取、截面收敛、负例、状态 ID
+保留与计算书接线；本机有 FEM-Eigen 时追加真实车辆列阵求解 → 组合 → 独立
+控制状态回算。无内核时明确 SKIP，不用合成结果冒充真跑。
+"""
+from __future__ import annotations
+
+import copy
+import math
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from console_utf8 import setup_console  # noqa: E402
+
+setup_console()
+
+import action_combinations_2d as AC  # noqa: E402
+import action_combination_report as ACR  # noqa: E402
+from bridge_spec import InfluenceDef, NodalLoadDef, build_beam_bridge  # noqa: E402
+from load_combination import EffectState, verify_controlling_state  # noqa: E402
+
+CHECKS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    CHECKS.append((name, bool(ok), detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+
+
+def raises(fn, exc=Exception, contains: str = "") -> bool:
+    try:
+        fn()
+    except exc as err:
+        return (contains in str(err)) if contains else True
+    return False
+
+
+def close(a: float, b: float, rel: float = 1e-9, abs_tol: float = 1e-9) -> bool:
+    return abs(float(a) - float(b)) <= max(abs_tol, rel * max(abs(float(a)), abs(float(b))))
+
+
+def _scan(elem: int, end: int, rows: list[list[float]]) -> dict:
+    return {
+        "status": "ok",
+        "group": {"kind": "FORCE", "elem": elem, "end": end},
+        "components": ["N", "My", "Vz"],
+        "tracer": rows,
+    }
+
+
+def _moving_synthetic() -> dict:
+    return {
+        "status": "ok",
+        "cases": [
+            {"name": "CAR", "label": "1", "lane": 1,
+             "state_scan": _scan(2, 1, [
+                 [0.0, 10.0, 20.0, 3.0],
+                 [1.0, 11.0, -25.0, 4.0],
+             ])},
+            {"name": "SCALAR", "label": "2", "lane": 1},
+        ],
+        "groups": [
+            {"name": "SYNC", "label": "1", "mode": "synchronous_convoy",
+             "state_scan": _scan(2, 1, [
+                 [0.0, 5.0, -6.0, 7.0],
+                 [2.0, 8.0, 9.0, -10.0],
+             ])},
+        ],
+    }
+
+
+def offline_checks() -> None:
+    print("[1] 从已算车辆列阵提取完整状态")
+    spec = build_beam_bridge(span=10.0, n_elem=4, gravity=0.0, lane=True)
+    moving = _moving_synthetic()
+    vr = SimpleNamespace(moving_load=moving)
+    got = AC.vehicle_action_states_2d(spec, vr)
+    sec = (2, "i")
+    sec_obj = AC._section_for_elem(spec, 2)
+    probe = AC._effect_state(sec_obj, {"N": 10.0, "My": 20.0, "Vz": 3.0}, "probe")
+    car = got.get("CAR", {}).get(sec, [])
+    sync = got.get("SYNC", {}).get(sec, [])
+    check("只收集可用 case/group 完整状态，标量项不冒充完整状态",
+          list(got) == ["CAR", "SYNC"] and len(car) == 2 and len(sync) == 2
+          and [s.state_id for s in car] == ["CAR@s0", "CAR@s1"]
+          and [s.state_id for s in sync] == ["SYNC@s0", "SYNC@s2"])
+    check("转换后的分量模式与永久状态一致（N/My/Vz + 线性应力/剪应力）",
+          set(car[0].components) == set(probe.components)
+          and close(car[0].components["N"], 10.0)
+          and close(car[0].components["My"], 20.0)
+          and close(car[0].components["Vz"], 3.0)
+          and close(car[0].components["sigma_top_pa"],
+                    probe.components["sigma_top_pa"]))
+
+    merged = AC.vehicle_action_states_2d(
+        spec, vr, names=["CAR", "SYNC"], action_key="Q")
+    one = AC.vehicle_action_states_2d(spec, vr, names=["CAR"], action_key="Q")
+    check("names 精确选择、action_key 可合并多工况且状态 ID 不丢",
+          list(one) == ["Q"] and len(one["Q"][sec]) == 2
+          and len(merged["Q"][sec]) == 4
+          and {s.state_id for s in merged["Q"][sec]}
+          == {"CAR@s0", "CAR@s1", "SYNC@s0", "SYNC@s2"}
+          and raises(lambda: AC.vehicle_action_states_2d(
+              spec, vr, names=["SYNC"], include_groups=False),
+              AC.ActionCombinationError, "找不到"))
+    check("缺失/标量/重复名称与非法 names 显式拒绝",
+          raises(lambda: AC.vehicle_action_states_2d(
+              spec, vr, names=["NOPE"]), AC.ActionCombinationError, "找不到")
+          and raises(lambda: AC.vehicle_action_states_2d(
+              spec, vr, names=["SCALAR"]), AC.ActionCombinationError, "完整状态扫描")
+          and raises(lambda: AC.vehicle_action_states_2d(
+              spec, vr, names="CAR"), AC.ActionCombinationError, "名称数组")
+          and raises(lambda: AC.vehicle_action_states_2d(
+              spec, vr, names=["CAR", "CAR"]), AC.ActionCombinationError, "重复")
+          and raises(lambda: AC.vehicle_action_states_2d(
+              spec, SimpleNamespace(moving_load={"status": "skipped",
+                                                  "detail": "缺影响线"})),
+              AC.ActionCombinationError, "缺影响线"))
+    dup_moving = _moving_synthetic()
+    dup_moving["cases"].append(dict(dup_moving["cases"][0]))
+    check("重复车辆工况名拒绝而不是静默覆盖",
+          raises(lambda: AC.vehicle_action_states_2d(
+              spec, SimpleNamespace(moving_load=dup_moving)),
+              AC.ActionCombinationError, "name 重复"))
+
+    print("[2] 离线组合主链：已有车辆状态直接进组合，截面范围不补零")
+    q_states = AC.vehicle_action_states_2d(spec, vr, names=["CAR"], action_key="Q")
+
+    def _fake_solve(model, out_dir, stem, timeout):
+        del out_dir, stem, timeout
+        beam = {}
+        for eid in range(1, 5):
+            for end in ("i", "j"):
+                beam[(eid, end)] = {
+                    "N": 1000.0 * eid, "My": 2000.0 * eid, "Vz": 300.0 * eid,
+                }
+        if getattr(model, "nodal_loads", None):
+            # 截面 (2,i) 的基准是 N=2000/My=4000/Vz=600；附加作用增量为
+            # N=+100 / My=+200 / Vz=+30。
+            beam[(2, "i")] = {"N": 2100.0, "My": 4200.0, "Vz": 630.0}
+        return SimpleNamespace(final_beam=beam)
+
+    actions = [
+        AC.LiveLoadAction2D(key="Q", impact_mode="exclude"),
+        AC.LoadDeltaAction2D(
+            key="P", description="附加荷载",
+            cases=(AC.LoadDeltaCase2D(
+                state_id="P1",
+                nodal_loads=(NodalLoadDef(node=2, dof=2, value=-1.0),)),)),
+    ]
+    rules = AC.jtg_d60_2015_basic_rules(
+        {"Q": "vehicle", "P": "other"}, safety_class="II",
+        vehicle_impact_factor=1.3).rules
+    orig_solve = AC._solve_variant
+    try:
+        AC._solve_variant = _fake_solve
+        with tempfile.TemporaryDirectory(prefix="bs_veh_ac_") as td:
+            res = AC.solve_action_combinations_2d(
+                spec, actions, rules, td, vehicle_action_states=q_states)
+    finally:
+        AC._solve_variant = orig_solve
+    data = res.to_dict()
+    q_meta = next(a for a in data["actions"] if a["key"] == "Q")
+    p_states = res.action_states.get("P", {}).get(sec, [])
+    envs = res.envelopes.get(sec) or {}
+    first_env = next(iter(envs.values()))
+    independent = verify_controlling_state(
+        first_env, "My", "max", {"G": res.permanent_states[sec]},
+        {k: res.action_states[k][sec] for k in ("Q", "P")})
+    check("预计算车辆作用只进入对应截面并保留 source/位置状态 ID",
+          list(data["sections"]) == ["E2_i"]
+          and q_meta.get("kind") == "vehicle_scan"
+          and q_meta.get("source") == "precomputed_vehicle_state_scan"
+          and q_meta.get("state_count") == 2 and q_meta.get("section_count") == 1
+          and [s.state_id for s in res.action_states["Q"][sec]]
+          == ["CAR@s0", "CAR@s1"])
+    check("非车辆作用仍按静力解差值生成，组合控制状态可独立回算",
+          close(p_states[0].components["N"], 100.0)
+          and close(p_states[0].components["My"], 200.0)
+          and close(p_states[0].components["Vz"], 30.0)
+          and close(independent, first_env.max_values["My"])
+          and first_env.max_states["My"].get("G") == "G:base"
+          and first_env.max_states["My"].get("Q", "").startswith("CAR@s")
+          and first_env.max_states["My"].get("P") == "P1")
+    tables = ACR.action_combination_tables(res)
+    rep = ACR.build_action_combination_document(res)
+    check("既有组合计算书识别预计算车辆状态来源且四表齐全",
+          "来源=已算车辆完整状态扫描" in tables["action_states_table"]["rows"][0][4]
+          and len(rep.tables) == 4 and rep.kind == "2d_action_combination"
+          and all(b.get("key") in rep.tables for b in rep.blocks
+                  if b.get("type") == "table"))
+    check("未知作用 key/不存在截面/空状态/作用截面不一致均拒绝",
+          raises(lambda: AC.solve_action_combinations_2d(
+              spec, actions, rules, tempfile.gettempdir(),
+              vehicle_action_states={"NOPE": q_states["Q"]}),
+              AC.ActionCombinationError, "没有对应")
+          and raises(lambda: AC.solve_action_combinations_2d(
+              spec, actions, rules, tempfile.gettempdir(),
+              vehicle_action_states={"Q": {(99, "i"): q_states["Q"][sec]}}),
+              AC.ActionCombinationError, "没有的 BEAM")
+          and raises(lambda: AC.solve_action_combinations_2d(
+              spec, actions, rules, tempfile.gettempdir(),
+              vehicle_action_states={"Q": {sec: []}}),
+              AC.ActionCombinationError, "至少需要一个"))
+    # 两个覆盖作用给出不同截面集合 → 在组合前拒绝，避免某截面被补零。
+    two_actions = [
+        AC.LiveLoadAction2D(key="Q1", impact_mode="exclude"),
+        AC.LiveLoadAction2D(key="Q2", impact_mode="exclude"),
+    ]
+    two_rules = [AC.CombinationRule(
+        key="ULS", name="test", permanent_unfavorable=1.2,
+        permanent_favorable=1.0, variable_coefficients={"Q1": 1.4, "Q2": 0.0},
+        basis="test")]
+    other_sec = (3, "i")
+    q2_states = {(3, "i"): [EffectState(
+        s.state_id, dict(s.components)) for s in q_states["Q"][sec]]}
+    orig_solve = AC._solve_variant
+    try:
+        AC._solve_variant = _fake_solve
+        mismatch_rejected = raises(
+            lambda: AC.solve_action_combinations_2d(
+                spec, two_actions, two_rules, tempfile.gettempdir(),
+                vehicle_action_states={"Q1": q_states["Q"], "Q2": q2_states}),
+            AC.ActionCombinationError, "截面集合必须一致")
+    finally:
+        AC._solve_variant = orig_solve
+    check("两个预计算车辆作用截面集合不同时显式拒绝", mismatch_rejected)
+
+
+def real_fem_checks() -> None:
+    from solve_2d import solve_2d, solve_2d_available
+    if not solve_2d_available():
+        print("  SKIP 真实 2D 车辆状态组合：FEM-Eigen 2D 内核不可用")
+        return
+    print("[3] 真实 FEM-Eigen：车辆列阵完整状态 → JTG 命名作用组合")
+    import vehicle_load_2d as vl
+
+    spec = build_beam_bridge(span=20.0, n_spans=2, n_elem=8, udl_kN=10.0,
+                             gravity=-9.81, lane=True)
+    spec.influences = [
+        InfluenceDef(id=1, kind="FORCE", elem=4, component="M", end=2),
+        InfluenceDef(id=2, kind="FORCE", elem=4, component="N", end=2),
+        InfluenceDef(id=3, kind="FORCE", elem=4, component="V", end=2),
+    ]
+    spec.moving_load_cases = [vl.MovingLoadCase2D(
+        name="CAR", label="1", step_m=1.0,
+        axles=[vl.Axle2D(load=200e3, offset=0.0),
+               vl.Axle2D(load=200e3, offset=4.0)])]
+    with tempfile.TemporaryDirectory(prefix="bs_veh_ac_real_") as td:
+        td = Path(td)
+        vr = solve_2d(spec, out_dir=td / "veh", dat_name="veh.dat")
+        car = vr.moving_load.get("cases", [{}])[0]
+        check("真实 2D 车辆列阵产出 FORCE N/M/V 同位置完整状态",
+              vr.moving_load.get("status") == "ok"
+              and car.get("state_scan", {}).get("status") == "ok"
+              and len(car["state_scan"].get("tracer") or []) >= 10,
+              str(car.get("state_scan", {}).get("status")))
+        states = AC.vehicle_action_states_2d(
+            spec, vr, names=["CAR"], action_key="Q")
+        sec = (4, "j")
+        check("真实结果提取为组合用 EffectState 且保留车头位置 ID",
+              list(states) == ["Q"] and sec in states["Q"]
+              and states["Q"][sec][0].state_id == "CAR@s0"
+              and set(states["Q"][sec][0].components)
+              == set(AC._effect_state(
+                  AC._section_for_elem(spec, 4),
+                  {"N": 0.0, "My": 0.0, "Vz": 0.0}, "x").components))
+        actions = [
+            AC.LiveLoadAction2D(key="Q", impact_mode="exclude"),
+            AC.LoadDeltaAction2D(
+                key="P", description="附加节点荷载",
+                cases=(AC.LoadDeltaCase2D(
+                    state_id="P1",
+                    nodal_loads=(NodalLoadDef(node=5, dof=2, value=-50e3),)),)),
+        ]
+        rules = AC.jtg_d60_2015_basic_rules(
+            {"Q": "vehicle", "P": "other"}, safety_class="II",
+            vehicle_impact_factor=1.3).rules
+        # 原 spec 含 lanes/influences/moving_load_cases；_clean_base 必须清掉
+        # influences，否则静力基准求解会被 *INFLUENCE 无车道校验拒绝。
+        res = AC.solve_action_combinations_2d(
+            spec, actions, rules, td / "combo", vehicle_action_states=states)
+        data = res.to_dict()
+        q_meta = next(a for a in data["actions"] if a["key"] == "Q")
+        envs = res.envelopes.get(sec) or {}
+        ok_recalc = True
+        for env in envs.values():
+            for side in ("min", "max"):
+                val = verify_controlling_state(
+                    env, "My", side,
+                    {"G": res.permanent_states[sec]},
+                    {k: res.action_states[k][sec] for k in ("Q", "P")})
+                target = (env.min_values if side == "min" else env.max_values)["My"]
+                ok_recalc = ok_recalc and close(val, target, 1e-9, 1e-3)
+        check("真实车辆状态进入 JTG 组合，控制状态含 G/Q/P 且可独立回算",
+              list(data["sections"]) == ["E4_j"]
+              and q_meta.get("kind") == "vehicle_scan"
+              and q_meta.get("source") == "precomputed_vehicle_state_scan"
+              and q_meta.get("state_count") == len(states["Q"][sec])
+              and ok_recalc
+              and all(env.max_states["My"].get("Q", "").startswith("CAR@s")
+                      for env in envs.values()),
+              f"rules={len(envs)}")
+        rep = ACR.build_action_combination_document(res)
+        tables = ACR.action_combination_tables(res)
+        check("真实结果接入既有 2D 组合计算书，显示车辆状态来源",
+              rep.kind == "2d_action_combination" and len(rep.tables) == 4
+              and len(tables["combination_control_table"]["rows"]) > 0
+              and any("已算车辆完整状态扫描" in r[4]
+                      for r in tables["action_states_table"]["rows"]
+                      if r[0] == "Q"))
+
+
+def main() -> int:
+    print("2D 实际车辆完整状态 → 命名作用组合守卫")
+    offline_checks()
+    real_fem_checks()
+    bad = [n for n, ok, _ in CHECKS if not ok]
+    print(f"\n汇总: {len(CHECKS) - len(bad)}/{len(CHECKS)} 通过"
+          + (f"；失败: {bad}" if bad else ""))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
