@@ -153,6 +153,36 @@ def group_serialization() -> None:
           set(m3_round.stages[3].prestress_release) == {(1, 1), (2, 1)}
           and set(m3_round.stages[4].prestress_reactivate) == {(1, 1), (2, 1)})
 
+    prof2 = {"profile": "PARABOLIC", "e0": -0.25, "e1": -0.25, "sag": 0.45}
+    ml2 = build_beam_bridge(
+        span=10.0, n_spans=2, n_elem=4, udl_kN=0.0, gravity=0.0,
+        staged=True, stage_tension_kN=1000.0,
+        stage_tension_profile=prof2,
+        stage_lifecycle=[
+            {"stage": 3, "release": [[1, 1], [2, 1]]},
+            {"stage": 4, "reactivate": [[1, 1], [2, 1]]},
+        ], lane=False)
+    dat_l2 = ml2.to_dat()
+    check("2D PROFILE + 生命周期通过校验并写 PROFILE/PRESTRESS_OFF/ON",
+          ml2.validate_model() == [] and len(ml2.stages) == 4
+          and "PROFILE=" in dat_l2 and "PRESTRESS_OFF=1:1,2:1" in dat_l2
+          and "PRESTRESS_ON=1:1,2:1" in dat_l2,
+          "; ".join(ml2.validate_model()))
+    ml3 = build_box_grillage_3d(
+        spans=(10.0, 10.0, 10.0), B=12.0, n_lines=3, panel=5.0,
+        q_deck=0.0, staged=True, stage_tension_kN=900.0,
+        stage_tension_profile=prof2,
+        stage_lifecycle=[
+            {"stage": 4, "release": [[1, 1], [2, 1], [3, 1]]},
+            {"stage": 5, "reactivate": [[1, 1], [2, 1], [3, 1]]},
+        ], lane_code="")
+    dat_l3 = ml3.to_dat()
+    check("3D PROFILE + 生命周期通过校验并写 PROFILE/PRESTRESS_OFF/ON",
+          validate_model_3d(ml3)[0] == [] and len(ml3.stages) == 5
+          and "PROFILE=" in dat_l3 and "PRESTRESS_OFF=1:1,2:1,3:1" in dat_l3
+          and "PRESTRESS_ON=1:1,2:1,3:1" in dat_l3,
+          str(validate_model_3d(ml3)[0])[:80])
+
 
 def group_2d_validation() -> None:
     print("\n[2] 2D 生命周期引用/状态/STAGEEVOL 校验（离线）")
@@ -510,6 +540,17 @@ def group_frontend_config() -> None:
     }, dimension="2d")
     check("2D ModelDoc 非法 JSON 返回中文错误而不抛异常",
           any("解析失败" in e for e in bad_json.validate()))
+    prof_json = json.dumps(
+        {"profile": "PARABOLIC", "e0": -0.25, "e1": -0.25, "sag": 0.45})
+    doc2_prof = ModelDoc("beam_bridge", {
+        **p2, "stage_tension_e": 0.0,
+        "stage_tension_profile_json": prof_json,
+    }, dimension="2d")
+    dat2_prof = doc2_prof.to_dat()
+    check("2D ModelDoc PROFILE+生命周期校验通过并写 PROFILE",
+          doc2_prof.validate() == [] and "PROFILE=" in dat2_prof
+          and "PRESTRESS_OFF=1:1,2:1" in dat2_prof,
+          "; ".join(doc2_prof.validate())[:90])
 
     p3 = {
         "sp1": 10.0, "sp2": 10.0, "B": 12.0, "h": 2.5, "q": 20.0,
@@ -528,6 +569,15 @@ def group_frontend_config() -> None:
           "; ".join(errs3))
     check("3D ModelDoc .dat 写出 PRESTRESS_OFF/ON",
           "PRESTRESS_OFF=1:1,2:1" in dat3 and "PRESTRESS_ON=1:1" in dat3)
+    doc3_prof = ModelDoc("beam_bridge", {
+        **p3, "stage_tension_e": 0.0, "stage_tension_s": 0.0,
+        "stage_tension_profile_json": prof_json,
+    }, dimension="3d")
+    dat3_prof = doc3_prof.to_dat()
+    check("3D ModelDoc PROFILE+生命周期校验通过并写 PROFILE",
+          doc3_prof.validate() == [] and "PROFILE=" in dat3_prof
+          and "PRESTRESS_OFF=1:1,2:1" in dat3_prof,
+          "; ".join(doc3_prof.validate())[:90])
     doc3_plain = ModelDoc("beam_bridge", {**p3, "stage_lifecycle_json": ""},
                           dimension="3d")
     check("3D ModelDoc 默认空生命周期零污染",
@@ -1106,6 +1156,90 @@ def group_real_kernels() -> None:
             check("真实 2D 非线性 STAGEEVOL+生命周期恢复参考试件",
                   same_beam(r_nl_age_ref, r_nl_age_on))
 
+            # 2D PROFILE + 生命周期：同一组逐节点荷载精确反向/恢复，
+            # 并与 STAGEEVOL 当前龄期有效力联动。
+            prof_json = json.dumps({"profile": "PARABOLIC", "e0": -0.25, "e1": -0.25, "sag": 0.45})
+            prof_base = build_beam_bridge(
+                span=10.0, n_spans=2, n_elem=4, udl_kN=0.0, gravity=0.0,
+                staged=True, stage_tension_kN=1000.0,
+                stage_tension_profile=prof_json, lane=False)
+            prof_off = copy.deepcopy(prof_base)
+            apply_stage_lifecycle(
+                prof_off.stages,
+                [{"stage": 3, "release": [[1, 1], [2, 1]]}],
+                lambda sid: Stage2D(id=sid))
+            prof_on = copy.deepcopy(prof_base)
+            apply_stage_lifecycle(
+                prof_on.stages,
+                [{"stage": 3, "release": [[1, 1], [2, 1]]},
+                 {"stage": 4, "reactivate": [[1, 1], [2, 1]]}],
+                lambda sid: Stage2D(id=sid))
+            r_p_base = solve_2d(prof_base, out_dir=tmp / "p_ref", dat_name="p_ref.dat")
+            r_p_off = solve_2d(prof_off, out_dir=tmp / "p_off", dat_name="p_off.dat",
+                               stage_force_detail=True)
+            r_p_on = solve_2d(prof_on, out_dir=tmp / "p_on", dat_name="p_on.dat")
+            p_off_scale = max(abs(v) for f in r_p_off.final_beam.values() for v in f.values())
+            check("真实 2D PROFILE 生命周期放张归零并重新激活恢复参考",
+                  p_off_scale < 1e-2 and same_beam(r_p_base, r_p_on)
+                  and "PROFILE=" in prof_on.to_dat()
+                  and "PRESTRESS_OFF=1:1,2:1" in prof_on.to_dat()
+                  and "PRESTRESS_ON=1:1,2:1" in prof_on.to_dat(),
+                  f"off={p_off_scale:.3e}")
+            psc_p_off = r_p_off.prestress_stage_psc_tables().get(
+                "prestress_stage_psc_table") or {}
+            check("真实 2D PROFILE 放张束 PSC 表标最终已放张且束长可算",
+                  bool(psc_p_off.get("rows"))
+                  and all(row[-1] == "最终已放张（不评估）" for row in psc_p_off["rows"])
+                  and all(row[6] != "—" for row in psc_p_off["rows"]),
+                  str(psc_p_off.get("rows")))
+
+            nl_prof_ref = copy.deepcopy(prof_base)
+            nl_prof_ref.analysis = "NONLINEAR"
+            nl_prof_ref.nonlinear_load_steps = 2
+            nl_prof_on = copy.deepcopy(prof_on)
+            nl_prof_on.analysis = "NONLINEAR"
+            nl_prof_on.nonlinear_load_steps = 2
+            r_nlp_ref = solve_2d(nl_prof_ref, out_dir=tmp / "nlp_ref", dat_name="nlp_ref.dat")
+            r_nlp_on = solve_2d(nl_prof_on, out_dir=tmp / "nlp_on", dat_name="nlp_on.dat")
+            check("真实 2D 非线性 PROFILE 生命周期恢复参考",
+                  same_beam(r_nlp_ref, r_nlp_on),
+                  f"onN={r_nlp_on.final_beam[ids[0],'i']['N']:.6g}")
+
+            def prof_age_spec(stages):
+                sp = copy.deepcopy(prof_base)
+                sp.prestress_losses = {1: age_loss2}
+                sp.stages = stages
+                for st in sp.stages:
+                    for ps in st.prestresses:
+                        ps.loss_ref = 1
+                        ps.loss = 1.0
+                        ps.Ap = 1400e-6
+                        ps.Ep = 1.95e11
+                        ps.fpk = 1.86e9
+                return sp
+
+            p_age_s1 = copy.deepcopy(prof_base.stages[0])
+            p_age_s2 = copy.deepcopy(prof_base.stages[1])
+            p_age_s1.time = 7.0
+            p_age_s2.time = 30.0
+            p_age_ref = prof_age_spec([
+                copy.deepcopy(p_age_s1), copy.deepcopy(p_age_s2),
+                Stage2D(id=3, time=200.0)])
+            p_age_off = prof_age_spec([
+                copy.deepcopy(p_age_s1), copy.deepcopy(p_age_s2),
+                Stage2D(id=3, time=100.0, prestress_release=[(1, 1), (2, 1)])])
+            p_age_on = prof_age_spec([
+                copy.deepcopy(p_age_s1), copy.deepcopy(p_age_s2),
+                Stage2D(id=3, time=100.0, prestress_release=[(1, 1), (2, 1)]),
+                Stage2D(id=4, time=200.0, prestress_reactivate=[(1, 1), (2, 1)])])
+            r_pa_ref = solve_2d(p_age_ref, out_dir=tmp / "pa_ref", dat_name="pa_ref.dat")
+            r_pa_off = solve_2d(p_age_off, out_dir=tmp / "pa_off", dat_name="pa_off.dat")
+            r_pa_on = solve_2d(p_age_on, out_dir=tmp / "pa_on", dat_name="pa_on.dat")
+            p_age_off_scale = max(abs(v) for f in r_pa_off.final_beam.values() for v in f.values())
+            check("真实 2D STAGEEVOL+PROFILE 生命周期放张归零/按 t=200 恢复",
+                  p_age_off_scale < 1e-2 and same_beam(r_pa_ref, r_pa_on),
+                  f"off={p_age_off_scale:.3e}")
+
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 真实 3D 生命周期（缺 example_3d_grillage.exe）")
@@ -1186,6 +1320,49 @@ def group_real_kernels() -> None:
                       f"max={nl_max(r_nl_off):.3e}")
             else:
                 print("  SKIP 真实 3D 非线性生命周期（缺 example_3d_stage_nl.exe）")
+
+            # 3D PROFILE + 生命周期：固定有效系数（线性/非线性正装）放张/恢复。
+            p3_prof_json = json.dumps({"profile": "PARABOLIC", "e0": -0.25, "e1": -0.25, "sag": 0.45})
+            p3_base = build_box_grillage_3d(
+                spans=(10.0, 10.0, 10.0), B=12.0, n_lines=3, panel=5.0,
+                q_deck=0.0, staged=True, stage_tension_kN=900.0,
+                stage_tension_profile=p3_prof_json, lane_code="")
+            p3_refs = [[k, j] for k in (1, 2, 3) for j in (1, 2, 3)]
+            p3_off = copy.deepcopy(p3_base)
+            p3_off.stages.append(Stage3D(id=4, prestress_release=p3_refs))
+            p3_on = copy.deepcopy(p3_off)
+            p3_on.stages.append(Stage3D(id=5, prestress_reactivate=p3_refs))
+            r3_base = fem_eigen_3d.solve_3d(p3_base, tmp / "p3_ref", "p3_ref.dat")
+            r3_off = fem_eigen_3d.solve_3d(p3_off, tmp / "p3_off", "p3_off.dat")
+            r3_on = fem_eigen_3d.solve_3d(p3_on, tmp / "p3_on", "p3_on.dat")
+            r3_off_axial = max(abs(f.get("N", 0.0))
+                               for f in r3_off["final_beam"].values())
+            check("真实 3D PROFILE 生命周期放张归零并重新激活恢复参考",
+                  validate_model_3d(p3_on)[0] == []
+                  and r3_off_axial < 1e-2 and same_beam(r3_base, r3_on)
+                  and "PROFILE=" in p3_on.to_dat()
+                  and "PRESTRESS_OFF=1:1,1:2,1:3,2:1,2:2,2:3,3:1,3:2,3:3" in p3_on.to_dat()
+                  and "PRESTRESS_ON=1:1,1:2,1:3,2:1,2:2,2:3,3:1,3:2,3:3" in p3_on.to_dat(),
+                  f"off_axial={r3_off_axial:.3e}")
+            import fem_eigen_stage_nl
+            if fem_eigen_stage_nl.stage_nl_available():
+                rn3_ref = fem_eigen_stage_nl.solve_staged_result(
+                    p3_base, tmp / "p3_nl_ref", "p3_nl_ref.dat")
+                rn3_off = fem_eigen_stage_nl.solve_staged_result(
+                    p3_off, tmp / "p3_nl_off", "p3_nl_off.dat")
+                rn3_on = fem_eigen_stage_nl.solve_staged_result(
+                    p3_on, tmp / "p3_nl_on", "p3_nl_on.dat")
+                rn3_off_scale = max(abs(f.get(c, 0.0))
+                                    for f in rn3_off.final_beam.values()
+                                    for c in comps)
+                check("真实 3D 非线性 PROFILE 生命周期放张归零/恢复参考",
+                      rn3_ref.converged and rn3_on.converged
+                      and rn3_off_scale < 1e-2
+                      and same_beam({"final_beam": rn3_ref.final_beam},
+                                    {"final_beam": rn3_on.final_beam}),
+                      f"off={rn3_off_scale:.3e}")
+            else:
+                print("  SKIP 真实 3D 非线性 PROFILE 生命周期（缺 exe）")
 
         # ModelDoc 3D 前处理链：JSON → Stage3D → .dat → 真实三维阶段求解。
         from model_doc import ModelDoc
@@ -1374,6 +1551,61 @@ def group_real_kernels() -> None:
                                     {"final_beam": nl_age_on.final_beam}))
             else:
                 print("  SKIP 真实 3D 非线性 STAGEEVOL+生命周期（缺 exe）")
+
+            # 3D STAGEEVOL + PROFILE + 生命周期：按当前龄期有效力放张/恢复。
+            age_prof_json = json.dumps({"profile": "PARABOLIC", "e0": -0.25, "e1": -0.25, "sag": 0.45})
+            def age_prof_3d_base():
+                return build_box_grillage_3d(
+                    spans=(10.0, 10.0, 10.0), B=12.0, n_lines=3, panel=5.0,
+                    q_deck=0.0, staged=True, stage_times_days=(7.0, 30.0, 100.0),
+                    stage_tension_kN=900.0, stage_tension_profile=age_prof_json,
+                    stage_tension_loss=1.0, stage_tension_loss_table=age_loss3,
+                    stage_tension_Ap_mm2=1400.0, stage_tension_Ep_GPa=195.0,
+                    stage_tension_fpk_MPa=1860.0, lane_code="")
+            ap_base = age_prof_3d_base()
+            ap_ref = copy.deepcopy(ap_base)
+            ap_ref.stages.append(Stage3D(id=4, time=200.0))
+            ap_off = copy.deepcopy(ap_base)
+            apply_stage_lifecycle(
+                ap_off.stages,
+                [{"stage": 4, "release": age_all_refs, "time": 150.0}],
+                lambda sid: Stage3D(id=sid))
+            ap_on = copy.deepcopy(ap_base)
+            apply_stage_lifecycle(
+                ap_on.stages,
+                [{"stage": 4, "release": age_all_refs, "time": 150.0},
+                 {"stage": 5, "reactivate": age_all_refs, "time": 200.0}],
+                lambda sid: Stage3D(id=sid))
+            rap_ref = fem_eigen_3d.solve_3d(ap_ref, tmp / "ap_ref", "ap_ref.dat")
+            rap_off = fem_eigen_3d.solve_3d(ap_off, tmp / "ap_off", "ap_off.dat")
+            rap_on = fem_eigen_3d.solve_3d(ap_on, tmp / "ap_on", "ap_on.dat")
+            rap_off_axial = max(abs(f.get("N", 0.0))
+                                for f in rap_off["final_beam"].values())
+            check("真实 3D STAGEEVOL+PROFILE 生命周期放张归零/按 t=200 恢复",
+                  validate_model_3d(ap_on)[0] == []
+                  and rap_off_axial < 1e-2 and same_beam(rap_ref, rap_on)
+                  and "STAGEEVOL=1" in ap_on.to_dat()
+                  and "PROFILE=" in ap_on.to_dat()
+                  and "PRESTRESS_OFF=1:1,1:2,1:3,2:1,2:2,2:3,3:1,3:2,3:3" in ap_on.to_dat(),
+                  f"off_axial={rap_off_axial:.3e}")
+            if fem_eigen_stage_nl.stage_nl_available():
+                rnap_ref = fem_eigen_stage_nl.solve_staged_result(
+                    ap_ref, tmp / "nap_ref", "nap_ref.dat")
+                rnap_off = fem_eigen_stage_nl.solve_staged_result(
+                    ap_off, tmp / "nap_off", "nap_off.dat")
+                rnap_on = fem_eigen_stage_nl.solve_staged_result(
+                    ap_on, tmp / "nap_on", "nap_on.dat")
+                rnap_off_scale = max(abs(f.get(c, 0.0))
+                                     for f in rnap_off.final_beam.values()
+                                     for c in comps)
+                check("真实 3D 非线性 STAGEEVOL+PROFILE 生命周期放张归零/恢复",
+                      rnap_ref.converged and rnap_on.converged
+                      and rnap_off_scale < 1e-2
+                      and same_beam({"final_beam": rnap_ref.final_beam},
+                                    {"final_beam": rnap_on.final_beam}),
+                      f"off={rnap_off_scale:.3e}")
+            else:
+                print("  SKIP 真实 3D 非线性 STAGEEVOL+PROFILE（缺 exe）")
 
 
 def main() -> int:

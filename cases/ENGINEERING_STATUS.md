@@ -6329,3 +6329,38 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      优化与 BEAM7 拒绝；车辆目标预计算响应组合只登记基准释放配置，不做全梁端
      零值审计；Midas API 不可用，不宣称 3D 本体逐值对拍；报告不自动判定承载力
      或裂缝，也不重新求解。
+
+158. **【阶段 2 第八十批：2D 阶段束 PROFILE 与预应力生命周期联动（2026-12-20）】**
+
+     第 66–71 批已打通阶段束放张/重新激活与 `STAGEEVOL=1`，第 72–74 批已打通
+     2D/3D 逐节点 `PROFILE`，但 2D 内核与 `BridgeSpec`/`build_beam_bridge` 仍对
+     `PROFILE + PRESTRESS_OFF/ON` 显式拒绝，导致曲筋无法按施工阶段放张再激活。
+     3D 内核原本已把 PROFILE 荷载复用进生命周期路径，本轮补齐 2D 并做全链回归。
+
+     FEM-Eigen `fem_2d.cpp` 移除 `solveModel2DStages()` 生命周期前置校验中的
+     `!ps.profile.empty()` 拒绝：`applyEquivPrestressLoads2D()` 的 PROFILE 分支
+     直接用于固定束 `-Pe/+Pe` 与 `STAGEEVOL=1` 当前龄期有效力；放张阶段累计
+     荷载精确抵消、保留理论龄期状态但不再追加增量，重新激活恢复当前有效力。
+     2D 线性累计荷载求解与非线性正装均支持；`TENDON`、非线性下 `METHOD=AUTO`
+     按 TENDON 解释、两端 `dof1` 固定与线形/非线性倒拆仍显式拒绝。3D 线性与
+     非线性 `prestressProfileEquivalentLoads3D()` 生命周期路径经新增断言确认。
+
+     BridgeStudio `bridge_spec.py` 移除 `BridgeSpec.validate_model()` 与
+     `build_beam_bridge()` 对 `PROFILE + 生命周期` 的拒绝；`ModelDoc` 参数说明
+     更新，`stage_tension_profile_json` 与 `stage_lifecycle_json` 可同时校验并写
+     `PROFILE=` 与 `PRESTRESS_OFF/ON`。2D PSC 信息表由 `tendon_polyline_geometry()`
+     按逐节点 PROFILE 重建束长：最终已放张束标「最终已放张（不评估）」且不参与
+     σpe≤0.75fpk 比较，重新激活束恢复比较。
+
+     验证：FEM-Eigen `test_2d` 211→**218/218**（新增固定/STAGEEVOL PROFILE
+     生命周期放张归零、重新激活恢复、非线性正装与 `.dat` 往返），`test_3d`
+     216→**223/223**（新增 3D 线性 PROFILE 生命周期与 `.dat` 往返），`test_3d_nl`
+     124→**130/130**（新增 3D 非线性固定与 STAGEEVOL+PROFILE 生命周期）；
+     BridgeStudio `cases/verify_stage_prestress_lifecycle.py` 本机 **111/111** /
+     无内核 CI **69/69**（新增 2D/3D PROFILE 序列化与 ModelDoc 校验、2D 线性/
+     非线性/STAGEEVOL 真实生命周期与 PSC 束长、3D 线性/非线性固定与
+     STAGEEVOL+PROFILE 真实生命周期）。
+
+     边界：仍为等效荷载法，不建立真实钢束单元或钢束—混凝土逐阶段协同；
+     `TENDON`/非线性 `AUTO`、两端 `dof1` 固定与倒拆仍拒绝；不自动判定承载力或
+     裂缝，不宣称 Midas 逐值对拍。

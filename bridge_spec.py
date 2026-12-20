@@ -1552,10 +1552,6 @@ class BridgeSpec(BaseModel):
                             f"施工阶段 {_st.id} 的 {_kw} 引用了不存在的阶段束 {_ts}:{_tid}")
                         continue
                     _ps = _prev.prestresses[_tid - 1]
-                    if _ps.profile:
-                        errs.append(
-                            f"施工阶段 {_st.id} 的 {_kw} 暂不支持 PROFILE 阶段束")
-                        continue
                     _missing_elems = sorted(
                         int(eid) for eid in _ps.elems
                         if int(eid) not in _active_at_stage.get(int(_st.id), set()))
@@ -2395,6 +2391,8 @@ def build_beam_bridge(
     阶段号追加空阶段承载动作。可与 `stage_evolve=True` 同时使用：追加阶段
     （或原 `TIME=0` 阶段）可用 `time` 给出龄期；放张期间保留首次张拉 `t0`
     与理论龄期状态，但不施加结构预应力，重新激活按当前龄期有效力恢复。
+    同样支持与 ``stage_tension_profile`` 同用：放张/重新激活沿用同一组逐节点
+    PROFILE 等效荷载（精确反向 / 恢复），不再限于旧 E1/E2/F 线形。
     """
     if not math.isfinite(stage_tension_Ap_mm2) or stage_tension_Ap_mm2 < 0.0:
         raise ValueError("stage_tension_Ap_mm2 必须为非负有限数")
@@ -2540,10 +2538,6 @@ def build_beam_bridge(
     # 已开启逐跨施工并生成阶段束，必要时按连续阶段号追加空阶段承载动作。
     _lifecycle_entries = parse_stage_lifecycle(stage_lifecycle)
     if _lifecycle_entries:
-        if profile_spec is not None:
-            raise ValueError(
-                "阶段束放张/重新激活暂不支持 PROFILE；请改用旧 E1/E2/F 线形"
-                "或暂不启用生命周期")
         if not (staged and n_spans >= 2):
             raise ValueError("阶段预应力生命周期需要开启逐跨施工且跨数 ≥ 2")
         if stage_tension_kN <= 0.0:

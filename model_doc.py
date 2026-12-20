@@ -721,7 +721,8 @@ FIELDS: dict[str, list[list[Field]]] = {
                      "\"time\":150},{\"stage\":5,\"reactivate\":[[1,1]],"
                      "\"time\":200}]；stage 是执行阶段，refs 是 [张拉阶段,束号]，"
                      "time 可给追加阶段或原 TIME=0 阶段设置龄期。需逐跨施工且张拉力>0；"
-                     "留空不写 PRESTRESS_OFF/ON。可与 STAGEEVOL=1 同用，全部阶段须 TIME>0 且不倒退。"},
+                     "留空不写 PRESTRESS_OFF/ON。可与曲线钢束线形、STAGEEVOL=1 同用，"
+                     "STAGEEVOL 时全部阶段须 TIME>0 且不倒退。"},
         ],
     ],
     "grillage3d": [
