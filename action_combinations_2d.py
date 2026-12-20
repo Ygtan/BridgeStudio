@@ -12,10 +12,11 @@
 
 边界：仅支持 ``analysis='LINEAR'``、且不含 CABLE/STRUT 活动集的二维模型。
 无阶段模型直接以基准永久荷载作 G；施工阶段模型可用固定线性阶段荷载与
-固定有效系数等效预张拉（含阶段放张/重新激活 ``PRESTRESS_OFF/ON``），
-取最终阶段累计 ``final_beam`` 作为 G，温度/沉降/
-活载/附加荷载/追加永久分量在成桥线性结构上增量求解。阶段徐变/收缩/龄期
-TIME、阶段支座增减、阶段温差、STAGEEVOL、索/非线性显式拒绝。规范组合
+固定有效系数或 ``STAGEEVOL=1`` 龄期演化的等效预张拉（含阶段放张/重新激活
+``PRESTRESS_OFF/ON``），取最终阶段累计 ``final_beam`` 作为 G，温度/沉降/
+活载/附加荷载/追加永久分量在成桥线性结构上增量求解。阶段 TIME 仅允许用于
+纯弹性 ``STAGEEVOL=1`` 预张拉演化；阶段/模型徐变收缩、阶段支座增减、阶段
+温差、索/非线性显式拒绝。规范组合
 系数由调用方以 ``CombinationRule`` 显式给出并写 basis，本模块不猜系数。
 """
 from __future__ import annotations
@@ -940,12 +941,35 @@ def _validate_case_ids(cases: Sequence[Any], label: str) -> None:
         raise ActionCombinationError(f"{label} 的 state_id 重复")
 
 
+def _model_has_time_effects_2d(spec: Any) -> bool:
+    """模型是否配置了会使阶段 TIME 产生徐变/收缩的长期作用。"""
+    def _num(name: str) -> float:
+        try:
+            return float(getattr(spec, name, 0.0) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    return bool(
+        getattr(spec, "creep_specs", None)
+        or getattr(spec, "shrinkage_specs", None)
+        or str(getattr(spec, "creep_model", "") or "").strip()
+        or _num("creep_phi0") > 0.0
+        or getattr(spec, "creep_curve", None)
+        or str(getattr(spec, "shrinkage_model", "") or "").strip()
+        or _num("shrinkage_ecs_inf") > 0.0
+        or getattr(spec, "shrinkage_curve", None)
+        or (_num("creep_rh") > 0.0 and _num("creep_fcm") > 0.0)
+        or _num("shrinkage_ts") > 0.0)
+
+
 def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
-    """校验施工阶段永久基准；允许固定线性阶段的荷载与等效预张拉历史。
+    """校验施工阶段永久基准；允许固定线性阶段荷载、等效预张拉与龄期演化。
 
     阶段束生命周期 ``PRESTRESS_OFF/PRESTRESS_ON`` 也属于固定线性等效预张拉
     历史：最终累计 ``final_beam`` 已包含放张/重新激活后的状态，组合侧只消费
-    该最终结果，不再重算预张拉。
+    该最终结果，不再重算预张拉。``STAGEEVOL=1`` 龄期演化同样由阶段求解器
+    一次算出最终 ``Pe(t)``；组合侧只要求阶段 ``TIME>0``、不倒退，并且模型
+    未配置徐变/收缩等长期作用。
     """
     stages = list(getattr(spec, "stages", []) or [])
     if not stages:
@@ -958,7 +982,15 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     stage_by_id: dict[int, Any] = {}
     tendon_active: dict[tuple[int, int], bool] = {}
     lifecycle_rows: list[dict[str, Any]] = []
-    stage_evolve_used = False
+    stage_evolve_used = any(
+        int(getattr(ps, "loss_ref", 0) or 0) > 0
+        and int(getattr(ps, "loss_ref", 0) or 0) in loss_tables
+        and bool(getattr(loss_tables[int(getattr(ps, "loss_ref", 0))],
+                         "stage_evolve", False))
+        for st in stages for ps in (getattr(st, "prestresses", []) or []))
+    model_time_effects = _model_has_time_effects_2d(spec)
+    stage_times: list[float] = []
+    prev_time: float | None = None
     for st in stages:
         sid = int(getattr(st, "id", 0) or 0)
         if sid <= 0 or sid in seen_ids:
@@ -982,22 +1014,39 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
             raise ActionCombinationError(
                 "施工阶段基准不支持阶段内增减支座（added/removed boundaries）；"
                 "请使用固定最终支座配置")
-        if (getattr(st, "creep_specs", None)
-                or getattr(st, "shrinkage_specs", None)
-                or float(getattr(st, "time", 0.0) or 0.0) > 0.0):
+        if getattr(st, "creep_specs", None) or getattr(st, "shrinkage_specs", None):
+            raise ActionCombinationError(
+                "施工阶段基准不支持阶段徐变/收缩参数（creep_specs/shrinkage_specs）")
+        try:
+            stage_time = float(getattr(st, "time", 0.0) or 0.0)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError(
+                f"施工阶段 {sid} 的 TIME 必须为有限数值") from exc
+        if not math.isfinite(stage_time) or stage_time < 0.0:
+            raise ActionCombinationError(
+                f"施工阶段 {sid} 的 TIME 必须为非负有限数值")
+        if stage_evolve_used:
+            if model_time_effects:
+                raise ActionCombinationError(
+                    "STAGEEVOL=1 阶段基准不支持同时配置阶段/模型徐变/收缩；"
+                    "请使用纯弹性龄期损失模型")
+            if stage_time <= 0.0:
+                raise ActionCombinationError(
+                    f"STAGEEVOL=1 阶段基准要求施工阶段 {sid} 的 TIME>0")
+            if prev_time is not None and stage_time < prev_time - 1e-12:
+                raise ActionCombinationError(
+                    f"STAGEEVOL=1 阶段基准的施工阶段 TIME 不能倒退："
+                    f"阶段 {sid} TIME={stage_time:g} < {prev_time:g}")
+            prev_time = stage_time
+            stage_times.append(stage_time)
+        elif stage_time > 0.0:
             raise ActionCombinationError(
                 "施工阶段基准不支持阶段徐变/收缩/龄期 TIME；"
-                "仅支持固定线性阶段的荷载与固定有效系数等效预张拉历史")
+                "仅 STAGEEVOL=1 龄期演化预张拉可使用阶段 TIME")
         if getattr(st, "temp_profiles", None):
             raise ActionCombinationError(
                 "施工阶段基准含阶段温度梯度；请把温度放入 TemperatureAction2D，"
                 "避免与阶段永久基准重复计入")
-        for ps in getattr(st, "prestresses", []) or []:
-            lr = int(getattr(ps, "loss_ref", 0) or 0)
-            if lr and lr in loss_tables \
-                    and getattr(loss_tables[lr], "stage_evolve", False):
-                stage_evolve_used = True
-
         # 与 BridgeSpec.validate_model 同口径校核阶段束生命周期；这里再查一遍
         # 是因为调用方可能在 Pydantic 构造后直接修改阶段对象。
         off_raw = list(getattr(st, "prestress_release", []) or [])
@@ -1058,22 +1107,21 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
                 "release": [[a, b] for a, b in sorted(valid["PRESTRESS_OFF"])],
                 "reactivate": [[a, b] for a, b in sorted(valid["PRESTRESS_ON"])],
             })
-    if stage_evolve_used:
-        raise ActionCombinationError(
-            "施工阶段基准不支持 STAGEEVOL 龄期演化预张拉"
-            "（也不支持与阶段预应力放张/重新激活混用）；"
-            "仅支持固定有效系数的阶段等效预张拉")
     missing = sorted(elem_ids - active)
     if missing:
         raise ActionCombinationError(
             "施工阶段基准的最终阶段必须激活全部单元；"
             f"当前未激活 {missing[:8]}{'…' if len(missing) > 8 else ''}")
-    return {
+    info = {
         "staged": True,
         "stage_count": len(stages),
         "stage_ids": [int(st.id) for st in stages],
         "stage_prestress_lifecycle": lifecycle_rows,
     }
+    if stage_evolve_used:
+        info["stage_prestress_evolve"] = True
+        info["stage_times"] = stage_times
+    return info
 
 
 def _validate_base_spec(spec: Any) -> dict[str, Any]:
@@ -1624,6 +1672,9 @@ def solve_action_combinations_2d(
                                      else "single_stage_linear_elastic"),
         "rules": [r.key for r in rules],
     }
+    if base_info.get("stage_prestress_evolve"):
+        data["stage_prestress_evolve"] = True
+        data["stage_times"] = list(base_info.get("stage_times") or [])
     return ActionCombinationResult(
         data=data, envelopes=envelopes,
         permanent_states=permanent_states, action_states=action_states,

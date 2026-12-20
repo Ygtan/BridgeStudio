@@ -6,10 +6,11 @@
 六分量梁端内力及由 N/My/Vz 换算的线性应力分量上做完整状态组合。
 
 边界：支持一次成桥单阶段或施工阶段序列的固定线性 BEAM 模型；阶段序列
-只允许固定线性阶段荷载与非 STAGEEVOL 等效预张拉（含阶段放张/重新激活
-``PRESTRESS_OFF/ON``），最终阶段须激活全部单元，
+允许固定线性阶段荷载、固定有效系数或 ``STAGEEVOL=1`` 龄期演化的等效预张拉
+（含阶段放张/重新激活 ``PRESTRESS_OFF/ON``），最终阶段须激活全部单元，
 其最终累计成桥内力作为永久 G，可变作用与追加永久分量在成桥线性结构上
-增量求解。不含阶段时变/徐变/收缩、阶段温差、索张拉、阶段 CE 覆盖、
+增量求解。阶段 TIME 仅允许用于纯弹性 ``STAGEEVOL=1`` 预张拉演化；不含阶段/
+模型徐变收缩、阶段温差、索张拉、阶段 CE 覆盖、
 CABLE/STRUT、K0 或非线性路径。3D 阶段求解不消费 *ELEMENT_LOAD /
 *GRAVITY / *SELF_WEIGHT，附加荷载仅接受已折算的 ``NodalLoad3D``。
 组合系数仍由调用方显式给出并填写 basis。
@@ -356,7 +357,7 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             "stage_prestress_lifecycle": [],
         }
     else:
-        # 多阶段基准：只允许固定线性阶段的荷载与固定有效系数等效预张拉；
+        # 多阶段基准：允许固定线性阶段荷载、等效预张拉及其龄期演化；
         # 最终阶段必须激活全部 BEAM（成桥态与一次成桥结构同一构型）。
         active: set[int] = set()
         seen_ids: set[int] = set()
@@ -364,6 +365,14 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         tendon_active: dict[tuple[int, int], bool] = {}
         lifecycle_rows: list[dict[str, Any]] = []
         loss_tables = getattr(spec, "prestress_losses", {}) or {}
+        stage_evolve_used = any(
+            int(getattr(ps, "loss_ref", 0) or 0) > 0
+            and int(getattr(ps, "loss_ref", 0) or 0) in loss_tables
+            and bool(getattr(loss_tables[int(getattr(ps, "loss_ref", 0))],
+                             "stage_evolve", False))
+            for st in stages for ps in (getattr(st, "prestress", []) or []))
+        stage_times: list[float] = []
+        prev_time: float | None = None
         for st in stages:
             sid = int(getattr(st, "id", 0) or 0)
             if sid <= 0 or sid in seen_ids:
@@ -389,22 +398,35 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             if getattr(st, "ce_constants", None):
                 raise ActionCombination3DError(
                     "施工阶段基准不支持阶段 CE 常量覆盖（ce_constants）")
-            if float(getattr(st, "creep_dphi", 0.0) or 0.0) != 0.0 \
-                    or float(getattr(st, "time", 0.0) or 0.0) > 0.0:
+            if float(getattr(st, "creep_dphi", 0.0) or 0.0) != 0.0:
                 raise ActionCombination3DError(
-                    "施工阶段基准不支持阶段徐变/龄期 TIME；"
-                    "仅支持固定线性阶段的荷载与固定有效系数等效预张拉历史")
+                    "施工阶段基准不支持阶段徐变/龄期参数（creep_dphi）")
+            try:
+                stage_time = float(getattr(st, "time", 0.0) or 0.0)
+            except (TypeError, ValueError) as exc:
+                raise ActionCombination3DError(
+                    f"施工阶段 {sid} 的 TIME 必须为有限数值") from exc
+            if not math.isfinite(stage_time) or stage_time < 0.0:
+                raise ActionCombination3DError(
+                    f"施工阶段 {sid} 的 TIME 必须为非负有限数值")
+            if stage_evolve_used:
+                if stage_time <= 0.0:
+                    raise ActionCombination3DError(
+                        f"STAGEEVOL=1 阶段基准要求施工阶段 {sid} 的 TIME>0")
+                if prev_time is not None and stage_time < prev_time - 1e-12:
+                    raise ActionCombination3DError(
+                        f"STAGEEVOL=1 阶段基准的施工阶段 TIME 不能倒退："
+                        f"阶段 {sid} TIME={stage_time:g} < {prev_time:g}")
+                prev_time = stage_time
+                stage_times.append(stage_time)
+            elif stage_time > 0.0:
+                raise ActionCombination3DError(
+                    "施工阶段基准不支持阶段徐变/收缩/龄期 TIME；"
+                    "仅 STAGEEVOL=1 龄期演化预张拉可使用阶段 TIME")
             if getattr(st, "temp_profiles", None):
                 raise ActionCombination3DError(
                     "施工阶段基准含阶段温度梯度；请把温度放入 TemperatureAction3D，"
                     "避免与阶段永久基准重复计入")
-            for ps in getattr(st, "prestress", []) or []:
-                lr = int(getattr(ps, "loss_ref", 0) or 0)
-                if lr and lr in loss_tables \
-                        and getattr(loss_tables[lr], "stage_evolve", False):
-                    raise ActionCombination3DError(
-                        "施工阶段基准不支持 STAGEEVOL 龄期演化预张拉；"
-                        "仅支持固定有效系数的阶段等效预张拉")
 
             # 阶段束生命周期：与 ModelSpec3D 校验同口径；允许进入阶段最终
             # 累计 G，但必须引用更早阶段且状态转换合法。
@@ -476,6 +498,9 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             "stage_ids": [int(st.id) for st in stages],
             "stage_prestress_lifecycle": lifecycle_rows,
         }
+        if stage_evolve_used:
+            base_info["stage_prestress_evolve"] = True
+            base_info["stage_times"] = stage_times
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
     if getattr(spec, "tendons", None) and not staged:
@@ -1490,10 +1515,11 @@ def combine_vehicle_response_actions_3d(
     ]
     if staged:
         response_boundaries.append(
-            "施工阶段基准仅支持固定线性阶段荷载与非 STAGEEVOL 等效预张拉"
-            "（含 PRESTRESS_OFF/ON 放张与重新激活）；"
-            "不含阶段徐变/收缩/龄期 TIME、阶段温差、索张拉/下料长度、阶段 CE 覆盖、"
-            "非 BEAM、K0 或非线性；最终阶段须激活全部单元。")
+            "施工阶段基准支持固定线性阶段荷载及固定有效系数或 STAGEEVOL=1 "
+            "龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期）；阶段 TIME "
+            "仅用于纯弹性 STAGEEVOL=1 预张拉演化，注入组合前已由阶段求解器算出"
+            "最终累计 G；不含阶段/模型徐变收缩、阶段温差、索张拉/下料长度、"
+            "阶段 CE 覆盖、非 BEAM、K0 或非线性；最终阶段须激活全部单元。")
     response_boundaries.extend([
         "预计算车辆状态按已给轴载口径，不自动叠加冲击；组合规则系数由调用方"
         "显式给出并写 basis。",
@@ -1524,6 +1550,9 @@ def combine_vehicle_response_actions_3d(
         "rule_details": [_rule_dict(r) for r in rules],
         "boundaries": response_boundaries,
     }
+    if base_info.get("stage_prestress_evolve"):
+        data["stage_prestress_evolve"] = True
+        data["stage_times"] = list(base_info.get("stage_times") or [])
     return VehicleResponseCombination3DResult(
         data=data, envelopes=env_by_rule, permanent_state=permanent_state,
         action_states=action_states, components=tuple(components),
@@ -1790,7 +1819,7 @@ def solve_action_combinations_3d(
     if staged:
         boundaries = [
             "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络）；温度、沉降、附加荷载、活载与追加永久分量在成桥线性结构上增量求解。",
-            "施工阶段基准仅支持固定线性阶段荷载与非 STAGEEVOL 等效预张拉（含 PRESTRESS_OFF/ON 放张与重新激活）；不含阶段徐变/收缩/龄期 TIME、阶段温差、索张拉/下料长度、阶段 CE 覆盖、非 BEAM、K0 或非线性；最终阶段须激活全部单元。",
+            "施工阶段基准支持固定线性阶段荷载及固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期）；阶段 TIME 仅用于纯弹性 STAGEEVOL=1 预张拉演化，组合侧只消费阶段最终累计 G；不含阶段/模型徐变收缩、阶段温差、索张拉/下料长度、阶段 CE 覆盖、非 BEAM、K0 或非线性；最终阶段须激活全部单元。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -1826,6 +1855,9 @@ def solve_action_combinations_3d(
         "component_scope": ["N", "Vy", "Vz", "T", "My", "Mz"],
         "boundaries": boundaries,
     }
+    if base_info.get("stage_prestress_evolve"):
+        data["stage_prestress_evolve"] = True
+        data["stage_times"] = list(base_info.get("stage_times") or [])
     return ActionCombination3DResult(
         data=data, envelopes=envelopes,
         permanent_states=permanent_states, action_states=action_states,

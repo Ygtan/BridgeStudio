@@ -207,6 +207,12 @@ def action_combination_tables(
             if bits:
                 action_table["note"] += (
                     " 阶段预应力生命周期（最终累计 G 已反映）：" + "；".join(bits) + "。")
+        if data.get("stage_prestress_evolve"):
+            times = data.get("stage_times") or []
+            time_txt = "、".join(f"{float(t):g}" for t in times) if times else "未记录"
+            action_table["note"] += (
+                f" 阶段基准含 STAGEEVOL=1 龄期演化预张拉（各阶段 TIME={time_txt}）："
+                "最终累计 G 已反映末阶段有效力与生命周期，组合侧不重算损失。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第六十五批：施工阶段成桥态接入 2D/3D 命名作用组合守卫。
+"""阶段 2 第七十一批：施工阶段成桥态（含 STAGEEVOL=1 与生命周期）
+接入 2D/3D 命名作用组合守卫。
 
 离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
 温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
-本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解与直接静力对拍；无内核 SKIP。
+本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期成桥
+基准与直接静力对拍；无内核 SKIP。
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ from bridge_spec import (NodalLoadDef, PrestressLoss2D, StageBoundaryDef,  # noq
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from load_combination import (CombinationRule, EffectState,  # noqa: E402
                               verify_controlling_state)
-from model_spec_3d import NodalLoad3D  # noqa: E402
+from model_spec_3d import NodalLoad3D, PrestressLoss3D  # noqa: E402
 
 CHECKS: list[tuple[str, bool, str]] = []
 
@@ -79,6 +81,51 @@ def _staged_3d_model():
         lane_ys=(-3.0, 3.0), lane_impacts=(1.25, 1.25))
 
 
+def _evolved_2d_model():
+    loss = PrestressLoss2D(
+        sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+        mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+        t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6, psi=0.0,
+        zeta=0.3, eps_cs=0.0, phi=0.0, rho=0.005, rho_ps=1.0,
+        post=True, rebar=False, c2d=1, eps0=0.529e-3, phi0=2.0,
+        c_rh=55.0, c_h=100.0, c_t0=7.0, c_ts=3.0, c_t=100.0,
+        final_effective=True, stage_evolve=True)
+    spec = build_beam_bridge(
+        span=10.0, n_spans=2, n_elem=2, udl_kN=10.0, gravity=0.0,
+        staged=True, stage_tension_kN=1000.0, stage_tension_e=-0.3,
+        lane=False)
+    spec.prestress_losses = {1: loss}
+    for st in spec.stages[:2]:
+        for ps in st.prestresses:
+            ps.loss_ref = 1
+            ps.loss = 1.0
+    spec.stages[0].time = 7.0
+    spec.stages[1].time = 30.0
+    spec.stages[1].prestress_release = [(1, 1)]
+    return spec
+
+
+def _evolved_3d_model():
+    loss = PrestressLoss3D(
+        sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+        mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+        t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6, psi=0.0,
+        zeta=0.3, eps_cs=0.0, phi=0.0, rho=0.005, rho_ps=1.0,
+        post=True, rebar=False, c2d=1, eps0=0.529e-3, phi0=2.0,
+        c_rh=55.0, c_h=100.0, c_t0=7.0, c_ts=3.0, c_t=100.0,
+        final_effective=True, stage_evolve=True)
+    return build_box_grillage_3d(
+        spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
+        q_deck=10e3, staged=True, stage_times_days=(7.0, 30.0, 100.0),
+        stage_tension_kN=1000.0, stage_tension_e=-0.5,
+        stage_tension_s=0.2, stage_tension_loss=1.0,
+        stage_tension_loss_table=loss, lane_code="",
+        stage_lifecycle=[
+            {"stage": 4, "release": [[1, 1]], "time": 150.0},
+            {"stage": 5, "reactivate": [[1, 1]], "time": 200.0},
+        ])
+
+
 def _free_node_2d(spec) -> int:
     supports = {int(b.node) for b in spec.boundaries if 2 in _dof_set(b.dofs)}
     return next(int(n.id) for n in spec.nodes if int(n.id) not in supports)
@@ -106,20 +153,34 @@ def group_validation() -> None:
     bad_deact.stages[-1].deactivate = [bad_deact.stages[-1].activate[-1]]
     bad_temp = copy.deepcopy(spec2)
     bad_temp.stages[0].temp_profiles = [object()]
-    bad_evolve = copy.deepcopy(spec2)
-    bad_evolve.prestress_losses = {1: PrestressLoss2D(
-        sigma_con=1.3e9, c2d=1, final_effective=True, stage_evolve=True)}
-    bad_evolve.stages[0].prestresses = [StagePrestressDef(
-        elems=[1], P=1.0e6, loss_ref=1)]
     rej2 = [
         raises(lambda s=bad_time: A2._validate_base_spec(s), A2.ActionCombinationError, "徐变/收缩/龄期"),
         raises(lambda s=bad_bound: A2._validate_base_spec(s), A2.ActionCombinationError, "支座"),
         raises(lambda s=bad_deact: A2._validate_base_spec(s), A2.ActionCombinationError, "最终阶段必须激活全部单元"),
         raises(lambda s=bad_temp: A2._validate_base_spec(s), A2.ActionCombinationError, "温度"),
-        raises(lambda s=bad_evolve: A2._validate_base_spec(s), A2.ActionCombinationError, "STAGEEVOL"),
     ]
-    check("2D 阶段龄期/阶段支座增减/最终未全激活/阶段温差/STAGEEVOL 全部拒绝",
+    check("2D 阶段支座增减/最终未全激活/阶段温差/非演化 TIME 全部拒绝",
           all(rej2), str(rej2))
+
+    evo2 = _evolved_2d_model()
+    info2e = A2._validate_base_spec(evo2)
+    check("2D 阶段基准接纳 STAGEEVOL+生命周期并记录阶段时间",
+          info2e.get("staged") is True
+          and info2e.get("stage_prestress_evolve") is True
+          and info2e.get("stage_times") == [7.0, 30.0]
+          and info2e.get("stage_prestress_lifecycle") == [
+              {"stage": 2, "release": [[1, 1]], "reactivate": []}],
+          str(info2e))
+    bad_e_time = copy.deepcopy(evo2); bad_e_time.stages[0].time = 0.0
+    bad_e_back = copy.deepcopy(evo2); bad_e_back.stages[1].time = 2.0
+    bad_e_creep = copy.deepcopy(evo2); bad_e_creep.creep_phi0 = 1.0
+    check("2D STAGEEVOL 阶段组合拒绝缺 TIME/倒退/徐变收缩",
+          raises(lambda: A2._validate_base_spec(bad_e_time),
+                 A2.ActionCombinationError, "TIME>0")
+          and raises(lambda: A2._validate_base_spec(bad_e_back),
+                     A2.ActionCombinationError, "不能倒退")
+          and raises(lambda: A2._validate_base_spec(bad_e_creep),
+                     A2.ActionCombinationError, "徐变/收缩"))
 
     model3 = _staged_3d_model()
     info3 = A3._validate_base_spec(model3)
@@ -150,10 +211,32 @@ def group_validation() -> None:
           and len(comp3p.tendons) == 0 and len(comp3p.stages) == 1
           and comp3p.stages[0].prestress == [])
 
+    model3e = _evolved_3d_model()
+    info3e = A3._validate_base_spec(model3e)
+    check("3D 阶段基准接纳 STAGEEVOL+生命周期并记录阶段时间",
+          info3e.get("staged") is True
+          and info3e.get("stage_prestress_evolve") is True
+          and info3e.get("stage_times") == [7.0, 30.0, 100.0, 150.0, 200.0]
+          and len(info3e.get("stage_prestress_lifecycle") or []) == 2,
+          str(info3e))
+    bad_3_time = copy.deepcopy(model3e); bad_3_time.stages[3].time = 0.0
+    bad_3_back = copy.deepcopy(model3e); bad_3_back.stages[4].time = 50.0
+    bad_3_creep = copy.deepcopy(model3e); bad_3_creep.creep_phi = 0.2
+    bad_3_sc = copy.deepcopy(model3e); bad_3_sc.stages[3].creep_dphi = 0.2
+    check("3D STAGEEVOL 阶段组合拒绝缺 TIME/倒退/阶段或模型徐变",
+          raises(lambda: A3._validate_base_spec(bad_3_time),
+                 A3.ActionCombination3DError, "TIME>0")
+          and raises(lambda: A3._validate_base_spec(bad_3_back),
+                     A3.ActionCombination3DError, "不能倒退")
+          and raises(lambda: A3._validate_base_spec(bad_3_creep),
+                     A3.ActionCombination3DError, "徐变/收缩")
+          and raises(lambda: A3._validate_base_spec(bad_3_sc),
+                     A3.ActionCombination3DError, "阶段徐变"))
+
     bads = []
     for mutate, needle in (
-        (lambda m: setattr(m.stages[1], "time", 28.0), "徐变/龄期"),
-        (lambda m: setattr(m.stages[1], "creep_dphi", 0.2), "徐变/龄期"),
+        (lambda m: setattr(m.stages[1], "time", 28.0), "龄期 TIME"),
+        (lambda m: setattr(m.stages[1], "creep_dphi", 0.2), "阶段徐变"),
         (lambda m: setattr(m.stages[1], "ce_constants", {1: 0.01}), "CE"),
         (lambda m: setattr(m.stages[1], "tensions", {1: 1000.0}), "索张拉"),
         (lambda m: setattr(m.stages[1], "temp_profiles", [object()]), "温度"),
@@ -171,6 +254,7 @@ def group_validation() -> None:
 def group_2d_fake() -> None:
     print("\n[2] 2D 阶段成桥基准：G=最终阶段累计，动作在成桥零模型增量（替身）")
     spec = _staged_2d_model()
+    spec_evo = _evolved_2d_model()
     secs = _beam_sections_2d(spec)
     node = _free_node_2d(spec)
     comp = A2.PermanentLoadComponent2D(
@@ -219,6 +303,13 @@ def group_2d_fake() -> None:
             ui_payload = {"actions": project["actions"], "rules": project["rules"],
                           "permanent_components": project["permanent_components"]}
             ui_res = UI.run_from_ui(spec, ui_payload, "2d", Path(td) / "ui")
+            evo_start = len(seen)
+            res_evo = A2.solve_action_combinations_2d(
+                spec_evo, [act], [rule], Path(td) / "evo",
+                permanent_components=[comp])
+            proj_evo = A2.action_project_to_dict(
+                spec_evo, [act], [rule], permanent_components=[comp])
+            bundle_evo = A2.load_action_project_2d_bundle(proj_evo)
     finally:
         A2._solve_variant = orig
 
@@ -244,6 +335,8 @@ def group_2d_fake() -> None:
           and res.data.get("stage_ids") == [int(s.id) for s in spec.stages]
           and res.data.get("base_permanent_source") == "staged_final_cumulative"
           and res.data.get("variable_increment_basis") == "completed_structure_linear_elastic"
+          and "stage_prestress_evolve" not in res.data
+          and "stage_times" not in res.data
           and "施工阶段最终阶段累计成桥内力" in ACR.action_combination_tables(res)[
               "action_states_table"]["note"])
     check("2D 阶段工程 JSON/run/主界面保留阶段模型并输出同源阶段元数据",
@@ -251,11 +344,26 @@ def group_2d_fake() -> None:
           and run_res.data.get("base_permanent_source") == "staged_final_cumulative"
           and ui_res.data.get("base_permanent_source") == "staged_final_cumulative"
           and ui_res.data.get("base_stages") == len(spec.stages))
+    evo_calls = seen[evo_start:]
+    check("2D STAGEEVOL 阶段组合记录阶段时间、只解一次并进入计算书",
+          res_evo.data.get("stage_prestress_evolve") is True
+          and res_evo.data.get("stage_times") == [7.0, 30.0]
+          and "STAGEEVOL=1" in ACR.action_combination_tables(res_evo)[
+              "action_states_table"]["note"]
+          and len(evo_calls) == 3 and evo_calls[0][0] == 2
+          and all(x[0] == 0 for x in evo_calls[1:]),
+          str(evo_calls))
+    check("2D STAGEEVOL 组合工程往返保留阶段时间、损失表与生命周期",
+          [float(s.time) for s in bundle_evo.spec.stages] == [7.0, 30.0]
+          and bundle_evo.spec.stages[1].prestress_release == [(1, 1)]
+          and bundle_evo.spec.prestress_losses[1].stage_evolve is True
+          and bundle_evo.spec.stages[0].prestresses[0].loss_ref == 1)
 
 
 def group_3d_fake() -> None:
     print("\n[3] 3D 阶段成桥基准：六分量 G、增量动作与车辆目标响应（替身）")
     model = _staged_3d_model()
+    model_evo = _evolved_3d_model()
     secs = _beam_sections_3d(model)
     node = min(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
     comp = A3.PermanentLoadComponent3D(
@@ -307,6 +415,13 @@ def group_3d_fake() -> None:
             ui_payload = {"actions": project["actions"], "rules": project["rules"],
                           "permanent_components": project["permanent_components"]}
             ui_res = UI.run_from_ui(model, ui_payload, "3d", Path(td) / "ui")
+            evo_start = len(seen)
+            res_evo = A3.solve_action_combinations_3d(
+                model_evo, [act], [rule], Path(td) / "evo",
+                permanent_components=[comp])
+            proj_evo = A3.action_project_to_dict(
+                model_evo, [act], [rule], permanent_components=[comp])
+            bundle_evo = A3.load_action_project_3d_bundle(proj_evo)
     finally:
         A3._solve_variant = orig
 
@@ -327,6 +442,8 @@ def group_3d_fake() -> None:
           res.data.get("base_stages") == 3
           and res.data.get("base_permanent_source") == "staged_final_cumulative"
           and res.data.get("component_scope") == ["N", "Vy", "Vz", "T", "My", "Mz"]
+          and "stage_prestress_evolve" not in res.data
+          and "stage_times" not in res.data
           and len(seen_first) == 3 and seen_first[0][0] == 3
           and seen_first[0][1] >= 3
           and all(x[0] == 1 and x[1] == 1 and x[2] == 0
@@ -342,6 +459,23 @@ def group_3d_fake() -> None:
           and run_res.data.get("base_permanent_source") == "staged_final_cumulative"
           and ui_res.data.get("base_permanent_source") == "staged_final_cumulative"
           and ui_res.data.get("base_stages") == len(model.stages))
+    evo_calls = seen[evo_start:]
+    check("3D STAGEEVOL 阶段组合记录阶段时间、只解一次并进入计算书",
+          res_evo.data.get("stage_prestress_evolve") is True
+          and res_evo.data.get("stage_times") == [7.0, 30.0, 100.0, 150.0, 200.0]
+          and "STAGEEVOL=1" in ACR.action_combination_tables(res_evo)[
+              "action_states_table"]["note"]
+          and len(evo_calls) == 3 and evo_calls[0][0] == 5
+          and all(x[0] == 1 and x[1] == 1 and x[2] == 0
+                  for x in evo_calls[1:]),
+          str(evo_calls))
+    check("3D STAGEEVOL 组合工程往返保留阶段 TIME、损失表与生命周期",
+          [float(s.time) for s in bundle_evo.spec.stages]
+          == [7.0, 30.0, 100.0, 150.0, 200.0]
+          and bundle_evo.spec.stages[3].prestress_release == [(1, 1)]
+          and bundle_evo.spec.stages[4].prestress_reactivate == [(1, 1)]
+          and bundle_evo.spec.prestress_losses[1].stage_evolve is True
+          and bundle_evo.spec.stages[0].prestress[0].loss_ref == 1)
 
     # 3D 车辆目标响应组合同口径：G 取阶段最终位移，车辆/静态增量在成桥零模型上求差。
     near = sorted(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)[:2]
@@ -385,6 +519,8 @@ def group_3d_fake() -> None:
         with tempfile.TemporaryDirectory(prefix="bs_stagedresp_") as td:
             combo = A3.combine_vehicle_response_actions_3d(
                 model, [vehicle, act_p], [rule_r], Path(td) / "work")
+            combo_evo = A3.combine_vehicle_response_actions_3d(
+                model_evo, [vehicle, act_p], [rule_r], Path(td) / "work_evo")
     finally:
         A3._solve_variant = orig
 
@@ -400,6 +536,11 @@ def group_3d_fake() -> None:
               env_r.max_values[c0])
           and combo.permanent_state.components[c0] == -10.0
           and combo.data.get("base_permanent_source") == "staged_final_cumulative")
+    check("3D 车辆目标响应阶段组合保留 STAGEEVOL 审计元数据",
+          combo_evo.data.get("stage_prestress_evolve") is True
+          and combo_evo.data.get("stage_times") == [7.0, 30.0, 100.0, 150.0, 200.0]
+          and "STAGEEVOL=1" in ACR.action_combination_tables(combo_evo)[
+              "action_states_table"]["note"])
 
 
 def group_real_kernels() -> None:
@@ -475,6 +616,34 @@ def group_real_kernels() -> None:
                                 g_l[c], 1e-5, 1e-3) for c in ("N", "My", "Vz"))
                   and res_l.data.get("base_permanent_source") == "staged_final_cumulative")
 
+            spec_e = _evolved_2d_model()
+            node_e = _free_node_2d(spec_e)
+            act_e = A2.LoadDeltaAction2D("P", (
+                A2.LoadDeltaCase2D("P1", nodal_loads=(
+                    NodalLoadDef(node=node_e, dof=2, value=-100.0),)),))
+            rule_e = CombinationRule(
+                "ULS", "真实2D STAGEEVOL", 1.2, 1.0, {"P": 1.4},
+                "STAGEEVOL 阶段真跑")
+            res_e = A2.solve_action_combinations_2d(
+                spec_e, [act_e], [rule_e], tmp / "reso")
+            sec_e = sorted(res_e.envelopes)[0]
+            g_e = solve_2d(spec_e, out_dir=tmp / "go",
+                           dat_name="go.dat").final_beam[sec_e]
+            comp_e = A2._completion_base_2d(spec_e)
+            comp_e.nodal_loads.extend(act_e.cases[0].nodal_loads)
+            v_e = solve_2d(comp_e, out_dir=tmp / "vo",
+                           dat_name="vo.dat").final_beam[sec_e]
+            check("真实 2D STAGEEVOL+生命周期阶段模型进入命名组合 G/增量",
+                  res_e.data.get("stage_prestress_evolve") is True
+                  and res_e.data.get("stage_times") == [7.0, 30.0]
+                  and all(close(res_e.permanent_states[sec_e][0].components[c],
+                                g_e[c], 1e-5, 1e-2)
+                          for c in ("N", "My", "Vz"))
+                  and all(close(res_e.action_states["P"][sec_e][0].components[c],
+                                v_e[c], 1e-5, 1e-2)
+                          for c in ("N", "My", "Vz")),
+                  f"G={g_e} P={v_e}")
+
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 真实 3D 阶段组合（缺 example_3d_grillage.exe）")
@@ -522,6 +691,36 @@ def group_real_kernels() -> None:
                   len(q_states) == 2 * 9 * 2
                   and {"N", "Vy", "Vz", "T", "My", "Mz"} <= set(q_states[0].components)
                   and rx.data.get("base_permanent_source") == "staged_final_cumulative")
+
+            model_e = _evolved_3d_model()
+            node_e = min(model_e.nodes,
+                         key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
+            act_e = A3.LoadDeltaAction3D("P", (
+                A3.NodalLoadCase3D("P1", (
+                    NodalLoad3D(node=node_e.id, dof=3, value=-10e3),)),))
+            rule_e = CombinationRule(
+                "ULS", "真实3D STAGEEVOL", 1.2, 1.0, {"P": 1.4},
+                "STAGEEVOL 阶段真跑")
+            res_e = A3.solve_action_combinations_3d(
+                model_e, [act_e], [rule_e], tmp / "reso")
+            sec_e = sorted(res_e.envelopes)[0]
+            g_e = A3._solve_variant(model_e, tmp / "go", "go", 120.0)[
+                "final_beam"][sec_e]
+            comp_e = A3._completion_base_3d(model_e)
+            A3._add_nodal_loads(comp_e, act_e.cases[0].nodal_loads)
+            v_e = A3._solve_variant(comp_e, tmp / "vo", "vo", 120.0)[
+                "final_beam"][sec_e]
+            check("真实 3D STAGEEVOL+生命周期阶段模型进入命名组合 G/增量",
+                  res_e.data.get("stage_prestress_evolve") is True
+                  and res_e.data.get("stage_times")
+                  == [7.0, 30.0, 100.0, 150.0, 200.0]
+                  and all(close(res_e.permanent_states[sec_e][0].components[c],
+                                g_e[c], 1e-5, 1e-2)
+                          for c in ("N", "Vy", "Vz", "T", "My", "Mz"))
+                  and all(close(res_e.action_states["P"][sec_e][0].components[c],
+                                v_e[c], 1e-5, 1e-2)
+                          for c in ("N", "Vy", "Vz", "T", "My", "Mz")),
+                  f"sec={sec_e}")
 
     if fem_eigen_3d.fem_eigen_3d_available():
         model_p = build_box_grillage_3d(

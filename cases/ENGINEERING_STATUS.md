@@ -5933,3 +5933,37 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：逐跨激活梁格在成桥构型放张后轴压归零，但分期激活形成的次内力
      残差保留，重新激活与对应参考模型一致；报告只消费本次已算出的结果，
      不重新求解、不自动给出承载力或裂缝合格判定，也不宣称 Midas 逐值对拍。
+
+149. **【阶段 2 第七十一批：命名作用组合接纳 STAGEEVOL=1 与生命周期阶段基准（2026-12-20）】**
+
+     `action_combinations_2d._validate_staged_base_2d()` 与
+     `action_combinations_3d._validate_base_spec()` 的多阶段分支现识别
+     `STAGEEVOL=1` 阶段束，允许其与固定有效系数束、`PRESTRESS_OFF/ON`
+     生命周期共同进入阶段最终累计 G。阶段 `TIME` 仅允许用于纯弹性
+     `STAGEEVOL=1` 预张拉演化：全部阶段须有限、`TIME>0` 且不倒退；2D 新增
+     `_model_has_time_effects_2d()` 检查模型/阶段徐变收缩，3D 继续检查
+     `creep_dphi` 与模型徐变收缩/K0 字段。阶段支座增减、阶段温差、索张拉、
+     阶段 CE 覆盖、CABLE/STRUT、非 BEAM、K0 与非线性等原边界保持不变。
+
+     阶段求解器仍只解一次，以最终累计 `final_beam` / 最终位移作为 G；温度、
+     沉降、附加荷载、活载与追加永久分量仍在成桥零永久模型上增量求解。
+     STAGEEVOL 阶段基准在 `ActionCombinationResult`（2D/3D 常规组合与 3D
+     车辆目标响应组合）新增 `stage_prestress_evolve=true` 与 `stage_times`
+     审计字段；`action_combination_report.py` 表注写明“STAGEEVOL=1 龄期
+     演化预张拉（各阶段 TIME）、最终累计 G 已反映末阶段有效力与生命周期、
+     组合侧不重算损失”。工程 JSON/CLI/主界面与计算书同源，2D/3D 阶段工程
+     往返保留阶段 TIME、损失表与生命周期。
+
+     验证：`cases/verify_staged_action_combinations.py` 本机 **32/32**、无内核
+     CI **24/24**（新增 STAGEEVOL+生命周期 2D/3D 校验、缺 TIME/倒退/阶段或
+     模型徐变负例、工程往返、结果/报告元数据、真实 2D/3D 内核 G/增量对拍）；
+     `cases/verify_stage_prestress_lifecycle.py` 本机 **99/99**、无内核 CI
+     **65/65**；`verify_prestress_loss_2d.py` 358/358、
+     `verify_stage_prestress.py` 120/120、`verify_stage_tension_2d.py` 60/60、
+     `verify_stage_tension_3d.py` 145/145、`verify_report_2d.py` 151/151、
+     `verify_report_3d.py` 149/149、`cases/verify_workbench_ui.py` 83/83、
+     能力矩阵 **427/427** 保持通过。
+
+     边界：STAGEEVOL 仍为等效预张拉龄期演化，不建立真实钢束单元；组合不含
+     阶段/模型徐变收缩、截面形成、钢束—混凝土逐阶段协同、承载力/裂缝判定
+     或 Midas 逐值对拍。

@@ -288,13 +288,26 @@ def group_action_metadata() -> None:
           and info2.get("stage_prestress_lifecycle") == expected2,
           str(info2.get("stage_prestress_lifecycle")))
 
-    bad2 = copy.deepcopy(m2)
-    bad2.prestress_losses = {1: PrestressLoss2D(
+    evo2 = copy.deepcopy(m2)
+    evo2.prestress_losses = {1: PrestressLoss2D(
         sigma_con=1.39e9, final_effective=True, c2d=1, stage_evolve=True)}
-    bad2.stages[0].prestresses[0].loss_ref = 1
-    check("2D 命名作用组合仍拒绝 STAGEEVOL（生命周期同用亦拒绝）",
-          raises(lambda: A2._validate_base_spec(bad2), A2.ActionCombinationError,
-                 "STAGEEVOL"))
+    for ps in evo2.stages[0].prestresses:
+        ps.loss_ref = 1
+    for st, tm in zip(evo2.stages, (7.0, 30.0, 60.0)):
+        st.time = tm
+    info2e = A2._validate_base_spec(evo2)
+    check("2D 命名作用组合接纳 STAGEEVOL+生命周期并记录阶段 TIME",
+          info2e.get("stage_prestress_evolve") is True
+          and info2e.get("stage_times") == [7.0, 30.0, 60.0]
+          and info2e.get("stage_prestress_lifecycle") == expected2,
+          str(info2e))
+    bad2t = copy.deepcopy(evo2); bad2t.stages[1].time = 0.0
+    bad2b = copy.deepcopy(evo2); bad2b.stages[2].time = 20.0
+    check("2D STAGEEVOL 阶段组合拒绝缺 TIME 或倒退",
+          raises(lambda: A2._validate_base_spec(bad2t), A2.ActionCombinationError,
+                 "TIME>0")
+          and raises(lambda: A2._validate_base_spec(bad2b), A2.ActionCombinationError,
+                     "不能倒退"))
     bad_ref = copy.deepcopy(m2); bad_ref.stages[1].prestress_release = [(1, 9)]
     check("2D 阶段组合拒绝修改后的非法生命周期引用",
           raises(lambda: A2._validate_base_spec(bad_ref), A2.ActionCombinationError,
@@ -317,13 +330,27 @@ def group_action_metadata() -> None:
     check("3D 阶段组合拒绝修改后的非法生命周期引用",
           raises(lambda: A3._validate_base_spec(bad3), A3.ActionCombination3DError,
                  "只能引用更早阶段"))
-    bad3e = copy.deepcopy(m3)
-    bad3e.prestress_losses = {1: PrestressLoss3D(
+    evo3 = copy.deepcopy(m3)
+    evo3.prestress_losses = {1: PrestressLoss3D(
         sigma_con=1.39e9, final_effective=True, c2d=1, stage_evolve=True)}
-    bad3e.stages[0].prestress[0].loss_ref = 1
-    check("3D 命名作用组合仍拒绝 STAGEEVOL（生命周期同用亦拒绝）",
-          raises(lambda: A3._validate_base_spec(bad3e), A3.ActionCombination3DError,
-                 "STAGEEVOL"))
+    for st in evo3.stages[:3]:
+        for ps in st.prestress:
+            ps.loss_ref = 1
+    for st, tm in zip(evo3.stages, (7.0, 30.0, 100.0, 120.0, 150.0)):
+        st.time = tm
+    info3e = A3._validate_base_spec(evo3)
+    check("3D 命名作用组合接纳 STAGEEVOL+生命周期并记录阶段 TIME",
+          info3e.get("stage_prestress_evolve") is True
+          and info3e.get("stage_times") == [7.0, 30.0, 100.0, 120.0, 150.0]
+          and info3e.get("stage_prestress_lifecycle") == expected3,
+          str(info3e))
+    bad3t = copy.deepcopy(evo3); bad3t.stages[3].time = 0.0
+    bad3b = copy.deepcopy(evo3); bad3b.stages[4].time = 50.0
+    check("3D STAGEEVOL 阶段组合拒绝缺 TIME 或倒退",
+          raises(lambda: A3._validate_base_spec(bad3t), A3.ActionCombination3DError,
+                 "TIME>0")
+          and raises(lambda: A3._validate_base_spec(bad3b), A3.ActionCombination3DError,
+                     "不能倒退"))
 
     # 审计文本：替身求解不重算物理，只确认组合结果与计算书会标出生命周期。
     kinds = {int(t.id): str(getattr(t.kind, "value", t.kind)).upper()
