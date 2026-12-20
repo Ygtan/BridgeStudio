@@ -6416,3 +6416,54 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      模型顶层 2D `*CREEP`/`*SHRINKAGE` 在阶段组合拒绝；不含钢束—混凝土逐阶段
      协同、截面形成、规范承载力/裂缝验算或 Midas 逐值对拍，报告不自动给出合格
      判定。
+
+160. **【阶段 2 第八十二批：3D 线性阶段龄期徐变与 JTG 收缩增量补齐并接入命名作用组合（2026-12-21）】**
+
+     第 81 批组合已接纳 3D 静态 `creep_phi/creep_chi/shrinkage_ecs` 与阶段
+     `creep_dphi`，但 FEM-Eigen 线性 `solveModel3DStages()` 尚未消费模型龄期
+     曲线（`PHI0/T0/BETAH/POWER` 或 JTG `RH/H/FCM/T0`）与阶段 `TIME`，且
+     JTG 收缩只记录/不按龄期增量施加；非线性 3D 阶段已有对应龄期递推。本批
+     先在内核补齐线性路径，再放开 BridgeStudio 3D 多阶段组合的对应边界。
+
+     FEM-Eigen `fem_3d.hpp`：`solveModel3DStages()` 新增 `codeCreepModel` /
+     `ageCreepModel` 与逐阶段 `codeCreep`/`ageCreep`/`stageCreepDphi`；解析曲线
+     按 `creepCoefficientAt3D(m,t)` 取 `φ(t)−φ(t_prev)`，JTG 曲线按各 BEAM
+     的 `HTH`（或统一 `creep_h`）取逐单元 Δφ；同阶段同时写 `TIME>0` 与
+     `DPHI` 时 `TIME` 优先，配置龄期曲线且 `TIME` 倒退显式报错。新增
+     `shrinkBirth` / `shrinkApplied`：当 `shrinkageEcs==0` 且 `RH/FCM` 有效时，
+     对 BEAM 以首次激活龄期（阶段 `TIME`，缺省 `creepT0`）为出生龄期，按
+     JTG 3362 附录 C.1 的累计收缩应变之差逐阶段写入 `e.ecs`；收缩侧力进入
+     `creepForce`，后续 Δφ 会对已积累的收缩应力施加徐变松弛；显式
+     `*SHRINKAGE ECS=` 仍保持首次激活只施加一次。无 `PHI0`/JTG 曲线或
+     `TIME=0` 时保持原静态 `PHI/ECS` 与 `DPHI` 路径。
+
+     BridgeStudio `action_combinations_3d.py` 新增 `_model_age_curve_info_3d()`：
+     校验参数有限非负、解析 `creep_phi0` 与 JTG `creep_rh/creep_fcm` 互斥、
+     JTG 两参数必须同时 >0、`shrinkage_ts` 仅与 JTG 曲线同用、JTG 必须有
+     `creep_h>0` 或 BEAM 实常数 `HTH>0`。`_validate_base_spec()` 多阶段接纳
+     上述龄期曲线 + 阶段 `TIME`：要求全部阶段 `TIME>0`、有限且不倒退；龄期
+     曲线模式下同阶段 `TIME` 与 `creep_dphi` 互斥；`k0_creep_couple` 与元素
+     无应力曲率继续拒绝。`_completion_base_3d()` 已清空全部时变参数并替换为
+     全激活单阶段零永久模型；`base_time_effects` 新增龄期曲线参数、
+     `age_curve`、`jtg_curve` 与阶段时间审计；报告与 UI 说明同步。
+
+     验证：FEM-Eigen `test_3d` 223→**233/233**（解析 `PHI0` 端位移
+     `(1+Δφ)u1`、与逐阶段手写 `DPHI` 同值、`TIME` 优先、无 `TIME` 零污染、
+     JTG `RH/FCM` 按理论厚度施加、JTG 收缩增量与徐变松弛递推、中间阶段轴力、
+     龄期倒退拒绝），`test_3d_nl` **130/130** 保持通过；BridgeStudio
+     `cases/verify_staged_action_combinations.py` 本机 **44/44** / 无内核 CI
+     **31/31**（新增 3D 龄期曲线审计/负例与真实核：解析曲线与手写 DPHI 最大差
+     `1.48e-11`、与弹性解最大差 `1.87e4`；JTG 曲线与弹性解最大差
+     `5.47e6`，G/增量逐分量对拍）；`cases/verify_action_combinations_3d.py`
+     本机 **36/36** / 离线 **23/23**；`cases/verify_action_combinations_2d.py`
+     本机 32/32 / 无内核 24/24、组合报告 14/14 与 15/15、组合 UI 22/22、
+     `verify_capability_matrix.py` **427/427**、`verify_model_doc.py` 56/56、
+     `cases/verify_workbench_ui.py` 83/83、`verify_stage_tension_3d.py` 177/177、
+     `cases/verify_stage_prestress_lifecycle.py` 111/111、
+     `cases/verify_midas_links.py` 12/12、`cases/verify_midas_feature_gap.py`
+     60/60 保持通过。顺带补齐 `cases/verify_3d_key_parity.py` 对 `FINAL`/`STAGEEVOL`/`PRESTRESS_OFF`/`PRESTRESS_ON` 四项历史键的映射（`*PRESTRESS_LOSS` 33→35 键，报告同步），3D 键同源守卫 **45/45**。
+
+     边界：3D 命名组合仍不使用 K0 耦合、非线性 3D 阶段、索承体系、板壳、
+     索张拉或阶段 CE 覆盖；可变作用不重新发展徐变/收缩；不含钢束—混凝土
+     逐阶段协同、截面形成、规范承载力/裂缝验算或 Midas 逐值对拍，报告只消费
+     已算结果、不自动给出合格判定。

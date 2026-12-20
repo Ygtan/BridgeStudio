@@ -174,6 +174,8 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("STAGE", "TENSION"): ("Stage3D", "tensions"),
     ("STAGE", "L0"): ("Stage3D", "unstrained"),
     ("STAGE", "PRESTRESS"): ("Stage3D", "prestress"),
+    ("STAGE", "PRESTRESS_OFF"): ("Stage3D", "prestress_release"),
+    ("STAGE", "PRESTRESS_ON"): ("Stage3D", "prestress_reactivate"),
     # ---- *STAGE_LOAD 的键 ----
     ("STAGE_LOAD", "NODE"): ("NodalLoad3D", "node"),
     ("STAGE_LOAD", "DOF"): ("NodalLoad3D", "dof"),
@@ -252,7 +254,7 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("ERECTION", "PANELS"): (CB, "erection_panels"),
     # ---- *SHEAR3D（模型级总开关，token 走 applyShear3DToken）----
     ("SHEAR3D", "ENABLE"): ("ModelSpec3D", "shear3d"),
-    # ---- *PRESTRESS_LOSS（33 键，2D/3D 共用 prestress_loss.hpp 解析）----
+    # ---- *PRESTRESS_LOSS（35 键，2D/3D 共用 prestress_loss.hpp 解析）----
     ("PRESTRESS_LOSS", "SIGMA_CON"): ("PrestressLoss3D", "sigma_con"),
     ("PRESTRESS_LOSS", "EP"): ("PrestressLoss3D", "Ep"),
     ("PRESTRESS_LOSS", "EC"): ("PrestressLoss3D", "Ec"),
@@ -286,6 +288,8 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("PRESTRESS_LOSS", "C_T0"): ("PrestressLoss3D", "c_t0"),
     ("PRESTRESS_LOSS", "C_TS"): ("PrestressLoss3D", "c_ts"),
     ("PRESTRESS_LOSS", "C_T"): ("PrestressLoss3D", "c_t"),
+    ("PRESTRESS_LOSS", "FINAL"): ("PrestressLoss3D", "final_effective"),
+    ("PRESTRESS_LOSS", "STAGEEVOL"): ("PrestressLoss3D", "stage_evolve"),
 }
 
 
@@ -309,8 +313,8 @@ def main() -> int:
     check("C0 *CABLE_BRIDGE 39 键", len(cfg.get("CABLE_BRIDGE", ())) == 39,
           str(len(cfg.get("CABLE_BRIDGE", ()))))
     check("C0 *R 27 键", len(rdr.get("R", ())) == 27, str(len(rdr.get("R", ()))))
-    check("C0 *PRESTRESS_LOSS 33 键",
-          len(rdr.get("PRESTRESS_LOSS", ())) == 33,
+    check("C0 *PRESTRESS_LOSS 35 键",
+          len(rdr.get("PRESTRESS_LOSS", ())) == 35,
           str(len(rdr.get("PRESTRESS_LOSS", ()))))
 
     # ---------------------------------------------------------------- C1

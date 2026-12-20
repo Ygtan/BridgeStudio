@@ -161,16 +161,24 @@ def offline_checks() -> None:
         bad_stage_specs.append(raises(lambda b=bad: A3._validate_base_spec(b)))
     curve_bad = copy.deepcopy(staged)
     curve_bad.creep_phi0 = 1.0
+    curve_ok = copy.deepcopy(staged)
+    curve_ok.creep_phi0 = 0.2
+    for st, tm in zip(curve_ok.stages, (7.0, 30.0, 100.0)):
+        st.time = tm
+    curve_info = A3._validate_base_spec(curve_ok)
     k0_bad = copy.deepcopy(staged)
     k0_bad.k0_creep_couple = True
-    check("施工阶段基准接纳 DPHI/模型徐变收缩；非演化 TIME/负 DPHI/曲线字段/K0/CE/未全激活拒绝",
+    check("施工阶段基准接纳 DPHI/模型徐变收缩/完整龄期曲线；缺 TIME/负 DPHI/K0/CE/未全激活拒绝",
           staged_info.get("staged") is True
           and staged_info.get("stage_count") == len(staged.stages)
           and dphi_info.get("base_time_effects", {}).get("creep") is True
           and creep_info.get("base_time_effects", {}).get("creep") is True
           and creep_info.get("base_time_effects", {}).get("shrinkage") is True
+          and curve_info.get("base_time_effects", {}).get("age_curve") is True
+          and curve_info.get("base_time_effects", {}).get("stage_times")
+          == [7.0, 30.0, 100.0]
           and all(bad_stage_specs)
-          and raises(lambda: A3._validate_base_spec(curve_bad), "龄期曲线")
+          and raises(lambda: A3._validate_base_spec(curve_bad), "TIME>0")
           and raises(lambda: A3._validate_base_spec(k0_bad), "K0"),
           str(bad_stage_specs))
 

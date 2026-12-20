@@ -12,7 +12,7 @@
   - C0 扫到 3D 读入器 18 个段
   - C0 *CABLE_BRIDGE 39 键
   - C0 *R 27 键
-  - C0 *PRESTRESS_LOSS 33 键
+  - C0 *PRESTRESS_LOSS 35 键
   - C1 内核每个键都在映射表里
   - C1 映射表没有内核不认的键
   - C2 字段都存在

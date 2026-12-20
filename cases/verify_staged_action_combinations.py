@@ -280,6 +280,46 @@ def group_validation() -> None:
           and comp_t3.stages[0].time == 0.0,
           str(info_t3.get("base_time_effects")))
 
+    age3 = copy.deepcopy(model3)
+    age3.creep_phi0 = 2.0
+    age3.creep_t0 = 7.0
+    age3.creep_beta_h = 700.0
+    age3.creep_power = 0.3
+    for st, tm in zip(age3.stages, (7.0, 30.0, 100.0)):
+        st.time = tm
+    info_age3 = A3._validate_base_spec(age3)
+    comp_age3 = A3._completion_base_3d(age3)
+    jtg3 = copy.deepcopy(age3)
+    jtg3.creep_phi0 = 0.0
+    jtg3.creep_rh = 55.0
+    jtg3.creep_fcm = 40.0
+    jtg3.creep_h = 200.0
+    jtg3.shrinkage_ts = 0.0
+    info_jtg3 = A3._validate_base_spec(jtg3)
+    comp_jtg3 = A3._completion_base_3d(jtg3)
+    jtg_hth = copy.deepcopy(jtg3)
+    jtg_hth.creep_h = 0.0
+    beam_et = next(et for et in jtg_hth.etypes
+                   if str(getattr(et, "kind", "")).upper() == "BEAM")
+    beam_real = next(r for r in jtg_hth.reals if int(r.id) == int(beam_et.real))
+    beam_real.HTH = 200.0
+    info_hth = A3._validate_base_spec(jtg_hth)
+    check("3D 模型龄期徐变/JTG 收缩按阶段 TIME 纳入 G 审计且成桥增量清除",
+          info_age3.get("base_time_effects", {}).get("creep") is True
+          and info_age3["base_time_effects"].get("shrinkage") is False
+          and info_age3["base_time_effects"].get("age_curve") is True
+          and info_age3["base_time_effects"].get("stage_times")
+          == [7.0, 30.0, 100.0]
+          and info_jtg3.get("base_time_effects", {}).get("creep") is True
+          and info_jtg3["base_time_effects"].get("shrinkage") is True
+          and info_jtg3["base_time_effects"].get("jtg_curve") is True
+          and info_hth.get("base_time_effects", {}).get("jtg_curve") is True
+          and comp_age3.creep_phi0 == 0.0 and comp_age3.creep_t0 == 7.0
+          and comp_age3.creep_beta_h == 700.0 and comp_age3.creep_power == 0.3
+          and comp_jtg3.creep_rh == 0.0 and comp_jtg3.creep_h == 0.0
+          and comp_jtg3.creep_fcm == 0.0 and comp_jtg3.shrinkage_ts == 0.0,
+          f"{info_age3.get('base_time_effects')} / {info_jtg3.get('base_time_effects')}")
+
     model3p = build_box_grillage_3d(
         spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
         q_deck=10e3, staged=True, stage_tension_kN=1000.0,
@@ -333,15 +373,31 @@ def group_validation() -> None:
 
     bad_3_time_plain = copy.deepcopy(model3)
     bad_3_time_plain.stages[1].time = 28.0
-    bad_3_curve = copy.deepcopy(model3)
-    bad_3_curve.creep_phi0 = 2.0
-    check("3D 非 STAGEEVOL 阶段 TIME 与模型龄期曲线字段仍显式拒绝",
+    check("3D 未配置龄期曲线时阶段 TIME 仍显式拒绝，配置曲线后同字段可接受",
           raises(lambda: A3._validate_base_spec(bad_3_time_plain),
                  A3.ActionCombination3DError, "DPHI")
-          and raises(lambda: A3._validate_base_spec(bad_3_curve),
-                     A3.ActionCombination3DError, "龄期曲线")
-          and not raises(lambda: A3._validate_base_spec(time3),
+          and not raises(lambda: A3._validate_base_spec(age3),
                          A3.ActionCombination3DError))
+
+    bad_age_zero = copy.deepcopy(age3); bad_age_zero.stages[1].time = 0.0
+    bad_age_back = copy.deepcopy(age3); bad_age_back.stages[2].time = 20.0
+    bad_age_mix = copy.deepcopy(age3); bad_age_mix.stages[1].creep_dphi = 0.1
+    bad_partial_jtg = copy.deepcopy(jtg3); bad_partial_jtg.creep_fcm = 0.0
+    bad_no_h = copy.deepcopy(jtg3); bad_no_h.creep_h = 0.0
+    bad_ts = copy.deepcopy(age3); bad_ts.shrinkage_ts = 7.0
+    check("3D 龄期曲线拒绝缺/倒退/混用 TIME/DPHI、残缺 JTG/无厚度/孤立 TS",
+          raises(lambda: A3._validate_base_spec(bad_age_zero),
+                 A3.ActionCombination3DError, "TIME>0")
+          and raises(lambda: A3._validate_base_spec(bad_age_back),
+                     A3.ActionCombination3DError, "不能倒退")
+          and raises(lambda: A3._validate_base_spec(bad_age_mix),
+                     A3.ActionCombination3DError, "二者只能取一")
+          and raises(lambda: A3._validate_base_spec(bad_partial_jtg),
+                     A3.ActionCombination3DError, "同时大于 0")
+          and raises(lambda: A3._validate_base_spec(bad_no_h),
+                     A3.ActionCombination3DError, "理论厚度")
+          and raises(lambda: A3._validate_base_spec(bad_ts),
+                     A3.ActionCombination3DError, "shrinkage_ts"))
 
 
 def group_2d_fake() -> None:
@@ -920,6 +976,112 @@ def group_real_kernels() -> None:
                   and comp_t3.creep_phi == 0.0
                   and comp_t3.shrinkage_ecs == 0.0,
                   f"creep_diff={creep_diff3:.3g}")
+
+            # 3D 模型龄期徐变曲线（PHI0 + TIME）真实核：与逐阶段手写 DPHI 对拍。
+            m3_age = build_box_grillage_3d(
+                spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
+                q_deck=10e3, staged=True, lane_code="")
+            m3_age.creep_phi0 = 2.0
+            m3_age.creep_t0 = 7.0
+            m3_age.creep_beta_h = 700.0
+            m3_age.creep_power = 0.3
+            for st, tm in zip(m3_age.stages, (7.0, 30.0, 100.0)):
+                st.time = tm
+            phi_age = lambda t: 2.0 * ((max(0.0, t - 7.0)
+                                        / (700.0 + max(0.0, t - 7.0))) ** 0.3)
+            m3_manual = copy.deepcopy(m3_age)
+            m3_manual.creep_phi0 = 0.0
+            for st in m3_manual.stages:
+                st.time = 0.0
+                st.creep_dphi = 0.0
+            m3_manual.stages[1].creep_dphi = phi_age(30.0) - phi_age(7.0)
+            m3_manual.stages[2].creep_dphi = phi_age(100.0) - phi_age(30.0)
+            m3_elastic = copy.deepcopy(m3_age)
+            m3_elastic.creep_phi0 = 0.0
+            for st in m3_elastic.stages:
+                st.time = 0.0
+            r3_age = fem_eigen_3d.solve_3d(
+                m3_age, tmp / "t3age", "t3age.dat")
+            r3_manual = fem_eigen_3d.solve_3d(
+                m3_manual, tmp / "t3manual", "t3manual.dat")
+            r3_elastic = fem_eigen_3d.solve_3d(
+                m3_elastic, tmp / "t3elastic", "t3elastic.dat")
+            age_manual_diff = max(
+                abs(r3_age["final_beam"][s][c]
+                    - r3_manual["final_beam"][s][c])
+                for s in r3_age["final_beam"] for c in comps3)
+            age_elastic_diff = max(
+                abs(r3_age["final_beam"][s][c]
+                    - r3_elastic["final_beam"][s][c])
+                for s in r3_age["final_beam"] for c in comps3)
+            act_age = A3.LoadDeltaAction3D("P", (
+                A3.NodalLoadCase3D("P1", (
+                    NodalLoad3D(node=node_t3.id, dof=3, value=-5e3),)),))
+            rule_age = CombinationRule(
+                "ULS", "3D龄期曲线", 1.2, 1.0, {"P": 1.4}, "阶段龄期曲线真跑")
+            res_age = A3.solve_action_combinations_3d(
+                m3_age, [act_age], [rule_age], tmp / "combo_age",
+                max_states=200_000)
+            comp_age = A3._completion_base_3d(m3_age)
+            A3._add_nodal_loads(comp_age, act_age.cases[0].nodal_loads)
+            r3_age_inc = fem_eigen_3d.solve_3d(
+                comp_age, tmp / "t3ageinc", "t3ageinc.dat")
+            g3_age_ok = all(
+                close(res_age.permanent_states[s][0].components[c],
+                      r3_age["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_age.permanent_states for c in comps3)
+            p3_age_ok = all(
+                close(res_age.action_states["P"][s][0].components[c],
+                      r3_age_inc["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_age.permanent_states for c in comps3)
+            check("真实 3D 模型龄期徐变曲线：G 与逐阶段 DPHI 对拍、增量按成桥弹性",
+                  res_age.data.get("base_time_effects", {}).get("age_curve") is True
+                  and res_age.data["base_time_effects"].get("stage_times")
+                  == [7.0, 30.0, 100.0]
+                  and age_manual_diff < 5e-2 and age_elastic_diff > 1.0
+                  and g3_age_ok and p3_age_ok,
+                  f"manual_diff={age_manual_diff:.3g} "
+                  f"elastic_diff={age_elastic_diff:.3g}")
+
+            # 3D JTG RH/FCM 曲线（阶段 TIME）：徐变 + 收缩增量进入 G。
+            m3_jtg = build_box_grillage_3d(
+                spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
+                q_deck=10e3, staged=True, lane_code="")
+            m3_jtg.creep_rh = 55.0
+            m3_jtg.creep_fcm = 40.0
+            m3_jtg.creep_h = 200.0
+            m3_jtg.creep_t0 = 7.0
+            for st, tm in zip(m3_jtg.stages, (7.0, 30.0, 100.0)):
+                st.time = tm
+            m3_jtg_el = copy.deepcopy(m3_jtg)
+            m3_jtg_el.creep_rh = 0.0
+            m3_jtg_el.creep_fcm = 0.0
+            m3_jtg_el.creep_h = 0.0
+            for st in m3_jtg_el.stages:
+                st.time = 0.0
+            r3_jtg = fem_eigen_3d.solve_3d(
+                m3_jtg, tmp / "t3jtg", "t3jtg.dat")
+            r3_jtg_el = fem_eigen_3d.solve_3d(
+                m3_jtg_el, tmp / "t3jtgel", "t3jtgel.dat")
+            jtg_diff = max(
+                abs(r3_jtg["final_beam"][s][c]
+                    - r3_jtg_el["final_beam"][s][c])
+                for s in r3_jtg["final_beam"] for c in comps3)
+            res_jtg = A3.solve_action_combinations_3d(
+                m3_jtg, [act_age], [rule_age], tmp / "combo_jtg",
+                max_states=200_000)
+            g3_jtg_ok = all(
+                close(res_jtg.permanent_states[s][0].components[c],
+                      r3_jtg["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_jtg.permanent_states for c in comps3)
+            eff_jtg = res_jtg.data.get("base_time_effects") or {}
+            check("真实 3D JTG 徐变/收缩曲线按阶段 TIME 进入永久 G 并记审计",
+                  eff_jtg.get("jtg_curve") is True
+                  and eff_jtg.get("creep") is True
+                  and eff_jtg.get("shrinkage") is True
+                  and eff_jtg.get("stage_times") == [7.0, 30.0, 100.0]
+                  and jtg_diff > 1.0 and g3_jtg_ok,
+                  f"jtg_diff={jtg_diff:.3g}")
 
             # 阶段基准上的真实六分量活载路径（成桥单阶段零荷载模型）。
             rule_q = CombinationRule(
