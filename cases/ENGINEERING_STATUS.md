@@ -6200,3 +6200,46 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      逐值对拍，不宣称与 Midas 等价；三维释放仍仅支持线性 BEAM 静力/阶段，
      与车道活载、模态/屈曲、非线性及 BEAM7 互斥；报告只消费已算结果，不自动
      判定承载力或裂缝。
+
+155. **【阶段 2 第七十七批：三维释放模型显式冲击活载与 `lane_impacts` 前处理入口（2026-12-20）】**
+
+     第七十六批把释放接入 grillage3d/ModelDoc 时，为避开模态基频自动冲击，
+     将释放与 JTG 车道活载整段互斥。但实际上 `scanLane3D()` 已经走支持释放的
+     `assembleModel3D()` 与 `beam3DLocalEndForces()`，只要冲击系数显式给出，
+     活载内力包络与完整状态影响线本就可算；同时发现 `resolveLaneImpact3D()`
+     的原通用 `catch` 会把模态失败静默变成“自动冲击不可用”，调用方随后按
+     `IMPACT=1.0` 继续出包络——这对释放模型会少算冲击且不报错。本批收口这两点。
+
+     FEM-Eigen `fem_3d.hpp`：`resolveLaneImpact3D()` 检测到成桥构型含
+     `Element3D::releases` 非空时直接抛出中文错误，不再进入通用 `catch`。
+     调用方只在存在 `IMPACT==1.0`（缺省即自动冲击）车道时进入该函数，因此
+     释放模型使用自动冲击会在 `compute3DLiveBeamEnvelope()` 与
+     `compute3DLiveBeamStateInfluences()` 两条路径显式失败；全部车道显式
+     `IMPACT=1+μ`（≠1.0）时不调用模态，`scanLane3D()` 正常计算梁端内力包络与
+     `--live-state-influence` 完整状态影响线，释放端对应分量为 0。位移包络
+     `compute3DStageLiveEnvelope()` 按 JTG D60 不计冲击，不依赖模态基频。
+
+     BridgeStudio `grillage_3d.py`：去掉 `releases` 与 `lane_code='JTG_D60'` 的
+     一刀切互斥；释放模型未给 `lane_impacts` 或任一值为 `1.0`（内核自动冲击
+     哨兵）时中文拒绝，显式 `1+μ≠1.0` 时允许并同时写出 `*LANE_3D` 与
+     `*RELEASE`。`model_doc.py` 新增 `_parse_lane_impacts_text()`，在
+     `FIELDS["grillage3d"]` 增加 extra 文本控件 `lane_impacts`（默认空、
+     `when=lane`，不进 DEFAULTS，故 12 格默认 `.dat` 黄金哈希不变）；
+     `_grillage3d_release_checks()` 先验拦截缺冲击/自动 1.0，`_param_checks_3d()`
+     校验数值正有限、与车道数量一致及释放模型的 1.0 禁令。工程 JSON 与
+     `content_sha256` 自动保留该参数。
+
+     验证：FEM-Eigen `test_3d` 204→**209/209**（显式 1.25 冲击下释放模型活载
+     包络/完整状态影响线可用且释放端 `My=0`，`IMPACT=1.0` 两条路径显式报错）、
+     `test_3d_nl` **124/124**；BridgeStudio `cases/verify_beam_release.py`
+     29→本机 **35/35** / 无 kernel exe CI 23→**28/28**（新增释放+显式冲击活载
+     真跑：基准 E1J 活载 My 非零，释放后 E1J 活载 My≈0 且 E1I 非零；新增
+     ModelDoc 显式冲击/1.0/数量不符正负例）；`verify_capability_matrix.py`
+     **427/427**（§3 `grillage3d` 23/25/0）、`verify_model_doc.py` 56/56、
+     `cases/verify_workbench_ui.py` 83/83、`verify_stage_tension_3d.py` 177/177、
+     `cases/verify_grillage_multilane.py` 17/17 保持通过。
+
+     边界：自动冲击（`IMPACT` 缺省/1.0）、模态/屈曲、非线性与 BEAM7 仍不支持
+     释放；程序只校验 `lane_impacts` 为正有限且不等于 1.0，不自动查 JTG D60
+     表或替用户推断 μ；Midas 云端 API 仍不可用；报告只消费已算结果，不自动
+     判定承载力或裂缝。

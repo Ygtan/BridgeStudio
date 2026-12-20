@@ -158,7 +158,8 @@ def build_box_grillage_3d(
     # 显式车道中心线横向 y（m）。None=沿用既有中梁单车道；非空时每条车道
     # 必须恰好落在一条已有纵梁节点线上，不做梁间插值或横向分布近似。
     lane_impacts: Sequence[float] | None = None,
-    # 与 lane_ys 一一对应的冲击放大倍数（1+μ）；None=各车道交内核自动求值。
+    # 与 lane_ys 一一对应的冲击放大倍数（1+μ）；None=各车道交内核自动求值；
+    # 含 releases 时不能自动求值（模态不支持释放），必须显式给出且不可为 1.0。
     rebar_ratio: float = 0.012,          # 跨中底板受拉纵筋配筋率（按全截面 A，验算用）
     rebar_ratio_neg: float | None = None,  # 支点顶板受拉纵筋配筋率（None=同跨中）
     as_: float = 0.10,                   # 受拉钢筋合力点至受拉边缘距离 m
@@ -204,8 +205,9 @@ def build_box_grillage_3d(
       按纵梁线生成顺序 1..n_lines；可与 ``stage_evolve`` 同用。
     * ``releases`` 为 opt-in 三维梁端释放（``Release3D`` 数组/dict/JSON）；
       默认 None 不写 ``*RELEASE``，既有 ``.dat`` 逐位不变。仅 BEAM 线性静力/
-      线性阶段；当前与 ``lane_code='JTG_D60'`` 活载影响线互斥，填写时须关闭
-      车道活载。
+      线性阶段。释放模型可使用 ``lane_code='JTG_D60'`` 活载，但必须显式给
+      ``lane_impacts``（每车道 1+μ 且不得为 1.0）；自动冲击依赖模态基频，
+      释放模型暂不支持，未给或给 1.0 时显式报错。
     """
     if n_lines < 3 or n_lines % 2 == 0:
         raise ValueError("n_lines 必须为 ≥3 的奇数（含中梁线，对称）")
@@ -535,13 +537,9 @@ def build_box_grillage_3d(
                               lambda sid: Stage3D(id=sid))
 
     # 三维梁端释放（opt-in）：空输入不写 *RELEASE，既有 .dat 逐位不变。
-    # 仅支持线性静力/线性阶段；车道活载当前需要模态基频/影响线路径，
-    # 与三维释放的线性静力边界不兼容，显式拒绝而不是静默忽略或误算。
+    # 仅支持线性静力/线性阶段；显式 IMPACT（≠1.0）车道活载可扫描内力与
+    # 完整状态影响线；自动冲击依赖模态基频，释放模型显式拒绝而非静默按 1.0。
     release_defs = parse_release_3d_spec(releases)
-    if release_defs and lane_code:
-        raise ValueError(
-            "三维梁端释放暂不支持 JTG D60 车道活载/影响线（需模态基频自动冲击），"
-            "请关闭车道活载或清空 lane_code 后再使用 *RELEASE")
     if release_defs:
         girder_element_ids = {e.id for e in elements}
         for rel_item in release_defs:
@@ -593,6 +591,11 @@ def build_box_grillage_3d(
                 chosen.append(ys[li])
 
         if lane_impacts is None:
+            if release_defs:
+                raise ValueError(
+                    "三维梁端释放模型不能自动计算冲击系数（模态基频暂不支持释放）；"
+                    "请显式给出 lane_impacts（每车道 1+μ，且不可为 1.0），"
+                    "或关闭车道活载")
             impacts = [1.0] * len(lane_indices)
         else:
             raw_impacts = tuple(lane_impacts)
@@ -610,6 +613,11 @@ def build_box_grillage_3d(
                     raise ValueError(
                         f"lane_impacts[{k}] 必须为正有限数（1+μ），当前 {value:g}")
                 impacts.append(value)
+
+        if release_defs and any(abs(v - 1.0) <= 1e-12 for v in impacts):
+            raise ValueError(
+                "三维梁端释放模型不能使用 IMPACT=1.0（内核把 1.0 视为自动冲击）；"
+                "请给显式 1+μ ≠ 1.0 的冲击放大倍数")
 
         c_line = n_lines // 2
         mid_i = (support_idx[1] + support_idx[2]) // 2      # 中跨跨中

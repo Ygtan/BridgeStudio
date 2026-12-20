@@ -206,6 +206,35 @@ def main() -> int:
                            and abs(g1_uz - g0_uz) > 1e-7,
                            f"My0={g0_my:.4g} My1={g1_my:.4g} "
                            f"uz0={g0_uz:.6g} uz1={g1_uz:.6g}"))
+
+            # 释放模型 + 车道活载：显式 IMPACT=1.25 可做内力包络；自动冲击拒绝。
+            gr_lane_kw = dict(spans=(20.0, 20.0, 20.0), B=6.0, h=1.5,
+                              n_lines=3, panel=5.0, q_deck=50e3,
+                              staged=False, lane_code="JTG_D60",
+                              lane_impacts=(1.25,))
+            gr_lane0 = build_box_grillage_3d(**gr_lane_kw)
+            gr_lane1 = build_box_grillage_3d(
+                **gr_lane_kw,
+                releases=[Release3D(elem=1, end="J", types=["MY"])])
+            raw_l0 = solve_3d(gr_lane0, out_dir=out3,
+                              dat_name="grillage_lane_base.dat")
+            raw_l1 = solve_3d(gr_lane1, out_dir=out3,
+                              dat_name="grillage_lane_rel.dat")
+            live0 = raw_l0.get("live_beam", {})
+            live1 = raw_l1.get("live_beam", {})
+            l0_j = live0.get((1, "j"), {})
+            l1_j = live1.get((1, "j"), {})
+            l0_abs = max(abs(l0_j.get("MyMin", math.nan)),
+                         abs(l0_j.get("MyMax", math.nan)))
+            l1_abs = max(abs(l1_j.get("MyMin", math.nan)),
+                         abs(l1_j.get("MyMax", math.nan)))
+            l1_i = live1.get((1, "i"), {})
+            l1_i_abs = max(abs(l1_i.get("MyMin", math.nan)),
+                           abs(l1_i.get("MyMax", math.nan)))
+            checks.append(("3D 梁格释放+显式冲击活载真跑",
+                           l0_abs > 1.0 and l1_abs < 1e-3 and l1_i_abs > 1.0,
+                           f"baseJ={l0_abs:.4g} relJ={l1_abs:.4g} "
+                           f"relI={l1_i_abs:.4g}"))
         except Exception as exc:  # noqa: BLE001
             checks.append((f"3D 真跑失败（{type(exc).__name__}: {str(exc)[:80]}）", False))
     else:
@@ -229,8 +258,25 @@ def main() -> int:
             releases=[Release3D(elem=1, end="J", types=["MY"])])
         gr_lane_rejected = False
     except ValueError as exc:
-        gr_lane_rejected = "车道活载" in str(exc)
-    checks.append(("3D 梁格建造器释放+车道活载显式拒绝", gr_lane_rejected))
+        gr_lane_rejected = "显式" in str(exc) and "冲击" in str(exc)
+    checks.append(("3D 梁格建造器释放+自动冲击活载显式拒绝", gr_lane_rejected))
+    gr_lane_ok = build_box_grillage_3d(
+        staged=False, lane_code="JTG_D60", lane_impacts=(1.25,), q_deck=0.0,
+        releases=[Release3D(elem=1, end="J", types=["MY"])])
+    gr_lane_dat = gr_lane_ok.to_dat()
+    checks.append(("3D 梁格释放+显式冲击活载写段",
+                   "*RELEASE\n1 J MY\n" in gr_lane_dat
+                   and "*LANE_3D" in gr_lane_dat
+                   and "IMPACT=1.25" in gr_lane_dat))
+    try:
+        build_box_grillage_3d(
+            staged=False, lane_code="JTG_D60", lane_impacts=(1.0,),
+            q_deck=0.0,
+            releases=[Release3D(elem=1, end="J", types=["MY"])])
+        gr_imp1_rejected = False
+    except ValueError as exc:
+        gr_imp1_rejected = "1.0" in str(exc) and "自动冲击" in str(exc)
+    checks.append(("3D 梁格释放拒绝 IMPACT=1.0", gr_imp1_rejected))
     try:
         build_box_grillage_3d(
             staged=False, lane_code="", q_deck=0.0,
@@ -255,9 +301,33 @@ def main() -> int:
         "lane": True,
         "releases_json": '[{"elem":1,"end":"I","types":["MY"]}]',
     })
-    checks.append(("ModelDoc 释放+车道活载冲突中文拒绝",
-                   any("关闭" in e and "车道活载" in e
+    checks.append(("ModelDoc 释放+自动冲击活载中文拒绝",
+                   any("lane_impacts" in e and "冲击" in e
                        for e in bad_lane.validate())))
+    doc_lane = ModelDoc("grillage3d", params={
+        "lane": True, "lane_impacts": "1.25",
+        "releases_json": '[{"elem":1,"end":"I","types":["MY"]}]',
+    })
+    doc_lane_dat = doc_lane.to_dat()
+    checks.append(("ModelDoc 释放+显式冲击活载可写出",
+                   doc_lane.validate() == []
+                   and "*RELEASE\n1 I MY\n" in doc_lane_dat
+                   and "*LANE_3D" in doc_lane_dat
+                   and "IMPACT=1.25" in doc_lane_dat))
+    bad_lane_one = ModelDoc("grillage3d", params={
+        "lane": True, "lane_impacts": "1.0",
+        "releases_json": '[{"elem":1,"end":"I","types":["MY"]}]',
+    })
+    checks.append(("ModelDoc 释放拒绝 IMPACT=1.0",
+                   any("1.0" in e and "自动冲击" in e
+                       for e in bad_lane_one.validate())))
+    bad_lane_count = ModelDoc("grillage3d", params={
+        "lane": True, "lane_impacts": "1.25,1.3",
+        "releases_json": '[{"elem":1,"end":"I","types":["MY"]}]',
+    })
+    checks.append(("ModelDoc 车道冲击系数数量不符拒绝",
+                   any("数量" in e and "不一致" in e
+                       for e in bad_lane_count.validate())))
     bad_json = ModelDoc("grillage3d", params={
         "lane": False, "releases_json": "[{",
     })
