@@ -5895,3 +5895,41 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：生命周期审计表是模型输入整理，不重新求解；PSC 表仍是信息性辅助，
      不构成规范承载力、裂缝或 Midas PSC 合格判定。
+
+148. **【阶段 2 第七十批：STAGEEVOL=1 与生命周期联动、ACTIVE=0 状态与终态校核（2026-12-20）】**
+
+     FEM-Eigen `StagePrestressState` 新增 `active`（默认 `true`）；仅最终放张
+     状态在 2D `[PRESTRESSSTATE2D]`、3D `stage prestress state` 和非线性
+     `[PRESTRESSSTATE]` 行末输出 `ACTIVE=0`，默认未启用生命周期的文本保持逐
+     字节不变。`fem_2d.cpp`、`fem_3d.hpp` 与 `fem_3d_nl.hpp` 支持
+     `STAGEEVOL=1` 与 `PRESTRESS_OFF/ON` 联动：保留每束首次张拉 `t0`，放张
+     阶段先按当前 `TIME` 演化到理论 `Pe(t)` 再施加 `-Pe(t)`，放张期间继续
+     更新理论龄期状态但不向结构追加 `ΔPe`/预应力荷载，重新激活按同一 `t0`
+     在当前龄期的 `+Pe(t)` 恢复；2D 累计荷载、3D 线性增量和 3D 非线性
+     `psKeep` 全量平衡同口径，线性和非线性倒拆仍显式拒绝生命周期。
+
+     BridgeStudio `stage_lifecycle.py` 新增可选 `time`（追加阶段或原 `TIME=0`
+     阶段设置龄期，已有正龄期冲突报错）；`bridge_spec.py`、`model_spec_3d.py`
+     与 `model_doc.py` 解除 `STAGEEVOL+生命周期` 拒绝并统一校验全部阶段
+     `TIME>0`、非倒退，命名作用组合仍显式拒绝 `STAGEEVOL`。
+     `prestress_stage_state.py` 解析可选 `ACTIVE=0/1`（缺省 1），存在放张行时
+     状态表增加「状态」列并保留理论 `LOSS/PE/σpe/σl6`；`psc_stage_2d.py`、
+     `tendon_geometry.py` 与 `result_3d.py` 合并模型生命周期和 `ACTIVE=0`，
+     最终放张束标「最终已放张（不评估）」并排除 σpe≤0.75fpk 比较，3D 最终
+     有效预应力合计与张拉控制应力改用演化最后阶段当前 PE；
+     `fem_eigen_stage_nl.parse_nlstage()` 修复 `[PRESTRESSSTATE]` 被误当作
+     `[BEAM]` 行解析的漏洞。
+
+     验证：FEM-Eigen `test_2d` **196/196**、`test_3d` **170/170**、
+     `test_3d_nl` **119/119**；BridgeStudio
+     `cases/verify_stage_prestress_lifecycle.py` 本机 **97/97**、无内核 CI
+     **63/63**；`verify_prestress_loss_2d.py` 358/358、
+     `verify_stage_prestress.py` 120/120、`verify_stage_tension_2d.py` 60/60、
+     `verify_stage_tension_3d.py` 145/145、`verify_report_2d.py` 151/151、
+     `verify_report_3d.py` 149/149、`cases/verify_workbench_ui.py` 83/83、
+     `cases/verify_staged_action_combinations.py` 21/21、
+     `verify_capability_matrix.py` **427/427** 通过。
+
+     边界：逐跨激活梁格在成桥构型放张后轴压归零，但分期激活形成的次内力
+     残差保留，重新激活与对应参考模型一致；报告只消费本次已算出的结果，
+     不重新求解、不自动给出承载力或裂缝合格判定，也不宣称 Midas 逐值对拍。

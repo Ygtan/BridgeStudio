@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第六十六批：阶段预应力放张/重新激活（PRESTRESS_OFF/ON）守卫。
+"""阶段 2 第七十批：阶段预应力生命周期（PRESTRESS_OFF/ON）与
+STAGEEVOL=1 联动、ACTIVE=0 状态及终态校核守卫。
 
 离线部分验证 2D BridgeSpec / 3D ModelSpec3D 的字段、.dat 序列化、引用与状态
-转换校验，以及命名作用组合对生命周期的接纳和审计元数据。
+转换校验，生命周期可选 time、STAGEEVOL 与生命周期同用、ACTIVE=0 解析与
+终态 PSC/校核，以及命名作用组合对生命周期的接纳和审计元数据。
 本机有 FEM-Eigen 内核时追加真实 2D/3D 求解：张拉→放张→重新激活必须与
-等效荷载线性叠加一致，最终放张归零、重新激活恢复、选择性放张只移除目标束。
+等效荷载线性叠加一致，STAGEEVOL 放张保留理论龄期状态但结构卸载、重新激活
+按当前龄期恢复，最终放张束不参与 PSC 比较。
 """
 from __future__ import annotations
 
 import copy
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -169,21 +173,35 @@ def group_2d_validation() -> None:
     b.stages[1].prestress_reactivate = [(1, 2)]
     cases.append(("未放张就重新激活", b.validate_model(), "尚未放张"))
     b = copy.deepcopy(base)
-    b.prestress_losses = {1: PrestressLoss2D(
-        sigma_con=1.39e9, final_effective=True, c2d=1, stage_evolve=True)}
-    b.stages[0].prestresses[0].loss_ref = 1
-    for i, st in enumerate(b.stages):
-        st.time = [7.0, 28.0, 100.0][i]
-    cases.append(("STAGEEVOL 混用", b.validate_model(), "STAGEEVOL"))
-    b = copy.deepcopy(base)
     b.stages[1].deactivate = [int(b.elements[-1].id)]
     cases.append(("放张阶段束单元未激活", b.validate_model(), "未激活单元"))
 
     results = []
     for label, errs, needle in cases:
         results.append(any(needle in e for e in errs))
-    check("2D 非法引用/状态/STAGEEVOL 全部拦截",
+    check("2D 非法引用/状态全部拦截",
           all(results), str([(c[0], r) for c, r in zip(cases, results)]))
+
+    evo = copy.deepcopy(base)
+    evo.prestress_losses = {1: PrestressLoss2D(
+        sigma_con=1.39e9, final_effective=True, c2d=1, stage_evolve=True)}
+    evo.stages[0].prestresses[0].loss_ref = 1
+    for i, st in enumerate(evo.stages):
+        st.time = [7.0, 28.0, 100.0][i]
+    errs_evo = evo.validate_model()
+    dat_evo = evo.to_dat()
+    check("2D STAGEEVOL=1 与生命周期同用通过校验并写两开关",
+          not errs_evo and "STAGEEVOL=1" in dat_evo
+          and "PRESTRESS_OFF=1:2" in dat_evo and "PRESTRESS_ON=1:2" in dat_evo,
+          "; ".join(errs_evo))
+    bad_zero = copy.deepcopy(evo); bad_zero.stages[1].time = 0.0
+    bad_back = copy.deepcopy(evo); bad_back.stages[2].time = 20.0
+    bad_app = copy.deepcopy(evo)
+    bad_app.stages.append(Stage2D(id=4, prestress_release=[(1, 2)]))
+    check("2D STAGEEVOL 生命周期阶段缺 TIME/倒退被拦截",
+          any("TIME>0" in e for e in bad_zero.validate_model())
+          and any("不能小于前一阶段" in e for e in bad_back.validate_model())
+          and any("TIME>0" in e for e in bad_app.validate_model()))
 
 
 def group_3d_validation() -> None:
@@ -229,9 +247,25 @@ def group_3d_validation() -> None:
         for i, st in enumerate(b.stages):
             st.time = [7.0, 28.0, 100.0, 110.0, 120.0][i]
 
-    results.append(rejected(mix_evolve, "STAGEEVOL"))
-    check("3D 非法引用/状态/STAGEEVOL 全部拦截",
+    check("3D 非法引用/状态全部拦截",
           all(results), str(results))
+
+    evo3 = copy.deepcopy(base)
+    mix_evolve(evo3)
+    ModelSpec3D.model_validate(evo3.model_dump())
+    errs_evo3, _ = validate_model_3d(evo3)
+    dat_evo3 = evo3.to_dat()
+    check("3D STAGEEVOL=1 与生命周期同用通过 Pydantic/模型校验并写两开关",
+          not errs_evo3 and "STAGEEVOL=1" in dat_evo3
+          and "PRESTRESS_OFF=1:1" in dat_evo3 and "PRESTRESS_ON=1:1" in dat_evo3,
+          "; ".join(errs_evo3))
+    bad3_zero = copy.deepcopy(evo3); bad3_zero.stages[3].time = 0.0
+    bad3_back = copy.deepcopy(evo3); bad3_back.stages[4].time = 50.0
+    check("3D STAGEEVOL 生命周期阶段缺 TIME/倒退被拦截",
+          raises(lambda: ModelSpec3D.model_validate(bad3_zero.model_dump()),
+                 ValueError, "TIME>0")
+          and raises(lambda: ModelSpec3D.model_validate(bad3_back.model_dump()),
+                     ValueError, "不能小于前一阶段"))
 
     # 界面/调用方可能在 Pydantic 构造后改阶段字段：validate_model_3d 必须再拦截。
     bm = copy.deepcopy(base)
@@ -258,7 +292,7 @@ def group_action_metadata() -> None:
     bad2.prestress_losses = {1: PrestressLoss2D(
         sigma_con=1.39e9, final_effective=True, c2d=1, stage_evolve=True)}
     bad2.stages[0].prestresses[0].loss_ref = 1
-    check("2D 阶段组合拒绝 STAGEEVOL 与生命周期混用",
+    check("2D 命名作用组合仍拒绝 STAGEEVOL（生命周期同用亦拒绝）",
           raises(lambda: A2._validate_base_spec(bad2), A2.ActionCombinationError,
                  "STAGEEVOL"))
     bad_ref = copy.deepcopy(m2); bad_ref.stages[1].prestress_release = [(1, 9)]
@@ -287,7 +321,7 @@ def group_action_metadata() -> None:
     bad3e.prestress_losses = {1: PrestressLoss3D(
         sigma_con=1.39e9, final_effective=True, c2d=1, stage_evolve=True)}
     bad3e.stages[0].prestress[0].loss_ref = 1
-    check("3D 阶段组合拒绝 STAGEEVOL 与生命周期混用",
+    check("3D 命名作用组合仍拒绝 STAGEEVOL（生命周期同用亦拒绝）",
           raises(lambda: A3._validate_base_spec(bad3e), A3.ActionCombination3DError,
                  "STAGEEVOL"))
 
@@ -345,6 +379,16 @@ def group_frontend_config() -> None:
               {"stage": 4, "release": [(1, 1), (2, 1)], "reactivate": []},
               {"stage": 5, "release": [], "reactivate": [(1, 1)]},
           ], str(parsed))
+    parsed_time = parse_stage_lifecycle(
+        '[{"stage":4,"release":[[1,1]],"time":150},'
+        '{"stage":5,"reactivate":[[1,1]],"time":200}]')
+    check("生命周期 JSON 可选 time 规范化",
+          parsed_time == [
+              {"stage": 4, "release": [(1, 1)], "reactivate": [],
+               "time": 150.0},
+              {"stage": 5, "release": [], "reactivate": [(1, 1)],
+               "time": 200.0},
+          ], str(parsed_time))
     bad_payloads = [
         "not json", "{}", '[{"stage":0,"release":[[1,1]]}]',
         '[{"stage":4,"release":[[1,1,2]]}]',
@@ -352,6 +396,10 @@ def group_frontend_config() -> None:
         '[{"stage":4,"release":[]}]',
         '[{"stage":4,"release":[[1,1]]},{"stage":4,"reactivate":[[1,1]]}]',
         '[{"stage":4,"release":[[1,0]]}]',
+        '[{"stage":4,"release":[[1,1]],"time":0}]',
+        '[{"stage":4,"release":[[1,1]],"time":-5}]',
+        '[{"stage":4,"release":[[1,1]],"time":"x"}]',
+        '[{"stage":4,"release":[[1,1]],"time":true}]',
     ]
     rejected = []
     for raw in bad_payloads:
@@ -363,6 +411,24 @@ def group_frontend_config() -> None:
             rejected.append(False)
     check("生命周期 JSON 非法格式/未知键/非正引用全部拒绝",
           all(rejected), str(rejected))
+
+    from stage_lifecycle import apply_stage_lifecycle
+    a_stages = [Stage2D(id=1), Stage2D(id=2)]
+    apply_stage_lifecycle(
+        a_stages,
+        [{"stage": 2, "release": [[1, 1]], "time": 20.0},
+         {"stage": 4, "reactivate": [[1, 1]], "time": 50.0}],
+        lambda sid: Stage2D(id=sid))
+    check("apply_stage_lifecycle 设置零龄期已有阶段与追加阶段 TIME",
+          len(a_stages) == 4 and a_stages[1].time == 20.0
+          and a_stages[3].time == 50.0)
+    c_stages = [Stage2D(id=1, time=7.0), Stage2D(id=2, time=28.0)]
+    check("apply_stage_lifecycle 不静默覆盖已有正龄期",
+          raises(lambda: apply_stage_lifecycle(
+              c_stages,
+              [{"stage": 2, "release": [[1, 1]], "time": 30.0}],
+              lambda sid: Stage2D(id=sid)),
+              StageLifecycleError, "冲突"))
 
     p2 = {
         "span": 10.0, "n_spans": 3, "udl": 0.0, "self_weight": False,
@@ -449,6 +515,50 @@ def group_frontend_config() -> None:
     check("3D ModelDoc 参数面板包含生命周期控件",
           any(f["key"] == "stage_lifecycle_json"
               for row in doc3.param_rows() for f in row))
+
+    # 3D STAGEEVOL=1 与放张/重新激活：前 3 跨由 stage_time_days 给出，
+    # 生命周期追加的阶段 4/5 用 entry.time 给龄期。
+    age_loss = {
+        "sigma_con": 1395e6, "Ep": 1.95e11, "Ec": 3.45e10, "fpk": 1860e6,
+        "mu": 0.0, "k": 0.0, "theta": 0.0, "x": 0.0, "delta_l": 0.0,
+        "l": 30.0, "t1": 0.0, "t2": 0.0, "sigma_pc4": 0.0,
+        "sigma_pc6": 8e6, "psi": 0.0, "zeta": 0.3, "eps_cs": 0.0,
+        "phi": 0.0, "rho": 0.005, "rho_ps": 1.0, "post": True,
+        "rebar": False, "c2d": 1, "eps0": 0.529e-3, "phi0": 2.0,
+        "c_rh": 55.0, "c_h": 100.0, "c_t0": 7.0, "c_ts": 3.0,
+        "c_t": 100.0, "final_effective": True, "stage_evolve": True,
+    }
+    age_life = (
+        '[{"stage":4,"release":[[1,1],[2,1],[3,1]],"time":150},'
+        '{"stage":5,"reactivate":[[1,1],[2,1],[3,1]],"time":200}]')
+    p3_age = {
+        **p3, "stage_tension_loss": 1.0,
+        "stage_loss_json": json.dumps(age_loss),
+        "stage_time_days": "7, 30, 100",
+        "stage_lifecycle_json": age_life,
+    }
+    doc3_age = ModelDoc("beam_bridge", p3_age, dimension="3d")
+    errs3_age = doc3_age.validate()
+    m3_age = doc3_age.model
+    dat3_age = doc3_age.to_dat()
+    check("3D ModelDoc STAGEEVOL+生命周期校验通过并写 5 阶段 TIME",
+          not errs3_age
+          and [s.time for s in m3_age.stages] == [7.0, 30.0, 100.0, 150.0, 200.0]
+          and "STAGEEVOL=1" in dat3_age
+          and "PRESTRESS_OFF=1:1,2:1,3:1" in dat3_age
+          and "PRESTRESS_ON=1:1,2:1,3:1" in dat3_age,
+          "; ".join(errs3_age))
+    p3_no_time = {**p3_age, "stage_lifecycle_json":
+                  '[{"stage":4,"release":[[1,1]]}]'}
+    check("3D ModelDoc STAGEEVOL 生命周期追加阶段缺 time 被拦截",
+          any("TIME" in e and ("> 0" in e or ">0" in e or "time" in e)
+              for e in ModelDoc("beam_bridge", p3_no_time,
+                                dimension="3d").validate()))
+    p3_conflict = {**p3_age, "stage_lifecycle_json":
+                   '[{"stage":3,"release":[[1,1]],"time":120}]'}
+    check("3D ModelDoc STAGEEVOL 生命周期 time 冲突被拦截",
+          any("冲突" in e for e in ModelDoc("beam_bridge", p3_conflict,
+                                           dimension="3d").validate()))
 
 
 def group_lifecycle_audit() -> None:
@@ -565,6 +675,157 @@ def group_lifecycle_audit() -> None:
           and "阶段 1 有效预加力合计" not in names3
           and strand is not None and "1 束最终已放张" in strand.detail,
           getattr(strand, "detail", ""))
+
+    # ACTIVE=0：状态行可选字段，默认兼容；PSC 表不得把最终放张束判为通过。
+    import prestress_stage_state as PSS
+    row_valid = ("STAGE1 T1 P1 SIGMA_CON=1395e6 T0=7 T=7 P=1000000 "
+                 "LOSS=1 PE=1000000 SPE=1395e6 SL6=0")
+    row_off = ("STAGE2 T1 P1 SIGMA_CON=1395e6 T0=7 T=100 P=1000000 "
+               "LOSS=0.94 PE=940000 SPE=1311300000 SL6=0 ACTIVE=0")
+    parsed_off = PSS.parse_rows([row_valid, row_off], source="test",
+                                basis="2d_stage")
+    tab_off = PSS.table(parsed_off) or {}
+    check("状态解析 ACTIVE=0 为 inactive，缺省 ACTIVE 默认为有效",
+          parsed_off.get("status") == "state_ok"
+          and parsed_off["rows"][0]["active"] is True
+          and parsed_off["rows"][1]["active"] is False)
+    check("状态表有 ACTIVE=0 时增加状态列并说明理论值保留",
+          len(tab_off.get("headers") or []) == 11
+          and tab_off["headers"][-1] == "状态"
+          and tab_off["rows"][1][-1] == "放张（ACTIVE=0）"
+          and "理论龄期状态" in str(tab_off.get("note")))
+    tab_plain = PSS.table(PSS.parse_rows([row_valid], source="test",
+                                         basis="2d_stage")) or {}
+    check("无 ACTIVE=0 时状态表保持原 10 列与旧说明",
+          len(tab_plain.get("headers") or []) == 10
+          and "状态" not in (tab_plain.get("headers") or [])
+          and "ACTIVE" not in str(tab_plain.get("note")))
+    bad_act = PSS.parse_rows([row_valid + " ACTIVE=2"], source="test",
+                             basis="2d_stage")
+    check("状态解析拒绝非法 ACTIVE 值",
+          bad_act.get("status") == "state_invalid_value",
+          str(bad_act.get("reason")))
+
+    state_rows = [
+        {"stage": 2, "tension_stage": 1, "id": 1,
+         "SIGMA_CON": 1395e6, "T0": 7.0, "T": 100.0, "P": 1.0e6,
+         "LOSS": 0.94, "PE": 940000.0, "SPE": 1311300000.0,
+         "SL6": 0.0, "active": True},
+        {"stage": 2, "tension_stage": 1, "id": 2,
+         "SIGMA_CON": 1395e6, "T0": 7.0, "T": 100.0, "P": 4.0e5,
+         "LOSS": 0.94, "PE": 376000.0, "SPE": 1311300000.0,
+         "SL6": 0.0, "active": False},
+    ]
+    m_plain = _model_2d(False)
+    for ps in m_plain.stages[0].prestresses:
+        ps.Ap = 1400e-6
+        ps.Ep = 1.95e11
+        ps.fpk = 1.86e9
+    ep_state = {"status": "state_ok", "source": "test",
+                "basis": "2d_stage", "rows": state_rows}
+    psc_state = psc_stage_2d.evaluate_state(m_plain, ep_state)
+    check("2D evaluate_state 由 ACTIVE=0 标最终放张且保留理论 Pe",
+          psc_state.get("status") == "ok"
+          and psc_state["rows"][1][-1] == "最终已放张（不评估）"
+          and psc_state["rows"][1][3] == "376.0"
+          and psc_state["rows"][1][4] == "—"
+          and psc_state.get("lifecycle_used") is True,
+          str(psc_state.get("rows")))
+    psc_state_tab = psc_stage_2d.state_table(psc_state) or {}
+    check("2D 最终状态 PSC 表注明最终放张不评估",
+          "最终已放张" in str(psc_state_tab.get("note")))
+
+    e_rows = [
+        {"stage": 2, "tension_stage": 1, "id": 1, "P": 3.0e5,
+         "LOSS": 0.9, "PE": 270000.0, "SPE": 1255.5e6, "SL6": 0.0,
+         "active": False},
+        {"stage": 2, "tension_stage": 1, "id": 2, "P": 3.0e5,
+         "LOSS": 0.9, "PE": 270000.0, "SPE": 1255.5e6, "SL6": 0.0,
+         "active": True},
+    ]
+    e_tab = tendon_geometry.evolved_psc_check_table(
+        [t1, t2], {"status": "state_ok", "rows": e_rows})
+    check("3D evolved_psc_check_table 识别 ACTIVE=0 并保留理论 Pe",
+          e_tab is not None
+          and e_tab["rows"][0][-1] == "最终已放张（不评估）"
+          and e_tab["rows"][0][3] == "270.0"
+          and e_tab["rows"][1][-1] == "信息性通过"
+          and "ACTIVE=0" in str(e_tab.get("note")),
+          str(e_tab.get("rows") if e_tab else "None"))
+
+    # 3D STAGEEVOL=1 + 生命周期：最终合计/张拉应力取最后阶段当前 PE，
+    # 最终已放张束不参与比较；状态表/PSC 表同步显示 ACTIVE=0。
+    loss3_age = PrestressLoss3D(
+        sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+        mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+        t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6, psi=0.0, zeta=0.3,
+        eps_cs=0.0, phi=0.0, rho=0.005, rho_ps=1.0, post=True, rebar=False,
+        c2d=1, eps0=0.529e-3, phi0=2.0, c_rh=55.0, c_h=100.0,
+        c_t0=7.0, c_ts=3.0, c_t=100.0, final_effective=True,
+        stage_evolve=True)
+    m3e = copy.deepcopy(_base_3d())
+    m3e.prestress_losses = {1: loss3_age}
+    times3 = [7.0, 30.0, 60.0, 90.0, 120.0]
+    for idx, st in enumerate(m3e.stages):
+        st.time = times3[idx]
+        for ps in st.prestress:
+            ps.loss_ref = 1
+            ps.loss = 1.0
+            ps.Ap = 1400e-6
+            ps.fpk = 1.86e9
+    m3e.stages.append(Stage3D(id=4, time=90.0,
+                              prestress_release=[(1, 1), (1, 2)]))
+    m3e.stages.append(Stage3D(id=5, time=120.0,
+                              prestress_reactivate=[(1, 2)]))
+    for td in m3e.tendons:
+        td.Ap = 1400e-6
+        td.fpk = 1.86e9
+    declared_ps = [(int(st.id), i, ps) for st in m3e.stages
+                   for i, ps in enumerate(st.prestress, 1)]
+    stage_pre = {(sid, i): {"Pe": float(ps.P)}
+                 for sid, i, ps in declared_ps}
+    st_rows = []
+    for sid, i, ps in declared_ps:
+        active = (sid, i) != (1, 1)
+        ratio = 0.90 if (sid, i) == (1, 2) else 0.80
+        pe = float(ps.P) * ratio
+        st_rows.append({
+            "stage": 5, "tension_stage": sid, "id": i,
+            "SIGMA_CON": 1395e6, "T0": times3[sid - 1], "T": 120.0,
+            "P": float(ps.P), "LOSS": ratio, "PE": pe,
+            "SPE": 1395e6 * ratio, "SL6": 0.0, "active": active,
+        })
+    res3e = SolveResult(
+        kind="grillage3d", solver="test", stage_prestress=stage_pre,
+        stage_prestress_state={"status": "state_ok", "source": "test",
+                               "rows": st_rows})
+    checks3e = res3e._checks_stage_prestress(m3e)
+    life3e = next((c for c in checks3e
+                   if c.name == "阶段预应力生命周期"), None)
+    total3e = next((c for c in checks3e if c.name == "最终有效预应力合计"), None)
+    want_total = sum(r["PE"] for r in st_rows if r["active"])
+    check("3D STAGEEVOL+生命周期最终有效合计取末阶段 PE 并排除放张束",
+          total3e is not None
+          and life3e is not None
+          and close(total3e.value or 0.0, want_total, 1e-12, 1e-3)
+          and "取 STAGEEVOL 最后阶段当前 PE" in total3e.detail
+          and "最终已放张 1 束" in life3e.detail,
+          f"{getattr(life3e, 'detail', '')}; {getattr(total3e, 'detail', '')}")
+    strand3e = next((c for c in res3e._checks_strand_stress(m3e)
+                     if c.name == "有效预应力未超过 0.75 fpk"), None)
+    check("3D STAGEEVOL+生命周期张拉应力用末阶段 PE 并说明排除数量",
+          strand3e is not None
+          and "另有 1 束最终已放张" in strand3e.detail
+          and "终态有效预加力取 STAGEEVOL 最后阶段当前 PE" in strand3e.detail,
+          getattr(strand3e, "detail", ""))
+    tabs3e = res3e.tables(m3e)
+    pst3e = tabs3e.get("prestress_stage_state_table") or {}
+    psc3e = tabs3e.get("prestress_state_psc_table") or {}
+    check("3D STAGEEVOL+生命周期状态表与最终 PSC 表同步标出放张",
+          pst3e.get("headers", [])[-1:] == ["状态"]
+          and any(r[-1] == "放张（ACTIVE=0）" for r in pst3e.get("rows") or [])
+          and any(r[-1] == "最终已放张（不评估）" for r in psc3e.get("rows") or [])
+          and any(r[-1] == "信息性通过" for r in psc3e.get("rows") or []))
     check("工作台高级表清单登记生命周期审计表",
           "stage_prestress_lifecycle_table" in WC.ADVANCED_TABLE_KEYS
           and "prestress_lifecycle_tables" in WC._TABLE_METHODS_2D
@@ -575,6 +836,7 @@ def group_lifecycle_audit() -> None:
 def group_real_kernels() -> None:
     print("\n[7] 真实 FEM-Eigen 2D/3D 生命周期求解与组合对拍")
     from solve_2d import solve_2d, stage_solver_available
+    from stage_lifecycle import apply_stage_lifecycle
     if not stage_solver_available():
         print("  SKIP 真实 2D 生命周期（缺 example_stage.exe）")
     else:
@@ -730,6 +992,93 @@ def group_real_kernels() -> None:
                   and bool(r_rel.prestress_lifecycle_tables()),
                   str(rt_psc.get("rows")))
 
+            # 2D STAGEEVOL=1 + 生命周期：放张阶段仅保留理论龄期状态，结构归零；
+            # 重新激活按 t=200 当前有效力恢复，与直接在 t=200 张拉的参考一致。
+            age_loss2 = PrestressLoss2D(
+                sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+                mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+                t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6, psi=0.0,
+                zeta=0.3, eps_cs=0.0, phi=0.0, rho=0.005, rho_ps=1.0,
+                post=True, rebar=False, c2d=1, eps0=0.529e-3, phi0=2.0,
+                c_rh=55.0, c_h=100.0, c_t0=7.0, c_ts=3.0, c_t=100.0,
+                final_effective=True, stage_evolve=True)
+            age_ps = StagePrestressDef(
+                elems=ids, P=1.0e6, E1=-0.25, E2=-0.25, loss=1.0,
+                loss_ref=1, Ap=1400e-6, Ep=1.95e11, fpk=1.86e9)
+
+            def age_spec2(stages):
+                sp = copy.deepcopy(base)
+                sp.prestress_losses = {1: age_loss2}
+                sp.stages = stages
+                return sp
+
+            sp_age_ref = age_spec2([
+                Stage2D(id=1, activate=ids, time=7.0,
+                        prestresses=[copy.deepcopy(age_ps)]),
+                Stage2D(id=2, time=200.0),
+            ])
+            sp_age_off = age_spec2([
+                Stage2D(id=1, activate=ids, time=7.0,
+                        prestresses=[copy.deepcopy(age_ps)]),
+                Stage2D(id=2, time=100.0, prestress_release=[(1, 1)]),
+            ])
+            sp_age_on = age_spec2([
+                Stage2D(id=1, activate=ids, time=7.0,
+                        prestresses=[copy.deepcopy(age_ps)]),
+                Stage2D(id=2, time=100.0, prestress_release=[(1, 1)]),
+                Stage2D(id=3, time=200.0, prestress_reactivate=[(1, 1)]),
+            ])
+            r_age_ref = solve_2d(sp_age_ref, out_dir=tmp / "age_ref",
+                                 dat_name="age_ref.dat")
+            r_age_off = solve_2d(sp_age_off, out_dir=tmp / "age_off",
+                                 dat_name="age_off.dat")
+            r_age_on = solve_2d(sp_age_on, out_dir=tmp / "age_on",
+                                dat_name="age_on.dat")
+            off_age_scale = max(abs(v) for f in r_age_off.final_beam.values()
+                                for v in f.values())
+            check("真实 2D STAGEEVOL+生命周期放张后结构归零",
+                  off_age_scale < 1e-2, f"max={off_age_scale:.3e}")
+            check("真实 2D STAGEEVOL+生命周期重新激活按 t=200 恢复参考",
+                  same_beam(r_age_ref, r_age_on))
+            st_off_rows = r_age_off.prestress_stage_state.get("rows") or []
+            st_off_tab = r_age_off.prestress_stage_state_tables().get(
+                "prestress_stage_state_table") or {}
+            psc_off_ev = r_age_off.prestress_stage_state_psc_tables().get(
+                "prestress_state_psc_table") or {}
+            check("真实 2D STAGEEVOL 放张阶段状态解析为 inactive 且保留理论 Pe",
+                  r_age_off.prestress_stage_state.get("status") == "state_ok"
+                  and bool(st_off_rows) and st_off_rows[-1]["active"] is False
+                  and 0.0 < st_off_rows[-1]["PE"] < 1.0e6
+                  and st_off_tab.get("headers", [])[-1:] == ["状态"]
+                  and st_off_tab["rows"][-1][-1] == "放张（ACTIVE=0）"
+                  and psc_off_ev["rows"][0][-1] == "最终已放张（不评估）"
+                  and psc_off_ev["rows"][0][3] != "—",
+                  str(psc_off_ev.get("rows")))
+            state_file = tmp / "age_off" / "age_off.stage.state.txt"
+            check("真实 2D example_stage 状态文件写出 ACTIVE=0",
+                  state_file.is_file()
+                  and "ACTIVE=0" in state_file.read_text(encoding="utf-8"))
+            st_on_rows = r_age_on.prestress_stage_state.get("rows") or []
+            check("真实 2D STAGEEVOL 重新激活后状态恢复 active",
+                  bool(st_on_rows) and st_on_rows[-1]["active"] is True
+                  and st_on_rows[-1]["tension_stage"] == 1
+                  and abs(st_on_rows[-1]["T0"] - 7.0) < 1e-12
+                  and abs(st_on_rows[-1]["T"] - 200.0) < 1e-12)
+
+            # 2D 非线性正装同一组合。
+            nl_age_on = copy.deepcopy(sp_age_on)
+            nl_age_on.analysis = "NONLINEAR"
+            nl_age_on.nonlinear_load_steps = 2
+            nl_age_ref = copy.deepcopy(sp_age_ref)
+            nl_age_ref.analysis = "NONLINEAR"
+            nl_age_ref.nonlinear_load_steps = 2
+            r_nl_age_on = solve_2d(nl_age_on, out_dir=tmp / "nl_age_on",
+                                   dat_name="nl_age_on.dat")
+            r_nl_age_ref = solve_2d(nl_age_ref, out_dir=tmp / "nl_age_ref",
+                                    dat_name="nl_age_ref.dat")
+            check("真实 2D 非线性 STAGEEVOL+生命周期恢复参考试件",
+                  same_beam(r_nl_age_ref, r_nl_age_on))
+
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 真实 3D 生命周期（缺 example_3d_grillage.exe）")
@@ -837,6 +1186,167 @@ def group_real_kernels() -> None:
             check("真实 3D ModelDoc 生命周期 JSON 进入 .dat 并改变最终六分量",
                   bool(r_life.get("final_beam")) and diff > 1.0,
                   f"max_diff={diff:.6g}")
+
+        # 真实 3D STAGEEVOL=1 + 生命周期：前 3 跨 t0=7/30/100，阶段 4 在
+        # t=150 全放张，阶段 5 在 t=200 重新激活；参考模型直接在 t=200
+        # 取当前龄期有效力。
+        age_loss3 = PrestressLoss3D(
+            sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+            mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+            t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6, psi=0.0,
+            zeta=0.3, eps_cs=0.0, phi=0.0, rho=0.005, rho_ps=1.0,
+            post=True, rebar=False, c2d=1, eps0=0.529e-3, phi0=2.0,
+            c_rh=55.0, c_h=100.0, c_t0=7.0, c_ts=3.0, c_t=100.0,
+            final_effective=True, stage_evolve=True)
+        age_all_refs = [[k, j] for k in (1, 2, 3) for j in (1, 2, 3)]
+
+        def age_3d_base():
+            return build_box_grillage_3d(
+                spans=(10.0, 10.0, 10.0), B=12.0, n_lines=3, panel=5.0,
+                q_deck=0.0, staged=True, stage_times_days=(7.0, 30.0, 100.0),
+                stage_tension_kN=900.0, stage_tension_e=-0.4,
+                stage_tension_s=0.15, stage_tension_loss=1.0,
+                stage_tension_loss_table=age_loss3,
+                stage_tension_Ap_mm2=1400.0, stage_tension_Ep_GPa=195.0,
+                stage_tension_fpk_MPa=1860.0, lane_code="")
+
+        m_age_ref = age_3d_base()
+        m_age_ref.stages.append(Stage3D(id=4, time=200.0))
+        m_age_off = age_3d_base()
+        apply_stage_lifecycle(
+            m_age_off.stages,
+            [{"stage": 4, "release": age_all_refs, "time": 150.0}],
+            lambda sid: Stage3D(id=sid))
+        m_age_on = age_3d_base()
+        apply_stage_lifecycle(
+            m_age_on.stages,
+            [{"stage": 4, "release": age_all_refs, "time": 150.0},
+             {"stage": 5, "reactivate": age_all_refs, "time": 200.0}],
+            lambda sid: Stage3D(id=sid))
+        check("真实 3D STAGEEVOL+生命周期模型校验通过且 TIME 递增",
+              not validate_model_3d(m_age_on)[0]
+              and [s.time for s in m_age_on.stages]
+              == [7.0, 30.0, 100.0, 150.0, 200.0]
+              and "STAGEEVOL=1" in m_age_on.to_dat()
+              and "PRESTRESS_OFF=1:1" in m_age_on.to_dat(),
+              str(validate_model_3d(m_age_on)[0])[:90])
+
+        with tempfile.TemporaryDirectory(prefix="bs_lifecycle_age3d_") as td:
+            tmp = Path(td)
+            r_age_ref = fem_eigen_3d.solve_3d(
+                m_age_ref, tmp / "age_ref", "age_ref.dat")
+            r_age_off = fem_eigen_3d.solve_3d(
+                m_age_off, tmp / "age_off", "age_off.dat")
+            r_age_on = fem_eigen_3d.solve_3d(
+                m_age_on, tmp / "age_on", "age_on.dat")
+
+            def age_axial(raw):
+                return max(abs(f.get("N", 0.0))
+                           for f in raw["final_beam"].values())
+
+            # 逐跨激活的三跨梁格在成桥构型上放张后，分期施工形成的次内力
+            # 仍可保留；应消失的是全部束产生的轴压合计。
+            check("真实 3D STAGEEVOL+生命周期放张后轴力归零",
+                  age_axial(r_age_off) < 1e-2,
+                  f"max|N|={age_axial(r_age_off):.3e}")
+            check("真实 3D STAGEEVOL+生命周期重新激活按 t=200 恢复参考",
+                  same_beam(r_age_ref, r_age_on))
+            s_off = r_age_off.get("stage_prestress_state") or {}
+            s_on = r_age_on.get("stage_prestress_state") or {}
+            off_final = [r for r in s_off.get("rows") or []
+                         if r.get("stage") == 4]
+            on_final = [r for r in s_on.get("rows") or []
+                        if r.get("stage") == 5]
+            check("真实 3D summary 状态段解析 ACTIVE=0 与理论 Pe",
+                  s_off.get("status") == "state_ok"
+                  and len(off_final) == len(age_all_refs)
+                  and all(r.get("active") is False for r in off_final)
+                  and all(0.0 < float(r.get("PE", 0.0)) < 1.0e6
+                          for r in off_final)
+                  and s_on.get("status") == "state_ok"
+                  and len(on_final) == len(age_all_refs)
+                  and all(r.get("active") is True for r in on_final)
+                  and all(abs(float(r.get("T", 0.0)) - 200.0) < 1e-9
+                          for r in on_final))
+            summary_off = Path(str(r_age_off.get("summary") or ""))
+            check("真实 3D example_3d_grillage summary 写出 ACTIVE=0",
+                  summary_off.is_file()
+                  and "ACTIVE=0" in summary_off.read_text(
+                      encoding="utf-8", errors="replace"))
+
+            import solver_3d
+            res_off = solver_3d.solve(
+                m_age_off, kind="grillage3d",
+                out_dir=tmp / "res_off", dat_name="res_off.dat")
+            res_on = solver_3d.solve(
+                m_age_on, kind="grillage3d",
+                out_dir=tmp / "res_on", dat_name="res_on.dat")
+            tabs_off = res_off.tables(m_age_off)
+            tabs_on = res_on.tables(m_age_on)
+            pst_off = tabs_off.get("prestress_stage_state_table") or {}
+            psc_off = tabs_off.get("prestress_state_psc_table") or {}
+            psc_on = tabs_on.get("prestress_state_psc_table") or {}
+            check("真实 3D STAGEEVOL 放张后状态表/PSC 表标不评估",
+                  pst_off.get("headers", [])[-1:] == ["状态"]
+                  and any(r[-1] == "放张（ACTIVE=0）"
+                          for r in pst_off.get("rows") or [])
+                  and psc_off.get("rows")
+                  and all(r[-1] == "最终已放张（不评估）"
+                          for r in psc_off.get("rows") or [])
+                  and "最终已放张" in str(psc_off.get("note")))
+            check("真实 3D STAGEEVOL 重新激活后最终 PSC 表正常比较",
+                  psc_on.get("rows")
+                  and all(r[-1] != "最终已放张（不评估）"
+                          for r in psc_on.get("rows") or []))
+            c_off = res_off._checks_stage_prestress(m_age_off)
+            c_on = res_on._checks_stage_prestress(m_age_on)
+            life_off = next((c for c in c_off
+                             if c.name == "阶段预应力生命周期"), None)
+            tot_off = next((c for c in c_off
+                            if c.name == "最终有效预应力合计"), None)
+            tot_on = next((c for c in c_on
+                           if c.name == "最终有效预应力合计"), None)
+            want_on = sum(float(r["PE"]) for r in on_final)
+            check("真实 3D STAGEEVOL 生命周期最终合计消费末阶段 PE",
+                  tot_off is not None and tot_on is not None
+                  and life_off is not None
+                  and close(tot_off.value or 0.0, 0.0, 0.0, 1e-3)
+                  and "最终已放张 9 束" in life_off.detail
+                  and close(tot_on.value or 0.0, want_on, 1e-9, 1.0)
+                  and "取 STAGEEVOL 最后阶段当前 PE" in tot_on.detail,
+                  f"off={getattr(life_off, 'detail', '')} / "
+                  f"{getattr(tot_off, 'detail', '')}; "
+                  f"on={getattr(tot_on, 'detail', '')}")
+            strand_on = next((c for c in res_on._checks_strand_stress(m_age_on)
+                              if c.name == "有效预应力未超过 0.75 fpk"), None)
+            check("真实 3D STAGEEVOL 生命周期张拉应力使用末阶段 PE",
+                  strand_on is not None
+                  and "终态有效预加力取 STAGEEVOL 最后阶段当前 PE"
+                  in strand_on.detail,
+                  getattr(strand_on, "detail", ""))
+
+            import fem_eigen_stage_nl
+            if fem_eigen_stage_nl.stage_nl_available():
+                nl_age_ref = fem_eigen_stage_nl.solve_staged_result(
+                    m_age_ref, tmp / "nl_age_ref", "nl_age_ref.dat")
+                nl_age_off = fem_eigen_stage_nl.solve_staged_result(
+                    m_age_off, tmp / "nl_age_off", "nl_age_off.dat")
+                nl_age_on = fem_eigen_stage_nl.solve_staged_result(
+                    m_age_on, tmp / "nl_age_on", "nl_age_on.dat")
+
+                def nl_age_max(raw):
+                    return max(abs(f.get(c, 0.0))
+                               for f in raw.final_beam.values() for c in comps)
+
+                check("真实 3D 非线性 STAGEEVOL+生命周期放张后归零",
+                      nl_age_off.converged and nl_age_max(nl_age_off) < 1e-2,
+                      f"max={nl_age_max(nl_age_off):.3e}")
+                check("真实 3D 非线性 STAGEEVOL+生命周期重新激活恢复参考",
+                      nl_age_ref.converged and nl_age_on.converged
+                      and same_beam({"final_beam": nl_age_ref.final_beam},
+                                    {"final_beam": nl_age_on.final_beam}))
+            else:
+                print("  SKIP 真实 3D 非线性 STAGEEVOL+生命周期（缺 exe）")
 
 
 def main() -> int:

@@ -2,7 +2,8 @@
 
 2D 读 `<stem>.stage.state.txt` 的 `[PRESTRESSSTATE2D]`，3D 读
 `<stem>_summary.txt` 的 `stage prestress state` 段。两者行格式相同：
-`STAGE<s> T<t0阶段> P<束号> SIGMA_CON= T0= T= P= LOSS= PE= SPE= SL6=`。
+`STAGE<s> T<t0阶段> P<束号> SIGMA_CON= T0= T= P= LOSS= PE= SPE= SL6=`
+（生命周期放张期间行末可带 `ACTIVE=0`，缺省视为 `ACTIVE=1`）。
 本模块只解析内核已算出的当前状态并格式化表格，不调用力学公式、不重算
 σl6/σpe/Pe，也不构成规范承载力或裂缝合格判定。
 """
@@ -21,6 +22,8 @@ SOURCE_2D = ("FEM-Eigen example_stage.exe --stage-prestress-state → "
              "<stem>.stage.state.txt")
 SOURCE_3D = ("FEM-Eigen example_3d_grillage.exe → "
              "<stem>_summary.txt stage prestress state")
+SOURCE_STAGE_NL = ("FEM-Eigen example_3d_stage_nl.exe → "
+                   "<stem>.nlstage.txt [PRESTRESSSTATE]")
 
 _ROW_RE = re.compile(r"^STAGE(\d+)\s+T(\d+)\s+P(\d+)\s+(.*)$")
 _KV_RE = re.compile(r"([A-Z][A-Z0-9_]*)=([^\s]+)")
@@ -79,6 +82,11 @@ def parse_rows(lines: list[str], *, source: str, basis: str,
             out["status"] = "state_bad_row"
             out["reason"] = f"STAGE{stage} T{tension_stage} P{pid} 缺字段"
             return out
+        if "ACTIVE" in kv and kv["ACTIVE"] not in ("0", "1"):
+            out["status"] = "state_invalid_value"
+            out["reason"] = (f"STAGE{stage} T{tension_stage} P{pid} "
+                              f"ACTIVE={kv['ACTIVE']} 非法（仅允许 0 或 1）")
+            return out
         try:
             vals = {k: float(kv[k]) for k in FIELDS}
         except (TypeError, ValueError):
@@ -116,7 +124,7 @@ def parse_rows(lines: list[str], *, source: str, basis: str,
                               f"LOSS={vals['LOSS']} 与 SPE/SIGMA_CON={want_ratio} 不符")
             return out
         row = {"stage": stage, "tension_stage": tension_stage, "id": pid,
-               **vals}
+               **vals, "active": kv.get("ACTIVE", "1") == "1"}
         rows.append(row)
     if not rows:
         out["status"] = "state_no_rows"
@@ -188,9 +196,10 @@ def table(d: dict[str, Any] | None) -> dict[str, Any] | None:
         return None
     def _r(v: float, digits: int = 2) -> str:
         return f"{float(v):.{digits}f}"
+    has_inactive = any(not bool(r.get("active", True)) for r in d["rows"])
     rows: list[list[str]] = []
     for r in d["rows"]:
-        rows.append([
+        row = [
             str(r["stage"]),
             f"T{r['tension_stage']} / P{r['id']}",
             f"{r['T0']:.6g}",
@@ -201,16 +210,28 @@ def table(d: dict[str, Any] | None) -> dict[str, Any] | None:
             _r(r["PE"] / 1e3),
             _r(r["SPE"] / 1e6),
             _r(r["SL6"] / 1e6, 3),
-        ])
+        ]
+        if has_inactive:
+            row.append("有效" if r.get("active", True) else "放张（ACTIVE=0）")
+        rows.append(row)
+    headers = ["阶段", "张拉阶段 / 束", "t0 (d)", "t (d)",
+               "σcon (MPa)", "P (kN)", "有效系数", "Pe (kN)",
+               "σpe (MPa)", "σl6 (MPa)"]
+    if has_inactive:
+        headers.append("状态")
+    note = (
+        "只读消费内核 STAGEEVOL=1 逐阶段状态：行首阶段为当前阶段，"
+        "T<t0阶段> / P<束号> 为首次张拉时的稳定束键；T0 为首次张拉"
+        "龄期，T 为当前龄期，LOSS=σpe/σcon，Pe=P·LOSS，"
+        "SPE/SL6 为当前龄期分项结果。本表不重新求解，不构成规范"
+        "承载力或裂缝合格判定。")
+    if has_inactive:
+        note += (" ACTIVE=0 表示该束在本阶段结构上已放张（结构不再追加"
+                 "预应力增量荷载），但理论龄期状态 LOSS/PE/σpe/σl6 仍保留；"
+                 "ACTIVE 缺省视为 1。")
     return {
         "title": "施工阶段预应力龄期演化状态（STAGEEVOL=1）",
-        "headers": ["阶段", "张拉阶段 / 束", "t0 (d)", "t (d)",
-                    "σcon (MPa)", "P (kN)", "有效系数", "Pe (kN)",
-                    "σpe (MPa)", "σl6 (MPa)"],
+        "headers": headers,
         "rows": rows,
-        "note": ("只读消费内核 STAGEEVOL=1 逐阶段状态：行首阶段为当前阶段，"
-                 "T<t0阶段> / P<束号> 为首次张拉时的稳定束键；T0 为首次张拉"
-                 "龄期，T 为当前龄期，LOSS=σpe/σcon，Pe=P·LOSS，"
-                 "SPE/SL6 为当前龄期分项结果。本表不重新求解，不构成规范"
-                 "承载力或裂缝合格判定。") + (" 来源：" + str(d.get("source", ""))),
+        "note": note + (" 来源：" + str(d.get("source", ""))),
     }

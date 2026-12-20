@@ -136,8 +136,8 @@ def build_box_grillage_3d(
     q_deck: float = 100e3,               # 全宽桥面均布荷载 N/m（含自重），向下
     td: float = 0.6,                     # 支承断面横隔板厚度 m
     staged: bool = False,                # True=逐跨浇筑三阶段；False=一次成桥
-    # opt-in：三阶段龄期 TIME（d），按跨顺序对应 3 个阶段；None=不写 TIME。
-    # STAGEEVOL=1 必须显式给出，且三项均 >0、不倒退。
+    # opt-in：原始三跨阶段的龄期 TIME（d）；None=不写 TIME。STAGEEVOL=1 必须
+    # 显式给出且三项均 >0、不倒退；生命周期追加阶段的 time 在 JSON entry 中给。
     stage_times_days: Sequence[float] | None = None,
     stage_tension_kN: float = 0.0,      # 逐跨张拉力 kN/跨（全宽），0=不张拉
     stage_tension_e: float = 0.0,       # 钢束端部偏心 m（形心上方为正）
@@ -179,16 +179,17 @@ def build_box_grillage_3d(
        ``stage_tension_fpk_MPa`` 只进 Python 侧的钢束几何与 PSC 辅助表及
        σpe≤0.75fpk / 伸长量信息，不写 ``.dat``；
        ``Ap=0`` 时 PSC 表写「未做：未给 Ap」，不猜面积；
-    * ``stage_times_days`` 给出三阶段 ``TIME=``（d）；默认 None 不写，
+    * ``stage_times_days`` 给出原始三跨阶段 ``TIME=``（d）；默认 None 不写，
        既有 ``.dat`` 与哈希逐位不变；损失表启用 ``stage_evolve`` 时必须给，
        且每阶段龄期 >0、不倒退，由 3D 内核按 t0/t 演化 σl6 并增量更新 Pe；
+       生命周期追加阶段的龄期由 ``stage_lifecycle`` entry 的 ``time`` 给出；
     * 必须 ``staged=True``；参数非法一律硬报错，不静默忽略，也不拿
       「一次成桥」兜底。默认全 0 时完全不写 ``PRESTRESS=``，既有 ``.dat``
       逐位不变。
     * ``stage_lifecycle`` 为 opt-in 阶段束放张/重新激活配置（JSON 字符串或
       解析后列表）；空默认不写 ``PRESTRESS_OFF/ON``，非空要求 ``staged=True``
       且 ``stage_tension_kN > 0``，必要时按连续阶段号追加空阶段，每阶段束号
-      按纵梁线生成顺序 1..n_lines。
+      按纵梁线生成顺序 1..n_lines；可与 ``stage_evolve`` 同用。
     """
     if n_lines < 3 or n_lines % 2 == 0:
         raise ValueError("n_lines 必须为 ≥3 的奇数（含中梁线，对称）")
@@ -225,7 +226,8 @@ def build_box_grillage_3d(
     if loss_table is not None and loss_table.stage_evolve:
         if stage_times is None:
             raise ValueError(
-                "损失表启用 stage_evolve 时必须给 stage_times_days（三阶段 TIME）")
+                "损失表启用 stage_evolve 时必须给 stage_times_days"
+                "（原始三阶段 TIME；生命周期追加阶段用 JSON 的 time）")
         if any(v <= 0.0 for v in stage_times):
             raise ValueError("stage_evolve 要求每个施工阶段 stage_times_days > 0")
         if any(stage_times[k] < stage_times[k - 1] - 1e-12

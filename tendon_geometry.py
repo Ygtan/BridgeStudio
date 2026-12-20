@@ -667,6 +667,8 @@ def evolved_psc_check_table(
     stage_state: dict[str, Any] | None,
     *,
     control_ratio: float = DEFAULT_CONTROL_RATIO,
+    final_active: Mapping[tuple[int, int], bool] | None = None,
+    lifecycle_used: bool = False,
 ) -> dict[str, Any] | None:
     """STAGEEVOL=1 最后阶段当前状态 PSC 信息表；无有效状态时返回 None。"""
     state = stage_state or {}
@@ -682,12 +684,28 @@ def evolved_psc_check_table(
     if not subset:
         return None
     state_pe = {key: {"Pe": float(r["PE"])} for key, r in final.items()}
-    out = psc_check_table(subset, state_pe, control_ratio=control_ratio)
+    # 模型生命周期与结果 ACTIVE=0 任一指最终放张，就不再把该束代入
+    # σpe≤0.75fpk 的信息性比较；理论龄期 Pe 仍保留在表内。
+    effective_active: dict[tuple[int, int], bool] = {}
+    for key, r in final.items():
+        model_ok = True if final_active is None else bool(final_active.get(key, True))
+        state_ok = bool(r.get("active", True))
+        effective_active[key] = model_ok and state_ok
+    used_lifecycle = bool(
+        lifecycle_used or any(not v for v in effective_active.values()))
+    out = psc_check_table(
+        subset, state_pe, control_ratio=control_ratio,
+        final_active=effective_active, lifecycle_used=used_lifecycle)
     out["title"] = "PSC 钢束应力与伸长量辅助表（STAGEEVOL 最终状态，信息性）"
-    out["note"] = (
+    note = (
         "Pe 取自 FEM-Eigen stage prestress state 的最后一阶段当前值（不是张拉"
         "阶段即时值）；σpe=Pe/Ap；弹性伸长量按平均力粗估 (P+Pe)·L/(2·Ap·Ep)，"
         "未计真实筋—混凝土协同、迭代耦合与规范合格判定。" + SCOPE_NOTE)
+    if used_lifecycle:
+        note += (" 模型含阶段束放张/重新激活（或结果行标 ACTIVE=0）：最终"
+                 "已放张束在状态列标为不评估，不参与 σpe ≤ 0.75fpk 比较；"
+                 "其理论龄期 Pe 仍保留。")
+    out["note"] = note
     return out
 
 

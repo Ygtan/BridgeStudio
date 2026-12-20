@@ -682,10 +682,11 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "text", "default": "",
              "when": lambda p: (p.get("staged")
                                 and float(p.get("stage_tension_kN") or 0.0) > 0.0),
-             "help": "JSON 数组，例 [{\"stage\":4,\"release\":[[1,1],[2,1]]},"
-                     "{\"stage\":5,\"reactivate\":[[1,1]]}]；stage 是执行阶段，"
-                     "refs 是 [张拉阶段,束号]。需逐跨施工且张拉力>0；留空不写 "
-                     "PRESTRESS_OFF/ON。仅固定有效系数等效预张拉，不能与 STAGEEVOL 同用。"},
+             "help": "JSON 数组，例 [{\"stage\":4,\"release\":[[1,1],[2,1]],"
+                     "\"time\":150},{\"stage\":5,\"reactivate\":[[1,1]],"
+                     "\"time\":200}]；stage 是执行阶段，refs 是 [张拉阶段,束号]，"
+                     "time 可给追加阶段或原 TIME=0 阶段设置龄期。需逐跨施工且张拉力>0；"
+                     "留空不写 PRESTRESS_OFF/ON。可与 STAGEEVOL=1 同用，全部阶段须 TIME>0 且不倒退。"},
         ],
     ],
     "grillage3d": [
@@ -751,8 +752,9 @@ FIELDS: dict[str, list[list[Field]]] = {
              "label": "施工阶段 TIME (d，逗号分隔，例 7,30,100)",
              "type": "text", "default": "",
              "when": lambda p: p.get("staged"),
-             "help": "按三个施工阶段顺序写 TIME（d）；留空不写 TIME，"
-                     "既有 .dat 不变。启用 stage_evolve 时三项必须 >0 且不倒退。"},
+             "help": "按原始三个施工阶段顺序写 TIME（d）；留空不写 TIME，"
+                     "既有 .dat 不变。启用 stage_evolve 时前三个 TIME 必须 >0 且不倒退；"
+                     "生命周期追加阶段的龄期在放张/激活 JSON 的 time 中给出。"},
         ],
         [
             {"key": "stage_tension_Ap_mm2",
@@ -778,10 +780,11 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "text", "default": "",
              "when": lambda p: (p.get("staged")
                                 and float(p.get("stage_tension_kN") or 0.0) > 0.0),
-             "help": "JSON 数组，例 [{\"stage\":4,\"release\":[[1,1],[2,1]]},"
-                     "{\"stage\":5,\"reactivate\":[[1,1]]}]；3D 每阶段每根纵梁线"
-                     "按顺序编号 1..n_lines。需逐跨施工且张拉力>0；留空不写 "
-                     "PRESTRESS_OFF/ON。仅固定有效系数等效预张拉，不能与 STAGEEVOL 同用。"},
+             "help": "JSON 数组，例 [{\"stage\":4,\"release\":[[1,1],[2,1]],"
+                     "\"time\":150},{\"stage\":5,\"reactivate\":[[1,1]],"
+                     "\"time\":200}]；3D 每阶段每根纵梁线按顺序编号 1..n_lines。"
+                     "需逐跨施工且张拉力>0；留空不写 PRESTRESS_OFF/ON。可与 "
+                     "STAGEEVOL=1 同用，追加阶段用 time 给出 >0 且不倒退的龄期。"},
         ],
     ],
     "cable_stayed": [
@@ -2664,11 +2667,12 @@ class ModelDoc:
         errs: list[str] = []
         if not p.get("staged"):
             errs.append("3D 梁格逐跨张拉需要先开启「逐跨施工（3 阶段）」")
+        life_entries: list[dict[str, Any]] = []
         if raw_life:
             if not p.get("staged"):
                 errs.append("填写阶段束放张/激活 JSON 需要先开启「逐跨施工（3 阶段）」")
             try:
-                parse_stage_lifecycle(raw_life)
+                life_entries = parse_stage_lifecycle(raw_life)
             except StageLifecycleError as exc:
                 errs.append(str(exc))
         loss = float(p.get("stage_tension_loss") or 0.0)
@@ -2725,16 +2729,37 @@ class ModelDoc:
                 elif any(v < 0.0 for v in stage_times):
                     errs.append("施工阶段 TIME 不能为负")
         if loss_obj is not None and loss_obj.get("stage_evolve"):
-            if raw_life:
-                errs.append(
-                    "阶段束放张/激活 JSON 暂不支持与 stage_evolve 同用")
             if not stage_times:
-                errs.append("启用 stage_evolve 必须填写施工阶段 TIME（3 个龄期，d）")
+                errs.append(
+                    "启用 stage_evolve 必须填写施工阶段 TIME（前 3 跨 3 个龄期，d）")
             elif len(stage_times) == 3:
                 if any(v <= 0.0 for v in stage_times):
-                    errs.append("启用 stage_evolve 时每个施工阶段 TIME 必须 > 0")
-                if any(stage_times[k] < stage_times[k - 1] - 1e-12
-                       for k in range(1, 3)):
+                    errs.append(
+                        "启用 stage_evolve 时前三个施工阶段 TIME 必须 > 0")
+                all_times = list(stage_times)
+                if life_entries:
+                    max_sid = max([len(all_times)]
+                                  + [int(e["stage"]) for e in life_entries])
+                    all_times.extend([0.0] * (max_sid - len(all_times)))
+                    for e in life_entries:
+                        sid = int(e["stage"])
+                        if "time" not in e:
+                            continue
+                        want = float(e["time"])
+                        cur = all_times[sid - 1]
+                        if cur > 0.0 and abs(cur - want) > 1e-12 * max(
+                                1.0, abs(cur), abs(want)):
+                            errs.append(
+                                f"施工阶段 {sid} 已设置 TIME={cur:g}，"
+                                f"与生命周期配置 time={want:g} 冲突")
+                        elif cur <= 0.0:
+                            all_times[sid - 1] = want
+                if any(v <= 0.0 for v in all_times):
+                    errs.append(
+                        "启用 stage_evolve 时每个施工阶段 TIME 必须 > 0"
+                        "（生命周期追加阶段请用 time 给出）")
+                if any(all_times[k] < all_times[k - 1] - 1e-12
+                       for k in range(1, len(all_times))):
                     errs.append("启用 stage_evolve 时施工阶段 TIME 不能倒退")
         h = float(p.get("h") or 0.0)
         if h > 0:

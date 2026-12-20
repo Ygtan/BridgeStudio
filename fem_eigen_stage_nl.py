@@ -146,6 +146,7 @@ def parse_nlstage(text: str) -> list[dict]:
                 "u": {},
                 "cables": {},
                 "beams": {},
+                "prestress_state": [],
                 "_newton": [],
             }
             stages.append(cur)
@@ -164,15 +165,25 @@ def parse_nlstage(text: str) -> list[dict]:
             # 每阶段一段；必须登记，否则 S 行会被前面的 BEAM 段误读。
             section = "NEWTON"
             continue
+        if line == "[PRESTRESSSTATE]":
+            # STAGEEVOL=1 逐阶段当前状态；不能留在 BEAM 段里按梁端内力解析。
+            section = "PRESTRESSSTATE"
+            continue
         if line == "[ENDSTAGE]":
             if cur is not None:
                 finalize(cur)
+            section = ""
+            continue
+        if line.startswith("["):
             section = ""
             continue
         if cur is None:
             continue
         if section == "NEWTON":
             cur["_newton"].append(line)
+            continue
+        if section == "PRESTRESSSTATE":
+            cur["prestress_state"].append(line)
             continue
         bits = line.split()
         if section == "U" and len(bits) >= 3:
@@ -424,6 +435,12 @@ def as_solve_result(model, rows: list[dict], *, dat_path: Path,
         # 由结果层写明"未输出"而不是静默跳过。
         newton=newton_bundle([r["newton"] for r in rows if r.get("newton")]),
     )
+    state_lines = [line for r in rows for line in (r.get("prestress_state") or [])]
+    if state_lines:
+        import prestress_stage_state as _pss
+        res.stage_prestress_state = _pss.parse_rows(
+            state_lines, source=_pss.SOURCE_STAGE_NL,
+            basis=_pss.BASIS_3D)
     note = (
         "本结果来自非线性施工阶段：每个阶段在当前已激活结构上做全量平衡，"
         "索力由无应力索长迭代命中。位移不能按线性阶段的增量相加。"

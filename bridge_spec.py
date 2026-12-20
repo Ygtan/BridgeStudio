@@ -589,8 +589,8 @@ class Stage2D(BaseModel):
     shrinkage_specs: list[StageShrinkageDef] = Field(default_factory=list)
     # 阶段内竖向温度梯度（顶层 *TEMP_PROFILE 在阶段里会被清掉，只认这一段）
     temp_profiles: list[TempProfileDef] = Field(default_factory=list)
-    # 阶段预应力生命周期：(张拉阶段, 阶段内束号)。放张施加 -Pe，重新激活施加 +Pe；
-    # 仅支持固定有效系数的阶段等效预张拉，不能与 STAGEEVOL 同用。
+    # 阶段预应力生命周期：(张拉阶段, 阶段内束号)。固定束按 ±Pe 放张/重新激活；
+    # STAGEEVOL=1 束按当前龄期有效力 ±Pe 操作，放张期间不追加龄期增量。
     prestress_release: list[tuple[int, int]] = Field(default_factory=list)
     prestress_reactivate: list[tuple[int, int]] = Field(default_factory=list)
 
@@ -1261,13 +1261,6 @@ class BridgeSpec(BaseModel):
                         f"施工阶段 {_st.id} 的 TIME 不能小于前一阶段")
                 if math.isfinite(_st.time) and _st.time > 0.0:
                     _prev_time = _st.time
-        _lifecycle_used = any(
-            _st.prestress_release or _st.prestress_reactivate
-            for _st in self.stages)
-        if _stage_evolve_used and _lifecycle_used:
-            errs.append(
-                "STAGEEVOL=1 暂不支持与施工阶段预应力放张/重新激活"
-                "（PRESTRESS_OFF/PRESTRESS_ON）同时使用")
         for st in self.stages:
             for eid in st.activate:
                 if eid not in elem_ids:
@@ -2351,9 +2344,12 @@ def build_beam_bridge(
     `stage_tension_Ap_mm2` / `stage_tension_Ep_GPa` / `stage_tension_fpk_MPa`
     只写入 Python 侧 `StagePrestressDef` 供阶段 PSC 辅助表使用，不写 `.dat`。
     `stage_lifecycle` 是 opt-in 的阶段束放张/重新激活配置（JSON 字符串或
-    解析后的列表，形如 `[{"stage":4,"release":[[1,1]]},{"stage":5,
-    "reactivate":[[1,1]]}]`）；缺省空不改变 `.dat`，非空要求已开启逐跨施工
-    且 `stage_tension_kN > 0`，必要时按连续阶段号追加空阶段承载动作。
+    解析后的列表，形如 `[{"stage":4,"release":[[1,1]],"time":150},`
+    `{"stage":5,"reactivate":[[1,1]],"time":200}]`）；缺省空不改变
+    `.dat`，非空要求已开启逐跨施工且 `stage_tension_kN > 0`，必要时按连续
+    阶段号追加空阶段承载动作。可与 `stage_evolve=True` 同时使用：追加阶段
+    （或原 `TIME=0` 阶段）可用 `time` 给出龄期；放张期间保留首次张拉 `t0`
+    与理论龄期状态，但不施加结构预应力，重新激活按当前龄期有效力恢复。
     """
     if not math.isfinite(stage_tension_Ap_mm2) or stage_tension_Ap_mm2 < 0.0:
         raise ValueError("stage_tension_Ap_mm2 必须为非负有限数")

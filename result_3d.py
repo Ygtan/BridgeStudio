@@ -1440,6 +1440,19 @@ class SolveResult:
                 level="warn"))
         return out
 
+    def _final_evolved_prestress_state(self) -> dict[tuple[int, int], dict[str, Any]]:
+        """STAGEEVOL=1 最后阶段每束当前状态（稳定键: 张拉阶段/束号）。"""
+        state = self.stage_prestress_state or {}
+        if state.get("status") != "state_ok":
+            return {}
+        final: dict[tuple[int, int], dict[str, Any]] = {}
+        for r in state.get("rows") or []:
+            key = (int(r["tension_stage"]), int(r["id"]))
+            old = final.get(key)
+            if old is None or int(r["stage"]) > int(old["stage"]):
+                final[key] = r
+        return final
+
     def _checks_stage_prestress(self, model: Any = None) -> list[Check]:
         """施工阶段预应力的校核。
 
@@ -1499,18 +1512,56 @@ class SolveResult:
         life = lifecycle_summary(getattr(model, "stages", None),
                                  prestress_attr="prestress")
         if life.get("has_lifecycle"):
-            active_pe = [v["Pe"] for (s, p), v in self.stage_prestress.items()
-                         if life.get("final_active", {}).get((s, p), True)]
-            inactive_n = len(self.stage_prestress) - len(active_pe)
+            stage_evolve = False
+            losses = getattr(model, "prestress_losses", {}) or {}
+            for s in getattr(model, "stages", []) or []:
+                for ps in getattr(s, "prestress", []) or []:
+                    tb = losses.get(int(getattr(ps, "loss_ref", 0) or 0))
+                    if tb is not None and bool(getattr(tb, "stage_evolve", False)):
+                        stage_evolve = True
+                        break
+                if stage_evolve:
+                    break
+            final_state = self._final_evolved_prestress_state()
+            active_keys: list[tuple[int, int]] = []
+            active_pe: list[float] = []
+            state_used = 0
+            for key, v in self.stage_prestress.items():
+                active = bool(life.get("final_active", {}).get(key, True))
+                row = final_state.get(key)
+                if row is not None and not bool(row.get("active", True)):
+                    active = False
+                if not active:
+                    continue
+                active_keys.append(key)
+                if row is not None and row.get("PE") is not None:
+                    active_pe.append(float(row["PE"]))
+                    state_used += 1
+                else:
+                    active_pe.append(float(v["Pe"]))
+            inactive_n = len(self.stage_prestress) - len(active_keys)
             out.append(Check(
                 "阶段预应力生命周期", True,
                 f"模型含 {len(life.get('events') or [])} 个放张/重新激活动作；"
-                f"最终有效 {len(active_pe)} 束、最终已放张 {inactive_n} 束",
+                f"最终有效 {len(active_keys)} 束、最终已放张 {inactive_n} 束",
                 level="info"))
+            pe_suffix = ""
+            if stage_evolve:
+                if not active_keys:
+                    pe_basis = "最终无有效束"
+                elif state_used == 0:
+                    pe_basis = "结果无 STAGEEVOL 最后阶段状态，按张拉阶段 Pe 计"
+                elif state_used == len(active_keys):
+                    pe_basis = "取 STAGEEVOL 最后阶段当前 PE"
+                else:
+                    pe_basis = (f"{state_used}/{len(active_keys)} 束取 STAGEEVOL "
+                                "最后阶段当前 PE，其余按张拉阶段 Pe 计")
+                pe_suffix = f"；{pe_basis}"
             out.append(Check(
                 "最终有效预应力合计", True,
-                f"{len(active_pe)} 束有效，ΣPe = {sum(active_pe)/1e3:,.0f} kN"
-                "（损失后）", value=sum(active_pe), unit="N", level="info"))
+                f"{len(active_keys)} 束有效，ΣPe = {sum(active_pe)/1e3:,.0f} kN"
+                f"（损失后{pe_suffix}）",
+                value=sum(active_pe), unit="N", level="info"))
         else:
             stages = sorted({s for s, _ in self.stage_prestress})
             last = stages[-1]
@@ -1563,9 +1614,12 @@ class SolveResult:
             return []
         life = lifecycle_summary(getattr(model, "stages", None),
                                  prestress_attr="prestress")
+        final_state = self._final_evolved_prestress_state()
         if life.get("has_lifecycle"):
             given_active = [row for row in given
-                            if life.get("final_active", {}).get((row[0], row[1]), True)]
+                            if (life.get("final_active", {}).get((row[0], row[1]), True)
+                                and bool((final_state.get((row[0], row[1])) or {})
+                                         .get("active", True)))]
             excluded = len(given) - len(given_active)
             if not given_active:
                 return [Check(
@@ -1576,9 +1630,27 @@ class SolveResult:
             given = given_active
         else:
             excluded = 0
+        stage_evolve = False
+        if model is not None:
+            losses = getattr(model, "prestress_losses", {}) or {}
+            for s in getattr(model, "stages", []) or []:
+                for ps in getattr(s, "prestress", []) or []:
+                    tb = losses.get(int(getattr(ps, "loss_ref", 0) or 0))
+                    if tb is not None and bool(getattr(tb, "stage_evolve", False)):
+                        stage_evolve = True
+                        break
+                if stage_evolve:
+                    break
+        use_final_state = bool(stage_evolve and life.get("has_lifecycle"))
         rows = []
         for sid, i, ps in given:
-            pe = self.stage_prestress.get((sid, i), {}).get("Pe")
+            pe = None
+            if use_final_state:
+                row = final_state.get((sid, i))
+                if row is not None and row.get("PE") is not None:
+                    pe = float(row["PE"])
+            if pe is None:
+                pe = self.stage_prestress.get((sid, i), {}).get("Pe")
             if pe is None:
                 continue
             ap = float(ps.Ap)
@@ -1599,6 +1671,8 @@ class SolveResult:
             f"阶段 {sid} 束 {i}：σpe = Pe/Ap = {sig/1e6:.0f} MPa，"
             f"上限 {STRAND_CONTROL_RATIO:g}×{fpk/1e6:.0f} = {cap/1e6:.0f} MPa"
             f"（Ap = {ap*1e6:.0f} mm²）。"
+            + ("终态有效预加力取 STAGEEVOL 最后阶段当前 PE。"
+               if use_final_state and final_state else "")
             + (f"另有 {excluded} 束最终已放张，不参与比较。" if excluded else "")
             + "这是有效应力与钢绞线张拉控制应力上限的比较，不是分项损失验算。",
             value=sig, limit=cap, unit="Pa",
@@ -2914,7 +2988,10 @@ class SolveResult:
                                   if life.get("has_lifecycle") else None),
                     lifecycle_used=bool(life.get("has_lifecycle"))))
                 state_psc = tendon_geometry.evolved_psc_check_table(
-                    tendons, self.stage_prestress_state)
+                    tendons, self.stage_prestress_state,
+                    final_active=(life.get("final_active")
+                                  if life.get("has_lifecycle") else None),
+                    lifecycle_used=bool(life.get("has_lifecycle")))
                 if state_psc is not None:
                     out["prestress_state_psc_table"] = state_psc
 

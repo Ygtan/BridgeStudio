@@ -16,7 +16,7 @@ E1/E2/F 重建为离散束线折线长度（F=0 退化为梁链长度；摩阻�
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Mapping
 
 from psc_tendon_2d import tendon_polyline_geometry
 from stage_lifecycle import lifecycle_summary
@@ -102,7 +102,9 @@ def _stage_length(spec: Any, ps: Any) -> float | None:
     return _chain_length(spec, getattr(ps, "elems", None) or [])
 
 
-def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
+def evaluate(spec: Any, stage_force: dict[str, Any] | None, *,
+             state_active: Mapping[tuple[int, int], bool] | None = None,
+             lifecycle_used: bool = False) -> dict[str, Any]:
     """从模型阶段束 + 已解析 stage force 生成信息表状态与行。"""
     force = stage_force or {}
     fst = str(force.get("status") or "force_not_requested")
@@ -122,6 +124,10 @@ def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
     tables = getattr(spec, "prestress_losses", None) or {}
     summary = lifecycle_summary(getattr(spec, "stages", None),
                                 prestress_attr="prestresses")
+    model_lifecycle = bool(summary.get("has_lifecycle", False))
+    state_released = bool(state_active is not None
+                          and any(not bool(v) for v in state_active.values()))
+    used_lifecycle = bool(model_lifecycle or lifecycle_used or state_released)
     rows: list[list[str]] = []
     for st in getattr(spec, "stages", None) or []:
         sid = int(getattr(st, "id", 0) or 0)
@@ -140,8 +146,12 @@ def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
             pe_val = float(f["PE"]) if (f is not None and f.get("PE") is not None) else None
             chain_len = _stage_length(spec, ps)
             sig = lim = elong = None
-            released = (summary.get("has_lifecycle", False)
-                        and not summary.get("final_active", {}).get((sid, idx), True))
+            key = (sid, idx)
+            released = bool(
+                model_lifecycle
+                and not summary.get("final_active", {}).get(key, True))
+            if state_active is not None and key in state_active:
+                released = released or not bool(state_active[key])
             if released:
                 status = "最终已放张（不评估）"
             elif ap <= 0.0:
@@ -169,7 +179,7 @@ def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
     if not rows:
         return {"status": "no_stage_prestress", "source": SOURCE, "rows": []}
     return {"status": "ok", "source": SOURCE, "rows": rows,
-            "lifecycle_used": bool(summary.get("has_lifecycle", False))}
+            "lifecycle_used": used_lifecycle}
 
 
 def evaluate_state(spec: Any, stage_state: dict[str, Any] | None) -> dict[str, Any]:
@@ -195,7 +205,12 @@ def evaluate_state(spec: Any, stage_state: dict[str, Any] | None) -> dict[str, A
         {"stage": key[0], "id": key[1], "P": r["P"], "PE": r["PE"]}
         for key, r in sorted(final.items())
     ]
-    res = evaluate(spec, {"status": "force_ok", "rows": force_rows})
+    final_active = {key: bool(r.get("active", True))
+                    for key, r in final.items()}
+    state_lifecycle = any(not v for v in final_active.values())
+    res = evaluate(
+        spec, {"status": "force_ok", "rows": force_rows},
+        state_active=final_active, lifecycle_used=state_lifecycle)
     if res.get("status") == "ok":
         wanted = {f"{sid} / {idx}" for sid, idx in final}
         res["rows"] = [row for row in res.get("rows") or [] if row[0] in wanted]

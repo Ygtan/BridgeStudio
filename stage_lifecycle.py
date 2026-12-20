@@ -3,18 +3,21 @@
 JSON 形如::
 
     [
-      {"stage": 4, "release": [[1, 1], [2, 1]]},
-      {"stage": 5, "reactivate": [[1, 1]]}
+      {"stage": 4, "release": [[1, 1], [2, 1]], "time": 150.0},
+      {"stage": 5, "reactivate": [[1, 1]], "time": 200.0}
     ]
 
 其中 ``stage`` 是执行放张/重新激活的施工阶段；``release`` / ``reactivate``
-中的 ``[张拉阶段, 束号]`` 指向更早阶段的阶段束。该模块只负责前处理参数
+中的 ``[张拉阶段, 束号]`` 指向更早阶段的阶段束；可选 ``time`` 用于给追加
+阶段（或原 ``TIME=0`` 的已有阶段）设置龄期，不会覆盖已有正龄期。该模块
+只负责前处理参数
 规范化与挂接到 ``Stage2D`` / ``Stage3D``，力学口径与合法性最终仍由
 ``BridgeSpec.validate_model()`` / ``ModelSpec3D`` 校验器统一把关。
 """
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Callable
 
 
@@ -22,7 +25,7 @@ class StageLifecycleError(ValueError):
     """阶段预应力生命周期前端配置非法。"""
 
 
-_ENTRY_KEYS = {"stage", "release", "reactivate"}
+_ENTRY_KEYS = {"stage", "release", "reactivate", "time"}
 
 
 def _positive_int(value: Any, label: str) -> int:
@@ -31,6 +34,15 @@ def _positive_int(value: Any, label: str) -> int:
     if value <= 0:
         raise StageLifecycleError(f"{label}必须为正整数")
     return int(value)
+
+
+def _positive_finite(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise StageLifecycleError(f"{label}必须是有限数值")
+    out = float(value)
+    if not math.isfinite(out) or out <= 0.0:
+        raise StageLifecycleError(f"{label}必须是 >0 的有限数值")
+    return out
 
 
 def _parse_refs(raw: Any, label: str) -> list[tuple[int, int]]:
@@ -83,7 +95,7 @@ def parse_stage_lifecycle(raw: Any) -> list[dict[str, Any]]:
         if unknown:
             raise StageLifecycleError(
                 f"阶段预应力生命周期{label}含未知键：{'、'.join(unknown)}"
-                "（仅支持 stage / release / reactivate）")
+                "（仅支持 stage / release / reactivate / time）")
         if "stage" not in item:
             raise StageLifecycleError(f"阶段预应力生命周期{label}缺少 stage")
         sid = _positive_int(item["stage"], f"阶段预应力生命周期{label}的 stage")
@@ -96,7 +108,12 @@ def parse_stage_lifecycle(raw: Any) -> list[dict[str, Any]]:
         if not release and not reactivate:
             raise StageLifecycleError(
                 f"阶段预应力生命周期阶段 {sid} 至少需要一条 release 或 reactivate")
-        out.append({"stage": sid, "release": release, "reactivate": reactivate})
+        item_out: dict[str, Any] = {
+            "stage": sid, "release": release, "reactivate": reactivate}
+        if "time" in item:
+            item_out["time"] = _positive_finite(
+                item["time"], f"阶段预应力生命周期{label}的 time")
+        out.append(item_out)
     return sorted(out, key=lambda row: row["stage"])
 
 
@@ -107,6 +124,8 @@ def apply_stage_lifecycle(stages: list[Any], raw: Any,
 
     ``make_stage(sid)`` 返回该施工阶段的新对象（如 ``Stage2D(id=sid)``）。
     只追加到配置引用的最大阶段号，所有已有阶段仍须是从 1 开始的连续编号。
+    配置带 ``time`` 时：追加阶段或已有 ``TIME=0`` 阶段设为该值；已有正龄期
+    与配置不同则报错，避免静默覆盖。
     """
     entries = parse_stage_lifecycle(raw)
     if not entries:
@@ -124,6 +143,23 @@ def apply_stage_lifecycle(stages: list[Any], raw: Any,
         st = make_stage(sid)
         stages.append(st)
         by_id[sid] = st
+    for entry in entries:
+        if "time" not in entry:
+            continue
+        sid = int(entry["stage"])
+        st = by_id[sid]
+        want = float(entry["time"])
+        try:
+            cur = float(getattr(st, "time", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            cur = 0.0
+        if cur > 0.0:
+            if abs(cur - want) > 1e-12 * max(1.0, abs(cur), abs(want)):
+                raise StageLifecycleError(
+                    f"施工阶段 {sid} 已设置 TIME={cur:g}，"
+                    f"与生命周期配置 time={want:g} 冲突")
+        else:
+            st.time = want
     for entry in entries:
         sid = int(entry["stage"])
         st = by_id[sid]
