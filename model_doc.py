@@ -761,16 +761,17 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "text", "default": "",
              "when": lambda p: p.get("lane", True),
              "help": "与车道一一对应的 1+μ（如 1.25 或 1.25,1.25）；留空 = "
-                     "各车道按基频自动求冲击。使用三维梁端释放时必须显式填写且"
-                     "不能用 1.0（内核把 1.0 视为自动冲击，释放模型模态暂不支持）。"},
+                     "各车道按成桥模态基频自动求冲击（三维释放模型亦支持）；"
+                     "显式写 1.0 同样表示自动冲击，非 1 值按手动冲击放大倍数使用。"},
             {"key": "releases_json",
              "label": "三维梁端释放 JSON（留空 = 无释放）",
              "type": "text", "default": "",
              "help": "JSON 数组，例 [{\"elem\":56,\"end\":\"J\",\"types\":[\"MY\"]},"
                      "{\"elem\":57,\"end\":\"I\",\"types\":[\"MY\"]}]；"
                      "end 为 I/J（或 1/2），types 取 N/VY/VZ/T/MY/MZ（局部轴）。"
-                     "仅 BEAM 线性静力/阶段；可与 JTG 车道活载同用，但须填写显式"
-                     "lane_impacts（≠1.0）。留空不写 *RELEASE，既有 .dat 逐位不变。"},
+                     "仅 BEAM 线性静力/阶段，模态/屈曲以释放凝聚支持；可与 JTG"
+                     "车道活载同用（留空 lane_impacts 时按释放模态基频自动冲击）。"
+                     "留空不写 *RELEASE，既有 .dat 逐位不变。"},
         ],
         # 3D 梁格逐跨张拉：只在开了逐跨施工时出现。默认张拉力 0 不写
         # PRESTRESS=，不改任何既有 .dat；loss 是总损失系数，分项损失要另走
@@ -2649,11 +2650,6 @@ class ModelDoc:
                     for k, iv in enumerate(imp_vals):
                         if not math.isfinite(iv) or iv <= 0.0:
                             e.append(f"车道冲击系数 lane_impacts[{k}] 必须为正有限数（1+μ）")
-                        elif (str(p.get("releases_json") or "").strip()
-                              and abs(iv - 1.0) <= 1e-12):
-                            e.append(
-                                "三维梁端释放模型不能使用 lane_impacts=1.0（内核把 1.0 "
-                                "视为自动冲击）；请填显式 1+μ ≠ 1.0")
         elif self.kind == "suspension":
             Lm = pos("Lm", "主跨")
             pos("h", "加劲梁高")
@@ -2755,24 +2751,12 @@ class ModelDoc:
         from model_spec_3d import parse_release_3d_spec
 
         try:
-            rel = parse_release_3d_spec(raw)
+            parse_release_3d_spec(raw)
         except ValueError as exc:
             return [str(exc)]
-        if rel and p.get("lane", True):
-            raw_imp = str(p.get("lane_impacts") or "").strip()
-            if not raw_imp:
-                return [
-                    "填写三维梁端释放且保留「JTG D60 车道活载」时，必须填写显式"
-                    "车道冲击系数 lane_impacts（1+μ，且不能为 1.0）：释放模型"
-                    "暂不支持模态基频自动冲击；也可关闭车道活载。"]
-            try:
-                impacts = _parse_lane_impacts_text(raw_imp)
-            except ValueError as exc:
-                return [f"车道冲击系数 lane_impacts 无效：{exc}"]
-            if any(abs(v - 1.0) <= 1e-12 for v in impacts):
-                return [
-                    "三维梁端释放模型不能使用 lane_impacts=1.0（内核把 1.0 视为"
-                    "自动冲击）；请填显式 1+μ ≠ 1.0。"]
+        # 释放模型的模态/屈曲已通过释放凝聚支持，车道可留空 lane_impacts
+        # 由成桥释放模型基频自动求冲击；显式 lane_impacts 由 _param_checks_3d
+        # 与建造器校验。
         return []
 
     def _grillage3d_tension_checks(self) -> list[str]:

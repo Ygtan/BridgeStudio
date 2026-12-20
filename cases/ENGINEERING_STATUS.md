@@ -6243,3 +6243,45 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      释放；程序只校验 `lane_impacts` 为正有限且不等于 1.0，不自动查 JTG D60
      表或替用户推断 μ；Midas 云端 API 仍不可用；报告只消费已算结果，不自动
      判定承载力或裂缝。
+
+156. **【阶段 2 第七十八批：三维释放模型模态/屈曲凝聚与自动冲击恢复（2026-12-20）】**
+
+     第七十七批把释放模型车道活载限定为显式冲击，根因是 `assembleStiffness3D()`
+     不支持释放，继而 `computeNaturalFrequencies3D()` 与屈曲入口均不可用。本批用
+     同一静力凝聚变换统一刚度、一致质量与几何刚度，并把释放模态接入自动冲击；
+     非线性/稳定路径/索力优化等高级共用入口保持拒绝，避免非预期放开。
+
+     FEM-Eigen `fem_3d.hpp`：新增 `beamReleaseTransform3D()`，由 `BeamRelease3D`
+     构造 12×12 变换 `C`（自由局部自由度取单位列、释放自由度按 `u_r = −Krr⁻¹Krf·u_f`
+     跟随）；`assembleStiffness3D(m, dm, allowBeamReleases=false)` 默认仍拒绝释放，
+     显式传 `true` 时对 `BEAM`（含 `SHEAR3D`）刚度凝聚后再坐标变换；
+     `computeNaturalFrequencies3D()` / `computeBucklingResult3D()` /
+     `computeBucklingFactors3D()` 使用允许释放的装配入口，带释放模型传外部切线
+     `Kt` 时显式拒绝。`assembleMassMatrix3D()` 对释放梁的 Euler/Timoshenko 一致
+     质量以同一 `C` 作 Guyan 凝聚 `CᵀMC`；`assembleGeometricStiffness3D()` 先按
+     `Krr⁻¹Krf` 恢复释放端局部位移形成物理轴力，再作 `CᵀKgC`。释放局部自由度
+     行列严格为 0，避免零刚度自由度凭空模态。`resolveLaneImpact3D()` 移除对释放
+     模型的“模态不支持”拒绝：模态成功时按成桥释放基频自动求 `1+μ`，模态异常
+     或未能得到有效基频均直接抛错，不再静默回退 1.0；显式 `IMPACT≠1.0` 仍覆盖。
+
+     BridgeStudio：`grillage_3d.build_box_grillage_3d()` 解除释放模型对
+     `lane_impacts` 的强制要求，留空或 1.0 自动冲击，非 1.0 显式覆盖；
+     `model_doc.py` 同步更新字段说明与校验，删除释放模型的 1.0 禁令，保留数值
+     正有限与车道数量校验，12 格默认 `.dat` 黄金哈希不变。
+
+     验证：FEM-Eigen `test_3d` 209→**216/216**（新增简支梁释放模型前 3 阶频率
+     对 Euler-Bernoulli 闭式与无释放参考、两端释放轴压柱屈曲对无释放铰支参考
+     并逼近 `π²EI/L²`、固结柱约为铰支柱 4 倍、释放模型自动冲击包络与完整状态
+     影响线可用且释放端 `My=0`、无有效模态自动冲击显式报错、默认共用刚度入口
+     仍拒绝释放）；`test_3d_nl` **124/124** 保持通过。BridgeStudio
+     `cases/verify_beam_release.py` 本机 **36/36** / 无 exe CI **28/28**
+     （新增释放模态自动冲击真跑：`impact_factor>1`、释放端 `My≈0`、固定端仍非零，
+     保留显式 1.25 冲击对拍）；`verify_capability_matrix.py` **427/427**
+     （§3 `grillage3d` 仍 23/25/0）、`verify_model_doc.py` 56/56、
+     `cases/verify_workbench_ui.py` 83/83、`verify_stage_tension_3d.py` 177/177、
+     `cases/verify_grillage_multilane.py` 17/17 保持通过。
+
+     边界：释放凝聚只覆盖 `BEAM` 线性模态与线性屈曲；三维非线性静力/阶段、
+     稳定路径、索力优化等仍调用默认 `assembleStiffness3D()` 并拒绝释放；`BEAM7`
+     不支持释放；Midas 云端 API 当前仍不可用，3D `/db/FRLS` 只完成离线 payload
+     契约，未做本体逐值对拍；报告只消费已算结果，不自动判定承载力或裂缝。
