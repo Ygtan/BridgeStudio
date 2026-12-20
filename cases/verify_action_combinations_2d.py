@@ -108,13 +108,22 @@ def group_offline() -> None:
     check("未知字段/未来版本/未知作用 kind 显式拒绝", all(rejected), str(rejected))
 
     staged = build_beam_bridge(span=10.0, n_spans=2, staged=True, lane=False)
-    try:
-        AC.solve_action_combinations_2d(
-            staged, [AC.LiveLoadAction2D("Q")], [rule], tempfile.gettempdir())
-        staged_rejected = False
-    except AC.ActionCombinationError:
-        staged_rejected = True
-    check("阶段模型显式拒绝线性作用叠加编排", staged_rejected)
+    staged_info = AC._validate_base_spec(staged)
+    bad_time = copy.deepcopy(staged)
+    bad_time.stages[0].time = 1.0
+    bad_deact = copy.deepcopy(staged)
+    bad_deact.stages[-1].deactivate = [bad_deact.stages[-1].activate[-1]]
+    bad_stage = []
+    for sp in (bad_time, bad_deact):
+        try:
+            AC._validate_base_spec(sp)
+            bad_stage.append(False)
+        except AC.ActionCombinationError:
+            bad_stage.append(True)
+    check("施工阶段固定线性基准可接受，阶段龄期/最终未全激活显式拒绝",
+          staged_info.get("staged") is True
+          and staged_info.get("stage_count") == len(staged.stages)
+          and all(bad_stage))
     nonlinear = build_beam_bridge(span=10.0, n_spans=1, lane=False)
     nonlinear.analysis = "NONLINEAR"
     try:

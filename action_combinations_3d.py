@@ -5,10 +5,13 @@
 再交给 ``load_combination.combine_rules`` 在 ``N / Vy / Vz / T / My / Mz``
 六分量梁端内力及由 N/My/Vz 换算的线性应力分量上做完整状态组合。
 
-边界：当前只支持恰好一个一次成桥阶段、全部单元激活的线性 BEAM 模型；
-不含多阶段时变/徐变/收缩/预应力/索张拉、CABLE/STRUT、K0 或非线性路径。
-3D 阶段求解目前不消费 *ELEMENT_LOAD / *GRAVITY / *SELF_WEIGHT，附加荷载
-仅接受已折算的 ``NodalLoad3D``。组合系数仍由调用方显式给出并填写 basis。
+边界：支持一次成桥单阶段或施工阶段序列的固定线性 BEAM 模型；阶段序列
+只允许固定线性阶段荷载与非 STAGEEVOL 等效预张拉，最终阶段须激活全部单元，
+其最终累计成桥内力作为永久 G，可变作用与追加永久分量在成桥线性结构上
+增量求解。不含阶段时变/徐变/收缩、阶段温差、索张拉、阶段 CE 覆盖、
+CABLE/STRUT、K0 或非线性路径。3D 阶段求解不消费 *ELEMENT_LOAD /
+*GRAVITY / *SELF_WEIGHT，附加荷载仅接受已折算的 ``NodalLoad3D``。
+组合系数仍由调用方显式给出并填写 basis。
 
 支持 ``bridgestudio.action_cases_3d`` v1 JSON 工程（含完整 ModelSpec3D、
 命名作用与显式组合规则或 JTG D60-2015 ``rule_template``）及命令行入口。
@@ -320,31 +323,93 @@ def _validate_case_ids(cases: Sequence[Any], label: str) -> None:
         raise ActionCombination3DError(f"{label} 的 state_id 重复")
 
 
-def _validate_base_spec(spec: Any) -> None:
+def _validate_base_spec(spec: Any) -> dict[str, Any]:
     if not hasattr(spec, "stages") or not hasattr(spec, "elements"):
         raise ActionCombination3DError("permanent_spec 必须是 ModelSpec3D")
     stages = list(getattr(spec, "stages", []) or [])
-    if len(stages) != 1:
-        raise ActionCombination3DError(
-            "3D 命名作用编排当前只支持恰好 1 个一次成桥阶段的固定线性梁格；"
-            f"当前阶段数 {len(stages)}，多阶段/时变模型请走既有施工阶段链")
-    st = stages[0]
     all_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
-    if st.deactivate or set(st.activate) != all_ids:
+    staged = len(stages) > 1
+    if not stages:
         raise ActionCombination3DError(
-            "3D 命名作用编排要求单阶段激活全部单元且无钝化；"
-            "部分激活/拆索/施工阶段模型不按单次成桥线性系统处理")
-    if st.tensions or st.unstrained or st.prestress or st.ce_constants:
-        raise ActionCombination3DError(
-            "3D 命名作用编排不支持索张拉、预应力束或阶段 CE 覆盖；"
-            "这些作用尚未纳入固定线性叠加边界")
-    if st.creep_dphi or st.time:
-        raise ActionCombination3DError(
-            "3D 命名作用编排不支持阶段徐变/龄期时变；请使用非时变固定线性模型")
+            "3D 命名作用编排需要至少 1 个施工阶段（一次成桥单阶段或施工阶段序列）")
+    if len(stages) == 1:
+        st = stages[0]
+        if st.deactivate or set(st.activate) != all_ids or not all_ids:
+            raise ActionCombination3DError(
+                "3D 命名作用编排要求单阶段激活全部单元且无钝化；"
+                "部分激活/拆索/施工阶段模型不按单次成桥线性系统处理")
+        if st.tensions or st.unstrained or st.prestress or st.ce_constants:
+            raise ActionCombination3DError(
+                "3D 命名作用编排不支持索张拉、预应力束或阶段 CE 覆盖；"
+                "这些作用尚未纳入固定线性叠加边界")
+        if st.creep_dphi or st.time:
+            raise ActionCombination3DError(
+                "3D 命名作用编排不支持阶段徐变/龄期时变；请使用非时变固定线性模型")
+        base_info = {
+            "staged": False, "stage_count": 1,
+            "stage_ids": [int(st.id)],
+        }
+    else:
+        # 多阶段基准：只允许固定线性阶段的荷载与固定有效系数等效预张拉；
+        # 最终阶段必须激活全部 BEAM（成桥态与一次成桥结构同一构型）。
+        active: set[int] = set()
+        seen_ids: set[int] = set()
+        loss_tables = getattr(spec, "prestress_losses", {}) or {}
+        for st in stages:
+            sid = int(getattr(st, "id", 0) or 0)
+            if sid <= 0 or sid in seen_ids:
+                raise ActionCombination3DError(
+                    f"施工阶段基准的阶段号必须为正且唯一：{sid!r}")
+            seen_ids.add(sid)
+            for raw in getattr(st, "activate", []) or []:
+                eid = int(raw)
+                if eid not in all_ids:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 激活了不存在的单元 {eid}")
+                active.add(eid)
+            for raw in getattr(st, "deactivate", []) or []:
+                eid = int(raw)
+                if eid not in all_ids:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 钝化了不存在的单元 {eid}")
+                active.discard(eid)
+            if getattr(st, "tensions", None) or getattr(st, "unstrained", None):
+                raise ActionCombination3DError(
+                    "施工阶段基准不支持索张拉/下料长度（tensions/unstrained）")
+            if getattr(st, "ce_constants", None):
+                raise ActionCombination3DError(
+                    "施工阶段基准不支持阶段 CE 常量覆盖（ce_constants）")
+            if float(getattr(st, "creep_dphi", 0.0) or 0.0) != 0.0 \
+                    or float(getattr(st, "time", 0.0) or 0.0) > 0.0:
+                raise ActionCombination3DError(
+                    "施工阶段基准不支持阶段徐变/龄期 TIME；"
+                    "仅支持固定线性阶段的荷载与固定有效系数等效预张拉历史")
+            if getattr(st, "temp_profiles", None):
+                raise ActionCombination3DError(
+                    "施工阶段基准含阶段温度梯度；请把温度放入 TemperatureAction3D，"
+                    "避免与阶段永久基准重复计入")
+            for ps in getattr(st, "prestress", []) or []:
+                lr = int(getattr(ps, "loss_ref", 0) or 0)
+                if lr and lr in loss_tables \
+                        and getattr(loss_tables[lr], "stage_evolve", False):
+                    raise ActionCombination3DError(
+                        "施工阶段基准不支持 STAGEEVOL 龄期演化预张拉；"
+                        "仅支持固定有效系数的阶段等效预张拉")
+        missing = sorted(all_ids - active)
+        if missing:
+            raise ActionCombination3DError(
+                "施工阶段基准的最终阶段必须激活全部单元；"
+                f"当前未激活 {missing[:8]}{'…' if len(missing) > 8 else ''}")
+        base_info = {
+            "staged": True, "stage_count": len(stages),
+            "stage_ids": [int(st.id) for st in stages],
+        }
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
-    if getattr(spec, "tendons", None):
-        raise ActionCombination3DError("3D 命名作用编排不消费 Python-only 钢束对象 tendons")
+    if getattr(spec, "tendons", None) and not staged:
+        raise ActionCombination3DError(
+            "3D 命名作用编排不消费单阶段 Python-only 钢束对象 tendons；"
+            "阶段等效预张拉请写成 Stage3D.prestress")
     if getattr(spec, "plate_cases", None):
         raise ActionCombination3DError("3D 命名作用编排不支持板壳专项 plate_cases")
     if any(float(getattr(spec, k, 0.0) or 0.0) != 0.0
@@ -387,6 +452,41 @@ def _validate_base_spec(spec: Any) -> None:
             raise ActionCombination3DError(
                 "基准模型已有非零支座位移；请把支座沉降放入 SettlementAction3D，"
                 "以保证每个可变作用由零基准相对求解")
+    return base_info
+
+
+def _completion_base_3d(spec: Any) -> Any:
+    """为施工阶段基准构造成桥线性增量模型：单阶段全激活、零永久荷载。"""
+    from model_spec_3d import Stage3D
+
+    all_ids = sorted(int(e.id) for e in getattr(spec, "elements", []) or [])
+    base = copy.deepcopy(spec)
+    base.stages = [Stage3D(id=1, activate=all_ids)]
+    base.loads = []
+    base.elem_loads = []
+    base.self_weights = []
+    base.gravity = (0.0, 0.0, 0.0)
+    base.uniform_temperature = None
+    base.element_temperatures = []
+    base.temp_profiles = []
+    base.creep_phi = 0.0
+    base.creep_phi0 = 0.0
+    base.creep_rh = 0.0
+    base.shrinkage_ts = 0.0
+    base.shrinkage_ecs = 0.0
+    base.prestress_losses = {}
+    base.influences = []
+    base.lane_surface = None
+    base.surface_vehicle_cases = []
+    base.tendons = []
+    base.plate_cases = []
+    return _clean_base(base)
+
+
+def _zero_beam_result_3d(sections: Sequence[tuple[int, str]]) -> dict[str, Any]:
+    return {"final_beam": {
+        sec: {"N": 0.0, "Vy": 0.0, "Vz": 0.0, "T": 0.0, "My": 0.0, "Mz": 0.0}
+        for sec in sections}}
 
 
 def _clean_base(spec: Any) -> Any:
@@ -1098,7 +1198,8 @@ def combine_vehicle_response_actions_3d(
     """
     from temperature_gradient import apply_profile_to_model3d
 
-    _validate_base_spec(permanent_spec)
+    base_info = _validate_base_spec(permanent_spec)
+    staged = bool(base_info.get("staged"))
     if not actions:
         raise ActionCombination3DError("至少需要一个车辆/静态可变作用")
     if not rules:
@@ -1162,17 +1263,35 @@ def combine_vehicle_response_actions_3d(
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    base_spec = _clean_base(permanent_spec)
-    base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
-    permanent_values = {
-        comp: _target_value_from_raw_3d(base_res, int(meta["node"]), int(meta["dof"]))
-        for comp, meta in comp_map.items()
-    }
+    if staged:
+        perm_res = _solve_variant(
+            permanent_spec, out / "permanent", "permanent", timeout)
+        base_spec = _completion_base_3d(permanent_spec)
+        permanent_values = {
+            comp: _target_value_from_raw_3d(
+                perm_res, int(meta["node"]), int(meta["dof"]))
+            for comp, meta in comp_map.items()
+        }
+        base_target_values = {comp: 0.0 for comp in comp_map}
+        base_res = {"final_disp": {
+            (int(meta["node"]), int(meta["dof"])): 0.0
+            for meta in comp_map.values()}}
+    else:
+        base_spec = _clean_base(permanent_spec)
+        base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
+        permanent_values = {
+            comp: _target_value_from_raw_3d(
+                base_res, int(meta["node"]), int(meta["dof"]))
+            for comp, meta in comp_map.items()
+        }
+        base_target_values = dict(permanent_values)
     permanent_state = EffectState("G:base", permanent_values)
     permanent_states: dict[str, EffectState] = {"G": permanent_state}
     permanent_meta: list[dict[str, Any]] = [{
         "key": "G", "kind": "base", "state_id": "G:base",
-        "state_count": 1, "description": "基准模型永久作用",
+        "state_count": 1,
+        "description": ("施工阶段最终阶段累计永久作用" if staged
+                        else "基准模型永久作用"),
     }]
     for comp in norm_components:
         comp_spec = copy.deepcopy(base_spec)
@@ -1181,7 +1300,8 @@ def combine_vehicle_response_actions_3d(
                                  f"G_{comp.key}", timeout)
         delta_values = {
             target: _target_value_from_raw_3d(
-                variant, int(meta["node"]), int(meta["dof"])) - permanent_values[target]
+                variant, int(meta["node"]), int(meta["dof"]))
+                    - base_target_values[target]
             for target, meta in comp_map.items()
         }
         st = EffectState(f"{comp.key}:base", delta_values)
@@ -1288,6 +1408,24 @@ def combine_vehicle_response_actions_3d(
         rules, max_states=max_states)
     env_by_rule = {env.rule.key: env for env in envs}
     section_key = "TARGETS"
+    response_boundaries = [
+        "只消费 3D 固定横向多目标并发 state_scan；横向扫描、独立纵向车道组、目标不齐或失败项不进入并发状态，未覆盖目标不补零。",
+        ("永久基准 G 取自施工阶段分析的最终阶段累计响应（未使用阶段包络）；"
+         "温度、沉降、附加荷载与追加永久分量在成桥线性结构上增量求差值。"
+         if staged else
+         "永久/温度/沉降/附加荷载按同一目标节点/DOF 的静力响应差值生成；"
+         "同一控制状态保存 G 与全部可变作用的状态 ID，禁止拼边际角点。"),
+    ]
+    if staged:
+        response_boundaries.append(
+            "施工阶段基准仅支持固定线性阶段荷载与非 STAGEEVOL 等效预张拉；"
+            "不含阶段徐变/收缩/龄期 TIME、阶段温差、索张拉/下料长度、阶段 CE 覆盖、"
+            "非 BEAM、K0 或非线性；最终阶段须激活全部单元。")
+    response_boundaries.extend([
+        "预计算车辆状态按已给轴载口径，不自动叠加冲击；组合规则系数由调用方"
+        "显式给出并写 basis。",
+        "本结果不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+    ])
     data = {
         "schema": VEHICLE_RESPONSE_COMBINATION_SCHEMA,
         "schema_version": VEHICLE_RESPONSE_COMBINATION_VERSION,
@@ -1299,20 +1437,18 @@ def combine_vehicle_response_actions_3d(
         "permanent_key": "G",
         "permanent_keys": permanent_keys,
         "permanent_components": permanent_meta,
+        "base_stages": base_info["stage_count"],
+        "stage_ids": list(base_info["stage_ids"]),
+        "base_permanent_source": ("staged_final_cumulative" if staged
+                                  else "single_stage_base"),
+        "variable_increment_basis": ("completed_structure_linear_elastic" if staged
+                                     else "single_stage_linear_elastic"),
         "sections": {section_key: {rk: env.to_dict()
                                    for rk, env in env_by_rule.items()}},
         "actions": action_meta,
         "rules": [r.key for r in rules],
         "rule_details": [_rule_dict(r) for r in rules],
-        "boundaries": [
-            "只消费 3D 固定横向多目标并发 state_scan；横向扫描、独立纵向车道组、"
-            "目标不齐或失败项不进入并发状态，未覆盖目标不补零。",
-            "永久/温度/沉降/附加荷载按同一目标节点/DOF 的静力响应差值生成；"
-            "同一控制状态保存 G 与全部可变作用的状态 ID，禁止拼边际角点。",
-            "预计算车辆状态按已给轴载口径，不自动叠加冲击；组合规则系数由调用方"
-            "显式给出并写 basis。",
-            "本结果不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
-        ],
+        "boundaries": response_boundaries,
     }
     return VehicleResponseCombination3DResult(
         data=data, envelopes=env_by_rule, permanent_state=permanent_state,
@@ -1334,13 +1470,16 @@ def solve_action_combinations_3d(
     """求解永久基准与各命名可变作用，返回逐梁端的完整状态组合结果。
 
     ``permanent_components`` 在永久基准上追加独立节点荷载分量，每个分量单独
-    求差值并按规则 ``permanent_coefficients`` 的逐分量系数参与组合。
+    求差值并按规则 ``permanent_coefficients`` 的逐分量系数参与组合。施工阶段
+    基准只解一次原阶段模型，以最终阶段累计六分量梁端内力为 G；后续作用与
+    分量在单阶段全激活零永久模型上增量求解。
     """
     import live_state_concurrent as lsc
     from fem_eigen_3d import solve_live_state_influences
     from temperature_gradient import apply_profile_to_model3d
 
-    _validate_base_spec(permanent_spec)
+    base_info = _validate_base_spec(permanent_spec)
+    staged = bool(base_info.get("staged"))
     if not actions:
         raise ActionCombination3DError("至少需要一个可变作用（如 LiveLoadAction3D）")
     if not rules:
@@ -1363,16 +1502,26 @@ def solve_action_combinations_3d(
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    base_spec = _clean_base(permanent_spec)
-    base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
+    if staged:
+        # 施工阶段正装只解一次：最终累计梁端内力作为永久 G；
+        # 可变作用与追加永久分量在成桥线性结构（零永久荷载）上增量求解。
+        perm_res = _solve_variant(
+            permanent_spec, out / "permanent", "permanent", timeout)
+        base_spec = _completion_base_3d(permanent_spec)
+        perm_beam = perm_res.get("final_beam", {})
+    else:
+        base_spec = _clean_base(permanent_spec)
+        base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
+        perm_beam = base_res.get("final_beam", {})
 
     kinds = _elem_kind_map(permanent_spec)
     beam_ids = {int(e.id) for e in permanent_spec.elements
                 if kinds.get(int(e.etype)) == "BEAM"}
-    sections = sorted(k for k in base_res.get("final_beam", {})
-                      if int(k[0]) in beam_ids)
+    sections = sorted(k for k in perm_beam if int(k[0]) in beam_ids)
     if not sections:
         raise ActionCombination3DError("3D 求解结果没有任何可组合的 BEAM 梁端")
+    if staged:
+        base_res = _zero_beam_result_3d(sections)
     section_obj = {eid: _section_for_elem(permanent_spec, eid)
                    for eid in sorted({int(s[0]) for s in sections})}
 
@@ -1380,11 +1529,13 @@ def solve_action_combinations_3d(
     for sec in sections:
         sec_obj = section_obj[int(sec[0])]
         permanent_states[sec] = [
-            _effect_state(sec_obj, base_res["final_beam"][sec], "G:base")
+            _effect_state(sec_obj, perm_beam[sec], "G:base")
         ]
     permanent_meta: list[dict[str, Any]] = [{
         "key": "G", "kind": "base", "state_id": "G:base",
-        "state_count": 1, "description": "基准模型永久作用",
+        "state_count": 1,
+        "description": ("施工阶段最终阶段累计永久作用" if staged
+                        else "基准模型永久作用"),
     }]
     for comp in norm_components:
         comp_spec = copy.deepcopy(base_spec)
@@ -1562,6 +1713,22 @@ def solve_action_combinations_3d(
             rk: env.to_dict() for rk, env in envs.items()
         }
 
+    if staged:
+        boundaries = [
+            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络）；温度、沉降、附加荷载、活载与追加永久分量在成桥线性结构上增量求解。",
+            "施工阶段基准仅支持固定线性阶段荷载与非 STAGEEVOL 等效预张拉；不含阶段徐变/收缩/龄期 TIME、阶段温差、索张拉/下料长度、阶段 CE 覆盖、非 BEAM、K0 或非线性；最终阶段须激活全部单元。",
+            "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
+            "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
+            "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+        ]
+    else:
+        boundaries = [
+            "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
+            "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
+            "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
+            "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
+        ]
+
     data = {
         "schema": ACTION_COMBINATION_SCHEMA,
         "schema_version": ACTION_COMBINATION_VERSION,
@@ -1573,15 +1740,16 @@ def solve_action_combinations_3d(
         "permanent_key": "G",
         "permanent_keys": permanent_keys,
         "permanent_components": permanent_meta,
+        "base_stages": base_info["stage_count"],
+        "stage_ids": list(base_info["stage_ids"]),
+        "base_permanent_source": ("staged_final_cumulative" if staged
+                                  else "single_stage_base"),
+        "variable_increment_basis": ("completed_structure_linear_elastic" if staged
+                                     else "single_stage_linear_elastic"),
         "rules": [r.key for r in rules],
         "rule_details": [_rule_dict(r) for r in rules],
         "component_scope": ["N", "Vy", "Vz", "T", "My", "Mz"],
-        "boundaries": [
-            "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
-            "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
-            "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
-            "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
-        ],
+        "boundaries": boundaries,
     }
     return ActionCombination3DResult(
         data=data, envelopes=envelopes,

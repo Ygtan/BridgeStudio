@@ -10,9 +10,12 @@
 ``LiveLoadAction2D``（``vehicle_action_states=``），此时不重算活载影响线，组合
 截面收敛到车辆状态覆盖的 BEAM 梁端，未覆盖截面不补零。
 
-边界：仅支持非施工阶段、``analysis='LINEAR'``、且不含 CABLE/STRUT 活动集的
-二维模型；规范组合系数由调用方以 ``CombinationRule`` 显式给出并写 basis，
-本模块不猜系数。
+边界：仅支持 ``analysis='LINEAR'``、且不含 CABLE/STRUT 活动集的二维模型。
+无阶段模型直接以基准永久荷载作 G；施工阶段模型可用固定线性阶段荷载与
+固定有效系数等效预张拉，取最终阶段累计 ``final_beam`` 作为 G，温度/沉降/
+活载/附加荷载/追加永久分量在成桥线性结构上增量求解。阶段徐变/收缩/龄期
+TIME、阶段支座增减、阶段温差、STAGEEVOL、索/非线性显式拒绝。规范组合
+系数由调用方以 ``CombinationRule`` 显式给出并写 basis，本模块不猜系数。
 """
 from __future__ import annotations
 
@@ -936,13 +939,70 @@ def _validate_case_ids(cases: Sequence[Any], label: str) -> None:
         raise ActionCombinationError(f"{label} 的 state_id 重复")
 
 
-def _validate_base_spec(spec: Any) -> None:
+def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
+    """校验施工阶段永久基准；允许固定线性阶段的荷载与等效预张拉历史。"""
+    stages = list(getattr(spec, "stages", []) or [])
+    if not stages:
+        return {"staged": False, "stage_count": 0, "stage_ids": []}
+    elem_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
+    loss_tables = getattr(spec, "prestress_losses", {}) or {}
+    active: set[int] = set()
+    seen_ids: set[int] = set()
+    for st in stages:
+        sid = int(getattr(st, "id", 0) or 0)
+        if sid <= 0 or sid in seen_ids:
+            raise ActionCombinationError(
+                f"施工阶段基准的阶段号必须为正且唯一：{sid!r}")
+        seen_ids.add(sid)
+        for raw in getattr(st, "activate", []) or []:
+            eid = int(raw)
+            if eid not in elem_ids:
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 激活了不存在的单元 {eid}")
+            active.add(eid)
+        for raw in getattr(st, "deactivate", []) or []:
+            eid = int(raw)
+            if eid not in elem_ids:
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 钝化了不存在的单元 {eid}")
+            active.discard(eid)
+        if getattr(st, "added_boundaries", None) or getattr(st, "removed_boundaries", None):
+            raise ActionCombinationError(
+                "施工阶段基准不支持阶段内增减支座（added/removed boundaries）；"
+                "请使用固定最终支座配置")
+        if (getattr(st, "creep_specs", None)
+                or getattr(st, "shrinkage_specs", None)
+                or float(getattr(st, "time", 0.0) or 0.0) > 0.0):
+            raise ActionCombinationError(
+                "施工阶段基准不支持阶段徐变/收缩/龄期 TIME；"
+                "仅支持固定线性阶段的荷载与固定有效系数等效预张拉历史")
+        if getattr(st, "temp_profiles", None):
+            raise ActionCombinationError(
+                "施工阶段基准含阶段温度梯度；请把温度放入 TemperatureAction2D，"
+                "避免与阶段永久基准重复计入")
+        for ps in getattr(st, "prestresses", []) or []:
+            lr = int(getattr(ps, "loss_ref", 0) or 0)
+            if lr and lr in loss_tables \
+                    and getattr(loss_tables[lr], "stage_evolve", False):
+                raise ActionCombinationError(
+                    "施工阶段基准不支持 STAGEEVOL 龄期演化预张拉；"
+                    "仅支持固定有效系数的阶段等效预张拉")
+    missing = sorted(elem_ids - active)
+    if missing:
+        raise ActionCombinationError(
+            "施工阶段基准的最终阶段必须激活全部单元；"
+            f"当前未激活 {missing[:8]}{'…' if len(missing) > 8 else ''}")
+    return {
+        "staged": True,
+        "stage_count": len(stages),
+        "stage_ids": [int(st.id) for st in stages],
+    }
+
+
+def _validate_base_spec(spec: Any) -> dict[str, Any]:
     if str(getattr(spec, "analysis", "")).upper() != "LINEAR":
         raise ActionCombinationError(
             "2D 命名作用编排目前只支持 analysis='LINEAR'；非线性不按线性叠加隔离作用")
-    if list(getattr(spec, "stages", []) or []):
-        raise ActionCombinationError(
-            "2D 命名作用编排目前只支持无施工阶段的线性静力模型；阶段模型请用既有阶段链")
     kinds = {int(t.id): _kind_value(t.kind) for t in getattr(spec, "elem_types", []) or []}
     bad = sorted({k for k in kinds.values() if k in ("CABLE", "STRUT")})
     if bad:
@@ -959,6 +1019,26 @@ def _validate_base_spec(spec: Any) -> None:
             raise ActionCombinationError(
                 "基准模型已有非零支座位移；请把支座沉降放入 SettlementAction2D，"
                 "以保证每个可变作用由零基准相对求解")
+    return _validate_staged_base_2d(spec)
+
+
+def _completion_base_2d(spec: Any) -> Any:
+    """为施工阶段基准构造成桥线性增量模型：无阶段、无永久荷载、无预张拉。"""
+    base = copy.deepcopy(spec)
+    base.stages = []
+    base.nodal_loads = []
+    base.elem_loads = []
+    base.self_weights = []
+    base.gravity = 0.0
+    base.prestresses = []
+    base.prestress_losses = {}
+    return _clean_base(base)
+
+
+def _zero_beam_result_2d(sections: Sequence[tuple[int, str]]) -> Any:
+    from types import SimpleNamespace
+    return SimpleNamespace(final_beam={
+        sec: {"N": 0.0, "My": 0.0, "Vz": 0.0} for sec in sections})
 
 
 def _clean_base(spec: Any) -> Any:
@@ -1168,13 +1248,16 @@ def solve_action_combinations_2d(
     求解。此时组合截面范围收敛到这些车辆状态覆盖的 BEAM 梁端，未覆盖截面不会
     被补零；多个覆盖作用必须给出相同的截面集合。``permanent_components`` 在
     永久基准模型之上追加独立永久作用分量，每个分量单独求差值并按规则中
-    ``permanent_coefficients`` 的逐分量系数参与组合。
+    ``permanent_coefficients`` 的逐分量系数参与组合。施工阶段基准只在原模型
+    上求一次最终阶段累计永久状态，后续作用与分量均在成桥线性零永久模型上
+    增量求解，结果记录 ``base_permanent_source='staged_final_cumulative'``。
     """
     from solve_2d import solve_2d
     import live_state_concurrent as lsc
     from temperature_gradient import apply_profile_to_bridge_spec
 
-    _validate_base_spec(permanent_spec)
+    base_info = _validate_base_spec(permanent_spec)
+    staged = bool(base_info.get("staged"))
     if not actions:
         raise ActionCombinationError("至少需要一个可变作用（如 LiveLoadAction2D）")
     if not rules:
@@ -1243,10 +1326,19 @@ def solve_action_combinations_2d(
         if missing:
             raise ActionCombinationError(
                 f"预计算车辆状态含基准模型中没有的 BEAM 梁端截面：{missing}")
-    base_spec = _clean_base(permanent_spec)
-    base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
-
-    sections = sorted(k for k in base_res.final_beam if int(k[0]) in beam_ids)
+    if staged:
+        # 阶段基准只解一次施工阶段正装，取最终阶段累计内力作为永久 G；
+        # 可变作用与追加永久分量在成桥线性结构（零永久荷载）上增量求解。
+        perm_res = _solve_variant(
+            permanent_spec, out / "permanent", "permanent", timeout)
+        base_spec = _completion_base_2d(permanent_spec)
+        perm_beam = perm_res.final_beam
+        sections = sorted(k for k in perm_beam if int(k[0]) in beam_ids)
+    else:
+        base_spec = _clean_base(permanent_spec)
+        base_res = _solve_variant(base_spec, out / "permanent", "permanent", timeout)
+        perm_beam = base_res.final_beam
+        sections = sorted(k for k in perm_beam if int(k[0]) in beam_ids)
     if not sections:
         raise ActionCombinationError("模型中没有任何可组合的 BEAM 单元")
     if vehicle_overrides:
@@ -1257,6 +1349,8 @@ def solve_action_combinations_2d(
         sections = sorted(s for s in sections if s in scope)
         if not sections:
             raise ActionCombinationError("预计算车辆状态未覆盖任何可组合的 BEAM 梁端")
+    if staged:
+        base_res = _zero_beam_result_2d(sections)
     section_obj = {eid: _section_for_elem(permanent_spec, eid)
                    for eid in sorted({int(s[0]) for s in sections})}
 
@@ -1264,11 +1358,13 @@ def solve_action_combinations_2d(
     for sec in sections:
         sec_obj = section_obj[int(sec[0])]
         permanent_states[sec] = [
-            _effect_state(sec_obj, base_res.final_beam[sec], "G:base")
+            _effect_state(sec_obj, perm_beam[sec], "G:base")
         ]
     permanent_meta: list[dict[str, Any]] = [{
         "key": "G", "kind": "base", "state_id": "G:base",
-        "state_count": 1, "description": "基准模型永久作用",
+        "state_count": 1,
+        "description": ("施工阶段最终阶段累计永久作用" if staged
+                        else "基准模型永久作用"),
     }]
     for comp in norm_components:
         comp_spec = copy.deepcopy(base_spec)
@@ -1442,6 +1538,12 @@ def solve_action_combinations_2d(
         "permanent_key": "G",
         "permanent_keys": permanent_keys,
         "permanent_components": permanent_meta,
+        "base_stages": base_info["stage_count"],
+        "stage_ids": list(base_info["stage_ids"]),
+        "base_permanent_source": ("staged_final_cumulative" if staged
+                                  else "single_stage_base"),
+        "variable_increment_basis": ("completed_structure_linear_elastic" if staged
+                                     else "single_stage_linear_elastic"),
         "rules": [r.key for r in rules],
     }
     return ActionCombinationResult(

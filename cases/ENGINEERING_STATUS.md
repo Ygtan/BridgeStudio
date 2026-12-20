@@ -5713,3 +5713,46 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      翘曲应力或规范设计验算；2D/旧三力文件继续可用，但 3D 命名作用组合
      不静默降级为三力；仍是单阶段一次成桥固定线性 BEAM，不宣称与 Midas
      移动荷载逐值对拍。
+
+143. **【阶段 2 第六十五批：施工阶段成桥态接入 2D/3D 命名作用组合（2026-12-20）】**
+
+     `action_combinations_2d.py` 新增 `_validate_staged_base_2d()` /
+     `_completion_base_2d()` / `_zero_beam_result_2d()`；
+     `action_combinations_3d.py` 的 `_validate_base_spec()` 改为返回基准信息
+     （`staged/stage_count/stage_ids`）并接受多阶段固定线性基准，新增
+     `_completion_base_3d()` / `_zero_beam_result_3d()`。无阶段/一次成桥单阶段
+     仍走既有单次基准，单阶段旧行为保持。
+
+     多阶段固定线性基准只解一次原阶段模型：2D 取最终阶段累计 `final_beam`
+     （N/My/Vz），3D 取最终阶段累计六分量 `final_beam`，3D 车辆目标响应取
+     最终阶段累计 `final_disp`，作为永久基准 G；温度、沉降、附加荷载、活载
+     与追加永久分量全部在成桥线性零永久模型（2D 无阶段零荷载、3D 单阶段
+     全激活零荷载）上增量求差，避免把施工阶段包络或半成品构型混入运营组合。
+     2D 允许固定线性阶段荷载与固定有效系数等效预张拉，3D 允许阶段
+     `Stage3D.prestress`（信息性 `tendons` 不参与求解）；多阶段最终阶段须
+     激活全部单元，显式拒绝阶段徐变/收缩/龄期 `TIME`、阶段支座增减
+     （2D added/removed boundaries）、阶段温差、`STAGEEVOL`、索张拉/无应力
+     长度、阶段 `CE` 常量覆盖、`CABLE/STRUT`、K0、非 BEAM 与非线性。
+
+     结果 JSON 新增 `base_stages`、`stage_ids`、`base_permanent_source`
+     （`staged_final_cumulative` / `single_stage_base`）与
+     `variable_increment_basis`（`completed_structure_linear_elastic` /
+     `single_stage_linear_elastic`）；`action_combination_report.py` 在表注与
+     计算书概要写入最终阶段累计基准，工程 JSON/CLI/Streamlit 主界面/3D 车辆
+     响应工程同源；报告仍只消费已算结果，不重新求解、不自动判定承载力或裂缝。
+
+     验证：新增 `cases/verify_staged_action_combinations.py` 本机 **21/21**、
+     无内核 CI **15/15**（2D/3D 阶段校验负例、2D/3D 替身确认最终累计 G 与
+     零成桥模型增量、2D/3D 阶段工程/CLI/UI 与车辆响应工程往返、真实 2D/3D
+     阶段最终累计、阶段等效预张拉进入 G、2D/3D 活载增量对拍）；
+     `cases/verify_action_combinations_2d.py` 28/28、
+     `cases/verify_action_combinations_3d.py` 本机 **32/32** / 离线 **21/21**、
+     `cases/verify_permanent_action_components.py` 34/34、2D/3D 组合报告 12/12
+     与 14/14、组合 UI 21/21、2D/3D 车辆组合 18/18 与 19/19、
+     `verify_live_state_concurrent.py` 21/21、2D 活载完整状态 10/10、多车道
+     并发 9/9、3D 梁格多车道 17/17、组合内核 24/24；能力矩阵新增施工阶段
+     成桥态行后 **425/425**。
+
+     边界：G 是最终阶段累计成桥状态，温度/沉降/活载等增量按成桥弹性刚度
+     线性叠加；不包含阶段时变徐变/收缩、阶段温度、截面形成、钢束—混凝土
+     逐阶段协同、规范设计验算或 Midas 逐值对拍。

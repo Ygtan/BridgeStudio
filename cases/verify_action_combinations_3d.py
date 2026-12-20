@@ -86,11 +86,10 @@ def make_actions(model):
 
 
 def offline_checks() -> None:
-    print("[1] 单阶段固定线性边界与拒绝条件")
+    print("[1] 固定线性边界与拒绝条件")
     base = make_model()
     errs: list[str] = []
     for label, fn, needle in [
-        ("多阶段", lambda: A3._validate_base_spec(make_model(staged=True)), "恰好 1 个"),
         ("基准含温度", lambda: A3._validate_base_spec(_with_temperature(base)), "温度"),
         ("基准含非零沉降", lambda: A3._validate_base_spec(_with_settlement(base)), "非零支座位移"),
         ("基准含单元荷载", lambda: A3._validate_base_spec(_with_elem_load(base)), "ELEMENT_LOAD"),
@@ -100,8 +99,26 @@ def offline_checks() -> None:
     ]:
         if not raises(fn, needle):
             errs.append(label)
-    check("多阶段/既有温度/非零沉降/单元荷载/非BEAM/徐变/K0 全部显式拒绝",
-          not errs, "缺失 " + "/".join(errs) if errs else "7/7")
+    check("既有温度/非零沉降/单元荷载/非BEAM/徐变/K0 全部显式拒绝",
+          not errs, "缺失 " + "/".join(errs) if errs else "6/6")
+
+    staged = make_model(staged=True)
+    staged_info = A3._validate_base_spec(staged)
+    bad_stage_specs = []
+    for mutate in (
+        lambda sp: setattr(sp.stages[1], "creep_dphi", 0.2),
+        lambda sp: setattr(sp.stages[1], "time", 28.0),
+        lambda sp: setattr(sp.stages[1], "ce_constants", {1: 0.01}),
+        lambda sp: setattr(sp.stages[-1], "deactivate",
+                           [sp.stages[-1].activate[-1]]),
+    ):
+        bad = copy.deepcopy(staged)
+        mutate(bad)
+        bad_stage_specs.append(raises(lambda b=bad: A3._validate_base_spec(b)))
+    check("施工阶段固定线性基准可接受；阶段徐变/龄期/CE 覆盖/最终未全激活拒绝",
+          staged_info.get("staged") is True
+          and staged_info.get("stage_count") == len(staged.stages)
+          and all(bad_stage_specs), str(bad_stage_specs))
 
     rule = CombinationRule("R", "测试", 1.2, 1.0, {"Q": 1.4}, "显式测试")
     act = A3.LiveLoadAction3D("Q")
@@ -191,6 +208,8 @@ def offline_checks() -> None:
             return needle in str(exc)
         return False
 
+    bad_stage_model = make_model(staged=True)
+    bad_stage_model.stages[1].creep_dphi = 0.2
     negs = [
         bad_project(lambda o: o.__setitem__("schema", "bad"), "不是"),
         bad_project(lambda o: o.__setitem__("schema_version", 2), "版本"),
@@ -209,9 +228,10 @@ def offline_checks() -> None:
         bad_project(lambda o: o["rules"][0]["variable_coefficients"].pop("L"), "不匹配"),
         bad_project(lambda o: o["rules"].append(copy.deepcopy(o["rules"][0])), "重复"),
         bad_project(lambda o: o.__setitem__(
-            "permanent_spec", make_model(staged=True).model_dump(mode="json")), "恰好 1 个"),
+            "permanent_spec", bad_stage_model.model_dump(mode="json")),
+            "徐变/龄期"),
     ]
-    check("错误 schema/版本/字段/作用/温度/沉降/荷载/活载/规则/多阶段均拒绝",
+    check("错误 schema/版本/字段/作用/温度/沉降/荷载/活载/规则/非法阶段均拒绝",
           all(negs), f"{sum(negs)}/{len(negs)}")
 
     ser_bad: list[bool] = []

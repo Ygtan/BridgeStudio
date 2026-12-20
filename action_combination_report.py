@@ -182,6 +182,12 @@ def action_combination_tables(
             "活载 impact_mode=exclude 表示已逐车道去除冲击，供频遇/准永久组合使用；"
             "预计算车辆作用保留已算工况/分组与车头位置状态 ID，不补零未覆盖截面。"),
     }
+    if data.get("base_permanent_source") == "staged_final_cumulative":
+        action_table["note"] += (
+            f" 永久基准 G 取自施工阶段最终阶段累计成桥内力"
+            f"（{data.get('base_stages')} 个阶段，阶段 {data.get('stage_ids')}；"
+            "未使用施工阶段包络）；温度/沉降/附加荷载/活载与追加永久分量在"
+            "成桥线性结构上增量求解。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
@@ -302,6 +308,10 @@ def build_action_combination_document(
          if data.get("concurrent_states") else "否"),
         ("结果指纹", fp),
     ]
+    if data.get("base_permanent_source") == "staged_final_cumulative":
+        meta.insert(2, (
+            "永久基准",
+            f"施工阶段最终累计（{data.get('base_stages')} 阶段，未用阶段包络）"))
     blocks: list[dict[str, Any]] = [
         {"type": "h1", "text": "计算概要"},
         {"type": "p", "text": (

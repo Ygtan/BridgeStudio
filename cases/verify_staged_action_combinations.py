@@ -1,0 +1,566 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""阶段 2 第六十五批：施工阶段成桥态接入 2D/3D 命名作用组合守卫。
+
+离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
+温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
+本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解与直接静力对拍；无内核 SKIP。
+"""
+from __future__ import annotations
+
+import copy
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from console_utf8 import setup_console  # noqa: E402
+
+setup_console()
+
+import action_combination_report as ACR  # noqa: E402
+import action_combinations_2d as A2  # noqa: E402
+import action_combinations_3d as A3  # noqa: E402
+import ui_action_combinations as UI  # noqa: E402
+from bridge_spec import (NodalLoadDef, PrestressLoss2D, StageBoundaryDef,  # noqa: E402
+                         StagePrestressDef, _dof_set, build_beam_bridge)
+from grillage_3d import build_box_grillage_3d  # noqa: E402
+from load_combination import (CombinationRule, EffectState,  # noqa: E402
+                              verify_controlling_state)
+from model_spec_3d import NodalLoad3D  # noqa: E402
+
+CHECKS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    CHECKS.append((name, bool(ok), detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+
+
+def raises(fn, exc=Exception, contains: str = "") -> bool:
+    try:
+        fn()
+    except exc as err:
+        return (contains in str(err)) if contains else True
+    return False
+
+
+def close(a: float, b: float, rel: float = 1e-9, abs_tol: float = 1e-9) -> bool:
+    return abs(float(a) - float(b)) <= max(abs_tol, rel * max(abs(float(a)), abs(float(b))))
+
+
+def _beam_sections_2d(spec) -> list[tuple[int, str]]:
+    kinds = {int(t.id): str(getattr(t.kind, "value", t.kind)).upper()
+             for t in spec.elem_types}
+    return sorted((int(e.id), end) for e in spec.elements
+                  if kinds.get(int(e.type_id)) == "BEAM" for end in ("i", "j"))
+
+
+def _beam_sections_3d(spec) -> list[tuple[int, str]]:
+    kinds = {int(t.id): str(getattr(t.kind, "value", t.kind)).upper()
+             for t in spec.etypes}
+    return sorted((int(e.id), end) for e in spec.elements
+                  if kinds.get(int(e.etype)) == "BEAM" for end in ("i", "j"))
+
+
+def _staged_2d_model():
+    return build_beam_bridge(
+        span=10.0, n_spans=2, n_elem=2, udl_kN=10.0, gravity=0.0,
+        staged=True, lane=False)
+
+
+def _staged_3d_model():
+    return build_box_grillage_3d(
+        spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
+        q_deck=10e3, staged=True, lane_code="JTG_D60",
+        lane_ys=(-3.0, 3.0), lane_impacts=(1.25, 1.25))
+
+
+def _free_node_2d(spec) -> int:
+    supports = {int(b.node) for b in spec.boundaries if 2 in _dof_set(b.dofs)}
+    return next(int(n.id) for n in spec.nodes if int(n.id) not in supports)
+
+
+def group_validation() -> None:
+    print("\n[1] 2D/3D 施工阶段基准校验与成桥增量模型（离线）")
+    spec2 = _staged_2d_model()
+    info2 = A2._validate_base_spec(spec2)
+    comp2 = A2._completion_base_2d(spec2)
+    check("2D 施工阶段固定线性基准可接受并构造零永久无阶段成桥模型",
+          info2.get("staged") is True
+          and info2.get("stage_count") == len(spec2.stages)
+          and info2.get("stage_ids") == [int(s.id) for s in spec2.stages]
+          and comp2.stages == [] and comp2.nodal_loads == []
+          and comp2.elem_loads == [] and comp2.self_weights == []
+          and comp2.prestresses == [] and comp2.lanes == []
+          and float(comp2.gravity) == 0.0)
+
+    bad_time = copy.deepcopy(spec2)
+    bad_time.stages[0].time = 1.0
+    bad_bound = copy.deepcopy(spec2)
+    bad_bound.stages[0].added_boundaries = [StageBoundaryDef(node=1, dofs="2")]
+    bad_deact = copy.deepcopy(spec2)
+    bad_deact.stages[-1].deactivate = [bad_deact.stages[-1].activate[-1]]
+    bad_temp = copy.deepcopy(spec2)
+    bad_temp.stages[0].temp_profiles = [object()]
+    bad_evolve = copy.deepcopy(spec2)
+    bad_evolve.prestress_losses = {1: PrestressLoss2D(
+        sigma_con=1.3e9, c2d=1, final_effective=True, stage_evolve=True)}
+    bad_evolve.stages[0].prestresses = [StagePrestressDef(
+        elems=[1], P=1.0e6, loss_ref=1)]
+    rej2 = [
+        raises(lambda s=bad_time: A2._validate_base_spec(s), A2.ActionCombinationError, "徐变/收缩/龄期"),
+        raises(lambda s=bad_bound: A2._validate_base_spec(s), A2.ActionCombinationError, "支座"),
+        raises(lambda s=bad_deact: A2._validate_base_spec(s), A2.ActionCombinationError, "最终阶段必须激活全部单元"),
+        raises(lambda s=bad_temp: A2._validate_base_spec(s), A2.ActionCombinationError, "温度"),
+        raises(lambda s=bad_evolve: A2._validate_base_spec(s), A2.ActionCombinationError, "STAGEEVOL"),
+    ]
+    check("2D 阶段龄期/阶段支座增减/最终未全激活/阶段温差/STAGEEVOL 全部拒绝",
+          all(rej2), str(rej2))
+
+    model3 = _staged_3d_model()
+    info3 = A3._validate_base_spec(model3)
+    comp3 = A3._completion_base_3d(model3)
+    all_ids3 = {int(e.id) for e in model3.elements}
+    check("3D 施工阶段固定线性基准可接受并构造单阶段全激活零荷载成桥模型",
+          info3.get("staged") is True
+          and info3.get("stage_count") == len(model3.stages)
+          and info3.get("stage_ids") == [int(s.id) for s in model3.stages]
+          and len(comp3.stages) == 1
+          and set(comp3.stages[0].activate) == all_ids3
+          and comp3.stages[0].loads == [] and comp3.stages[0].prestress == []
+          and comp3.loads == [] and comp3.elem_loads == []
+          and comp3.self_weights == [] and comp3.lanes == []
+          and tuple(float(x) for x in comp3.gravity) == (0.0, 0.0, 0.0)
+          and float(comp3.creep_phi) == 0.0)
+
+    model3p = build_box_grillage_3d(
+        spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
+        q_deck=10e3, staged=True, stage_tension_kN=1000.0,
+        stage_tension_e=-0.5, stage_tension_s=0.2, lane_code="JTG_D60",
+        lane_ys=(-3.0, 3.0), lane_impacts=(1.25, 1.25))
+    info3p = A3._validate_base_spec(model3p)
+    comp3p = A3._completion_base_3d(model3p)
+    check("3D 阶段基准允许固定有效系数等效预张拉并忽略信息性 tendons",
+          info3p.get("staged") is True
+          and len(getattr(model3p, "tendons", []) or []) > 0
+          and len(comp3p.tendons) == 0 and len(comp3p.stages) == 1
+          and comp3p.stages[0].prestress == [])
+
+    bads = []
+    for mutate, needle in (
+        (lambda m: setattr(m.stages[1], "time", 28.0), "徐变/龄期"),
+        (lambda m: setattr(m.stages[1], "creep_dphi", 0.2), "徐变/龄期"),
+        (lambda m: setattr(m.stages[1], "ce_constants", {1: 0.01}), "CE"),
+        (lambda m: setattr(m.stages[1], "tensions", {1: 1000.0}), "索张拉"),
+        (lambda m: setattr(m.stages[1], "temp_profiles", [object()]), "温度"),
+        (lambda m: setattr(m.stages[-1], "deactivate",
+                           [m.stages[-1].activate[-1]]), "最终阶段必须激活全部单元"),
+    ):
+        badm = copy.deepcopy(model3)
+        mutate(badm)
+        bads.append(raises(lambda b=badm: A3._validate_base_spec(b),
+                           A3.ActionCombination3DError, needle))
+    check("3D 阶段龄期/徐变/CE 覆盖/索张拉/阶段温差/最终未全激活全部拒绝",
+          all(bads), str(bads))
+
+
+def group_2d_fake() -> None:
+    print("\n[2] 2D 阶段成桥基准：G=最终阶段累计，动作在成桥零模型增量（替身）")
+    spec = _staged_2d_model()
+    secs = _beam_sections_2d(spec)
+    node = _free_node_2d(spec)
+    comp = A2.PermanentLoadComponent2D(
+        "G_pav", (NodalLoadDef(node=node, dof=2, value=-1000.0),),
+        description="铺装")
+    act = A2.LoadDeltaAction2D("P", (
+        A2.LoadDeltaCase2D("P1", nodal_loads=(
+            NodalLoadDef(node=node, dof=2, value=-500.0),)),))
+    rule = CombinationRule(
+        "ULS", "阶段基准组合", 1.2, 1.0, {"P": 1.4}, "阶段基准测试",
+        permanent_coefficients={"G": (1.2, 1.0), "G_pav": (1.4, 1.0)})
+    seen: list[tuple[int, int, int, float]] = []
+
+    def fake_solve(sp, out_dir, stem, timeout):
+        del out_dir, stem, timeout
+        seen.append((len(sp.stages), len(sp.nodal_loads), len(sp.elem_loads),
+                     float(sp.gravity)))
+        if len(sp.stages) > 1:
+            return SimpleNamespace(final_beam={
+                sec: {"N": 10.0, "My": 100.0, "Vz": 50.0} for sec in secs})
+        vals = {sec: {"N": 0.0, "My": 0.0, "Vz": 0.0} for sec in secs}
+        for ld in sp.nodal_loads:
+            v = float(ld.value)
+            delta = ({"N": 5.0, "My": 20.0, "Vz": 10.0}
+                     if abs(v + 1000.0) < 1e-9 else
+                     {"N": 2.0, "My": 6.0, "Vz": -1.0}
+                     if abs(v + 500.0) < 1e-9 else None)
+            if delta:
+                for sec in secs:
+                    for c, dv in delta.items():
+                        vals[sec][c] += dv
+        return SimpleNamespace(final_beam=vals)
+
+    orig = A2._solve_variant
+    try:
+        A2._solve_variant = fake_solve
+        with tempfile.TemporaryDirectory(prefix="bs_staged2d_") as td:
+            res = A2.solve_action_combinations_2d(
+                spec, [act], [rule], Path(td) / "work",
+                permanent_components=[comp])
+            seen_first = list(seen)
+            project = A2.action_project_to_dict(
+                spec, [act], [rule], permanent_components=[comp])
+            bundle = A2.load_action_project_2d_bundle(project)
+            run_res = A2.run_action_project_2d(project, Path(td) / "run")
+            ui_payload = {"actions": project["actions"], "rules": project["rules"],
+                          "permanent_components": project["permanent_components"]}
+            ui_res = UI.run_from_ui(spec, ui_payload, "2d", Path(td) / "ui")
+    finally:
+        A2._solve_variant = orig
+
+    sec = secs[0]
+    env = res.envelopes[sec]["ULS"]
+    check("2D 阶段 G 取最终累计而非成桥零模型，追加永久分量与可变作用为增量",
+          res.permanent_states[sec][0].components["My"] == 100.0
+          and res.permanent_states[sec][1].components["My"] == 20.0
+          and res.action_states["P"][sec][0].components["Vz"] == -1.0
+          and close(env.max_values["N"], 21.8)
+          and close(env.min_values["N"], 17.8)
+          and close(env.max_values["My"], 156.4)
+          and close(env.max_values["Vz"], 72.6)
+          and close(env.min_values["Vz"], 58.6))
+    check("2D 阶段基准仅解一次原阶段模型，后续变体均在零阶段零永久模型上求解",
+          len(seen_first) == 3 and seen_first[0][0] == 2
+          and all(x[0] == 0 for x in seen_first[1:])
+          and all(x[3] == 0.0 for x in seen_first)
+          and seen_first[1][1] == 1 and seen_first[2][1] == 1,
+          str(seen_first))
+    check("2D 阶段组合元数据与同源计算书标注最终累计基准",
+          res.data.get("base_stages") == 2
+          and res.data.get("stage_ids") == [int(s.id) for s in spec.stages]
+          and res.data.get("base_permanent_source") == "staged_final_cumulative"
+          and res.data.get("variable_increment_basis") == "completed_structure_linear_elastic"
+          and "施工阶段最终阶段累计成桥内力" in ACR.action_combination_tables(res)[
+              "action_states_table"]["note"])
+    check("2D 阶段工程 JSON/run/主界面保留阶段模型并输出同源阶段元数据",
+          len(bundle.spec.stages) == len(spec.stages)
+          and run_res.data.get("base_permanent_source") == "staged_final_cumulative"
+          and ui_res.data.get("base_permanent_source") == "staged_final_cumulative"
+          and ui_res.data.get("base_stages") == len(spec.stages))
+
+
+def group_3d_fake() -> None:
+    print("\n[3] 3D 阶段成桥基准：六分量 G、增量动作与车辆目标响应（替身）")
+    model = _staged_3d_model()
+    secs = _beam_sections_3d(model)
+    node = min(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
+    comp = A3.PermanentLoadComponent3D(
+        "G_pav", (NodalLoad3D(node=node.id, dof=3, value=-1000.0),), "铺装")
+    act = A3.LoadDeltaAction3D("P", (
+        A3.NodalLoadCase3D("P1", (NodalLoad3D(node=node.id, dof=3, value=-500.0),)),))
+    rule = CombinationRule(
+        "ULS", "阶段基准组合", 1.2, 1.0, {"P": 1.4}, "阶段基准测试",
+        permanent_coefficients={"G": (1.2, 1.0), "G_pav": (1.4, 1.0)})
+    seen: list[tuple[int, int, int]] = []
+
+    def fake_solve(sp, out_dir, stem, timeout):
+        del out_dir, stem, timeout
+        seen.append((len(sp.stages), len(sp.stages[0].loads),
+                     len(sp.stages[0].prestress)))
+        if len(sp.stages) > 1:
+            return {"final_beam": {
+                sec: {"N": 10.0, "Vy": 5.0, "Vz": 20.0, "T": 3.0,
+                      "My": 100.0, "Mz": 40.0} for sec in secs}}
+        vals = {sec: {"N": 0.0, "Vy": 0.0, "Vz": 0.0, "T": 0.0,
+                      "My": 0.0, "Mz": 0.0} for sec in secs}
+        loads = sp.stages[0].loads
+        if any(abs(float(ld.value) + 1000.0) < 1e-9 for ld in loads):
+            delta = {"N": 1.0, "Vy": 2.0, "Vz": 4.0, "T": 1.0,
+                     "My": 20.0, "Mz": 5.0}
+            for sec in secs:
+                for c, dv in delta.items():
+                    vals[sec][c] += dv
+        if any(abs(float(ld.value) + 500.0) < 1e-9 for ld in loads):
+            delta = {"N": 2.0, "Vy": 1.0, "Vz": -2.0, "T": -1.0,
+                     "My": 6.0, "Mz": 3.0}
+            for sec in secs:
+                for c, dv in delta.items():
+                    vals[sec][c] += dv
+        return {"final_beam": vals}
+
+    orig = A3._solve_variant
+    try:
+        A3._solve_variant = fake_solve
+        with tempfile.TemporaryDirectory(prefix="bs_staged3d_") as td:
+            res = A3.solve_action_combinations_3d(
+                model, [act], [rule], Path(td) / "work",
+                permanent_components=[comp])
+            seen_first = list(seen)
+            project = A3.action_project_to_dict(
+                model, [act], [rule], permanent_components=[comp])
+            bundle = A3.load_action_project_3d_bundle(project)
+            run_res = A3.run_action_project_3d(project, Path(td) / "run")
+            ui_payload = {"actions": project["actions"], "rules": project["rules"],
+                          "permanent_components": project["permanent_components"]}
+            ui_res = UI.run_from_ui(model, ui_payload, "3d", Path(td) / "ui")
+    finally:
+        A3._solve_variant = orig
+
+    sec = secs[0]
+    env = res.envelopes[sec]["ULS"]
+    check("3D 阶段 G 为最终累计六分量，追加永久分量与可变作用为成桥增量",
+          res.permanent_states[sec][0].components["Vy"] == 5.0
+          and res.permanent_states[sec][0].components["Mz"] == 40.0
+          and res.permanent_states[sec][1].components["Vy"] == 2.0
+          and res.action_states["P"][sec][0].components["T"] == -1.0
+          and close(env.max_values["N"], 1.2 * 10 + 1.4 * 1 + 1.4 * 2)
+          and close(env.max_values["Vy"], 1.2 * 5 + 1.4 * 2 + 1.4 * 1)
+          and close(env.max_values["Mz"], 1.2 * 40 + 1.4 * 5 + 1.4 * 3)
+          and env.max_states["My"]["G"] == "G:base"
+          and env.max_states["My"]["G_pav"] == "G_pav:base"
+          and env.max_states["My"]["P"] == "P1")
+    check("3D 阶段组合元数据/六分量范围/计算书概要标注最终累计基准",
+          res.data.get("base_stages") == 3
+          and res.data.get("base_permanent_source") == "staged_final_cumulative"
+          and res.data.get("component_scope") == ["N", "Vy", "Vz", "T", "My", "Mz"]
+          and len(seen_first) == 3 and seen_first[0][0] == 3
+          and seen_first[0][1] >= 3
+          and all(x[0] == 1 and x[1] == 1 and x[2] == 0
+                  for x in seen_first[1:]),
+          str(seen_first))
+    rep = ACR.build_action_combination_document(res)
+    check("3D 阶段基准计算书概要写入永久基准来源且不重新求解",
+          dict(rep.meta).get("永久基准") == "施工阶段最终累计（3 阶段，未用阶段包络）"
+          and "施工阶段最终阶段累计成桥内力" in ACR.action_combination_tables(res)[
+              "action_states_table"]["note"])
+    check("3D 阶段工程 JSON/run/主界面保留阶段模型并输出同源阶段元数据",
+          len(bundle.spec.stages) == len(model.stages)
+          and run_res.data.get("base_permanent_source") == "staged_final_cumulative"
+          and ui_res.data.get("base_permanent_source") == "staged_final_cumulative"
+          and ui_res.data.get("base_stages") == len(model.stages))
+
+    # 3D 车辆目标响应组合同口径：G 取阶段最终位移，车辆/静态增量在成桥零模型上求差。
+    near = sorted(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)[:2]
+    targets = [int(n.id) for n in near]
+    comps = [f"T{n}_3" for n in targets]
+    cmap = {f"T{n}_3": {"component": f"T{n}_3", "label": f"目标{n}",
+                         "node": int(n), "dof": 3} for n in targets}
+    scan = {
+        "case": "CAR_A", "status": "ok", "simultaneous_positions": True,
+        "components": comps, "component_map": cmap,
+        "tracer": [[0.0, 1.0, 2.0], [1.0, 3.0, 4.0]], "x_positions": [0.0, 1.0],
+    }
+    vr = SimpleNamespace(surface_vehicle={"status": "ok", "state_scans": [scan]})
+    vehicle = A3.vehicle_scan_action_3d(vr, key="Q", impact_mode="exclude")
+    act_p = A3.LoadDeltaAction3D("P", (
+        A3.NodalLoadCase3D("P1", (NodalLoad3D(node=targets[0], dof=3, value=-500.0),)),))
+    rule_r = CombinationRule("ULS", "响应阶段", 1.2, 1.0, {"Q": 1.4, "P": 1.0}, "阶段响应")
+    vr_project = A3.vehicle_response_project_to_dict(
+        model, [vehicle, act_p], [rule_r])
+    vr_bundle = A3.load_vehicle_response_project_3d_bundle(vr_project)
+    check("3D 阶段车辆目标响应工程 JSON 往返保留施工阶段模型",
+          len(vr_bundle.spec.stages) == len(model.stages)
+          and len(vr_bundle.actions) == 2
+          and vr_bundle.rules[0].variable_coefficients == {"Q": 1.4, "P": 1.0})
+
+    def fake_resp(sp, out_dir, stem, timeout):
+        del out_dir, stem, timeout
+        if len(sp.stages) > 1:
+            fd = {(targets[0], 3): -10.0, (targets[1], 3): -20.0}
+        else:
+            fd = {(targets[0], 3): 0.0, (targets[1], 3): 0.0}
+            loads = sp.stages[0].loads
+            if any(abs(float(ld.value) + 500.0) < 1e-9 for ld in loads):
+                fd[(targets[0], 3)] = -0.5
+                fd[(targets[1], 3)] = -0.25
+        return {"final_disp": fd}
+
+    orig = A3._solve_variant
+    try:
+        A3._solve_variant = fake_resp
+        with tempfile.TemporaryDirectory(prefix="bs_stagedresp_") as td:
+            combo = A3.combine_vehicle_response_actions_3d(
+                model, [vehicle, act_p], [rule_r], Path(td) / "work")
+    finally:
+        A3._solve_variant = orig
+
+    c0 = f"T{targets[0]}_3"
+    env_r = combo.envelopes["ULS"]
+    check("3D 车辆目标响应阶段基准：G=最终位移，P 为成桥增量且可回算",
+          combo.permanent_state.components[c0] == -10.0
+          and combo.action_states["P"][0].components[c0] == -0.5
+          and close(verify_controlling_state(
+              env_r, c0, "max",
+              {k: [v] for k, v in combo.permanent_states.items()},
+              {k: combo.action_states[k] for k in ("Q", "P")}),
+              env_r.max_values[c0])
+          and combo.permanent_state.components[c0] == -10.0
+          and combo.data.get("base_permanent_source") == "staged_final_cumulative")
+
+
+def group_real_kernels() -> None:
+    print("\n[4] 真实 FEM-Eigen 2D/3D 阶段基准 → 最终累计 G → 增量动作对拍")
+    from solve_2d import solve_2d, static_solver_available
+    if not static_solver_available():
+        print("  SKIP 真实 2D 阶段组合（缺 example_stage.exe / example_mixed.exe）")
+    else:
+        spec = _staged_2d_model()
+        node = _free_node_2d(spec)
+        act = A2.LoadDeltaAction2D("P", (
+            A2.LoadDeltaCase2D("P1", nodal_loads=(
+                NodalLoadDef(node=node, dof=2, value=-2000.0),)),))
+        rule = CombinationRule(
+            "ULS", "真实2D阶段", 1.2, 1.0, {"P": 1.4}, "阶段基准真跑")
+        with tempfile.TemporaryDirectory(prefix="bs_staged2d_live_") as td:
+            tmp = Path(td)
+            res = A2.solve_action_combinations_2d(spec, [act], [rule], tmp / "res")
+            sec = sorted(res.envelopes)[0]
+            g_res = solve_2d(spec, out_dir=tmp / "g", dat_name="g.dat")
+            comp_spec = A2._completion_base_2d(spec)
+            comp_spec.nodal_loads.extend(act.cases[0].nodal_loads)
+            v_res = solve_2d(comp_spec, out_dir=tmp / "v", dat_name="v.dat")
+            g = g_res.final_beam[sec]
+            v = v_res.final_beam[sec]
+            env = res.envelopes[sec]["ULS"]
+            ok_g = all(close(res.permanent_states[sec][0].components[c], g[c], 1e-5, 1e-3)
+                       for c in ("N", "My", "Vz"))
+            ok_v = all(close(res.action_states["P"][sec][0].components[c], v[c], 1e-5, 1e-3)
+                       for c in ("N", "My", "Vz"))
+            ok_env = all(
+                close(env.max_values[c], max(1.2 * g[c] + 1.4 * v[c],
+                                             1.0 * g[c] + 1.4 * v[c]), 1e-5, 2e-2)
+                and close(env.min_values[c], min(1.2 * g[c] + 1.4 * v[c],
+                                                 1.0 * g[c] + 1.4 * v[c]), 1e-5, 2e-2)
+                for c in ("N", "My", "Vz"))
+            check("真实 2D 阶段 G=阶段最终累计、P=成桥增量且包络闭式一致",
+                  ok_g and ok_v and ok_env,
+                  f"G={g} P={v} env={env.max_values}")
+
+            spec_p = build_beam_bridge(
+                span=10.0, n_spans=2, n_elem=2, udl_kN=10.0, gravity=0.0,
+                staged=True, stage_tension_kN=1000.0, stage_tension_e=-0.3,
+                lane=False)
+            node_p = _free_node_2d(spec_p)
+            act_p = A2.LoadDeltaAction2D("P", (
+                A2.LoadDeltaCase2D("P1", nodal_loads=(
+                    NodalLoadDef(node=node_p, dof=2, value=-100.0),)),))
+            rule_p = CombinationRule(
+                "ULS", "真实2D预张拉", 1.2, 1.0, {"P": 1.4}, "阶段预张拉真跑")
+            res_p = A2.solve_action_combinations_2d(
+                spec_p, [act_p], [rule_p], tmp / "resp")
+            sec_p = sorted(res_p.envelopes)[0]
+            g_p = solve_2d(spec_p, out_dir=tmp / "gp", dat_name="gp.dat").final_beam[sec_p]
+            check("真实 2D 阶段等效预张拉进入最终累计 G",
+                  abs(g_p["N"]) > 1.0
+                  and all(close(res_p.permanent_states[sec_p][0].components[c],
+                                g_p[c], 1e-5, 1e-3) for c in ("N", "My", "Vz")))
+
+            spec_l = build_beam_bridge(
+                span=10.0, n_spans=2, n_elem=2, udl_kN=10.0, gravity=0.0,
+                staged=True, lane=True)
+            rule_l = CombinationRule(
+                "Q", "真实2D阶段活载", 1.2, 1.0, {"Q": 1.4}, "阶段活载真跑")
+            res_l = A2.solve_action_combinations_2d(
+                spec_l, [A2.LiveLoadAction2D("Q", impact_mode="exclude")],
+                [rule_l], tmp / "resl")
+            sec_l = sorted(res_l.envelopes)[0]
+            g_l = solve_2d(spec_l, out_dir=tmp / "gl", dat_name="gl.dat").final_beam[sec_l]
+            check("真实 2D 阶段基准支持成桥线性活载完整状态增量",
+                  len(res_l.action_states["Q"][sec_l]) > 0
+                  and all(close(res_l.permanent_states[sec_l][0].components[c],
+                                g_l[c], 1e-5, 1e-3) for c in ("N", "My", "Vz"))
+                  and res_l.data.get("base_permanent_source") == "staged_final_cumulative")
+
+    import fem_eigen_3d
+    if not fem_eigen_3d.fem_eigen_3d_available():
+        print("  SKIP 真实 3D 阶段组合（缺 example_3d_grillage.exe）")
+    else:
+        model = _staged_3d_model()
+        node = min(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
+        act = A3.LoadDeltaAction3D("P", (
+            A3.NodalLoadCase3D("P1", (NodalLoad3D(node=node.id, dof=3, value=-10e3),)),))
+        rule = CombinationRule(
+            "ULS", "真实3D阶段", 1.2, 1.0, {"P": 1.4}, "阶段基准真跑")
+        with tempfile.TemporaryDirectory(prefix="bs_staged3d_live_") as td:
+            tmp = Path(td)
+            res = A3.solve_action_combinations_3d(model, [act], [rule], tmp / "res")
+            sec = sorted(res.envelopes)[0]
+            g_res = A3._solve_variant(model, tmp / "g", "g", 120.0)
+            comp_spec = A3._completion_base_3d(model)
+            A3._add_nodal_loads(comp_spec, act.cases[0].nodal_loads)
+            v_res = A3._solve_variant(comp_spec, tmp / "v", "v", 120.0)
+            g = g_res["final_beam"][sec]
+            v = v_res["final_beam"][sec]
+            env = res.envelopes[sec]["ULS"]
+            ok_g = all(close(res.permanent_states[sec][0].components[c], g[c], 1e-5, 1e-2)
+                       for c in ("N", "Vy", "Vz", "T", "My", "Mz"))
+            ok_v = all(close(res.action_states["P"][sec][0].components[c], v[c], 1e-5, 1e-2)
+                       for c in ("N", "Vy", "Vz", "T", "My", "Mz"))
+            ok_env = all(
+                close(env.max_values[c], max(1.2 * g[c] + 1.4 * v[c],
+                                             1.0 * g[c] + 1.4 * v[c]), 1e-5, 5e-2)
+                and close(env.min_values[c], min(1.2 * g[c] + 1.4 * v[c],
+                                                 1.0 * g[c] + 1.4 * v[c]), 1e-5, 5e-2)
+                for c in ("N", "Vy", "Vz", "T", "My", "Mz"))
+            check("真实 3D 阶段 G=最终累计六分量、P=成桥增量且包络闭式一致",
+                  ok_g and ok_v and ok_env,
+                  f"sec={sec}")
+
+            # 阶段基准上的真实六分量活载路径（成桥单阶段零荷载模型）。
+            rule_q = CombinationRule(
+                "Q", "阶段活载", 0.0, 0.0, {"Q": 1.0}, "阶段基准活载真跑")
+            rx = A3.solve_action_combinations_3d(
+                model, [A3.LiveLoadAction3D("Q", impact_mode="exclude",
+                                            joint_lane_ids=None)],
+                [rule_q], tmp / "live", max_states=200_000)
+            q_states = rx.action_states["Q"][sec]
+            check("真实 3D 阶段基准支持成桥线性模型六分量活载增量",
+                  len(q_states) == 2 * 9 * 2
+                  and {"N", "Vy", "Vz", "T", "My", "Mz"} <= set(q_states[0].components)
+                  and rx.data.get("base_permanent_source") == "staged_final_cumulative")
+
+    if fem_eigen_3d.fem_eigen_3d_available():
+        model_p = build_box_grillage_3d(
+            spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
+            q_deck=10e3, staged=True, stage_tension_kN=1000.0,
+            stage_tension_e=-0.5, stage_tension_s=0.2,
+            lane_code="JTG_D60", lane_ys=(-3.0, 3.0),
+            lane_impacts=(1.25, 1.25))
+        node_p = min(model_p.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
+        act_p = A3.LoadDeltaAction3D("P", (
+            A3.NodalLoadCase3D("P1", (
+                NodalLoad3D(node=node_p.id, dof=3, value=-10e3),)),))
+        rule_p = CombinationRule(
+            "ULS", "真实3D预张拉", 1.2, 1.0, {"P": 1.4}, "阶段预张拉真跑")
+        with tempfile.TemporaryDirectory(prefix="bs_staged3d_pre_") as td:
+            tmp = Path(td)
+            res_p = A3.solve_action_combinations_3d(
+                model_p, [act_p], [rule_p], tmp / "resp")
+            sec_p = sorted(res_p.envelopes)[0]
+            g_p = A3._solve_variant(model_p, tmp / "gp", "gp", 120.0)[
+                "final_beam"][sec_p]
+            check("真实 3D 阶段等效预张拉进入最终六分量 G",
+                  abs(g_p["N"]) > 1.0
+                  and all(close(res_p.permanent_states[sec_p][0].components[c],
+                                g_p[c], 1e-5, 1e-2)
+                          for c in ("N", "Vy", "Vz", "T", "My", "Mz")))
+
+
+def main() -> int:
+    group_validation()
+    group_2d_fake()
+    group_3d_fake()
+    group_real_kernels()
+    bad = [n for n, ok, _ in CHECKS if not ok]
+    print(f"\n{len(CHECKS) - len(bad)}/{len(CHECKS)} 通过")
+    if bad:
+        print("失败项：" + "、".join(bad))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
