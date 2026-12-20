@@ -29,7 +29,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "2D 命名作用完整状态组合计算书",
         "kind": "2d_action_combination",
         "boundaries": [
-            "当前为 2D 线性固定刚度命名作用模型；施工阶段、非线性、含 CABLE/STRUT 活动集不适用。",
+            "当前为 2D 线性固定刚度命名作用模型（无阶段或固定线性施工阶段）；非线性、含 CABLE/STRUT 活动集不适用。",
             "组合系数与规范依据以规则 basis 为准；规则模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ],
@@ -38,7 +38,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "3D 命名作用完整状态组合计算书",
         "kind": "3d_action_combination",
         "boundaries": [
-            "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
+            "当前为 3D 固定线性 BEAM 命名作用模型（单阶段一次成桥或固定线性施工阶段成桥态）；时变、索承体系/非线性不适用。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -188,6 +188,25 @@ def action_combination_tables(
             f"（{data.get('base_stages')} 个阶段，阶段 {data.get('stage_ids')}；"
             "未使用施工阶段包络）；温度/沉降/附加荷载/活载与追加永久分量在"
             "成桥线性结构上增量求解。")
+        life = data.get("stage_prestress_lifecycle") or []
+        if life:
+            bits = []
+            for row in life:
+                if not isinstance(row, Mapping):
+                    continue
+                sid = row.get("stage")
+                off = [f"{a}:{b}" for a, b in row.get("release") or []]
+                on = [f"{a}:{b}" for a, b in row.get("reactivate") or []]
+                detail = []
+                if off:
+                    detail.append("放张 " + ", ".join(off))
+                if on:
+                    detail.append("重新激活 " + ", ".join(on))
+                if detail:
+                    bits.append(f"阶段 {sid} " + " / ".join(detail))
+            if bits:
+                action_table["note"] += (
+                    " 阶段预应力生命周期（最终累计 G 已反映）：" + "；".join(bits) + "。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []

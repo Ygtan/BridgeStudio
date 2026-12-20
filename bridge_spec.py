@@ -588,6 +588,10 @@ class Stage2D(BaseModel):
     shrinkage_specs: list[StageShrinkageDef] = Field(default_factory=list)
     # 阶段内竖向温度梯度（顶层 *TEMP_PROFILE 在阶段里会被清掉，只认这一段）
     temp_profiles: list[TempProfileDef] = Field(default_factory=list)
+    # 阶段预应力生命周期：(张拉阶段, 阶段内束号)。放张施加 -Pe，重新激活施加 +Pe；
+    # 仅支持固定有效系数的阶段等效预张拉，不能与 STAGEEVOL 同用。
+    prestress_release: list[tuple[int, int]] = Field(default_factory=list)
+    prestress_reactivate: list[tuple[int, int]] = Field(default_factory=list)
 
 
 JTG_D60_QK_KN_M = 10.5
@@ -1256,6 +1260,13 @@ class BridgeSpec(BaseModel):
                         f"施工阶段 {_st.id} 的 TIME 不能小于前一阶段")
                 if math.isfinite(_st.time) and _st.time > 0.0:
                     _prev_time = _st.time
+        _lifecycle_used = any(
+            _st.prestress_release or _st.prestress_reactivate
+            for _st in self.stages)
+        if _stage_evolve_used and _lifecycle_used:
+            errs.append(
+                "STAGEEVOL=1 暂不支持与施工阶段预应力放张/重新激活"
+                "（PRESTRESS_OFF/PRESTRESS_ON）同时使用")
         for st in self.stages:
             for eid in st.activate:
                 if eid not in elem_ids:
@@ -1468,6 +1479,81 @@ class BridgeSpec(BaseModel):
         for _st in self.stages:
             _check_temp_profiles(_st.temp_profiles,
                                  f"阶段 {_st.id} *STAGE_TEMP_PROFILE")
+
+        # 阶段预应力放张/重新激活：引用必须指向更早阶段已张拉的阶段束，
+        # 状态按阶段号顺序模拟（已放张不能再次放张，未放张不能重新激活）。
+        _stage_by_id = {int(st.id): st for st in self.stages}
+        _tendon_active: dict[tuple[int, int], bool] = {}
+        _active_at_stage: dict[int, set[int]] = {}
+        _cur_active: set[int] = set()
+        for _st_order in sorted(self.stages, key=lambda s: s.id):
+            _cur_active.update(int(x) for x in _st_order.activate)
+            _cur_active.difference_update(int(x) for x in _st_order.deactivate)
+            _active_at_stage[int(_st_order.id)] = set(_cur_active)
+        for _st in sorted(self.stages, key=lambda s: s.id):
+            _labels = (
+                ("prestress_release", "放张", "PRESTRESS_OFF", _st.prestress_release),
+                ("prestress_reactivate", "重新激活", "PRESTRESS_ON", _st.prestress_reactivate),
+            )
+            _valid_lists: dict[str, list[tuple[int, int]]] = {}
+            for _field, _cn, _kw, _refs in _labels:
+                _seen_refs: set[tuple[int, int]] = set()
+                _valid: list[tuple[int, int]] = []
+                for _pair in _refs:
+                    if len(_pair) != 2:
+                        errs.append(f"施工阶段 {_st.id} 的 {_kw} 需要 [张拉阶段, 束号]")
+                        continue
+                    _ts, _tid = int(_pair[0]), int(_pair[1])
+                    _ref = (_ts, _tid)
+                    if _ts <= 0 or _tid <= 0:
+                        errs.append(
+                            f"施工阶段 {_st.id} 的 {_kw} 阶段号与束号必须为正整数")
+                        continue
+                    if _ref in _seen_refs:
+                        errs.append(
+                            f"施工阶段 {_st.id} 的 {_kw} 重复引用阶段束 {_ts}:{_tid}")
+                        continue
+                    _seen_refs.add(_ref)
+                    if _ts >= _st.id:
+                        errs.append(
+                            f"施工阶段 {_st.id} 的 {_kw} 只能引用更早阶段的束：{_ts}:{_tid}")
+                        continue
+                    _prev = _stage_by_id.get(_ts)
+                    if _prev is None or _tid < 1 or _tid > len(_prev.prestresses):
+                        errs.append(
+                            f"施工阶段 {_st.id} 的 {_kw} 引用了不存在的阶段束 {_ts}:{_tid}")
+                        continue
+                    _ps = _prev.prestresses[_tid - 1]
+                    _missing_elems = sorted(
+                        int(eid) for eid in _ps.elems
+                        if int(eid) not in _active_at_stage.get(int(_st.id), set()))
+                    if _missing_elems:
+                        errs.append(
+                            f"施工阶段 {_st.id} 的 {_kw} 引用的阶段束 {_ts}:{_tid} "
+                            f"含本阶段未激活单元 {_missing_elems[:8]}")
+                        continue
+                    _valid.append(_ref)
+                _valid_lists[_field] = _valid
+            _overlap = sorted(set(_valid_lists["prestress_release"])
+                              & set(_valid_lists["prestress_reactivate"]))
+            for _ts, _tid in _overlap:
+                errs.append(
+                    f"施工阶段 {_st.id} 不能在同一阶段同时放张和重新激活 "
+                    f"阶段束 {_ts}:{_tid}")
+            for _ref in _valid_lists["prestress_release"]:
+                if _ref in _tendon_active and not _tendon_active[_ref]:
+                    errs.append(
+                        f"施工阶段 {_st.id} 放张的阶段束 {_ref[0]}:{_ref[1]} 已处于放张状态")
+                if _ref in _tendon_active:
+                    _tendon_active[_ref] = False
+            for _ref in _valid_lists["prestress_reactivate"]:
+                if _ref in _tendon_active and _tendon_active[_ref]:
+                    errs.append(
+                        f"施工阶段 {_st.id} 重新激活的阶段束 {_ref[0]}:{_ref[1]} 尚未放张")
+                if _ref in _tendon_active:
+                    _tendon_active[_ref] = True
+            for _j in range(1, len(_st.prestresses) + 1):
+                _tendon_active[(_st.id, _j)] = True
 
         seen_ce: set[int] = set()
         for ce in self.ces:
@@ -1966,6 +2052,12 @@ class BridgeSpec(BaseModel):
                     parts.append("DEACTIVE=" + _int_ranges(s.deactivate))
                 if s.time:
                     parts.append(f"TIME={s.time:.6g}")
+                if s.prestress_release:
+                    parts.append("PRESTRESS_OFF=" + ",".join(
+                        f"{int(a)}:{int(b)}" for a, b in sorted(s.prestress_release)))
+                if s.prestress_reactivate:
+                    parts.append("PRESTRESS_ON=" + ",".join(
+                        f"{int(a)}:{int(b)}" for a, b in sorted(s.prestress_reactivate)))
                 out.append(" ".join(parts))
             out.append("")
             if any(s.loads for s in self.stages):

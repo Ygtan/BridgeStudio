@@ -12,7 +12,8 @@
 
 边界：仅支持 ``analysis='LINEAR'``、且不含 CABLE/STRUT 活动集的二维模型。
 无阶段模型直接以基准永久荷载作 G；施工阶段模型可用固定线性阶段荷载与
-固定有效系数等效预张拉，取最终阶段累计 ``final_beam`` 作为 G，温度/沉降/
+固定有效系数等效预张拉（含阶段放张/重新激活 ``PRESTRESS_OFF/ON``），
+取最终阶段累计 ``final_beam`` 作为 G，温度/沉降/
 活载/附加荷载/追加永久分量在成桥线性结构上增量求解。阶段徐变/收缩/龄期
 TIME、阶段支座增减、阶段温差、STAGEEVOL、索/非线性显式拒绝。规范组合
 系数由调用方以 ``CombinationRule`` 显式给出并写 basis，本模块不猜系数。
@@ -940,20 +941,31 @@ def _validate_case_ids(cases: Sequence[Any], label: str) -> None:
 
 
 def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
-    """校验施工阶段永久基准；允许固定线性阶段的荷载与等效预张拉历史。"""
+    """校验施工阶段永久基准；允许固定线性阶段的荷载与等效预张拉历史。
+
+    阶段束生命周期 ``PRESTRESS_OFF/PRESTRESS_ON`` 也属于固定线性等效预张拉
+    历史：最终累计 ``final_beam`` 已包含放张/重新激活后的状态，组合侧只消费
+    该最终结果，不再重算预张拉。
+    """
     stages = list(getattr(spec, "stages", []) or [])
     if not stages:
-        return {"staged": False, "stage_count": 0, "stage_ids": []}
+        return {"staged": False, "stage_count": 0, "stage_ids": [],
+                "stage_prestress_lifecycle": []}
     elem_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
     loss_tables = getattr(spec, "prestress_losses", {}) or {}
     active: set[int] = set()
     seen_ids: set[int] = set()
+    stage_by_id: dict[int, Any] = {}
+    tendon_active: dict[tuple[int, int], bool] = {}
+    lifecycle_rows: list[dict[str, Any]] = []
+    stage_evolve_used = False
     for st in stages:
         sid = int(getattr(st, "id", 0) or 0)
         if sid <= 0 or sid in seen_ids:
             raise ActionCombinationError(
                 f"施工阶段基准的阶段号必须为正且唯一：{sid!r}")
         seen_ids.add(sid)
+        stage_by_id[sid] = st
         for raw in getattr(st, "activate", []) or []:
             eid = int(raw)
             if eid not in elem_ids:
@@ -984,9 +996,73 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
             lr = int(getattr(ps, "loss_ref", 0) or 0)
             if lr and lr in loss_tables \
                     and getattr(loss_tables[lr], "stage_evolve", False):
+                stage_evolve_used = True
+
+        # 与 BridgeSpec.validate_model 同口径校核阶段束生命周期；这里再查一遍
+        # 是因为调用方可能在 Pydantic 构造后直接修改阶段对象。
+        off_raw = list(getattr(st, "prestress_release", []) or [])
+        on_raw = list(getattr(st, "prestress_reactivate", []) or [])
+        valid: dict[str, list[tuple[int, int]]] = {
+            "PRESTRESS_OFF": [], "PRESTRESS_ON": []}
+        for kw, raw_refs in (("PRESTRESS_OFF", off_raw),
+                             ("PRESTRESS_ON", on_raw)):
+            seen_refs: set[tuple[int, int]] = set()
+            for pair in raw_refs:
+                if len(pair) != 2:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 的 {kw} 需要 [张拉阶段, 束号]")
+                ts, tid = int(pair[0]), int(pair[1])
+                ref = (ts, tid)
+                if ts <= 0 or tid <= 0:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 的 {kw} 阶段号与束号必须为正整数")
+                if ref in seen_refs:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 的 {kw} 重复引用阶段束 {ts}:{tid}")
+                seen_refs.add(ref)
+                if ts >= sid or ts not in stage_by_id:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 的 {kw} 只能引用更早阶段的束：{ts}:{tid}")
+                prev_ps = list(getattr(stage_by_id[ts], "prestresses", []) or [])
+                if not (1 <= tid <= len(prev_ps)):
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 的 {kw} 引用了不存在的阶段束 {ts}:{tid}")
+                missing = sorted(
+                    int(eid) for eid in getattr(prev_ps[tid - 1], "elems", []) or []
+                    if int(eid) not in active)
+                if missing:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 的 {kw} 引用的阶段束 {ts}:{tid} "
+                        f"含本阶段未激活单元 {missing[:8]}")
+                valid[kw].append(ref)
+        overlap = sorted(set(valid["PRESTRESS_OFF"]) & set(valid["PRESTRESS_ON"]))
+        if overlap:
+            ts, tid = overlap[0]
+            raise ActionCombinationError(
+                f"施工阶段 {sid} 不能在同一阶段同时放张和重新激活阶段束 {ts}:{tid}")
+        for ref in valid["PRESTRESS_OFF"]:
+            if ref in tendon_active and not tendon_active[ref]:
                 raise ActionCombinationError(
-                    "施工阶段基准不支持 STAGEEVOL 龄期演化预张拉；"
-                    "仅支持固定有效系数的阶段等效预张拉")
+                    f"施工阶段 {sid} 放张的阶段束 {ref[0]}:{ref[1]} 已处于放张状态")
+            tendon_active[ref] = False
+        for ref in valid["PRESTRESS_ON"]:
+            if ref in tendon_active and tendon_active[ref]:
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 重新激活的阶段束 {ref[0]}:{ref[1]} 尚未放张")
+            tendon_active[ref] = True
+        for j in range(1, len(list(getattr(st, "prestresses", []) or [])) + 1):
+            tendon_active[(sid, j)] = True
+        if off_raw or on_raw:
+            lifecycle_rows.append({
+                "stage": sid,
+                "release": [[a, b] for a, b in sorted(valid["PRESTRESS_OFF"])],
+                "reactivate": [[a, b] for a, b in sorted(valid["PRESTRESS_ON"])],
+            })
+    if stage_evolve_used:
+        raise ActionCombinationError(
+            "施工阶段基准不支持 STAGEEVOL 龄期演化预张拉"
+            "（也不支持与阶段预应力放张/重新激活混用）；"
+            "仅支持固定有效系数的阶段等效预张拉")
     missing = sorted(elem_ids - active)
     if missing:
         raise ActionCombinationError(
@@ -996,6 +1072,7 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
         "staged": True,
         "stage_count": len(stages),
         "stage_ids": [int(st.id) for st in stages],
+        "stage_prestress_lifecycle": lifecycle_rows,
     }
 
 
@@ -1540,6 +1617,7 @@ def solve_action_combinations_2d(
         "permanent_components": permanent_meta,
         "base_stages": base_info["stage_count"],
         "stage_ids": list(base_info["stage_ids"]),
+        "stage_prestress_lifecycle": list(base_info.get("stage_prestress_lifecycle", [])),
         "base_permanent_source": ("staged_final_cumulative" if staged
                                   else "single_stage_base"),
         "variable_increment_basis": ("completed_structure_linear_elastic" if staged

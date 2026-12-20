@@ -5756,3 +5756,48 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：G 是最终阶段累计成桥状态，温度/沉降/活载等增量按成桥弹性刚度
      线性叠加；不包含阶段时变徐变/收缩、阶段温度、截面形成、钢束—混凝土
      逐阶段协同、规范设计验算或 Midas 逐值对拍。
+
+144. **【阶段 2 第六十六批：阶段预应力放张/重新激活闭环 PRESTRESS_OFF/ON（2026-12-20）】**
+
+     FEM-Eigen `Model2D::Stage` / `Model3D::Stage3D` 新增
+     `prestressRelease` / `prestressReactivate`，2D `*STAGE` 与 3D `*STAGE`
+     支持逗号分隔的 `PRESTRESS_OFF=<张拉阶段>:<束号>,...` /
+     `PRESTRESS_ON=<张拉阶段>:<束号>,...`。阶段束在张拉阶段内按输入顺序从 1
+     编号，程序化构造默认 `id=0` 也在求解时统一规范化；2D 在
+     `processPrestress(mc)` 后按同一次 `applyEquivPrestressLoads2D(ps, Pe)`
+     记录该束等效荷载，后续放张/激活分别追加 `-Pe` / `+Pe` 并随
+     `cumulativeLoads` 延续，线性求解下与初始等效荷载精确抵消/恢复；3D 复用
+     `buildPsEquiv(ps, ±Pe)` 把放张/激活作为对应阶段增量等效荷载，按当前激活
+     构型卸载/重新加载。非法/未来/不存在引用、重复引用、同阶段同时放张与
+     激活、连续两次放张、未放张就重新激活均显式报错；与 `STAGEEVOL=1`、
+     2D `TENDON`/`PROFILE` 阶段束、2D/3D 非线性阶段及线性/非线性倒拆显式拒绝。
+     `example_stage` 对带生命周期的正装跳过仅作诊断的正装-倒拆残差（`--backward`
+     仍明确报错），默认不写新增键时既有 `.dat`、数值与黄金基线逐位不变。
+
+     BridgeStudio `Stage2D` / `Stage3D` 新增 `prestress_release` /
+     `prestress_reactivate`；`BridgeSpec.validate_model()` 与 `ModelSpec3D`
+     Pydantic 校验按阶段顺序模拟束活动状态，`to_dat()` 按排序后的确定性顺序
+     输出 `PRESTRESS_OFF=` / `PRESTRESS_ON=`，JSON 往返保留引用。命名作用组合
+     的 2D/3D 阶段基准校验接受生命周期并保持 STAGEEVOL 拒绝，结果 JSON 新增
+     `stage_prestress_lifecycle`，`action_combination_report.py` 在作用表注
+     写明各阶段放张/重新激活（仍只消费已算出的最终阶段累计 G，不重新求解、
+     不自动给出承载力或裂缝合格判定）。当前入口为 Python API 与 `.dat`，
+     Streamlit 暂未单列生命周期控件。
+
+     验证：新增 `cases/verify_stage_prestress_lifecycle.py` 本机 **26/26**、
+     无内核 CI **17/17**（序列化/排序/JSON 往返/默认零污染、2D/3D 非法状态
+     负例、组合元数据与报告表注、真实 2D/3D 张拉→放张→重新激活、选择性放张、
+     全部放张归零与命名组合最终 G 对拍）；FEM-Eigen `test_2d` **186/186**、
+     `test_3d` **166/166**、`test_3d_nl` **102/102**（C++ 专项覆盖程序化与
+     `.dat` 两条路径、直线/曲线束、非法引用与非线性/倒拆拒绝）。
+     BridgeStudio `cases/verify_staged_action_combinations.py` 本机 **21/21**、
+     `cases/verify_action_combinations_2d.py` 28/28、
+     `cases/verify_action_combinations_3d.py` 本机 **32/32**、
+     `cases/verify_permanent_action_components.py` 34/34、2D/3D 组合报告 12/12
+     与 14/14、组合 UI 21/21、2D 车辆组合 18/18 保持通过；能力矩阵新增生命
+     周期行后 **427/427**。
+
+     边界：生命周期只作用于固定有效系数阶段等效预张拉，不建立真实钢束单元、
+     不含 `STAGEEVOL` 龄期演化、非线性阶段、阶段徐变/收缩耦合或规范设计验算；
+     3D 放张/重新激活按释放阶段当前激活构型施加反向/正向等效荷载，因此结果
+     取决于阶段体系转换历史，不宣称与 Midas 逐值对拍。

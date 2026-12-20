@@ -193,7 +193,8 @@ def render_panel(doc: Any, dimension: str, *, state_prefix: str) -> None:
             "响应组合（不含冲击推断，impact_mode=exclude 时用 "
             "vehicle_impact_factor 显式给 1+μ）。"
             "支持一次成桥固定线性 BEAM，也支持施工阶段序列的成桥态（最终阶段"
-            "全单元激活；阶段累计成桥内力作为 G，温度/沉降/活载等增量求解）；"
+            "全单元激活；阶段累计成桥内力作为 G，含固定有效系数阶段束的放张/"
+            "重新激活，温度/沉降/活载等增量求解）；"
             "阶段徐变/龄期、阶段温差、阶段支座增减、STAGEEVOL 预张拉等不满足"
             "时中文拒绝，不静默改用恒载组合。")
         if k_payload not in st.session_state:

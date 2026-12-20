@@ -70,6 +70,81 @@ def _int_list_ranges(vals: list[int]) -> str:
     return ",".join(parts)
 
 
+def _prestress_lifecycle_errors(stages, get_prestresses, loss_tables) -> list[str]:
+    """校验 3D 阶段束生命周期引用与活动状态，返回中文错误列表。
+
+    Pydantic 构造时与 ``validate_model_3d()`` 的界面改字段路径共用这一份判据；
+    生命周期只作用于固定有效系数阶段束，引用/状态必须按阶段号顺序自洽。
+    """
+    errors: list[str] = []
+    stage_by_id = {int(s.id): s for s in stages}
+    active: dict[tuple[int, int], bool] = {}
+    active_elems: set[int] = set()
+    active_at_stage: dict[int, set[int]] = {}
+    for s in sorted(stages, key=lambda x: x.id):
+        active_elems.update(int(x) for x in s.activate)
+        active_elems.difference_update(int(x) for x in s.deactivate)
+        active_at_stage[int(s.id)] = set(active_elems)
+    for s in sorted(stages, key=lambda x: x.id):
+        valid: dict[str, list[tuple[int, int]]] = {
+            "PRESTRESS_OFF": [], "PRESTRESS_ON": []}
+        for kw, refs in (("PRESTRESS_OFF", s.prestress_release),
+                         ("PRESTRESS_ON", s.prestress_reactivate)):
+            seen: set[tuple[int, int]] = set()
+            for pair in refs:
+                if len(pair) != 2:
+                    errors.append(f"阶段 {s.id} 的 {kw} 需要 [张拉阶段, 束号]")
+                    continue
+                ts, tid = int(pair[0]), int(pair[1])
+                ref = (ts, tid)
+                if ts <= 0 or tid <= 0:
+                    errors.append(
+                        f"阶段 {s.id} 的 {kw} 阶段号与束号必须为正整数")
+                    continue
+                if ref in seen:
+                    errors.append(f"阶段 {s.id} 的 {kw} 重复引用阶段束 {ts}:{tid}")
+                    continue
+                seen.add(ref)
+                if ts >= s.id:
+                    errors.append(
+                        f"阶段 {s.id} 的 {kw} 只能引用更早阶段的束：{ts}:{tid}")
+                    continue
+                prev = stage_by_id.get(ts)
+                if prev is None or not (1 <= tid <= len(get_prestresses(prev))):
+                    errors.append(
+                        f"阶段 {s.id} 的 {kw} 引用了不存在的阶段束 {ts}:{tid}")
+                    continue
+                ps = get_prestresses(prev)[tid - 1]
+                missing = sorted(
+                    int(eid) for eid in ps.elems
+                    if int(eid) not in active_at_stage.get(int(s.id), set()))
+                if missing:
+                    errors.append(
+                        f"阶段 {s.id} 的 {kw} 引用的阶段束 {ts}:{tid} "
+                        f"含本阶段未激活单元 {missing[:8]}")
+                    continue
+                valid[kw].append(ref)
+        overlap = sorted(set(valid["PRESTRESS_OFF"]) & set(valid["PRESTRESS_ON"]))
+        for ts, tid in overlap:
+            errors.append(
+                f"阶段 {s.id} 不能在同一阶段同时放张和重新激活阶段束 {ts}:{tid}")
+        for ref in valid["PRESTRESS_OFF"]:
+            if ref in active and not active[ref]:
+                errors.append(
+                    f"阶段 {s.id} 放张的阶段束 {ref[0]}:{ref[1]} 已处于放张状态")
+            if ref in active:
+                active[ref] = False
+        for ref in valid["PRESTRESS_ON"]:
+            if ref in active and active[ref]:
+                errors.append(
+                    f"阶段 {s.id} 重新激活的阶段束 {ref[0]}:{ref[1]} 尚未放张")
+            if ref in active:
+                active[ref] = True
+        for j in range(1, len(get_prestresses(s)) + 1):
+            active[(int(s.id), j)] = True
+    return errors
+
+
 # ---------------------------------------------------------------- 紧凑输出
 # 内核 readModel3D 支持两条压缩语法（见 fem_3d.hpp 的 crEvalToken）：
 #
@@ -617,6 +692,10 @@ class Stage3D(BaseModel):
     ce_constants: dict[int, float] = Field(default_factory=dict)
     # 本阶段的规范竖向温度梯度（*STAGE_TEMP_PROFILE，opt-in）。
     temp_profiles: list[TempProfile3D] = Field(default_factory=list)
+    # 阶段预应力生命周期：(张拉阶段, 阶段内束号)。放张施加 -Pe，重新激活施加 +Pe；
+    # 仅支持固定有效系数的阶段等效预张拉，不能与 STAGEEVOL 同用。
+    prestress_release: list[tuple[int, int]] = Field(default_factory=list)
+    prestress_reactivate: list[tuple[int, int]] = Field(default_factory=list)
 
 
 class Influence3D(BaseModel):
@@ -1134,6 +1213,12 @@ class ModelSpec3D(BaseModel):
                     raise ValueError(
                         f"施工阶段 {s.id} 的 TIME 不能小于前一阶段")
                 _prev_time = s.time
+        _lifecycle_used = any(
+            s.prestress_release or s.prestress_reactivate for s in self.stages)
+        if _stage_evolve_used and _lifecycle_used:
+            raise ValueError(
+                "STAGEEVOL=1 暂不支持与施工阶段预应力放张/重新激活"
+                "（PRESTRESS_OFF/PRESTRESS_ON）同时使用")
 
         # 钢束几何是辅助层，但编号与阶段序号必须可核对，否则 PSC 辅助表
         # 会把不同束的 Pe 串到同一行。空列表不触发任何检查。
@@ -1158,6 +1243,12 @@ class ModelSpec3D(BaseModel):
             for ld in s.loads:
                 if ld.node not in node_ids:
                     raise ValueError(f"阶段 {s.id} 荷载引用了不存在的节点 {ld.node}")
+        # 阶段预应力放张/重新激活：引用必须指向更早阶段束；按阶段顺序模拟
+        # 活动状态，拒绝同一阶段冲突、重复放张或未放张就重新激活。
+        _lifecycle_errs = _prestress_lifecycle_errors(
+            self.stages, lambda st: st.prestress, self.prestress_losses)
+        if _lifecycle_errs:
+            raise ValueError(_lifecycle_errs[0])
         for inf in self.influences:
             if inf.node not in node_ids:
                 raise ValueError(f"影响线引用了不存在的节点 {inf.node}")
@@ -1851,6 +1942,12 @@ class ModelSpec3D(BaseModel):
             if s.unstrained:
                 parts.append("L0=" + ",".join(
                     f"{k}:{fmt(s.unstrained[k])}" for k in sorted(s.unstrained)))
+            if s.prestress_release:
+                parts.append("PRESTRESS_OFF=" + ",".join(
+                    f"{int(a)}:{int(b)}" for a, b in sorted(s.prestress_release)))
+            if s.prestress_reactivate:
+                parts.append("PRESTRESS_ON=" + ",".join(
+                    f"{int(a)}:{int(b)}" for a, b in sorted(s.prestress_reactivate)))
             for ps in s.prestress:
                 elems = _int_list_ranges(sorted(ps.elems))
                 if ps.loss_ref > 0:
@@ -2328,6 +2425,13 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                 errors.append(f"施工阶段 {s.id} 的 TIME 不能小于前一阶段")
             if math.isfinite(s.time) and s.time > 0.0:
                 _prev_time = s.time
+    if _stage_evolve_used and any(
+            s.prestress_release or s.prestress_reactivate for s in model.stages):
+        errors.append(
+            "STAGEEVOL=1 暂不支持与施工阶段预应力放张/重新激活"
+            "（PRESTRESS_OFF/PRESTRESS_ON）同时使用")
+    errors.extend(_prestress_lifecycle_errors(
+        model.stages, lambda s: s.prestress, model.prestress_losses))
 
     # ---------------------------------------------------------- 车行道面
     # 判据只有一份：明细与理由见 `ModelSpec3D._lane_surface_check`
