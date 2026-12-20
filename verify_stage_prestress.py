@@ -1,6 +1,6 @@
 """verify_stage_prestress.py
 ============================
-P3 端到端回归：施工阶段预应力（直线筋 + 二次抛物线曲线筋，等效荷载法）。
+P3 端到端回归：施工阶段预应力（直线筋 + 二次抛物线 + 逐节点 PROFILE，等效荷载法）。
 
 校验内容
 --------
@@ -11,6 +11,7 @@ P3 端到端回归：施工阶段预应力（直线筋 + 二次抛物线曲线�
    - 内核输出 stage prestress force 段，Pe = P·loss 解析正确。
    - SolveResult.stage_prestress 承接、checks 出「有效预加力为正」与合计。
    - 曲线筋跨中上拱 = −Pe·s·L²/(12EI)（s<0 → 上拱），闭式解对拍。
+   - 逐节点 PROFILE 的变高抛物线/折线/反向单单元与手算节点荷载线性、非线性对拍。
 
 理论基准（内核 test_3d [25]/[26] 已锁，这里只验链路）：
    直线筋（s=0）只给轴压 + 锚固端偏心弯矩，不产生上拱；上拱来自曲线筋
@@ -24,6 +25,7 @@ from console_utf8 import setup_console
 setup_console()
 
 import sys
+import math
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -33,6 +35,7 @@ from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D, Influence3D,
                            Lane3D, Material3D, ModelSpec3D, Node3D, NodalLoad3D,
                            Prestress3D, PrestressLoss3D, RealConst3D, Stage3D,
                            validate_model_3d)
+from tendon_geometry import TendonDef, TendonPoint3D
 
 RESULTS: list[tuple[bool, str, str]] = []
 
@@ -198,6 +201,17 @@ def offline() -> None:
     tc = _curved_model().to_dat()
     check("曲线筋关键字模式含 S=",
           "PRESTRESS=1-2:P=1000000:E=0:S=-0.3" in tc, tc.split("PRESTRESS=")[-1])
+    mp = _curved_model()
+    mp.stages[0].prestress = [Prestress3D(
+        elems=[1, 2], P=1.0e6, profile=[0.1, 0.0, -0.2], loss=0.9)]
+    tp = mp.to_dat()
+    check("PROFILE 关键字模式保留 ELEM 链序并写逐节点偏心",
+          "PRESTRESS=1,2:P=1000000:PROFILE=0.1,0,-0.2:LOSS=0.9" in tp,
+          tp.split("PRESTRESS=")[-1][:100])
+    bad_mp = mp.model_copy(deep=True)
+    bad_mp.stages[0].prestress[0].profile = [0.1, 0.0]
+    check("PROFILE 错点数被模型校验拒绝",
+          _revalidate(mp.model_copy(deep=True)) and not _revalidate(bad_mp))
     stress_logic()
 
 
@@ -1363,6 +1377,242 @@ def online() -> None:
           "" if hit is None else f"σ={hit.value:.3e} ok={hit.ok}")
 
 
+def _profile_base_3d() -> ModelSpec3D:
+    """10 m 变高 3D 悬臂梁（根节点 1 固结、节点 2 跨中、节点 3 自由端）。"""
+    return ModelSpec3D(
+        title="profile_probe_3d",
+        nodes=[Node3D(id=1, x=0.0, y=0.0, z=0.0),
+               Node3D(id=2, x=5.0, y=0.0, z=0.25),
+               Node3D(id=3, x=10.0, y=0.0, z=0.0)],
+        materials=[Material3D(id=1, E=3.45e10)],
+        reals=[RealConst3D(id=1, A=0.24, IY=0.08, IZ=0.05,
+                           J=0.02, G=1.4e10)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                  Element3D(id=2, etype=1, n1=2, n2=3)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6))],
+    )
+
+
+def _profile_oracle_loads(model: ModelSpec3D, chain: list[int],
+                           profile: list[float], pe: float) -> list[NodalLoad3D]:
+    """独立按逐段直线筋端点力 Pe·u 与 r×F 累加手工节点荷载。"""
+    nodes = {int(n.id): n for n in model.nodes}
+    acc: dict[int, list[float]] = {}
+
+    def add(nd: int, fv: tuple[float, float, float],
+            mv: tuple[float, float, float]) -> None:
+        vals = acc.setdefault(nd, [0.0] * 6)
+        for i in range(3):
+            vals[i] += fv[i]
+            vals[i + 3] += mv[i]
+
+    def cross(a: tuple[float, float, float],
+              b: tuple[float, float, float]) -> tuple[float, float, float]:
+        return (a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0])
+
+    for k in range(len(chain) - 1):
+        p, q = nodes[chain[k]], nodes[chain[k + 1]]
+        p0 = (p.x, p.y, p.z + profile[k])
+        p1 = (q.x, q.y, q.z + profile[k + 1])
+        d = tuple(p1[i] - p0[i] for i in range(3))
+        length = math.sqrt(sum(v * v for v in d))
+        if length <= 1e-12:
+            raise ValueError("手工等价荷载遇到零长度筋段")
+        fv = tuple(pe * d[i] / length for i in range(3))
+        r0 = (0.0, 0.0, profile[k])
+        r1 = (0.0, 0.0, profile[k + 1])
+        add(chain[k], fv, cross(r0, fv))
+        add(chain[k + 1], tuple(-v for v in fv),
+            cross(r1, tuple(-v for v in fv)))
+    rows: list[NodalLoad3D] = []
+    for nd in sorted(acc):
+        for dof, val in enumerate(acc[nd], 1):
+            if abs(val) > 1e-12:
+                rows.append(NodalLoad3D(node=nd, dof=dof, value=val))
+    return rows
+
+
+def _linear_profile_diff(a: dict, b: dict) -> tuple[float, float, float, float]:
+    da = a.get("final_disp", {})
+    db = b.get("final_disp", {})
+    dkeys = set(da) | set(db)
+    disp_abs = max((abs(da.get(k, 0.0) - db.get(k, 0.0)) for k in dkeys),
+                   default=0.0)
+    disp_scale = max((abs(da.get(k, 0.0)) for k in dkeys), default=0.0)
+    fa = a.get("final_beam", {})
+    fb = b.get("final_beam", {})
+    fkeys = set(fa) | set(fb)
+    comps = ("N", "Vy", "Vz", "T", "My", "Mz")
+    force_abs = max((abs(fa.get(k, {}).get(c, 0.0)
+                         - fb.get(k, {}).get(c, 0.0))
+                     for k in fkeys for c in comps), default=0.0)
+    force_scale = max((abs(fa.get(k, {}).get(c, 0.0))
+                       for k in fkeys for c in comps), default=0.0)
+    return disp_abs, disp_scale, force_abs, force_scale
+
+
+def _profile_linear_compare(label: str, profile_model: ModelSpec3D,
+                            manual_model: ModelSpec3D, tag: str) -> None:
+    out = Path("out/verify_prestress/profile")
+    rp = solve_3d(profile_model, out_dir=out, dat_name=f"{tag}_profile.dat")
+    rm = solve_3d(manual_model, out_dir=out, dat_name=f"{tag}_manual.dat")
+    da, ds, fa, fs = _linear_profile_diff(rp, rm)
+    check(f"真实 3D 线性 {label} PROFILE 与手算节点荷载一致",
+          ds > 1e-12 and fs > 1.0
+          and da <= max(1e-10, 1e-7 * ds)
+          and fa <= max(1e-3, 1e-7 * fs),
+          f"Δu={da:.3e} (u0={ds:.3e}) ΔF={fa:.3e} (F0={fs:.3e})")
+
+
+def online_profile() -> None:
+    print("[在线] FEM-Eigen 3D 逐节点 PROFILE（线性/非线性）")
+    base = _profile_base_3d()
+
+    # 1) 变高抛物线：梁形心 z=[0,.25,0]，束 z=[.8,.3,.8] -> 局部偏心 [.8,.05,.8]。
+    vh = TendonDef(
+        id="VH3D", profile="PARABOLIC", x0=0.0, x1=10.0, y=0.0,
+        z0=0.8, z1=0.8, sag=-0.5, elems=[1, 2], P=2.0e6, loss=0.9,
+        Ap=1400e-6, fpk=1.86e9,
+    )
+    kw_vh = vh.prestress_profile_kwargs(base)
+    check("真实 3D 变高抛物线局部偏心采样",
+          kw_vh["elems"] == [1, 2]
+          and all(abs(a - b) < 1e-12
+                  for a, b in zip(kw_vh["profile"], [0.8, 0.05, 0.8])))
+    m_vh = base.model_copy(deep=True)
+    m_vh.stages = [Stage3D(id=1, activate=[1, 2],
+                           prestress=[Prestress3D(**kw_vh)])]
+    m_vh_man = base.model_copy(deep=True)
+    m_vh_man.stages = [Stage3D(
+        id=1, activate=[1, 2],
+        loads=_profile_oracle_loads(base, [1, 2, 3], kw_vh["profile"],
+                                    kw_vh["P"] * kw_vh["loss"]))]
+    _profile_linear_compare("变高抛物线", m_vh, m_vh_man, "var_par")
+    r_vh = solve_3d(m_vh, out_dir="out/verify_prestress/profile",
+                    dat_name="var_par_check.dat")
+    check("真实 3D 阶段束回读 PROFILE 的 Pe=P·loss",
+          abs(r_vh.get("stage_prestress", {}).get((1, 1), {}).get("Pe", 0.0)
+              - 1.8e6) < 1e-6)
+
+    # 2) 折线束（控制点不在梁节点处），在梁节点 x 上采样。
+    vp = TendonDef(
+        id="VP3D", profile="POLYLINE", x0=0.0, x1=10.0, y=0.0,
+        z0=-0.2, z1=-0.3,
+        points=[TendonPoint3D(x=0.0, y=0.0, z=-0.2),
+                TendonPoint3D(x=3.0, y=0.0, z=0.4),
+                TendonPoint3D(x=8.0, y=0.0, z=-0.1),
+                TendonPoint3D(x=10.0, y=0.0, z=-0.3)],
+        elems=[1, 2], P=1.5e6, loss=0.8,
+    )
+    kw_vp = vp.prestress_profile_kwargs(base)
+    check("真实 3D 折线束在梁节点采样局部偏心",
+          kw_vp["elems"] == [1, 2]
+          and all(abs(a - b) < 1e-12
+                  for a, b in zip(kw_vp["profile"], [-0.2, -0.05, -0.3])))
+    m_vp = base.model_copy(deep=True)
+    m_vp.stages = [Stage3D(id=1, activate=[1, 2],
+                           prestress=[Prestress3D(**kw_vp)])]
+    m_vp_man = base.model_copy(deep=True)
+    m_vp_man.stages = [Stage3D(
+        id=1, activate=[1, 2],
+        loads=_profile_oracle_loads(base, [1, 2, 3], kw_vp["profile"],
+                                    kw_vp["P"] * kw_vp["loss"]))]
+    _profile_linear_compare("折线束", m_vp, m_vp_man, "polyline")
+
+    # 3) 常偏心 PROFILE 与旧 E= 路径逐值一致（默认路径不变）。
+    leg = _beam_model(loss=0.85)
+    const_prof = _beam_model(loss=0.85)
+    const_prof.stages[0].prestress = [Prestress3D(
+        elems=[1], P=1.0e6, profile=[-0.5, -0.5], loss=0.85)]
+    out = Path("out/verify_prestress/profile")
+    r_leg = solve_3d(leg, out_dir=out, dat_name="legacy_e.dat")
+    r_cp = solve_3d(const_prof, out_dir=out, dat_name="const_profile.dat")
+    dl, sl, fl, fsl = _linear_profile_diff(r_leg, r_cp)
+    check("真实 3D 常量 PROFILE 与旧 E= 路径逐值一致",
+          sl > 1e-12 and dl <= max(1e-10, 1e-7 * sl)
+          and fl <= max(1e-3, 1e-7 * fsl),
+          f"Δu={dl:.3e} ΔF={fl:.3e}")
+
+    # 4) 单单元反向 EN：两端不等偏心必须按 n1->n2 读取，避免首尾接反。
+    rev_base = ModelSpec3D(
+        title="rev_profile_3d",
+        nodes=[Node3D(id=1, x=10.0, y=0.0, z=0.0),
+               Node3D(id=2, x=0.0, y=0.0, z=0.0)],
+        materials=[Material3D(id=1, E=2.0e11)],
+        reals=[RealConst3D(id=1, A=0.01, IY=0.01, IZ=0.01,
+                           J=1e-4, G=8.0e10)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2)],
+        boundaries=[Boundary3D(node=2, dofs=(1, 6))],
+    )
+    rev_t = TendonDef(id="REV3D", profile="PARABOLIC", x0=0.0, x1=10.0,
+                      y=0.0, z0=-0.3, z1=-0.15, sag=0.0,
+                      elems=[1], P=1.0e6, loss=1.0)
+    kw_rev = rev_t.prestress_profile_kwargs(rev_base)
+    check("真实 3D 反向单单元 PROFILE 首尾与 EN 方向一致",
+          all(abs(a - b) < 1e-12
+              for a, b in zip(kw_rev["profile"], [-0.15, -0.3])))
+    m_rev = rev_base.model_copy(deep=True)
+    m_rev.stages = [Stage3D(id=1, activate=[1],
+                            prestress=[Prestress3D(**kw_rev)])]
+    m_rev_man = rev_base.model_copy(deep=True)
+    m_rev_man.stages = [Stage3D(
+        id=1, activate=[1],
+        loads=_profile_oracle_loads(rev_base, [1, 2], kw_rev["profile"], 1.0e6))]
+    _profile_linear_compare("反向单单元", m_rev, m_rev_man, "rev_single")
+    # 独立物理对照：把节点/单元方向整体转正后，悬臂自由端位移应相同。
+    fwd_base = rev_base.model_copy(deep=True)
+    fwd_base.nodes[0].x, fwd_base.nodes[1].x = 0.0, 10.0
+    fwd_base.boundaries = [Boundary3D(node=1, dofs=(1, 6))]
+    fwd_base.stages = [Stage3D(id=1, activate=[1], prestress=[
+        Prestress3D(elems=[1], P=1.0e6, profile=[-0.3, -0.15], loss=1.0)])]
+    r_rev = solve_3d(m_rev, out_dir=out, dat_name="rev_orient.dat")
+    r_fwd = solve_3d(fwd_base, out_dir=out, dat_name="fwd_orient.dat")
+    d_orient = max(abs(r_rev.get("final_disp", {}).get((1, d), 0.0)
+                       - r_fwd.get("final_disp", {}).get((2, d), 0.0))
+                   for d in range(1, 7))
+    check("真实 3D 反向单单元自由端位移与正向模型一致",
+          abs(r_rev.get("final_disp", {}).get((1, 3), 0.0)) > 1e-12
+          and d_orient < 1e-8, f"Δu={d_orient:.3e}")
+
+    # 5) 非线性正装全量平衡：同一 3D PROFILE 折线束与手工节点荷载对拍。
+    import fem_eigen_stage_nl
+    if fem_eigen_stage_nl.stage_nl_available():
+        nl_out = Path("out/verify_prestress/profile")
+        rows_p = fem_eigen_stage_nl.solve_stages_nonlinear(
+            m_vp, nl_out / "nl_profile", "poly_nl_profile.dat")
+        rows_m = fem_eigen_stage_nl.solve_stages_nonlinear(
+            m_vp_man, nl_out / "nl_manual", "poly_nl_manual.dat")
+        ok_conv = (len(rows_p) == 1 and len(rows_m) == 1
+                   and rows_p[0].get("converged") and rows_m[0].get("converged"))
+        up, um = rows_p[0].get("u", {}), rows_m[0].get("u", {})
+        ukeys = set(up) | set(um)
+        du = max((abs(up.get(k, 0.0) - um.get(k, 0.0)) for k in ukeys),
+                 default=0.0)
+        uscale = max((abs(up.get(k, 0.0)) for k in ukeys), default=0.0)
+        bp, bm = rows_p[0].get("beams", {}), rows_m[0].get("beams", {})
+        comps = ("N", "Vy", "Vz", "T", "My", "Mz")
+        df = 0.0
+        fscale = 0.0
+        for eid in set(bp) | set(bm):
+            for end in (1, 2):
+                a = bp.get(eid, {}).get(end, {})
+                b = bm.get(eid, {}).get(end, {})
+                for c in comps:
+                    df = max(df, abs(a.get(c, 0.0) - b.get(c, 0.0)))
+                    fscale = max(fscale, abs(a.get(c, 0.0)))
+        check("真实 3D 非线性折线 PROFILE 与手工节点荷载一致",
+              ok_conv and uscale > 1e-12 and fscale > 1.0
+              and du <= max(1e-8, 1e-5 * uscale)
+              and df <= max(1e-2, 1e-5 * fscale),
+              f"ok={ok_conv} Δu={du:.3e} ΔF={df:.3e}")
+    else:
+        print("  SKIP 真实 3D 非线性 PROFILE（缺 example_3d_stage_nl.exe）")
+
+
 def main() -> int:
     offline()
     offline_loss()
@@ -1375,6 +1625,7 @@ def main() -> int:
     else:
         online()
         online_loss()
+        online_profile()
     n = sum(1 for r in RESULTS if r[0])
     print("=" * 60)
     print(f"  {n}/{len(RESULTS)} 通过")

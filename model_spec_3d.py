@@ -146,6 +146,105 @@ def _prestress_lifecycle_errors(stages, get_prestresses, loss_tables) -> list[st
     return errors
 
 
+def _prestress_profile_errors(stages, elements, etypes=None) -> list[str]:
+    """校验 3D 阶段束逐节点偏心 PROFILE 及其连续 ELEM 链顺序。"""
+    by_id = {int(getattr(e, "id", 0)): e for e in (elements or [])}
+    kind_of = ({
+        int(getattr(t, "id", 0)): str(getattr(t, "kind", "") or "")
+        for t in (etypes or [])
+    } if etypes is not None else None)
+    errors: list[str] = []
+    for st in stages or []:
+        sid = int(getattr(st, "id", 0) or 0)
+        for idx, ps in enumerate(getattr(st, "prestress", []) or [], 1):
+            raw_profile = list(getattr(ps, "profile", []) or [])
+            if not raw_profile:
+                continue
+            label = f"阶段 {sid} 束 {idx}"
+            try:
+                profile = [float(v) for v in raw_profile]
+                pe = float(getattr(ps, "e", 0.0) or 0.0)
+                psag = float(getattr(ps, "s", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                errors.append(f"{label} 的 PROFILE/E/S 必须为有限数值")
+                continue
+            if any(not math.isfinite(v) for v in profile):
+                errors.append(f"{label} 的 PROFILE 含非有限偏心距")
+                continue
+            if not (math.isfinite(pe) and math.isfinite(psag)):
+                errors.append(f"{label} 的 E/S 必须为有限数值")
+                continue
+            if pe != 0.0 or psag != 0.0:
+                errors.append(f"{label} 的 PROFILE 与 E/S 互斥")
+            try:
+                elems = [int(v) for v in (getattr(ps, "elems", []) or [])]
+            except (TypeError, ValueError):
+                errors.append(f"{label} 的 ELEM 必须为正整数")
+                continue
+            if not elems:
+                errors.append(f"{label} 的 PROFILE 需要非空 ELEM 链")
+                continue
+            if len(profile) != len(elems) + 1:
+                errors.append(
+                    f"{label} 的 PROFILE 点数必须等于 ELEM 链节点数"
+                    f"（{len(elems) + 1}），当前 {len(profile)}")
+                continue
+            if len(set(elems)) != len(elems):
+                errors.append(f"{label} 的 ELEM 含重复单元，PROFILE 链不唯一")
+                continue
+            missing = sorted(e for e in elems if e not in by_id)
+            if missing:
+                errors.append(f"{label} 的 PROFILE 引用了不存在的单元 {missing[:8]}")
+                continue
+            if kind_of is not None:
+                non_beam = []
+                for eid in elems:
+                    kind = kind_of.get(int(getattr(by_id[eid], "etype", 0)))
+                    if kind not in ("BEAM", "BEAM7"):
+                        non_beam.append(eid)
+                if non_beam:
+                    errors.append(
+                        f"{label} 的 PROFILE 只能施加到 BEAM/BEAM7 单元，"
+                        f"非梁单元 {non_beam[:8]}")
+                    continue
+            e0 = by_id[elems[0]]
+            a, b = int(e0.n1), int(e0.n2)
+            if a == b:
+                errors.append(f"{label} 的 ELEM {elems[0]} 两端节点相同")
+                continue
+            if len(elems) >= 2:
+                e1 = by_id[elems[1]]
+                e1_at_b = int(e1.n1) == b or int(e1.n2) == b
+                e1_at_a = int(e1.n1) == a or int(e1.n2) == a
+                if not e1_at_b and e1_at_a:
+                    a, b = b, a
+                elif not e1_at_b and not e1_at_a:
+                    errors.append(
+                        f"{label} 的 PROFILE 要求 ELEM 按连续链顺序给出")
+                    continue
+            chain = [a, b]
+            used = {a, b}
+            chain_ok = True
+            for eid in elems[1:]:
+                e = by_id[eid]
+                prev = chain[-1]
+                if int(e.n1) == prev:
+                    nxt = int(e.n2)
+                elif int(e.n2) == prev:
+                    nxt = int(e.n1)
+                else:
+                    chain_ok = False
+                    break
+                if nxt in used:
+                    chain_ok = False
+                    break
+                used.add(nxt)
+                chain.append(nxt)
+            if not chain_ok:
+                errors.append(f"{label} 的 PROFILE 要求 ELEM 按连续链顺序给出")
+    return errors
+
+
 # ---------------------------------------------------------------- 紧凑输出
 # 内核 readModel3D 支持两条压缩语法（见 fem_3d.hpp 的 crEvalToken）：
 #
@@ -516,6 +615,10 @@ class Prestress3D(BaseModel):
     - ``P``：张拉控制力 N（正）；``e``：**端部**偏心 m（形心上方为正）
     - ``s``：矢高 = 跨中偏心 − 端部偏心（m，向上为正）。``s=0`` 是直线筋；
       ``s<0`` 跨中筋更低 → 跨内向上均布力 → **上拱**。
+    - ``profile``：逐节点竖向偏心（m，形心上方为正），按 ``elems`` 的连续
+      链顺序从首端到末端给出，长度必须是 ``len(elems)+1``；给出时核心按
+      相邻节点间的分段直线筋段施加力/力矩（线性与非线性阶段同式），
+      并与 ``e``/``s`` 互斥。空列表保持旧 ``E/S`` 路径逐位不变。
     - ``loss``：有效/张拉比（0 < loss ≤ 1），「总损失打包成一个数」的简化写法
     - ``loss_ref``：>0 时引用 ``ModelSpec3D.prestress_losses[loss_ref]``，由内核按
       JTG 3362-2018 §6.2 分项算 σl1~σl6 后取 σpe/σcon。**与 loss 互斥**；
@@ -530,6 +633,7 @@ class Prestress3D(BaseModel):
     P: float = Field(gt=0)
     e: float = 0.0
     s: float = 0.0
+    profile: list[float] = Field(default_factory=list)
     loss: float = Field(default=1.0, gt=0.0, le=1.0)
     # 分项损失表编号。0 = 用上面的 loss（默认路径，.dat 逐位不变）。
     loss_ref: int = Field(default=0, ge=0)
@@ -537,6 +641,22 @@ class Prestress3D(BaseModel):
     Ap: float = 0.0
     # 抗拉强度标准值 Pa。0 表示校核时用 1860 MPa。
     fpk: float = 0.0
+
+    @model_validator(mode="after")
+    def _check_profile(self) -> "Prestress3D":
+        if self.profile:
+            if not (math.isfinite(float(self.e)) and math.isfinite(float(self.s))):
+                raise ValueError("3D 阶段束 PROFILE 的 E/S 必须为有限数值")
+            if float(self.e) != 0.0 or float(self.s) != 0.0:
+                raise ValueError(
+                    "3D 阶段束 PROFILE 与 E/S 互斥（逐节点偏心已完整定义线形）")
+            if len(self.profile) != len(self.elems) + 1:
+                raise ValueError(
+                    f"3D 阶段束 PROFILE 点数必须等于 ELEM 链节点数"
+                    f"（{len(self.elems) + 1}），当前 {len(self.profile)}")
+            if any(not math.isfinite(float(v)) for v in self.profile):
+                raise ValueError("3D 阶段束 PROFILE 含非有限偏心距")
+        return self
 
 
 class PrestressLoss3D(BaseModel):
@@ -1245,6 +1365,10 @@ class ModelSpec3D(BaseModel):
             self.stages, lambda st: st.prestress, self.prestress_losses)
         if _lifecycle_errs:
             raise ValueError(_lifecycle_errs[0])
+        _profile_errs = _prestress_profile_errors(
+            self.stages, self.elements, self.etypes)
+        if _profile_errs:
+            raise ValueError(_profile_errs[0])
         for inf in self.influences:
             if inf.node not in node_ids:
                 raise ValueError(f"影响线引用了不存在的节点 {inf.node}")
@@ -1945,21 +2069,32 @@ class ModelSpec3D(BaseModel):
                 parts.append("PRESTRESS_ON=" + ",".join(
                     f"{int(a)}:{int(b)}" for a, b in sorted(s.prestress_reactivate)))
             for ps in s.prestress:
-                elems = _int_list_ranges(sorted(ps.elems))
-                if ps.loss_ref > 0:
-                    # LOSSREF 只在关键字模式可用；省略 S= 即直线筋（内核默认 0）。
-                    # 这里不写 LOSS=，否则内核会判「两者只能给一个」。
-                    body = (elems + f":P={fmt(ps.P)}:E={fmt(ps.e)}"
-                            + (f":S={fmt(ps.s)}" if ps.s != 0.0 else "")
-                            + f":LOSSREF={ps.loss_ref}")
-                elif ps.s == 0.0:
-                    # 直线筋：位置模式（向后兼容，旧 .dat 与测试都认这个）
-                    body = (elems + f":{fmt(ps.P)}:{fmt(ps.e)}"
-                            + (f":{fmt(ps.loss)}" if ps.loss != 1.0 else ""))
+                if ps.profile:
+                    # PROFILE 逐节点对应，必须保持 elems 的链顺序（不能排序/压缩
+                    # 成范围而改变方向）；默认无 profile 时仍走原压缩与位置模式。
+                    elems_txt = ",".join(str(int(v)) for v in ps.elems)
+                    body = (elems_txt + f":P={fmt(ps.P)}:PROFILE="
+                            + ",".join(fmt(v) for v in ps.profile))
+                    if ps.loss_ref > 0:
+                        body += f":LOSSREF={ps.loss_ref}"
+                    elif ps.loss != 1.0:
+                        body += f":LOSS={fmt(ps.loss)}"
                 else:
-                    # 曲线筋：关键字模式（矢高 S 必须命名，否则与 loss 位置冲突）
-                    body = (elems + f":P={fmt(ps.P)}:E={fmt(ps.e)}:S={fmt(ps.s)}"
-                            + (f":LOSS={fmt(ps.loss)}" if ps.loss != 1.0 else ""))
+                    elems = _int_list_ranges(sorted(ps.elems))
+                    if ps.loss_ref > 0:
+                        # LOSSREF 只在关键字模式可用；省略 S= 即直线筋（内核默认 0）。
+                        # 这里不写 LOSS=，否则内核会判「两者只能给一个」。
+                        body = (elems + f":P={fmt(ps.P)}:E={fmt(ps.e)}"
+                                + (f":S={fmt(ps.s)}" if ps.s != 0.0 else "")
+                                + f":LOSSREF={ps.loss_ref}")
+                    elif ps.s == 0.0:
+                        # 直线筋：位置模式（向后兼容，旧 .dat 与测试都认这个）
+                        body = (elems + f":{fmt(ps.P)}:{fmt(ps.e)}"
+                                + (f":{fmt(ps.loss)}" if ps.loss != 1.0 else ""))
+                    else:
+                        # 曲线筋：关键字模式（矢高 S 必须命名，否则与 loss 位置冲突）
+                        body = (elems + f":P={fmt(ps.P)}:E={fmt(ps.e)}:S={fmt(ps.s)}"
+                                + (f":LOSS={fmt(ps.loss)}" if ps.loss != 1.0 else ""))
                 parts.append("PRESTRESS=" + body)
             L.append(" ".join(parts))
             for ld in s.loads:
@@ -2423,6 +2558,8 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                 _prev_time = s.time
     errors.extend(_prestress_lifecycle_errors(
         model.stages, lambda s: s.prestress, model.prestress_losses))
+    errors.extend(_prestress_profile_errors(
+        model.stages, model.elements, model.etypes))
 
     # ---------------------------------------------------------- 车行道面
     # 判据只有一份：明细与理由见 `ModelSpec3D._lane_surface_check`

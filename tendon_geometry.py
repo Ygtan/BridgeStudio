@@ -90,13 +90,14 @@ class TendonDef(BaseModel):
     ``z(x) = z0 + (z1-z0)·t + 4·sag·t(1-t)``，``t=(x-x0)/(x1-x0)``。
     ``sag`` 与 ``Prestress3D.s`` 同号：向上为正；``sag<0`` 为常见下挠束线。
 
-    ``POLYLINE``：由 ``points`` 给出空间折线，只做采样/长度/清单；由于
-    FEM-Eigen 的 ``Prestress3D`` 只接受共线抛物线或直线，折线**不生成**
-    等效荷载候选，除非调用方另行给出可表达的简化几何。
+    ``POLYLINE``：由 ``points`` 给出空间折线，做采样/长度/清单；
+    ``prestress_profile_kwargs(model, ...)`` 可把它（以及变高 ``PARABOLIC``）
+    在模型梁节点 x 上采样成 3D ``Prestress3D.profile`` 逐节点竖向偏心。
 
     ``e`` 是端部偏心（m，形心上方为正），与 ``Prestress3D.e`` 同口径；
-    ``z0/z1`` 是几何坐标。映射到等效荷载时要求 ``z0 == z1``，因为内核
-    只有一个端部偏心参数，无法表达两端不同偏心。
+    ``z0/z1`` 是几何坐标。旧的 ``prestress_kwargs()`` 映射要求 ``z0 == z1``，
+    因为旧 ``E/S`` 口径只有一个端部偏心参数；变高/不等端高请用
+    ``prestress_profile_kwargs(model)`` 转为逐节点 ``PROFILE``。
     """
     id: str = Field(min_length=1)
     label: str = ""
@@ -123,6 +124,9 @@ class TendonDef(BaseModel):
     def _check_geometry(self) -> "TendonDef":
         if not math.isfinite(self.x0) or not math.isfinite(self.x1):
             raise ValueError(f"钢束 {self.id} 的 x0/x1 必须是有限数")
+        for name in ("y", "z0", "z1", "sag"):
+            if not math.isfinite(float(getattr(self, name))):
+                raise ValueError(f"钢束 {self.id} 的 {name} 必须是有限数")
         if self.x1 <= self.x0:
             raise ValueError(f"钢束 {self.id} 必须满足 x1 > x0")
 
@@ -146,6 +150,10 @@ class TendonDef(BaseModel):
 
         if len(self.points) < 2:
             raise ValueError(f"折线钢束 {self.id} 至少需要 2 个控制点")
+        for i, p in enumerate(self.points):
+            if not all(math.isfinite(float(v)) for v in (p.x, p.y, p.z)):
+                raise ValueError(
+                    f"折线钢束 {self.id} 的控制点 {i} 坐标必须为有限数")
         xs = [float(p.x) for p in self.points]
         if any(b <= a for a, b in zip(xs, xs[1:])):
             raise ValueError(f"折线钢束 {self.id} 的控制点 x 必须严格递增")
@@ -358,17 +366,20 @@ class TendonDef(BaseModel):
     def prestress_kwargs(self) -> dict[str, Any]:
         """生成 ``Prestress3D`` 的构造参数；不写任何文件，不修改模型。
 
-        只接受可由内核共线抛物线口径逐字表达的几何。其余一律显式拒绝，
-        不把折线“拍平”成直线后假装等价。
+        只接受可由内核共线抛物线口径逐字表达的几何。变高抛物线/折线请用
+        ``prestress_profile_kwargs(model)`` 转为逐节点 ``PROFILE``，不把折线
+        “拍平”成直线后假装等价。
         """
         if self.profile != "PARABOLIC":
             raise ValueError(
-                f"钢束 {self.id} 是 POLYLINE；FEM-Eigen 的 Prestress3D "
-                "只有共线抛物线/直线等效荷载，无法表达空间折线")
+                f"钢束 {self.id} 是 POLYLINE；旧 prestress_kwargs() 只生成"
+                "共线抛物线/直线候选；请用 prestress_profile_kwargs(model) "
+                "在梁节点采样为逐节点 PROFILE")
         if abs(self.z1 - self.z0) > TOL:
             raise ValueError(
                 f"钢束 {self.id} 的端点高差 {self.z1 - self.z0:.6g} m 不为零；"
-                "Prestress3D 只有一个端部偏心 e，不能表达两端不同偏心")
+                "旧 E/S 候选只有一个端部偏心 e；请用 "
+                "prestress_profile_kwargs(model) 表达两端不同偏心")
         if not self.elems:
             raise ValueError(f"钢束 {self.id} 没有 elems，无法定位张拉单元链")
         if self.loss_ref > 0 and self.loss != 1.0:
@@ -378,6 +389,141 @@ class TendonDef(BaseModel):
             "P": self.P,
             "e": self.e,
             "s": 0.0 if abs(self.sag) <= TOL else self.sag,
+            "loss": self.loss,
+            "loss_ref": self.loss_ref,
+            "Ap": self.Ap,
+            "fpk": self.fpk,
+        }
+
+    def prestress_profile_kwargs(self, model: Any, *,
+                                 elems: list[int] | None = None) -> dict[str, Any]:
+        """``TendonDef.prestress_profile_kwargs(model)``：把本束转换为 3D
+        ``Prestress3D`` 的逐节点 ``PROFILE`` 参数。
+
+        与 ``prestress_kwargs()`` 不同，本方法按 ``model`` 的梁节点实际坐标
+        采样主线形（支持变高 ``PARABOLIC`` 与 ``POLYLINE``）：沿单元链从较小
+        x 端向较大 x 端，逐梁节点计算
+        ``profile_k = tendon_z(x_k) - beam_node_z_k``（m，向上为正）。
+
+        ``elems`` 缺省用 ``self.elems``；它必须构成一条无分支开链，链上梁节点
+        x 严格递增且首末 x 与 ``x0/x1`` 一致。返回值不修改模型，不写文件；
+        调用方显式 ``Prestress3D(**kw)`` 后才进入求解。
+
+        返回值与内核 ``PROFILE`` 方向一致：多单元链从首列出单元的自由端沿
+        链走到另一端；单单元链严格按该单元的 ``n1 -> n2`` 方向给出（若 0 号
+        单元 n1 在较大 x 端，返回的 profile 已反转为 n1 端在前的顺序）。
+        """
+        if self.loss_ref > 0 and self.loss != 1.0:
+            raise ValueError(f"钢束 {self.id} 的 loss 与 loss_ref 互斥")
+        node_by_id = {int(n.id): n for n in (getattr(model, "nodes", []) or [])}
+        elem_by_id = {int(e.id): e for e in (getattr(model, "elements", []) or [])}
+        ids = [int(v) for v in (self.elems if elems is None else elems)]
+        if not ids:
+            raise ValueError(f"钢束 {self.id} 没有 elems，无法定位张拉单元链")
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"钢束 {self.id} 的 elems 有重复编号")
+        missing_e = sorted(e for e in ids if e not in elem_by_id)
+        if missing_e:
+            raise ValueError(f"钢束 {self.id} 的 ELEM 引用了不存在的单元 {missing_e}")
+        etypes = getattr(model, "etypes", None) or []
+        if etypes:
+            kind_of = {int(t.id): str(getattr(t, "kind", "") or "")
+                       for t in etypes}
+            bad_kind = [eid for eid in ids
+                        if kind_of.get(int(elem_by_id[eid].etype))
+                        not in ("BEAM", "BEAM7")]
+            if bad_kind:
+                raise ValueError(
+                    f"钢束 {self.id} 的单元链只能由 BEAM/BEAM7 组成；"
+                    f"非梁单元 {bad_kind} 不能施加 PROFILE")
+        adj: dict[int, list[tuple[int, int]]] = {}
+        for eid in ids:
+            e = elem_by_id[eid]
+            a, b = int(e.n1), int(e.n2)
+            if a == b:
+                raise ValueError(f"钢束 {self.id} 的单元 {eid} 两端节点相同")
+            adj.setdefault(a, []).append((b, eid))
+            adj.setdefault(b, []).append((a, eid))
+        if len(adj) != len(ids) + 1 or any(len(v) > 2 for v in adj.values()):
+            raise ValueError(f"钢束 {self.id} 的 elems 不构成一条无分支开链")
+        ends = [n for n, nbs in adj.items() if len(nbs) == 1]
+        if len(ends) != 2:
+            raise ValueError(f"钢束 {self.id} 的 elems 必须是一条开链（恰好两个端点）")
+        missing_n = sorted(n for n in adj if n not in node_by_id)
+        if missing_n:
+            raise ValueError(f"钢束 {self.id} 的单元链引用了不存在的节点 {missing_n}")
+        for n in adj:
+            nd = node_by_id[n]
+            if not all(math.isfinite(float(v)) for v in (nd.x, nd.y, nd.z)):
+                raise ValueError(
+                    f"钢束 {self.id} 的单元链节点 {n} 坐标必须为有限数")
+        start = min(ends, key=lambda n: (float(node_by_id[n].x), n))
+        chain_nodes = [start]
+        chain_elems: list[int] = []
+        prev_edge: int | None = None
+        cur = start
+        while len(chain_elems) < len(ids):
+            nxt = [(nb, eid) for nb, eid in adj[cur] if eid != prev_edge]
+            if not nxt:
+                break
+            nb, eid = nxt[0]
+            chain_elems.append(eid)
+            chain_nodes.append(nb)
+            prev_edge = eid
+            cur = nb
+        if len(chain_elems) != len(ids) or len(set(chain_nodes)) != len(ids) + 1:
+            raise ValueError(f"钢束 {self.id} 的 elems 无法沿链走通")
+        xs = [float(node_by_id[n].x) for n in chain_nodes]
+        if any(b <= a + 1e-12 for a, b in zip(xs, xs[1:])):
+            raise ValueError(
+                f"钢束 {self.id} 的单元链节点 x 必须严格递增（当前 {xs}）")
+        tol = max(1e-6, 1e-6 * max(abs(self.x0), abs(self.x1)))
+        if abs(xs[0] - self.x0) > tol or abs(xs[-1] - self.x1) > tol:
+            raise ValueError(
+                f"钢束 {self.id} 的 x0/x1=({self.x0:g},{self.x1:g}) 与单元链"
+                f"端点 x=({xs[0]:g},{xs[-1]:g}) 不一致")
+
+        def tendon_z(x: float) -> float:
+            if self.profile == "PARABOLIC":
+                return self._par_z(x)
+            _, seg, t = self._locate_x(x)
+            a, b = self.points[seg], self.points[seg + 1]
+            return a.z + (b.z - a.z) * t
+
+        def tendon_y(x: float) -> float:
+            if self.profile == "PARABOLIC":
+                return self.y
+            _, seg, t = self._locate_x(x)
+            a, b = self.points[seg], self.points[seg + 1]
+            return a.y + (b.y - a.y) * t
+
+        for n, x in zip(chain_nodes, xs):
+            by = float(node_by_id[n].y)
+            ty = float(tendon_y(x))
+            if not math.isfinite(ty):
+                raise ValueError(
+                    f"钢束 {self.id} 在 x={x:g} 处横向 y 必须为有限数")
+            if abs(ty - by) > max(1e-6, 1e-6 * max(abs(ty), abs(by))):
+                raise ValueError(
+                    f"钢束 {self.id} 在 x={x:g} 处横向 y={ty:g} 与梁节点 y={by:g} "
+                    "不一致；3D PROFILE 仅表达竖向偏心，不能冒充横向偏位")
+
+        profile = [float(tendon_z(x) - float(node_by_id[n].z))
+                   for n, x in zip(chain_nodes, xs)]
+        if any(not math.isfinite(v) for v in profile):
+            raise ValueError(f"钢束 {self.id} 的 PROFILE 计算得到非有限偏心距")
+        # 单单元没有第二条边帮助内核辨别方向：内核按该单元 n1 -> n2 读取
+        # PROFILE。上面的链路按较小 x 端出发，若与 n1 方向相反则把采样值反转。
+        if len(chain_elems) == 1:
+            only = elem_by_id[chain_elems[0]]
+            if int(only.n1) != chain_nodes[0]:
+                profile.reverse()
+        return {
+            "elems": chain_elems,
+            "P": self.P,
+            "e": 0.0,
+            "s": 0.0,
+            "profile": profile,
             "loss": self.loss,
             "loss_ref": self.loss_ref,
             "Ap": self.Ap,

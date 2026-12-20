@@ -5967,3 +5967,51 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：STAGEEVOL 仍为等效预张拉龄期演化，不建立真实钢束单元；组合不含
      阶段/模型徐变收缩、截面形成、钢束—混凝土逐阶段协同、承载力/裂缝判定
      或 Midas 逐值对拍。
+
+150. **【阶段 2 第七十二批：3D 阶段束逐节点 PROFILE 与钢束几何转换（2026-12-20）】**
+
+     FEM-Eigen `Model3D::Prestress3D` 新增逐节点竖向偏心 `profile`（m，形心
+     上方为正），`*STAGE` 新增关键字语法
+     `PRESTRESS=<elems>:P=<P>:PROFILE=e0,e1,...[:LOSS=...|:LOSSREF=...]`；
+     `PROFILE` 与 `E/S` 互斥，点数必须等于单元数 + 1，拒绝非有限值、重复/
+     不连续 ELEM、非梁/未激活单元、自环和零长度筋段。`ELEM` 必须按连续开链
+     顺序给出：多单元链从首列出单元的自由端出发，单单元链按 `EN` 的 `n1→n2`
+     读取；旧位置模式与 `E/S` 输出保持逐位不变。
+
+     新增共用 `prestressProfileEquivalentLoads3D()`：每个相邻梁节点间的直线
+     筋段在起点施加 `+Pe·u`、终点施加 `-Pe·u`，并分别按 `r_k=(0,0,e_k)`
+     施加 `r×F` 节点力矩，中间节点累加前后两段。三维线性
+     `solveModel3DStages()` 与非线性正装 `solveModel3DStagesNonlinear()` 共用
+     该函数，因此支持变高梁、梁节点抛物线采样和非共线折线链；常量 PROFILE
+     在直梁链上退化为旧 `E=` 的轴压 + 端弯矩。生命周期放张/重新激活及
+     `STAGEEVOL=1` 龄期增量沿用该束的逐节点 PROFILE 荷载。
+
+     BridgeStudio `Prestress3D` 新增 `profile` 与 Pydantic / `validate_model_3d()`
+     双重校验（`_prestress_profile_errors()` 核对互斥、长度、有限性、BEAM/
+     BEAM7、开链顺序与重复/自环）；`.dat` 对带 profile 的束保留 `elems` 原链
+     序且不压缩为范围，支持 `LOSS=` 与 `LOSSREF=` 两个分支。新增
+     `TendonDef.prestress_profile_kwargs(model, elems=...)`：将变高 `PARABOLIC`
+     与 `POLYLINE` 按模型梁节点 x 采样为
+     `profile_k = tendon_z(x_k) - beam_node_z_k`，校验无分支开链、x 严格递
+     增、首末 x 与 `x0/x1` 一致、节点横向 y 与束横向 y 一致；单单元若 `n1`
+     位于较大 x 端会自动反转 profile 以符合 `n1→n2`。该方法不修改模型、不写
+     文件，仍须调用方显式 `Prestress3D(**kw)` 才进入求解；旧
+     `prestress_kwargs()` / `candidate_row()` 的共线等端高候选边界保持不变。
+
+     验证：FEM-Eigen `test_3d` 扩至 **185/185**（单单元两端偏心手算对拍、
+     非共线多单元逐段手算、常量 PROFILE=旧 `E=`、生命周期放张归零/恢复、
+     反向单单元 `EN` 方向、`.dat` 解析与冲突/重复/断链负例），`test_3d_nl`
+     扩至 **122/122**（三维非线性非共线多单元 PROFILE 与手算节点荷载一致），
+     `test_2d` **196/196**；BridgeStudio `cases/verify_tendon_geometry.py` 扩至
+     **71/71**（变高抛物线/折线采样、反向单单元、Pydantic/`validate_model_3d`
+     负例、LOSS/LOSSREF 输出与字段变异复检），`verify_stage_prestress.py`
+     本机 **132/132** / 离线 **42/42**（新增真实 3D 线性变高抛物线/折线/反向
+     单单元/常量旧 `E=` 对拍与非线性折线对拍）；`verify_report_3d.py` 149/149、
+     `cases/verify_workbench_ui.py` 83/83、
+     `cases/verify_staged_action_combinations.py` 32/32、能力矩阵 **427/427**
+     保持通过。
+
+     边界：PROFILE 只表达相对梁节点的竖向局部偏心，不表达独立横桥向偏位，
+     仍是等效荷载法而非独立钢束单元或钢束—混凝土逐阶段协同；不自动判定
+     承载力或裂缝。报告只消费已算出的结果，不重新求解、不自动给出承载力或
+     裂缝合格判定，也不宣称与 Midas 逐值对拍。
