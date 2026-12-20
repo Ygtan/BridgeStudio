@@ -451,8 +451,129 @@ def group_frontend_config() -> None:
               for row in doc3.param_rows() for f in row))
 
 
+def group_lifecycle_audit() -> None:
+    print("\n[6] 生命周期审计、阶段预加力/PSC 与校核口径（离线）")
+    import psc_stage_2d
+    import tendon_geometry
+    import workbench_config as WC
+    from result_3d import SolveResult
+    from solve_2d import Solve2DResult
+    from stage_lifecycle import (final_status_text, lifecycle_report_table,
+                                 lifecycle_summary)
+
+    m_off = _model_2d(True)
+    m_off.stages = m_off.stages[:2]
+    for ps in m_off.stages[0].prestresses:
+        ps.Ap = 1400e-6
+        ps.Ep = 1.95e11
+        ps.fpk = 1.86e9
+    life_off = lifecycle_summary(m_off.stages, "prestresses")
+    check("2D 生命周期摘要识别最终放张",
+          life_off.get("has_lifecycle") is True
+          and life_off["final_active"][(1, 1)] is True
+          and life_off["final_active"][(1, 2)] is False
+          and final_status_text(life_off, (1, 2)) == "最终已放张"
+          and len(lifecycle_report_table(life_off)["rows"]) == 1)
+
+    m_on = _model_2d(True)
+    for ps in m_on.stages[0].prestresses:
+        ps.Ap = 1400e-6
+        ps.Ep = 1.95e11
+        ps.fpk = 1.86e9
+    life_on = lifecycle_summary(m_on.stages, "prestresses")
+    check("2D 生命周期摘要识别重新激活",
+          life_on["final_active"][(1, 2)] is True
+          and (1, 2) in life_on["reactivated"]
+          and final_status_text(life_on, (1, 2)) == "最终有效（重新激活）")
+
+    force = {"status": "force_ok", "rows": [
+        {"stage": 1, "id": 1, "P": 1.0e6, "PE": 850000.0},
+        {"stage": 1, "id": 2, "P": 4.0e5, "PE": 400000.0},
+    ]}
+    psc_off = psc_stage_2d.evaluate(m_off, force)
+    psc_on = psc_stage_2d.evaluate(m_on, force)
+    psc_off_tab = psc_stage_2d.table(psc_off) or {}
+    check("2D 阶段 PSC 表不把最终放张束判为信息性通过",
+          psc_off.get("status") == "ok"
+          and psc_off["rows"][0][-1] == "信息性通过"
+          and psc_off["rows"][1][-1] == "最终已放张（不评估）"
+          and psc_off["rows"][1][4] == "—"
+          and "最终已放张" in str(psc_off_tab.get("note")),
+          str(psc_off.get("rows")))
+    check("2D 重新激活束恢复 PSC 比较",
+          psc_on["rows"][1][-1] == "信息性通过")
+
+    sf = Solve2DResult(
+        prestress_lifecycle=life_off,
+        prestress_stage_force={"status": "force_ok", "rows": [
+            {"stage": 1, "id": 1, "SIGMA_CON": 1395e6,
+             "P": 1.0e6, "LOSS": 0.85, "PE": 850000.0},
+            {"stage": 1, "id": 2, "SIGMA_CON": 1395e6,
+             "P": 4.0e5, "LOSS": 1.0, "PE": 400000.0},
+        ]})
+    sf_tab = sf.prestress_stage_force_tables()["prestress_stage_force_table"]
+    check("2D 阶段有效预加力表增加最终状态列",
+          sf_tab["headers"][-1] == "最终状态"
+          and sf_tab["rows"][0][-1] == "最终有效"
+          and sf_tab["rows"][1][-1] == "最终已放张"
+          and len(sf.prestress_lifecycle_tables()) == 1)
+
+    m3 = _base_3d()
+    m3.stages.append(Stage3D(id=4, prestress_release=[(1, 1)]))
+    m3.stages.append(Stage3D(id=5, prestress_reactivate=[(1, 2)]))
+    life3 = lifecycle_summary(m3.stages, "prestress")
+    check("3D 生命周期摘要保留最终状态与重新激活记录",
+          life3["final_active"][(1, 1)] is False
+          and life3["final_active"][(1, 2)] is True
+          and (1, 2) in life3["reactivated"]
+          and len(life3["events"]) == 2)
+
+    t1 = tendon_geometry.TendonDef(
+        id="G1-1", x0=0.0, x1=10.0, stage=1, ordinal=1, P=3.0e5,
+        Ap=1400e-6, fpk=1.86e9)
+    t2 = tendon_geometry.TendonDef(
+        id="G1-2", x0=0.0, x1=10.0, stage=1, ordinal=2, P=3.0e5,
+        Ap=1400e-6, fpk=1.86e9)
+    tpsc = tendon_geometry.psc_check_table(
+        [t1, t2], {(1, 1): {"Pe": 3.0e5}, (1, 2): {"Pe": 3.0e5}},
+        final_active=life3["final_active"], lifecycle_used=True)
+    check("3D PSC 表最终放张束不评估、重新激活束正常比较",
+          tpsc["rows"][0][-1] == "最终已放张（不评估）"
+          and tpsc["rows"][1][-1] == "信息性通过"
+          and "最终已放张" in tpsc["note"], str(tpsc["rows"]))
+
+    m3.tendons = [t1, t2]
+    m3.stages[0].prestress[0].Ap = 1400e-6
+    m3.stages[0].prestress[0].fpk = 1.86e9
+    m3.stages[0].prestress[1].Ap = 1400e-6
+    m3.stages[0].prestress[1].fpk = 1.86e9
+    res3 = SolveResult(kind="grillage3d", solver="test", stage_prestress={
+        (1, 1): {"Pe": 3.0e5}, (1, 2): {"Pe": 3.0e5}})
+    tabs3 = res3.tables(m3)
+    st3 = tabs3.get("stage_prestress_table") or {}
+    check("3D 施工阶段预应力表与生命周期审计表同源",
+          st3.get("headers", [])[-1] == "最终状态"
+          and st3["rows"][0][-1] == "最终已放张"
+          and st3["rows"][1][-1] == "最终有效（重新激活）"
+          and len((tabs3.get("stage_prestress_lifecycle_table") or {}).get("rows") or []) == 2)
+    checks3 = res3._checks_stage_prestress(m3)
+    names3 = {c.name for c in checks3}
+    strand = next((c for c in checks3 if c.name == "有效预应力未超过 0.75 fpk"), None)
+    check("3D 校核区分最终有效与已放张束",
+          "阶段预应力生命周期" in names3
+          and "最终有效预应力合计" in names3
+          and "阶段 1 有效预加力合计" not in names3
+          and strand is not None and "1 束最终已放张" in strand.detail,
+          getattr(strand, "detail", ""))
+    check("工作台高级表清单登记生命周期审计表",
+          "stage_prestress_lifecycle_table" in WC.ADVANCED_TABLE_KEYS
+          and "prestress_lifecycle_tables" in WC._TABLE_METHODS_2D
+          and any("stage_prestress_lifecycle_table" in names
+                  for _label, names in WC.TABLE_GROUPS))
+
+
 def group_real_kernels() -> None:
-    print("\n[6] 真实 FEM-Eigen 2D/3D 生命周期求解与组合对拍")
+    print("\n[7] 真实 FEM-Eigen 2D/3D 生命周期求解与组合对拍")
     from solve_2d import solve_2d, stage_solver_available
     if not stage_solver_available():
         print("  SKIP 真实 2D 生命周期（缺 example_stage.exe）")
@@ -585,6 +706,30 @@ def group_real_kernels() -> None:
             check("真实 2D ModelDoc 重新激活最终 G 与对应参考模型一致",
                   same(r_on, r_ref))
 
+            # 真实 example_stage --stage-prestress-force：最终放张束在 PSC/预览表
+            # 中不得再被标成信息性通过。
+            rel_spec = copy.deepcopy(base)
+            rel_ids = [int(e.id) for e in rel_spec.elements]
+            rel_spec.stages = [
+                Stage2D(id=1, activate=rel_ids, prestresses=[
+                    StagePrestressDef(elems=rel_ids, P=1.0e6, E1=-0.25,
+                                      E2=-0.25, loss=0.85, Ap=1400e-6,
+                                      Ep=1.95e11, fpk=1.86e9)]),
+                Stage2D(id=2, prestress_release=[(1, 1)]),
+            ]
+            r_rel = solve_2d(rel_spec, out_dir=tmp / "rel", dat_name="rel.dat",
+                             stage_force_detail=True)
+            rt_force = r_rel.prestress_stage_force_tables().get(
+                "prestress_stage_force_table") or {}
+            rt_psc = r_rel.prestress_stage_psc_tables().get(
+                "prestress_stage_psc_table") or {}
+            check("真实 2D 阶段预加力/PSC 表识别最终已放张",
+                  rt_force.get("headers", [])[-1] == "最终状态"
+                  and rt_force["rows"][0][-1] == "最终已放张"
+                  and rt_psc["rows"][0][-1] == "最终已放张（不评估）"
+                  and bool(r_rel.prestress_lifecycle_tables()),
+                  str(rt_psc.get("rows")))
+
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 真实 3D 生命周期（缺 example_3d_grillage.exe）")
@@ -700,6 +845,7 @@ def main() -> int:
     group_3d_validation()
     group_action_metadata()
     group_frontend_config()
+    group_lifecycle_audit()
     group_real_kernels()
     bad = [n for n, ok, _ in CHECKS if not ok]
     print(f"\n{len(CHECKS) - len(bad)}/{len(CHECKS)} 通过")

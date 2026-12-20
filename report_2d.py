@@ -873,6 +873,16 @@ def build_2d_document(res: Any, spec: Any,
                                "组织键 (阶段号, 束号) 与 3D stage prestress force "
                                "段一致，2D 的 PE= 即 3D 的 Pe=。"})
 
+    # ⑦c′ 阶段束生命周期审计（模型输入，非求解结果）：仅显式配置
+    # PRESTRESS_OFF/ON 时出现，让放张/重新激活历史与最终状态可追溯。
+    _plife = (res.prestress_lifecycle_tables()
+              if hasattr(res, "prestress_lifecycle_tables") else {})
+    if _plife:
+        blocks.append({"type": "h1", "text": "2D 阶段预应力生命周期审计"})
+        for key, tb in _plife.items():
+            add(key, tb)
+            blocks.append({"type": "note", "text": str(tb.get("note") or "")})
+
     # ⑦d 2D 阶段 PSC 应力/伸长量信息表（第三十三次 opt-in）：只消费同批
     #     stage force 的 Pe 与模型阶段束 Ap/Ep/fpk，不反算、不作规范判定。
     psp = getattr(res, "prestress_stage_psc", None) or {}

@@ -5860,3 +5860,38 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仍为固定有效系数等效预张拉，不建立真实钢束单元，不含龄期演化、
      阶段徐变耦合或规范设计验算；非线性倒拆不支持生命周期，不宣称与 Midas
      逐值对拍。
+
+147. **【阶段 2 第六十九批：阶段预应力生命周期审计、预加力与 PSC/校核口径闭环（2026-12-20）】**
+
+     `stage_lifecycle.py` 新增 `lifecycle_summary()`、`final_status_text()` 与
+     `lifecycle_report_table()`：按施工阶段顺序整理 `PRESTRESS_OFF/ON` 动作，
+     输出每根阶段束的最终活动状态、重新激活标记与只读审计表；该表来源明确为
+     `model_stage_input`，不重新求解。
+
+     2D `solve_2d.py` 在 `Solve2DResult` 记录生命周期摘要；
+     `prestress_stage_force_tables()` 在生命周期模型上增加「最终状态」列并生成
+     `stage_prestress_lifecycle_table`；`psc_stage_2d.evaluate()` 对最终已放张束
+     保留张拉控制力与张拉阶段 Pe 历史，但将 σpe / 0.75fpk / 伸长量记为「—」、
+     状态标为「最终已放张（不评估）」，重新激活束恢复正常比较。
+
+     3D `result_3d.py` 的 `tables(model)` 同步为阶段束表增加最终状态列并输出
+     `stage_prestress_lifecycle_table`；`tendon_geometry.psc_check_table()` 新增
+     `final_active` / `lifecycle_used` 参数标记最终放张束；
+     `_checks_stage_prestress()` 在生命周期模型上输出「阶段预应力生命周期」
+     与「最终有效预应力合计」，`_checks_strand_stress()` 只对最终有效束做
+     张拉控制应力比较并注明排除数量。`report_2d.py` / `report_3d.py` 新增
+     「阶段预应力生命周期审计」章并消费同源表；`workbench_config.py` 将新表
+     登记到高级表白名单与「7DOF / 预应力」分组。无生命周期模型的默认表头、
+     报告、校核与工作台保持不变。
+
+     验证：扩展 `cases/verify_stage_prestress_lifecycle.py` 至本机 **60/60**、
+     无内核 CI **43/43**（生命周期摘要/审计表、2D/3D 最终放张 PSC 不评估、
+     重新激活恢复比较、阶段预加力表最终状态列、3D 校核排除与最终合计、工作台
+     表登记、真实 2D `example_stage --stage-prestress-force` 集成）；
+     `verify_prestress_loss_2d.py` 358/358、`verify_stage_prestress.py` 120/120、
+     `verify_stage_tension_2d.py` 60/60、`verify_stage_tension_3d.py` 145/145、
+     `verify_report_2d.py` 151/151、`verify_report_3d.py` 149/149、
+     `verify_workbench_ui.py` 83/83、能力矩阵 **427/427** 保持通过。
+
+     边界：生命周期审计表是模型输入整理，不重新求解；PSC 表仍是信息性辅助，
+     不构成规范承载力、裂缝或 Midas PSC 合格判定。

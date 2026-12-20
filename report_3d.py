@@ -2651,6 +2651,12 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             blocks.append({"type": "note",
                            "text": tabs["prestress_state_psc_table"]["note"]})
 
+    if "stage_prestress_lifecycle_table" in tabs:
+        blocks.append({"type": "h1", "text": "施工阶段预应力生命周期审计"})
+        blocks.append({"type": "table", "key": "stage_prestress_lifecycle_table"})
+        blocks.append({"type": "note",
+                       "text": tabs["stage_prestress_lifecycle_table"]["note"]})
+
     # §45：板壳静力章只在 SolveResult.plate 非空（模型显式给板工况）时出现。
     # 结果与 plate_shell_3d 同源；与 Midas 本体按网格收敛对拍，不作粗网格
     # 逐值相等宣称；不改内核、不写 .dat，既有报告逐位不变。
@@ -3004,6 +3010,7 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     rest.pop("l2_profile_table", None)       # 已跟着「σl2(x) 沿程分布」章走
     rest.pop("curvature_table", None)        # 已跟着「成桥态无应力曲率」章走
     rest.pop("stage_prestress_table", None)  # 已跟着「施工阶段预应力」章走
+    rest.pop("stage_prestress_lifecycle_table", None)  # 已跟生命周期审计章走
     rest.pop("temperature_profile_table", None)  # 已跟着「日照温度梯度」章走
     rest.pop(ENVELOPE_PEAK_KEY, None)       # 已跟着「3D 包络视图」章走
     rest.pop(MODAL_TABLE_KEY, None)      # 已跟着「模态与自振特性」章走

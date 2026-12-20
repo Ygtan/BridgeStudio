@@ -55,6 +55,8 @@ import newton_3d
 import prestress_loss_profile_3d
 import prestress_stage_state
 import section_strength
+from stage_lifecycle import (final_status_text, lifecycle_report_table,
+                             lifecycle_summary)
 import tendon_geometry
 
 
@@ -1494,13 +1496,30 @@ class SolveResult:
              f"{len(self.stage_prestress)} 条记录全部为正"),
             level="error" if neg else "info"))
 
-        stages = sorted({s for s, _ in self.stage_prestress})
-        last = stages[-1]
-        last_pe = [v["Pe"] for (s, _), v in self.stage_prestress.items() if s == last]
-        out.append(Check(
-            f"阶段 {last} 有效预加力合计", True,
-            f"{len(last_pe)} 束，ΣPe = {sum(last_pe)/1e3:,.0f} kN（损失后）",
-            value=sum(last_pe), unit="N", level="info"))
+        life = lifecycle_summary(getattr(model, "stages", None),
+                                 prestress_attr="prestress")
+        if life.get("has_lifecycle"):
+            active_pe = [v["Pe"] for (s, p), v in self.stage_prestress.items()
+                         if life.get("final_active", {}).get((s, p), True)]
+            inactive_n = len(self.stage_prestress) - len(active_pe)
+            out.append(Check(
+                "阶段预应力生命周期", True,
+                f"模型含 {len(life.get('events') or [])} 个放张/重新激活动作；"
+                f"最终有效 {len(active_pe)} 束、最终已放张 {inactive_n} 束",
+                level="info"))
+            out.append(Check(
+                "最终有效预应力合计", True,
+                f"{len(active_pe)} 束有效，ΣPe = {sum(active_pe)/1e3:,.0f} kN"
+                "（损失后）", value=sum(active_pe), unit="N", level="info"))
+        else:
+            stages = sorted({s for s, _ in self.stage_prestress})
+            last = stages[-1]
+            last_pe = [v["Pe"] for (s, _), v in self.stage_prestress.items()
+                       if s == last]
+            out.append(Check(
+                f"阶段 {last} 有效预加力合计", True,
+                f"{len(last_pe)} 束，ΣPe = {sum(last_pe)/1e3:,.0f} kN（损失后）",
+                value=sum(last_pe), unit="N", level="info"))
         # 同源校验：Pe 必须等于 P·(σpe/σcon)。分项段与有效预加力段是内核
         # 同一次求解写的两行，对不上说明其中一处被改写或串段。
         if loss_refs and self.stage_prestress_loss:
@@ -1542,6 +1561,21 @@ class SolveResult:
                     "这不是「通过」，是「没做」。",
                     level="info")]
             return []
+        life = lifecycle_summary(getattr(model, "stages", None),
+                                 prestress_attr="prestress")
+        if life.get("has_lifecycle"):
+            given_active = [row for row in given
+                            if life.get("final_active", {}).get((row[0], row[1]), True)]
+            excluded = len(given) - len(given_active)
+            if not given_active:
+                return [Check(
+                    "张拉控制应力", True,
+                    f"模型给了 {len(given)} 束面积 Ap，但最终均已放张，"
+                    "不做 σpe ≤ 0.75 fpk 比较；这不是「通过」，是「不适用」。",
+                    level="info")]
+            given = given_active
+        else:
+            excluded = 0
         rows = []
         for sid, i, ps in given:
             pe = self.stage_prestress.get((sid, i), {}).get("Pe")
@@ -1565,7 +1599,8 @@ class SolveResult:
             f"阶段 {sid} 束 {i}：σpe = Pe/Ap = {sig/1e6:.0f} MPa，"
             f"上限 {STRAND_CONTROL_RATIO:g}×{fpk/1e6:.0f} = {cap/1e6:.0f} MPa"
             f"（Ap = {ap*1e6:.0f} mm²）。"
-            "这是有效应力与钢绞线张拉控制应力上限的比较，不是分项损失验算。",
+            + (f"另有 {excluded} 束最终已放张，不参与比较。" if excluded else "")
+            + "这是有效应力与钢绞线张拉控制应力上限的比较，不是分项损失验算。",
             value=sig, limit=cap, unit="Pa",
             level="error" if not ok else "info")]
 
@@ -2805,6 +2840,8 @@ class SolveResult:
         # 只有内核确实写了 stage prestress force 段才给表。模型声明了束、
         # 结果里没有（旧 exe）时由校核项写「没做」，这里不给空表，也不拿
         # 0 冒充「本阶段没张拉」。
+        life = lifecycle_summary(getattr(model, "stages", None),
+                                 prestress_attr="prestress")
         if self.stage_prestress:
             declared: dict[tuple[int, int], Any] = {}
             if model is not None:
@@ -2816,13 +2853,16 @@ class SolveResult:
                 ps = declared.get((sid, pid))
                 pe = _r(float(v.get("Pe", 0.0)) / 1e3, 1)
                 if ps is None:
-                    rows.append([f"{sid} / {pid}", "—", "—", "—", "—", "—", pe])
+                    row = [f"{sid} / {pid}", "—", "—", "—", "—", "—", pe]
+                    if life.get("has_lifecycle"):
+                        row.append(final_status_text(life, (sid, pid)) or "—")
+                    rows.append(row)
                     continue
                 ids = list(getattr(ps, "elems", []) or [])
                 chain = (f"{min(ids)}-{max(ids)}（{len(ids)} 单元）"
                          if ids else "—")
                 lref = int(getattr(ps, "loss_ref", 0) or 0)
-                rows.append([
+                row = [
                     f"{sid} / {pid}",
                     chain,
                     _r(float(ps.P) / 1e3, 1),
@@ -2830,21 +2870,33 @@ class SolveResult:
                     _r(float(getattr(ps, "s", 0.0)), 3),
                     f"LOSSREF={lref}" if lref > 0 else _r(float(ps.loss), 3),
                     pe,
-                ])
+                ]
+                if life.get("has_lifecycle"):
+                    row.append(final_status_text(life, (sid, pid)) or "—")
+                rows.append(row)
+            headers = ["阶段 / 束", "张拉单元链", "P (kN)", "e (m)",
+                       "s (m)", "loss", "Pe (kN)"]
+            note = ("每行为一个施工阶段张拉的一束，P 为该束的张拉控制力"
+                    "（kN，不是全宽合计）；Pe 取自内核 stage prestress force "
+                    "段，只给 LOSS= 时 Pe=P·loss，走 LOSSREF= 时 "
+                    "Pe=P·(σpe/σcon)。e 为端部偏心（m，形心上方为正）、"
+                    "s 为曲线筋矢高（m，0 是直线筋）。等效荷载法只给"
+                    "轴压 + 端弯矩（+ 曲线筋的跨内均布与锚固竖向力），"
+                    "不建力筋单元、不算次内力与筋-混凝土协同；loss 是"
+                    "总损失系数，不是 JTG 3362-2018 §6.2 的分项损失。")
+            if life.get("has_lifecycle"):
+                headers.append("最终状态")
+                note += (" 模型含阶段束放张/重新激活：最终已放张束只保留张拉"
+                         "历史记录，不再作为最终有效预应力参与比较。")
             out["stage_prestress_table"] = {
                 "title": "施工阶段预应力（等效荷载法）",
-                "note": "每行为一个施工阶段张拉的一束，P 为该束的张拉控制力"
-                        "（kN，不是全宽合计）；Pe 取自内核 stage prestress force "
-                        "段，只给 LOSS= 时 Pe=P·loss，走 LOSSREF= 时 "
-                        "Pe=P·(σpe/σcon)。e 为端部偏心（m，形心上方为正）、"
-                        "s 为曲线筋矢高（m，0 是直线筋）。等效荷载法只给"
-                        "轴压 + 端弯矩（+ 曲线筋的跨内均布与锚固竖向力），"
-                        "不建力筋单元、不算次内力与筋-混凝土协同；loss 是"
-                        "总损失系数，不是 JTG 3362-2018 §6.2 的分项损失。",
-                "headers": ["阶段 / 束", "张拉单元链", "P (kN)", "e (m)",
-                            "s (m)", "loss", "Pe (kN)"],
+                "note": note,
+                "headers": headers,
                 "rows": rows,
             }
+        life_tab = lifecycle_report_table(life)
+        if life_tab is not None:
+            out["stage_prestress_lifecycle_table"] = life_tab
         pstate = prestress_stage_state.table(self.stage_prestress_state)
         if pstate is not None:
             out["prestress_stage_state_table"] = pstate
@@ -2857,7 +2909,10 @@ class SolveResult:
             if tendons:
                 out.update(tendon_geometry.tables(
                     tendons, self.stage_prestress,
-                    loss_tables=getattr(model, "prestress_losses", None)))
+                    loss_tables=getattr(model, "prestress_losses", None),
+                    final_active=(life.get("final_active")
+                                  if life.get("has_lifecycle") else None),
+                    lifecycle_used=bool(life.get("has_lifecycle"))))
                 state_psc = tendon_geometry.evolved_psc_check_table(
                     tendons, self.stage_prestress_state)
                 if state_psc is not None:

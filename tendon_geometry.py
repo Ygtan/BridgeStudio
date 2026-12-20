@@ -604,6 +604,8 @@ def psc_check_table(
     stage_prestress: dict[tuple[int, int], dict[str, Any]] | None = None,
     *,
     control_ratio: float = DEFAULT_CONTROL_RATIO,
+    final_active: Mapping[tuple[int, int], bool] | None = None,
+    lifecycle_used: bool = False,
 ) -> dict[str, Any]:
     """把 FEM 同批 Pe 整理成应力/伸长量信息表；缺结果或面积就写“未做”。"""
     src = stage_prestress or {}
@@ -613,6 +615,16 @@ def psc_check_table(
         rec = src.get(key) or {}
         pe = rec.get("Pe")
         pe_f = float(pe) if pe is not None else None
+        released = bool(lifecycle_used and final_active is not None
+                        and not final_active.get(key, True))
+        if released:
+            rows.append([
+                t.id, f"{t.stage} / {t.ordinal}",
+                _r(t.Ap * 1e6, 0) if t.Ap > 0.0 else "—",
+                _r(pe_f / 1e3, 1) if pe_f is not None else "—",
+                "—", "—", "—", "最终已放张（不评估）",
+            ])
+            continue
         if t.Ap <= 0.0:
             rows.append([t.id, f"{t.stage} / {t.ordinal}", "—",
                          _r(pe_f / 1e3, 1) if pe_f is not None else "—",
@@ -633,15 +645,20 @@ def psc_check_table(
             _r(elong * 1000.0, 2),
             "信息性通过" if sigma <= limit else "信息性超限",
         ])
+    note = ("Pe 取自 FEM-Eigen stage prestress force 同批结果；"
+            "σpe=Pe/Ap；弹性伸长量按平均力粗估 "
+            "(P+Pe)·L/(2·Ap·Ep)，未计摩阻、锚具回缩、孔道偏差与温差。"
+            + SCOPE_NOTE)
+    if lifecycle_used:
+        note += (" 模型含阶段束放张/重新激活：最终已放张束在状态列标为"
+                 "不评估，不参与 σpe ≤ 0.75fpk 比较；动作审计见阶段预应力"
+                 "生命周期表。")
     return {
         "title": "PSC 钢束应力与伸长量辅助表（信息性）",
         "headers": ["束号", "阶段/序号", "Ap (mm²)", "Pe (kN)",
                     "σpe (MPa)", "0.75fpk (MPa)", "弹性伸长量 (mm)", "状态"],
         "rows": rows,
-        "note": ("Pe 取自 FEM-Eigen stage prestress force 同批结果；"
-                 "σpe=Pe/Ap；弹性伸长量按平均力粗估 "
-                 "(P+Pe)·L/(2·Ap·Ep)，未计摩阻、锚具回缩、孔道偏差与温差。"
-                 + SCOPE_NOTE),
+        "note": note,
     }
 
 
@@ -680,6 +697,8 @@ def tables(
     *,
     n_samples: int = 21,
     loss_tables: Mapping[int, Any] | None = None,
+    final_active: Mapping[tuple[int, int], bool] | None = None,
+    lifecycle_used: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """统一结果表入口；空束列表返回空字典，保证默认零污染。"""
     if not tendons:
@@ -689,7 +708,9 @@ def tables(
         "tendon_geometry_table": geometry_table(tendons, loss_tables),
         "tendon_profile_table": profile_table(tendons, n_samples=n_samples),
         "tendon_equivalence_table": equivalence_table(tendons),
-        "tendon_psc_table": psc_check_table(tendons, stage_prestress),
+        "tendon_psc_table": psc_check_table(
+            tendons, stage_prestress,
+            final_active=final_active, lifecycle_used=lifecycle_used),
     }
 
 

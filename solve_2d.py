@@ -119,6 +119,8 @@ import prestress_loss_2d as loss2d
 import prestress_loss_profile_2d as l2prof
 import prestress_stage_state
 import strength_2d
+from stage_lifecycle import (final_status_text, lifecycle_report_table,
+                             lifecycle_summary)
 import vehicle_load_2d
 import diagram_tables as dg_tables
 
@@ -264,6 +266,9 @@ class Solve2DResult:
     prestress_stage_force: dict[str, Any] = field(
         default_factory=lambda: {"status": "force_not_requested",
                                  "source": loss2d.FORCE_SOURCE})
+    # 阶段束生命周期输入摘要（仅模型显式配置 PRESTRESS_OFF/ON 时非空）：
+    # 只供报告/workbench 标注最终放张状态与审计动作，不参与求解。
+    prestress_lifecycle: dict[str, Any] = field(default_factory=dict)
     # STAGEEVOL=1 逐阶段当前状态（opt-in）：自动读 <stem>.stage.state.txt。
     # 只保存内核逐阶段状态历史，不把张拉即时明细冒充后续演化。
     prestress_stage_state: dict[str, Any] = field(
@@ -399,7 +404,29 @@ class Solve2DResult:
     def prestress_stage_force_tables(self) -> dict[str, dict[str, Any]]:
         """2D 阶段有效预加力表：报告 / 界面唯一取数口，状态非 ok 时为空 dict。"""
         t = loss2d.stage_force_table(self.prestress_stage_force)
+        life = self.prestress_lifecycle or {}
+        if t and life.get("has_lifecycle"):
+            headers = list(t.get("headers") or []) + ["最终状态"]
+            rows = []
+            for row in t.get("rows") or []:
+                try:
+                    key = (int(row[0]), int(row[1]))
+                except (TypeError, ValueError, IndexError):
+                    rows.append(list(row) + ["—"])
+                    continue
+                rows.append(list(row) + [final_status_text(life, key) or "—"])
+            t = dict(t)
+            t["headers"] = headers
+            t["rows"] = rows
+            t["note"] = str(t.get("note") or "") + (
+                " 模型含阶段束放张/重新激活：最终已放张束在阶段有效预加力表"
+                "中只作张拉历史记录，不再作为最终有效预应力。")
         return {"prestress_stage_force_table": t} if t else {}
+
+    def prestress_lifecycle_tables(self) -> dict[str, dict[str, Any]]:
+        """阶段预应力生命周期审计表：仅模型显式配置时出表，不重新求解。"""
+        t = lifecycle_report_table(self.prestress_lifecycle)
+        return {"stage_prestress_lifecycle_table": t} if t else {}
 
     def prestress_stage_state_tables(self) -> dict[str, dict[str, Any]]:
         """STAGEEVOL=1 阶段状态历史表：非 state_ok 时为空 dict。"""
@@ -991,6 +1018,10 @@ def solve_2d(
         stats={"nodes": len(spec.nodes), "elements": len(spec.elements),
                "stages": len(spec.stages), "lanes": len(spec.lanes)},
     )
+    _lifecycle = lifecycle_summary(getattr(spec, "stages", None),
+                                   prestress_attr="prestresses")
+    if _lifecycle.get("has_lifecycle"):
+        res.prestress_lifecycle = _lifecycle
     if compact_dat:
         # diagnostics 会进 report_2d.Report 与 HTML，四出口同源带上这条口径说明。
         res.diagnostics.append(compact_dat_2d.DIAGNOSTIC)

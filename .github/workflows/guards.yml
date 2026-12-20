@@ -227,7 +227,7 @@ jobs:
       - name: 8dg/9 施工阶段成桥态接入 2D/3D 命名作用组合守卫（最终累计 G + 成桥增量；无内核离线）
         run: python cases/verify_staged_action_combinations.py
 
-      - name: 8dh/9 阶段预应力放张/重新激活前处理与求解守卫（ModelDoc JSON/2D/3D；无内核离线）
+      - name: 8dh/9 阶段预应力生命周期前处理、审计与非线性求解守卫（2D/3D；无内核离线）
         run: python cases/verify_stage_prestress_lifecycle.py
 
       - name: 8e/9 梁端释放 2D 守卫（FEM 真跑锚点）

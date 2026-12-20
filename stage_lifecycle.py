@@ -133,3 +133,83 @@ def apply_stage_lifecycle(stages: list[Any], raw: Any,
         st.prestress_release = list(entry["release"])
         st.prestress_reactivate = list(entry["reactivate"])
     return stages
+
+
+def lifecycle_summary(stages: Any,
+                      prestress_attr: str = "prestress") -> dict[str, Any]:
+    """按阶段号顺序整理生命周期动作和每根阶段束的最终活动状态。
+
+    ``prestress_attr`` 区分 2D ``prestresses`` 与 3D ``prestress``。本函数只读
+    模型输入，不重新求解；返回的 ``final_active`` 是下游报告/校核判断
+    “最终是否仍需参与 PSC 比较”的轻量输入口径。
+    """
+    ordered = sorted(list(stages or []),
+                     key=lambda s: int(getattr(s, "id", 0) or 0))
+    active: dict[tuple[int, int], bool] = {}
+    initial: set[tuple[int, int]] = set()
+    events: list[dict[str, Any]] = []
+    for st in ordered:
+        sid = int(getattr(st, "id", 0) or 0)
+        ps_list = list(getattr(st, prestress_attr, []) or [])
+        for idx in range(1, len(ps_list) + 1):
+            key = (sid, idx)
+            active[key] = True
+            initial.add(key)
+        for raw in list(getattr(st, "prestress_release", []) or []):
+            ts, tid = int(raw[0]), int(raw[1])
+            key = (ts, tid)
+            active[key] = False
+            events.append({
+                "stage": sid, "action": "release", "action_cn": "放张",
+                "tension_stage": ts, "beam": tid, "active_after": False,
+            })
+        for raw in list(getattr(st, "prestress_reactivate", []) or []):
+            ts, tid = int(raw[0]), int(raw[1])
+            key = (ts, tid)
+            active[key] = True
+            events.append({
+                "stage": sid, "action": "reactivate", "action_cn": "重新激活",
+                "tension_stage": ts, "beam": tid, "active_after": True,
+            })
+    reactivated = sorted({(e["tension_stage"], e["beam"]) for e in events
+                          if e["action"] == "reactivate"})
+    return {
+        "has_lifecycle": bool(events),
+        "events": events,
+        "final_active": {k: bool(active.get(k, True)) for k in sorted(initial)},
+        "reactivated": reactivated,
+        "source": "model_stage_input",
+    }
+
+
+def final_status_text(summary: dict[str, Any] | None,
+                      key: tuple[int, int]) -> str:
+    """有生命周期时给出一根阶段束的最终状态文字；无生命周期返回空串。"""
+    if not summary or not summary.get("has_lifecycle"):
+        return ""
+    if not summary.get("final_active", {}).get(key, True):
+        return "最终已放张"
+    if tuple(key) in set(summary.get("reactivated") or []):
+        return "最终有效（重新激活）"
+    return "最终有效"
+
+
+def lifecycle_report_table(summary: dict[str, Any] | None) -> dict[str, Any] | None:
+    """把生命周期动作整理成只读审计表；没有动作时返回 None（零污染）。"""
+    if not summary or not summary.get("has_lifecycle") or not summary.get("events"):
+        return None
+    rows = [[
+        str(int(e["stage"])),
+        str(e["action_cn"]),
+        f"{int(e['tension_stage'])} / {int(e['beam'])}",
+        "已放张" if not e.get("active_after") else "最终有效",
+    ] for e in summary["events"]]
+    return {
+        "title": "施工阶段预应力生命周期审计（模型输入）",
+        "headers": ["执行阶段", "动作", "张拉阶段 / 束号", "执行后状态"],
+        "rows": rows,
+        "note": ("本表只整理模型施工阶段输入中的 PRESTRESS_OFF/PRESTRESS_ON "
+                 "动作，不是重新求解；最终累计内力已反映放张/重新激活历史。"
+                 "最终已放张束不应再作为有效预应力参与 PSC 比较，"
+                 "本表不构成承载力、裂缝或正常使用合格判定。"),
+    }

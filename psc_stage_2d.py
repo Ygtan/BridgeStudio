@@ -19,6 +19,7 @@ import math
 from typing import Any
 
 from psc_tendon_2d import tendon_polyline_geometry
+from stage_lifecycle import lifecycle_summary
 
 SOURCE = ("BridgeSpec.stages[].prestresses(Ap/Ep/fpk) + "
           "Solve2DResult.prestress_stage_force")
@@ -119,6 +120,8 @@ def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
                 "reason": "force_ok 但无数据行"}
     force_map = {(int(r["stage"]), int(r["id"])): r for r in force_rows}
     tables = getattr(spec, "prestress_losses", None) or {}
+    summary = lifecycle_summary(getattr(spec, "stages", None),
+                                prestress_attr="prestresses")
     rows: list[list[str]] = []
     for st in getattr(spec, "stages", None) or []:
         sid = int(getattr(st, "id", 0) or 0)
@@ -137,7 +140,11 @@ def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
             pe_val = float(f["PE"]) if (f is not None and f.get("PE") is not None) else None
             chain_len = _stage_length(spec, ps)
             sig = lim = elong = None
-            if ap <= 0.0:
+            released = (summary.get("has_lifecycle", False)
+                        and not summary.get("final_active", {}).get((sid, idx), True))
+            if released:
+                status = "最终已放张（不评估）"
+            elif ap <= 0.0:
                 status = "未做：未给 Ap"
             elif p_val is None or pe_val is None:
                 status = "未做：无同阶段有效预加力结果"
@@ -161,7 +168,8 @@ def evaluate(spec: Any, stage_force: dict[str, Any] | None) -> dict[str, Any]:
             ])
     if not rows:
         return {"status": "no_stage_prestress", "source": SOURCE, "rows": []}
-    return {"status": "ok", "source": SOURCE, "rows": rows}
+    return {"status": "ok", "source": SOURCE, "rows": rows,
+            "lifecycle_used": bool(summary.get("has_lifecycle", False))}
 
 
 def evaluate_state(spec: Any, stage_state: dict[str, Any] | None) -> dict[str, Any]:
@@ -213,13 +221,18 @@ def table(d: dict[str, Any] | None) -> dict[str, Any] | None:
     """信息表字典；状态非 ok 返回 None，不摆空表。"""
     if not d or d.get("status") != "ok" or not d.get("rows"):
         return None
+    note = BOUNDARY_NOTE + " 来源：" + SOURCE + "。"
+    if d.get("lifecycle_used"):
+        note += (" 模型含阶段束放张/重新激活：最终已放张束在状态列标为"
+                 "不评估，不参与 σpe ≤ 0.75fpk 比较；动作审计见阶段预应力"
+                 "生命周期表。")
     return {
         "title": "2D 阶段 PSC 应力/伸长量辅助表（信息性）",
         "headers": ["阶段 / 束", "Ap (mm²)", "P (kN)", "Pe (kN)",
                     "σpe (MPa)", "0.75fpk (MPa)", "束线 L (m)",
                     "弹性伸长量 (mm)", "状态"],
         "rows": d["rows"],
-        "note": BOUNDARY_NOTE + " 来源：" + SOURCE + "。",
+        "note": note,
     }
 
 
@@ -227,11 +240,15 @@ def state_table(d: dict[str, Any] | None) -> dict[str, Any] | None:
     """STAGEEVOL 最后阶段当前状态 PSC 表；状态非 ok 返回 None。"""
     if not d or d.get("status") != "ok" or not d.get("rows"):
         return None
+    note = STATE_BOUNDARY_NOTE + " 来源：" + STATE_SOURCE + "。"
+    if d.get("lifecycle_used"):
+        note += (" 模型含阶段束放张/重新激活：最终已放张束不参与 "
+                 "σpe ≤ 0.75fpk 比较。")
     return {
         "title": "2D 阶段 PSC 应力/伸长量辅助表（STAGEEVOL 最终状态，信息性）",
         "headers": ["阶段 / 束", "Ap (mm²)", "P (kN)", "Pe (kN)",
                     "σpe (MPa)", "0.75fpk (MPa)", "束线 L (m)",
                     "弹性伸长量 (mm)", "状态"],
         "rows": d["rows"],
-        "note": STATE_BOUNDARY_NOTE + " 来源：" + STATE_SOURCE + "。",
+        "note": note,
     }
