@@ -8,6 +8,7 @@ import json
 import math
 import sys
 import tempfile
+from types import SimpleNamespace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -72,7 +73,7 @@ def group_offline() -> None:
         missing_rejected = True
     check("规则漏掉 Q 作用显式拒绝而非补零", missing_rejected)
 
-    from bridge_spec import build_beam_bridge
+    from bridge_spec import NodalLoadDef, ReleaseDef, build_beam_bridge
     from temperature_gradient import jtg_d60_profile_values
     project_spec = build_beam_bridge(span=10.0, n_spans=1, lane=True)
     project_actions = [
@@ -134,6 +135,54 @@ def group_offline() -> None:
     except AC.ActionCombinationError:
         nonlin_rejected = True
     check("NONLINEAR 基准显式拒绝线性作用叠加", nonlin_rejected)
+
+    rel_spec = build_beam_bridge(span=10.0, n_spans=2, staged=False,
+                                  lane=False, n_elem=10)
+    rel_spec.releases = [
+        ReleaseDef(elem=3, end="J", types=["M"]),
+        ReleaseDef(elem=4, end="I", types=["M", "V"]),
+    ]
+    rel_info = AC._validate_base_spec(rel_spec)["release_condensation"]
+    rel_actions = [AC.LoadDeltaAction2D("L", (AC.LoadDeltaCase2D(
+        "L1", nodal_loads=(NodalLoadDef(node=2, dof=2, value=-100.0),)),))]
+    rel_rule = CombinationRule(
+        "R_REL", "释放往返", 1.2, 1.0, {"L": 1.0}, "离线释放工程")
+    rel_proj = AC.action_project_to_dict(rel_spec, rel_actions, [rel_rule])
+    loaded_rel, _, _ = AC.load_action_project_2d(
+        json.loads(json.dumps(rel_proj, ensure_ascii=False, allow_nan=False)))
+    check("2D 释放元数据校验且作用工程 JSON 往返保留 *RELEASE",
+          rel_info.get("enabled") is True
+          and rel_info.get("release_count") == 2
+          and rel_info.get("released_dofs") == 3
+          and rel_info.get("ends") == [
+              {"elem": 3, "end": "J", "components": ["My"]},
+              {"elem": 4, "end": "I", "components": ["My", "Vz"]},
+          ]
+          and "*RELEASE\n3 J M\n4 I M V\n" in loaded_rel.to_dat()
+          and loaded_rel.to_dat() == rel_spec.to_dat()
+          and AC._validate_base_spec(loaded_rel)["release_condensation"] == rel_info)
+
+    bad_rel = copy.deepcopy(rel_spec)
+    bad_rel.releases = [SimpleNamespace(elem=999, end="J", types=["M"])]
+    dup_rel = copy.deepcopy(rel_spec)
+    dup_rel.releases = [SimpleNamespace(elem=3, end="J", types=["M", "M"])]
+    rejects = []
+    for sp in (bad_rel, dup_rel):
+        try:
+            AC._validate_base_spec(sp)
+            rejects.append(False)
+        except AC.ActionCombinationError:
+            rejects.append(True)
+    audit_bad = False
+    try:
+        AC._audit_release_condensation_2d(
+            {"enabled": True, "release_count": 1, "released_dofs": 1,
+             "ends": [{"elem": 3, "end": "J", "components": ["My"]}]},
+            {(3, "j"): [EffectState("G:base", {"My": 5.0})]}, {}, {})
+    except AC.ActionCombinationError:
+        audit_bad = True
+    check("2D 非法释放引用/重复分量与释放端非零残差显式拒绝",
+          all(rejects) and audit_bad)
 
 
 def group_jtg_rules() -> None:
@@ -433,11 +482,65 @@ def group_live() -> None:
               t_states_seen == {"T_pos", "T_neg"})
 
 
+def group_release() -> None:
+    print("\n[4] 真跑：2D 释放模型命名作用组合与车道自动冲击")
+    from bridge_spec import ReleaseDef, build_beam_bridge
+    from solve_2d import influence_solver_available, static_solver_available
+
+    if not (static_solver_available() and influence_solver_available()):
+        print("  SKIP 2D 释放组合真跑（缺 example_mixed / example_influence）")
+        return
+    spec = build_beam_bridge(span=10.0, n_spans=2, n_elem=10,
+                             staged=False, lane=True)
+    for lane in spec.lanes:
+        lane.impact = 1.0
+    spec.releases = [
+        ReleaseDef(elem=3, end="J", types=["M"]),
+        ReleaseDef(elem=4, end="I", types=["M"]),
+    ]
+    rule = CombinationRule(
+        "R", "2D释放组合", 1.2, 1.0, {"Q": 1.4}, "释放模型自动冲击验证")
+    with tempfile.TemporaryDirectory(prefix="bs_action2d_rel_") as td:
+        res = AC.solve_action_combinations_2d(
+            spec, [AC.LiveLoadAction2D("Q")], [rule], Path(td) / "out")
+        data = res.to_dict()
+        rc = data.get("release_condensation") or {}
+        zc = rc.get("zero_check") or {}
+        rel_secs = [(3, "j"), (4, "i")]
+        zero_ok = all(
+            abs(res.permanent_states[sec][0].components["My"]) <= 1e-6
+            and all(abs(st.components["My"]) <= 1e-6
+                    for st in res.action_states["Q"][sec])
+            and all(abs(env.min_values["My"]) <= 1e-6
+                    and abs(env.max_values["My"]) <= 1e-6
+                    for env in res.envelopes[sec].values())
+            for sec in rel_secs)
+        fixed_env = res.envelopes[(3, "i")]["R"]
+        fixed_ok = max(abs(fixed_env.min_values["My"]),
+                       abs(fixed_env.max_values["My"])) > 1.0
+        check("2D 释放模型命名组合释放端全状态/包络归零",
+              rc.get("enabled") is True
+              and rc.get("release_count") == 2
+              and rc.get("released_dofs") == 2
+              and zc.get("ok") is True
+              and zc.get("checked_dofs") == 2
+              and zc.get("all_checked") is True
+              and zero_ok and fixed_ok,
+              f"residual_ratio={zc.get('max_residual_ratio')}")
+        live = rc.get("live_lane_factors") or []
+        check("2D 释放模型组合回显车道自动冲击因子>1",
+              len(live) == 1 and live[0].get("action") == "Q"
+              and live[0].get("impact_mode") == "include"
+              and float(live[0].get("factor", 1.0)) > 1.0,
+              str(live))
+
+
 def main() -> int:
     print("2D 命名作用与完整状态组合守卫")
     group_offline()
     group_jtg_rules()
     group_live()
+    group_release()
     bad = [n for n, ok, _ in CHECKS if not ok]
     for n, ok, d in CHECKS:
         print(("PASS " if ok else "FAIL ") + n + (f"  — {d}" if not ok and d else ""))

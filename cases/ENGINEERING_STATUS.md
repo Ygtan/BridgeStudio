@@ -6285,3 +6285,47 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      稳定路径、索力优化等仍调用默认 `assembleStiffness3D()` 并拒绝释放；`BEAM7`
      不支持释放；Midas 云端 API 当前仍不可用，3D `/db/FRLS` 只完成离线 payload
      契约，未做本体逐值对拍；报告只消费已算结果，不自动判定承载力或裂缝。
+
+157. **【阶段 2 第七十九批：2D/3D 释放模型接入命名作用组合、释放端归零审计与自动冲击回显（2026-12-20）】**
+
+     第七十五至七十八批已让梁端释放进入静力、线性阶段、模态与自动冲击，但
+     命名作用组合此前只是随模型深拷贝透传 `*RELEASE`，既未显式校验释放引用，
+     也未核实释放端在永久基准、各可变作用状态与组合包络中始终为 0，自动冲击
+     因子亦未进入组合审计。本批把释放模型正式纳入 2D/3D 命名作用组合契约。
+
+     `action_combinations_2d.py` 新增 `_release_condensation_info_2d()` /
+     `_audit_release_condensation_2d()`，`action_combinations_3d.py` 新增
+     `_release_condensation_info_3d()` / `_audit_release_condensation_3d()`：
+     校验释放单元存在且为 BEAM、端部/分量合法且不重复（2D N/My/Vz、3D
+     N/Vy/Vz/T/My/Mz）；在永久分量、全部可变作用状态与控制包络上逐释放分量
+     核查零值，残差超过 `max(1e-7, 1e-9×同分量全局幅值)` 直接抛领域错误，不
+     允许带非零释放端内力进入组合。结果仅在释放模型存在时写
+     `release_condensation`（释放端点/分量、已核查/未纳入分量、逐分量残差与
+     容差、`max_residual_ratio`），无释放模型不增加字段，既有结果零污染；
+     2D 预计算车辆状态只覆盖部分截面时如实把未覆盖分量列入 `unchecked_dofs`。
+     3D 释放模型车道活载在组合内按内核释放模态基频自动求冲击，结果
+     `release_condensation.live_lane_factors` 回显逐车道 `impact/factor`（2D
+     同口径）；显式 `lane_impacts` 仍作为手动覆盖。
+
+     `action_combination_report.py` 的作用表注与报告边界同步写清零值审计结果、
+     最大残差/容差与冲击因子回显；报告仍只读已算结果，不重新求解、不自动判定
+     承载力或裂缝。2D/3D 工程 JSON/CLI、Streamlit 当前模型自动注入与施工阶段
+     释放基准均保留 `*RELEASE` 与审计信息；无释放模型的结果字段和 `.dat` 保持
+     原口径。
+
+     验证：`cases/verify_action_combinations_2d.py` 本机 **32/32** / 无内核 CI
+     **24/24**（新增释放元数据/工程往返、非法引用/重复/非零残差拒绝，真实内铰
+     释放模型永久/活载自动冲击/组合包络归零与车道因子>1）；
+     `cases/verify_action_combinations_3d.py` 本机 **36/36** / 离线 **23/23**
+     （新增四类作用+双车道自动冲击组合，`impact_factor=1.45`、释放端全状态与
+     包络 `My=0`、固定端非零、无释放模型无 `release_condensation`）；
+     `cases/verify_staged_action_combinations.py` 本机 **33/33** / 无内核 CI
+     **24/24**（施工阶段 3D 释放模型最终累计 G 与成桥增量释放端归零）；
+     `cases/verify_action_combination_report.py` **13/13**、
+     `cases/verify_action_combination_ui.py` **22/22**（界面当前模型注入保留
+     `*RELEASE`）。
+
+     边界：释放模型仍仅支持线性静力/线性阶段 BEAM，非线性、稳定路径、索力
+     优化与 BEAM7 拒绝；车辆目标预计算响应组合只登记基准释放配置，不做全梁端
+     零值审计；Midas API 不可用，不宣称 3D 本体逐值对拍；报告不自动判定承载力
+     或裂缝，也不重新求解。

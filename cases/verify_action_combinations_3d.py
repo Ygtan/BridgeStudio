@@ -10,6 +10,7 @@ import json
 import math
 import sys
 import tempfile
+from types import SimpleNamespace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,7 +25,7 @@ import live_state_concurrent as LSC  # noqa: E402
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from load_combination import (CombinationRule, EffectState,  # noqa: E402
                               verify_controlling_state)
-from model_spec_3d import ElemLoad3D, NodalLoad3D  # noqa: E402
+from model_spec_3d import ElemLoad3D, NodalLoad3D, Release3D  # noqa: E402
 from temperature_gradient import (apply_profile_to_model3d,  # noqa: E402
                                   default_3d_element_selector)
 
@@ -101,6 +102,42 @@ def offline_checks() -> None:
             errs.append(label)
     check("既有温度/非零沉降/单元荷载/非BEAM/徐变/K0 全部显式拒绝",
           not errs, "缺失 " + "/".join(errs) if errs else "6/6")
+
+    rel = copy.deepcopy(base)
+    rel.releases = [Release3D(elem=1, end="J", types=["MY", "VZ"])]
+    rel_info = A3._validate_base_spec(rel)["release_condensation"]
+    rel_rule = CombinationRule(
+        "R_REL", "释放往返", 1.2, 1.0, {"Q": 1.4}, "离线释放工程")
+    rel_proj = A3.action_project_to_dict(
+        rel, [A3.LiveLoadAction3D("Q")], [rel_rule])
+    rel_loaded, _, _ = A3.load_action_project_3d(
+        json.loads(json.dumps(rel_proj, ensure_ascii=False, allow_nan=False)))
+    check("3D 释放元数据校验且作用工程 JSON 往返保留 *RELEASE",
+          rel_info.get("enabled") is True
+          and rel_info.get("release_count") == 1
+          and rel_info.get("released_dofs") == 2
+          and rel_info.get("ends") == [
+              {"elem": 1, "end": "J", "components": ["Vz", "My"]}]
+          and "*RELEASE\n1 J MY VZ\n" in rel_loaded.to_dat()
+          and rel_loaded.to_dat() == rel.to_dat()
+          and A3._validate_base_spec(rel_loaded)["release_condensation"] == rel_info)
+
+    bad_release = copy.deepcopy(base)
+    bad_release.releases = [SimpleNamespace(elem=999, end="J", types=["MY"])]
+    dup_release = copy.deepcopy(base)
+    dup_release.releases = [SimpleNamespace(elem=1, end="J", types=["MY", "MY"])]
+    audit_bad = False
+    try:
+        A3._audit_release_condensation_3d(
+            {"enabled": True, "release_count": 1, "released_dofs": 1,
+             "ends": [{"elem": 1, "end": "J", "components": ["My"]}]},
+            {(1, "j"): [EffectState("G:base", {"My": 5.0})]}, {}, {})
+    except A3.ActionCombination3DError:
+        audit_bad = True
+    check("3D 非法释放引用/重复分量与释放端非零残差显式拒绝",
+          raises(lambda: A3._validate_base_spec(bad_release), "不存在")
+          and raises(lambda: A3._validate_base_spec(dup_release), "重复")
+          and audit_bad)
 
     staged = make_model(staged=True)
     staged_info = A3._validate_base_spec(staged)
@@ -694,6 +731,67 @@ def kernel_checks() -> None:
               and close(float(jr.get("variable_coefficients", {}).get("Q", 0)), 1.4, 1e-12, 1e-12)
               and "JTG D60-2015 §4.1.5" in str(jr.get("basis", ""))
               and len(jtg_doc.get("sections", {})) == len(result.envelopes))
+
+        # 释放模型：四类作用 + 自动冲击 + 释放端全状态/包络归零审计。
+        rel_model = make_model()
+        for lane in rel_model.lanes:
+            lane.impact = 1.0
+        node_by_id = {n.id: n for n in rel_model.nodes}
+        center_elems = []
+        for elem in rel_model.elements:
+            n1, n2 = node_by_id[elem.n1], node_by_id[elem.n2]
+            if abs(n1.y) < 1e-9 and abs(n2.y) < 1e-9:
+                center_elems.append((elem.id, n1.x, n2.x))
+        left = next(e for e in center_elems if abs(e[2] - 10.0) < 1e-9)
+        right = next(e for e in center_elems if abs(e[1] - 10.0) < 1e-9)
+        rel_model.releases = [
+            Release3D(elem=left[0], end="J", types=["MY"]),
+            Release3D(elem=right[0], end="I", types=["MY"]),
+        ]
+        rel_actions, rel_rule = make_actions(rel_model)
+        rel_res = A3.solve_action_combinations_3d(
+            rel_model, rel_actions, [rel_rule], tmp / "release_actions",
+            max_states=200_000)
+        rel_doc = rel_res.to_dict()
+        rel_rc = rel_doc.get("release_condensation") or {}
+        rel_zero = rel_rc.get("zero_check") or {}
+        rel_secs = [(left[0], "j"), (right[0], "i")]
+        fixed_secs = [(left[0], "i"), (right[0], "j")]
+        release_zero_ok = all(
+            abs(rel_res.permanent_states[sec][0].components["My"]) <= 1e-6
+            and all(abs(st.components["My"]) <= 1e-6
+                    for by_sec in rel_res.action_states.values()
+                    for st in by_sec.get(sec, []))
+            and all(abs(env.min_values["My"]) <= 1e-6
+                    and abs(env.max_values["My"]) <= 1e-6
+                    for env in rel_res.envelopes[sec].values())
+            for sec in rel_secs)
+        fixed_nonzero = all(
+            max([abs(rel_res.permanent_states[sec][0].components["My"])]
+                + [max(abs(env.min_values["My"]), abs(env.max_values["My"]))
+                   for env in rel_res.envelopes[sec].values()]) > 1.0
+            for sec in fixed_secs)
+        check("3D 释放模型进入命名作用组合且释放端全状态/包络归零",
+              rel_rc.get("enabled") is True
+              and rel_rc.get("release_count") == 2
+              and rel_rc.get("released_dofs") == 2
+              and rel_zero.get("ok") is True
+              and rel_zero.get("checked_dofs") == 2
+              and rel_zero.get("all_checked") is True
+              and rel_zero.get("max_residual_ratio", 1.0) <= 1.0
+              and release_zero_ok and fixed_nonzero,
+              f"release={rel_rc.get('release_count')} "
+              f"residual_ratio={rel_zero.get('max_residual_ratio')}")
+        lane_factors = rel_rc.get("live_lane_factors") or []
+        check("3D 释放模型组合回显车道自动冲击因子且各车道一致",
+              len(lane_factors) == 2
+              and all(row.get("action") == "Q"
+                      and row.get("impact_mode") == "include"
+                      and float(row.get("factor", 1.0)) > 1.0
+                      and close(float(row.get("impact", 0.0)),
+                                float(row.get("factor", 0.0)), 1e-12, 1e-12)
+                      for row in lane_factors),
+              str(lane_factors))
 
 
 def main() -> int:

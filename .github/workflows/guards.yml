@@ -185,7 +185,7 @@ jobs:
       - name: 8d3/9 2D 活载完整状态影响线守卫（同位置 N/My/Vz 完整向量 + 并发组合）
         run: python cases/verify_live_state_2d.py
 
-      - name: 8d4/9 2D 命名作用与完整状态组合守卫（JSON/CLI + JTG 基本/频遇/准永久 + 冲击分离）
+      - name: 8d4/9 2D 命名作用与完整状态组合守卫（JSON/CLI + JTG 规则 + 冲击分离 + 释放端归零审计）
         run: python cases/verify_action_combinations_2d.py
 
       - name: 8d4b/9 2D/3D 命名作用完整状态组合 Streamlit 入口守卫（模型注入 + 四表/JSON/计算书接线）
@@ -200,7 +200,7 @@ jobs:
       - name: 8d7/9 3D 梁格显式多车道六分量完整状态守卫（真实节点链 + 静力对拍；无内核时离线锚点）
         run: python cases/verify_grillage_multilane.py
 
-      - name: 8d8/9 3D 命名作用六分量内力组合与规则模板守卫（四类作用 + JTG 模板 + CLI 同源；无内核时离线锚点）
+      - name: 8d8/9 3D 命名作用六分量内力组合与规则模板守卫（四类作用 + JTG 模板 + 释放模型自动冲击与归零；无内核时离线锚点）
         run: python cases/verify_action_combinations_3d.py
 
       - name: 8d9/9 3D 命名作用组合计算书四出口守卫（只读结果/状态 ID/四出口；无内核时合成锚点）
@@ -224,7 +224,7 @@ jobs:
       - name: 8df/9 永久作用分量与逐分量分项系数守卫（2D/3D/车辆响应 + JTG 表4.1.5-2；无内核离线）
         run: python cases/verify_permanent_action_components.py
 
-      - name: 8dg/9 施工阶段成桥态接入 2D/3D 命名作用组合守卫（最终累计 G + 成桥增量；无内核离线）
+      - name: 8dg/9 施工阶段成桥态接入 2D/3D 命名作用组合守卫（最终累计 G + 成桥增量 + 释放模型；无内核离线）
         run: python cases/verify_staged_action_combinations.py
 
       - name: 8dh/9 阶段预应力生命周期/STAGEEVOL 联动、ACTIVE=0 审计与非线性守卫（2D/3D；无内核离线）

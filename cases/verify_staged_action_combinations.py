@@ -32,7 +32,7 @@ from bridge_spec import (NodalLoadDef, PrestressLoss2D, StageBoundaryDef,  # noq
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from load_combination import (CombinationRule, EffectState,  # noqa: E402
                               verify_controlling_state)
-from model_spec_3d import NodalLoad3D, PrestressLoss3D  # noqa: E402
+from model_spec_3d import NodalLoad3D, PrestressLoss3D, Release3D  # noqa: E402
 
 CHECKS: list[tuple[str, bool, str]] = []
 
@@ -678,6 +678,47 @@ def group_real_kernels() -> None:
             check("真实 3D 阶段 G=最终累计六分量、P=成桥增量且包络闭式一致",
                   ok_g and ok_v and ok_env,
                   f"sec={sec}")
+
+            rel_model = copy.deepcopy(model)
+            node_by_id = {n.id: n for n in rel_model.nodes}
+            center_elems = []
+            for elem in rel_model.elements:
+                n1, n2 = node_by_id[elem.n1], node_by_id[elem.n2]
+                if abs(n1.y) < 1e-9 and abs(n2.y) < 1e-9:
+                    center_elems.append((elem.id, n1.x, n2.x))
+            left = next(e for e in center_elems if abs(e[2] - 10.0) < 1e-9)
+            right = next(e for e in center_elems if abs(e[1] - 10.0) < 1e-9)
+            rel_model.releases = [
+                Release3D(elem=left[0], end="J", types=["MY"]),
+                Release3D(elem=right[0], end="I", types=["MY"]),
+            ]
+            res_r = A3.solve_action_combinations_3d(
+                rel_model, [act], [rule], tmp / "release_staged",
+                max_states=200_000)
+            rc_r = res_r.data.get("release_condensation") or {}
+            zc_r = rc_r.get("zero_check") or {}
+            rel_secs = [(left[0], "j"), (right[0], "i")]
+            fixed_secs = [(left[0], "i"), (right[0], "j")]
+            zero_ok_r = all(
+                abs(res_r.permanent_states[s][0].components["My"]) <= 1e-6
+                and all(abs(st.components["My"]) <= 1e-6
+                        for by_sec in res_r.action_states.values()
+                        for st in by_sec.get(s, []))
+                and all(abs(env.min_values["My"]) <= 1e-6
+                        and abs(env.max_values["My"]) <= 1e-6
+                        for env in res_r.envelopes[s].values())
+                for s in rel_secs)
+            fixed_ok_r = all(
+                max(abs(res_r.permanent_states[s][0].components["My"]),
+                    max(abs(env.max_values["My"]) for env in res_r.envelopes[s].values()),
+                    max(abs(env.min_values["My"]) for env in res_r.envelopes[s].values())) > 1.0
+                for s in fixed_secs)
+            check("真实 3D 施工阶段释放模型：G/增量释放端归零且固定端非零",
+                  rc_r.get("enabled") is True
+                  and zc_r.get("ok") is True
+                  and zc_r.get("all_checked") is True
+                  and zero_ok_r and fixed_ok_r,
+                  f"release={rc_r.get('release_count')}")
 
             # 阶段基准上的真实六分量活载路径（成桥单阶段零荷载模型）。
             rule_q = CombinationRule(

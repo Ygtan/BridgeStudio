@@ -3,6 +3,7 @@
 """2D 命名作用组合计算书与四出口守卫。"""
 from __future__ import annotations
 
+import copy
 import json
 import sys
 import tempfile
@@ -90,6 +91,26 @@ def main() -> int:
     check("HTML 含控制状态 ID、规范依据与并发语义",
           "Q:max" in html and "§4.1.5" in html and "完整状态" in html
           and "合成测试结果" in html)
+
+    rel_data = copy.deepcopy(data)
+    rel_data["release_condensation"] = {
+        "enabled": True, "release_count": 2, "released_dofs": 2,
+        "ends": [{"elem": 1, "end": "J", "components": ["My"]}],
+        "zero_check": {"ok": True, "checked_dofs": 1,
+                       "unchecked_dofs": [], "all_checked": True,
+                       "max_residual_ratio": 0.0},
+        "live_lane_factors": [{"action": "Q", "lane": 0,
+                               "impact": 1.45, "factor": 1.45,
+                               "impact_mode": "include"}],
+    }
+    rel_tables = ACR.action_combination_tables(rel_data)
+    rel_rep = ACR.build_action_combination_document(rel_data)
+    rel_html = render_html(rel_rep)
+    check("释放模型在作用表注与报告边界写清零值审计和冲击回显",
+          "梁端释放" in rel_tables["action_states_table"]["note"]
+          and "最大残差/容差=0" in rel_tables["action_states_table"]["note"]
+          and "live_lane_factors" in rel_tables["action_states_table"]["note"]
+          and "release_condensation" in rel_html)
 
     trunc = ACR.action_combination_tables(data, max_control_rows=2)
     check("控制表可限行且明确标注截断",

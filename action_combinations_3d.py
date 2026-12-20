@@ -14,6 +14,10 @@
 CABLE/STRUT、K0 或非线性路径。3D 阶段求解不消费 *ELEMENT_LOAD /
 *GRAVITY / *SELF_WEIGHT，附加荷载仅接受已折算的 ``NodalLoad3D``。
 组合系数仍由调用方显式给出并填写 basis。
+支持带 ``ModelSpec3D.releases`` 的梁端释放模型：永久基准、各可变作用与
+追加永久分量沿用同一释放凝聚，释放端对应六分量内力在状态与组合包络中保持 0；
+结果写入 ``release_condensation`` 校验元数据，并回显释放模型车道活载的内核
+自动冲击因子（``live_lane_factors``）；无释放模型不增加该字段。
 
 支持 ``bridgestudio.action_cases_3d`` v1 JSON 工程（含完整 ModelSpec3D、
 命名作用与显式组合规则或 JTG D60-2015 ``rule_template``）及命令行入口。
@@ -52,6 +56,11 @@ ACTION_CATEGORIES_3D = frozenset({
     "vehicle", "temperature", "crowd", "wind", "other",
     "settlement_concrete", "settlement_steel",
 })
+_RELEASE_COMPONENT_MAP_3D = {
+    "N": "N", "VY": "Vy", "VZ": "Vz",
+    "T": "T", "MY": "My", "MZ": "Mz",
+}
+_RELEASE_COMPONENT_ORDER_3D = ("N", "Vy", "Vz", "T", "My", "Mz")
 
 
 class ActionCombination3DError(ValueError):
@@ -240,6 +249,152 @@ def _kind_value(kind: Any) -> str:
 
 def _elem_kind_map(spec: Any) -> dict[int, str]:
     return {int(t.id): _kind_value(t.kind) for t in getattr(spec, "etypes", []) or []}
+
+
+def _release_condensation_info_3d(spec: Any) -> dict[str, Any]:
+    """校验并汇总 3D 梁端释放；无释放时 ``enabled=False`` 零污染。"""
+    releases = list(getattr(spec, "releases", []) or [])
+    if not releases:
+        return {"enabled": False, "release_count": 0,
+                "released_dofs": 0, "ends": []}
+    kinds = _elem_kind_map(spec)
+    elem_by_id = {int(e.id): e for e in getattr(spec, "elements", []) or []}
+    grouped: dict[tuple[int, str], list[str]] = {}
+    for rel in releases:
+        try:
+            eid = int(getattr(rel, "elem"))
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError("三维梁端释放 elem 必须为整数") from exc
+        elem = elem_by_id.get(eid)
+        if elem is None:
+            raise ActionCombination3DError(
+                f"三维梁端释放引用了不存在的单元 {eid}")
+        if kinds.get(int(elem.etype)) != "BEAM":
+            raise ActionCombination3DError(
+                f"三维梁端释放仅适用于 BEAM 单元；单元 {eid} 不是 BEAM")
+        end_raw = str(getattr(rel, "end", "I")).strip().upper()
+        if end_raw in ("I", "1"):
+            end = "I"
+        elif end_raw in ("J", "2"):
+            end = "J"
+        else:
+            raise ActionCombination3DError(
+                f"三维梁端释放 {eid} 的端部 {end_raw!r} 非法（应为 I/J）")
+        raw_types = list(getattr(rel, "types", []) or [])
+        if not raw_types:
+            raise ActionCombination3DError(
+                f"三维梁端释放 {eid} {end} 没有释放分量")
+        bucket = grouped.setdefault((eid, end), [])
+        for raw_type in raw_types:
+            comp = _RELEASE_COMPONENT_MAP_3D.get(str(raw_type).strip().upper())
+            if comp is None:
+                raise ActionCombination3DError(
+                    f"三维梁端释放 {eid} {end} 含不支持的分量 {raw_type!r}")
+            if comp in bucket:
+                raise ActionCombination3DError(
+                    f"三维梁端释放 {eid} {end} 的分量 {comp} 重复")
+            bucket.append(comp)
+    ends: list[dict[str, Any]] = []
+    for eid, end in sorted(grouped, key=lambda key: (key[0], 0 if key[1] == "I" else 1)):
+        comps = sorted(grouped[(eid, end)],
+                       key=_RELEASE_COMPONENT_ORDER_3D.index)
+        ends.append({"elem": int(eid), "end": end, "components": comps})
+    return {
+        "enabled": True,
+        "release_count": len(releases),
+        "released_dofs": sum(len(row["components"]) for row in ends),
+        "ends": ends,
+    }
+
+
+def _audit_release_condensation_3d(
+        info: Mapping[str, Any],
+        permanent_states: Mapping[tuple[int, str], Sequence[EffectState]],
+        action_states: Mapping[str, Mapping[tuple[int, str], Sequence[EffectState]]],
+        envelopes: Mapping[tuple[int, str], Mapping[str, CombinedEnvelope]],
+        live_lane_factors: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """核对释放分量在永久、各作用状态及组合包络中保持 0。
+
+    若任何已覆盖截面出现超过“1e-7 或 1e-9×同分量全局幅值”的残差，
+    直接抛错，不允许把释放端非零内力带入组合结果。
+    """
+    out = copy.deepcopy(dict(info))
+    if not out.get("enabled"):
+        return out
+    comps_all = sorted({c for row in out.get("ends", [])
+                        for c in row.get("components", [])},
+                       key=_RELEASE_COMPONENT_ORDER_3D.index)
+    scales = {comp: 0.0 for comp in comps_all}
+    for states in permanent_states.values():
+        for st in states:
+            for comp in comps_all:
+                scales[comp] = max(scales[comp],
+                                   abs(float(st.components.get(comp, 0.0))))
+    for by_sec in action_states.values():
+        for states in by_sec.values():
+            for st in states:
+                for comp in comps_all:
+                    scales[comp] = max(scales[comp],
+                                       abs(float(st.components.get(comp, 0.0))))
+    checks: list[dict[str, Any]] = []
+    unchecked: list[str] = []
+    worst_ratio = 0.0
+    for row in out.get("ends", []):
+        eid = int(row["elem"])
+        end_label = str(row["end"]).upper()
+        sec = (eid, end_label.lower())
+        for comp in row.get("components", []):
+            if sec not in permanent_states:
+                unchecked.append(f"E{eid}_{end_label.lower()}:{comp}")
+                continue
+            vals: list[float] = []
+            for st in permanent_states[sec]:
+                if comp not in st.components:
+                    raise ActionCombination3DError(
+                        f"释放端 E{eid}_{end_label.lower()} 缺少分量 {comp}")
+                vals.append(float(st.components[comp]))
+            for by_sec in action_states.values():
+                for st in by_sec.get(sec, []):
+                    if comp not in st.components:
+                        raise ActionCombination3DError(
+                            f"释放端 E{eid}_{end_label.lower()} 的作用状态缺少分量 {comp}")
+                    vals.append(float(st.components[comp]))
+            for env in envelopes.get(sec, {}).values():
+                if comp in env.min_values:
+                    vals.append(float(env.min_values[comp]))
+                if comp in env.max_values:
+                    vals.append(float(env.max_values[comp]))
+            if not vals:
+                raise ActionCombination3DError(
+                    f"释放端 E{eid}_{end_label.lower()} 没有可审计的 {comp} 状态")
+            residual = max(abs(v) for v in vals)
+            if not math.isfinite(residual):
+                raise ActionCombination3DError(
+                    f"释放端 E{eid}_{end_label.lower()} {comp} 出现非有限值")
+            tol = max(1e-7, 1e-9 * scales.get(comp, 0.0))
+            ratio = residual / tol
+            worst_ratio = max(worst_ratio, ratio)
+            checks.append({
+                "elem": eid, "end": end_label, "component": comp,
+                "max_abs_residual": residual, "tolerance": tol,
+                "ratio": ratio, "ok": residual <= tol,
+            })
+            if residual > tol:
+                raise ActionCombination3DError(
+                    f"释放端梁端内力未归零：E{eid}_{end_label.lower()} {comp} "
+                    f"最大残差 {residual:.6g} > 容差 {tol:.3g}")
+    out["zero_check"] = {
+        "ok": True,
+        "checked_dofs": len(checks),
+        "unchecked_dofs": unchecked,
+        "all_checked": not unchecked,
+        "max_residual_ratio": worst_ratio,
+        "checks": checks,
+    }
+    if live_lane_factors:
+        out["live_lane_factors"] = [copy.deepcopy(dict(x)) for x in live_lane_factors]
+    return out
 
 
 def _section_for_elem(spec: Any, elem_id: int) -> Any:
@@ -549,6 +704,7 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             raise ActionCombination3DError(
                 "基准模型已有非零支座位移；请把支座沉降放入 SettlementAction3D，"
                 "以保证每个可变作用由零基准相对求解")
+    base_info["release_condensation"] = _release_condensation_info_3d(spec)
     return base_info
 
 
@@ -1297,6 +1453,8 @@ def combine_vehicle_response_actions_3d(
 
     base_info = _validate_base_spec(permanent_spec)
     staged = bool(base_info.get("staged"))
+    release_info = copy.deepcopy(base_info.get("release_condensation") or {})
+    release_enabled = bool(release_info.get("enabled"))
     if not actions:
         raise ActionCombination3DError("至少需要一个车辆/静态可变作用")
     if not rules:
@@ -1525,6 +1683,10 @@ def combine_vehicle_response_actions_3d(
         "显式给出并写 basis。",
         "本结果不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
     ])
+    if release_enabled:
+        response_boundaries.append(
+            "永久基准含 *RELEASE 梁端释放；本报告只组合预计算目标响应，"
+            "释放端全梁端零值审计由静力完整状态组合输出提供。")
     data = {
         "schema": VEHICLE_RESPONSE_COMBINATION_SCHEMA,
         "schema_version": VEHICLE_RESPONSE_COMBINATION_VERSION,
@@ -1550,6 +1712,9 @@ def combine_vehicle_response_actions_3d(
         "rule_details": [_rule_dict(r) for r in rules],
         "boundaries": response_boundaries,
     }
+    if release_enabled:
+        release_info["zero_check"] = None
+        data["release_condensation"] = release_info
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
@@ -1583,6 +1748,9 @@ def solve_action_combinations_3d(
 
     base_info = _validate_base_spec(permanent_spec)
     staged = bool(base_info.get("staged"))
+    release_info = base_info.get("release_condensation") or {}
+    release_enabled = bool(release_info.get("enabled"))
+    release_live_lanes: list[dict[str, Any]] = []
     if not actions:
         raise ActionCombination3DError("至少需要一个可变作用（如 LiveLoadAction3D）")
     if not rules:
@@ -1692,6 +1860,15 @@ def solve_action_combinations_3d(
             live_res = solve_live_state_influences(
                 spec, action_dir, dat_name=f"{key}.dat", timeout=timeout)
             data = live_res["data"]
+            if release_enabled:
+                for lane_id in sorted(data.lanes):
+                    lane = data.lanes[lane_id]
+                    release_live_lanes.append({
+                        "action": key, "lane": int(lane_id),
+                        "impact": float(lane.impact),
+                        "factor": float(lane.factor),
+                        "impact_mode": impact_mode,
+                    })
             missing_full = [
                 tkey for tkey, inp in sorted(data.targets.items())
                 if not inp.has_full_forces]
@@ -1816,6 +1993,10 @@ def solve_action_combinations_3d(
             rk: env.to_dict() for rk, env in envs.items()
         }
 
+    release_audit = (_audit_release_condensation_3d(
+        release_info, permanent_states, action_states, envelopes,
+        release_live_lanes) if release_enabled else None)
+
     if staged:
         boundaries = [
             "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络）；温度、沉降、附加荷载、活载与追加永久分量在成桥线性结构上增量求解。",
@@ -1831,6 +2012,11 @@ def solve_action_combinations_3d(
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ]
+    if release_audit is not None:
+        boundaries.append(
+            "永久基准与各可变作用/追加永久分量沿用同一 *RELEASE 静力凝聚；"
+            "释放端对应梁端内力在各状态与组合包络中保持 0，审计见 "
+            "release_condensation。")
 
     data = {
         "schema": ACTION_COMBINATION_SCHEMA,
@@ -1855,6 +2041,8 @@ def solve_action_combinations_3d(
         "component_scope": ["N", "Vy", "Vz", "T", "My", "Mz"],
         "boundaries": boundaries,
     }
+    if release_audit is not None:
+        data["release_condensation"] = release_audit
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])

@@ -18,6 +18,9 @@
 纯弹性 ``STAGEEVOL=1`` 预张拉演化；阶段/模型徐变收缩、阶段支座增减、阶段
 温差、索/非线性显式拒绝。规范组合
 系数由调用方以 ``CombinationRule`` 显式给出并写 basis，本模块不猜系数。
+支持带 ``BridgeSpec.releases`` 的梁端释放模型：永久基准、各可变作用与
+追加永久分量沿用同一释放凝聚，释放端对应 N/My/Vz 在状态与组合包络中保持 0，
+结果写入 ``release_condensation`` 校验元数据；无释放模型不增加该字段。
 """
 from __future__ import annotations
 
@@ -38,6 +41,8 @@ ACTION_BASIS = "linear_elastic_2d_action_superposition"
 ACTION_PROJECT_SCHEMA = "bridgestudio.action_cases_2d"
 ACTION_PROJECT_VERSION = 1
 _SECTION_KEY_RE = re.compile(r"^E(\d+)_([ij])$")
+_RELEASE_COMPONENT_MAP_2D = {"N": "N", "V": "Vz", "M": "My"}
+_RELEASE_COMPONENT_ORDER_2D = ("N", "My", "Vz")
 
 
 class ActionCombinationError(ValueError):
@@ -714,6 +719,148 @@ def _elem_kind_map(spec: Any) -> dict[int, str]:
     return {int(t.id): _kind_value(t.kind) for t in getattr(spec, "elem_types", []) or []}
 
 
+def _release_condensation_info_2d(spec: Any) -> dict[str, Any]:
+    """校验并汇总 2D 梁端释放；无释放时 ``enabled=False`` 零污染。"""
+    releases = list(getattr(spec, "releases", []) or [])
+    if not releases:
+        return {"enabled": False, "release_count": 0,
+                "released_dofs": 0, "ends": []}
+    kinds = _elem_kind_map(spec)
+    elem_by_id = {int(e.id): e for e in getattr(spec, "elements", []) or []}
+    grouped: dict[tuple[int, str], list[str]] = {}
+    for rel in releases:
+        try:
+            eid = int(getattr(rel, "elem"))
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError("2D 梁端释放 elem 必须为整数") from exc
+        elem = elem_by_id.get(eid)
+        if elem is None:
+            raise ActionCombinationError(
+                f"2D 梁端释放引用了不存在的单元 {eid}")
+        if kinds.get(int(elem.type_id)) != "BEAM":
+            raise ActionCombinationError(
+                f"2D 梁端释放仅适用于 BEAM 单元；单元 {eid} 不是梁")
+        end_raw = str(getattr(rel, "end", "I")).strip().upper()
+        if end_raw in ("I", "1"):
+            end = "I"
+        elif end_raw in ("J", "2"):
+            end = "J"
+        else:
+            raise ActionCombinationError(
+                f"2D 梁端释放 {eid} 的端部 {end_raw!r} 非法（应为 I/J）")
+        raw_types = list(getattr(rel, "types", []) or [])
+        if not raw_types:
+            raise ActionCombinationError(
+                f"2D 梁端释放 {eid} {end} 没有释放分量")
+        bucket = grouped.setdefault((eid, end), [])
+        for raw_type in raw_types:
+            comp = _RELEASE_COMPONENT_MAP_2D.get(str(raw_type).strip().upper())
+            if comp is None:
+                raise ActionCombinationError(
+                    f"2D 梁端释放 {eid} {end} 含不支持的分量 {raw_type!r}")
+            if comp in bucket:
+                raise ActionCombinationError(
+                    f"2D 梁端释放 {eid} {end} 的分量 {comp} 重复")
+            bucket.append(comp)
+    ends: list[dict[str, Any]] = []
+    for eid, end in sorted(grouped, key=lambda key: (key[0], 0 if key[1] == "I" else 1)):
+        comps = sorted(grouped[(eid, end)],
+                       key=_RELEASE_COMPONENT_ORDER_2D.index)
+        ends.append({"elem": int(eid), "end": end, "components": comps})
+    return {
+        "enabled": True,
+        "release_count": len(releases),
+        "released_dofs": sum(len(row["components"]) for row in ends),
+        "ends": ends,
+    }
+
+
+def _audit_release_condensation_2d(
+        info: Mapping[str, Any],
+        permanent_states: Mapping[tuple[int, str], Sequence[EffectState]],
+        action_states: Mapping[str, Mapping[tuple[int, str], Sequence[EffectState]]],
+        envelopes: Mapping[tuple[int, str], Mapping[str, CombinedEnvelope]],
+        live_lane_factors: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """核对释放分量在永久、各作用状态及组合包络中保持 0。"""
+    out = copy.deepcopy(dict(info))
+    if not out.get("enabled"):
+        return out
+    comps_all = sorted({c for row in out.get("ends", [])
+                        for c in row.get("components", [])},
+                       key=_RELEASE_COMPONENT_ORDER_2D.index)
+    scales = {comp: 0.0 for comp in comps_all}
+    for states in permanent_states.values():
+        for st in states:
+            for comp in comps_all:
+                scales[comp] = max(scales[comp],
+                                   abs(float(st.components.get(comp, 0.0))))
+    for by_sec in action_states.values():
+        for states in by_sec.values():
+            for st in states:
+                for comp in comps_all:
+                    scales[comp] = max(scales[comp],
+                                       abs(float(st.components.get(comp, 0.0))))
+    checks: list[dict[str, Any]] = []
+    unchecked: list[str] = []
+    worst_ratio = 0.0
+    for row in out.get("ends", []):
+        eid = int(row["elem"])
+        end_label = str(row["end"]).upper()
+        sec = (eid, end_label.lower())
+        for comp in row.get("components", []):
+            if sec not in permanent_states:
+                unchecked.append(f"E{eid}_{end_label.lower()}:{comp}")
+                continue
+            vals: list[float] = []
+            for st in permanent_states[sec]:
+                if comp not in st.components:
+                    raise ActionCombinationError(
+                        f"释放端 E{eid}_{end_label.lower()} 缺少分量 {comp}")
+                vals.append(float(st.components[comp]))
+            for by_sec in action_states.values():
+                for st in by_sec.get(sec, []):
+                    if comp not in st.components:
+                        raise ActionCombinationError(
+                            f"释放端 E{eid}_{end_label.lower()} 的作用状态缺少分量 {comp}")
+                    vals.append(float(st.components[comp]))
+            for env in envelopes.get(sec, {}).values():
+                if comp in env.min_values:
+                    vals.append(float(env.min_values[comp]))
+                if comp in env.max_values:
+                    vals.append(float(env.max_values[comp]))
+            if not vals:
+                raise ActionCombinationError(
+                    f"释放端 E{eid}_{end_label.lower()} 没有可审计的 {comp} 状态")
+            residual = max(abs(v) for v in vals)
+            if not math.isfinite(residual):
+                raise ActionCombinationError(
+                    f"释放端 E{eid}_{end_label.lower()} {comp} 出现非有限值")
+            tol = max(1e-7, 1e-9 * scales.get(comp, 0.0))
+            ratio = residual / tol
+            worst_ratio = max(worst_ratio, ratio)
+            checks.append({
+                "elem": eid, "end": end_label, "component": comp,
+                "max_abs_residual": residual, "tolerance": tol,
+                "ratio": ratio, "ok": residual <= tol,
+            })
+            if residual > tol:
+                raise ActionCombinationError(
+                    f"释放端梁端内力未归零：E{eid}_{end_label.lower()} {comp} "
+                    f"最大残差 {residual:.6g} > 容差 {tol:.3g}")
+    out["zero_check"] = {
+        "ok": True,
+        "checked_dofs": len(checks),
+        "unchecked_dofs": unchecked,
+        "all_checked": not unchecked,
+        "max_residual_ratio": worst_ratio,
+        "checks": checks,
+    }
+    if live_lane_factors:
+        out["live_lane_factors"] = [copy.deepcopy(dict(x)) for x in live_lane_factors]
+    return out
+
+
 def _section_for_elem(spec: Any, elem_id: int) -> Any:
     by_id = {int(t.id): t for t in getattr(spec, "elem_types", []) or []}
     for e in getattr(spec, "elements", []) or []:
@@ -1144,7 +1291,9 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             raise ActionCombinationError(
                 "基准模型已有非零支座位移；请把支座沉降放入 SettlementAction2D，"
                 "以保证每个可变作用由零基准相对求解")
-    return _validate_staged_base_2d(spec)
+    info = _validate_staged_base_2d(spec)
+    info["release_condensation"] = _release_condensation_info_2d(spec)
+    return info
 
 
 def _completion_base_2d(spec: Any) -> Any:
@@ -1383,6 +1532,9 @@ def solve_action_combinations_2d(
 
     base_info = _validate_base_spec(permanent_spec)
     staged = bool(base_info.get("staged"))
+    release_info = base_info.get("release_condensation") or {}
+    release_enabled = bool(release_info.get("enabled"))
+    release_live_lanes: list[dict[str, Any]] = []
     if not actions:
         raise ActionCombinationError("至少需要一个可变作用（如 LiveLoadAction2D）")
     if not rules:
@@ -1550,6 +1702,15 @@ def solve_action_combinations_2d(
                 data = res.live_state_data()
                 if data is None:
                     raise ActionCombinationError(f"活载作用 {key} 未产出完整状态影响线")
+                if release_enabled:
+                    for lane_id in sorted(data.lanes):
+                        lane = data.lanes[lane_id]
+                        release_live_lanes.append({
+                            "action": key, "lane": int(lane_id),
+                            "impact": float(lane.impact),
+                            "factor": float(lane.factor),
+                            "impact_mode": impact_mode,
+                        })
                 for sec in sections:
                     eid, end = sec
                     sec_obj = section_obj[int(eid)]
@@ -1652,6 +1813,10 @@ def solve_action_combinations_2d(
             rk: env.to_dict() for rk, env in envs.items()
         }
 
+    release_audit = (_audit_release_condensation_2d(
+        release_info, permanent_states, action_states, envelopes,
+        release_live_lanes) if release_enabled else None)
+
     data = {
         "schema": ACTION_COMBINATION_SCHEMA,
         "schema_version": ACTION_COMBINATION_VERSION,
@@ -1672,6 +1837,8 @@ def solve_action_combinations_2d(
                                      else "single_stage_linear_elastic"),
         "rules": [r.key for r in rules],
     }
+    if release_audit is not None:
+        data["release_condensation"] = release_audit
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])

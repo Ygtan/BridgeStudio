@@ -186,7 +186,7 @@ Midas 非线性 API/GUI 通道仍不可用，不宣称 FEM≡Midas；回退荷�
 ### P0：低风险、高价值，应优先补
 
 1. **温度荷载接通（P0-1 已完成 2D，§30 补 3D 线性）**：2D 均匀经 Midas `/db/ETMP` 5 项 0 失败、梯度经 `/db/GTMP` 11/11 0 失败；3D 新增 opt-in 温度入口（alpha/h + 全局/单元温度段），闭式锚点 8/8 PASS、内核 CTest 7/7。Midas 3D 温度真跑未取得，不宣称 FEM≡Midas；JTG 非线性温度梯度仍 N。
-2. **梁端释放 / 刚域 / 弹性连接 / 刚性连接（P0-2 已完成 2D 释放 + 3D 求解对等）**：2D 梁端释放已 FEM↔Midas `/db/FRLS` 对拍；三维 `BEAM` `*RELEASE` 线性静力/阶段已接通静力凝聚，第七十八批通过释放凝聚支持模态与线性屈曲及释放模型自动冲击，前处理入口含 `grillage3d`/ModelDoc `releases_json`（`cases/verify_beam_release.py` 本机 36/36 / 无内核 CI 28/28，闭式与独立静力及梁格真跑对拍），Midas payload 已补 3D 7 位 `/db/FRLS` 标志与同单元合并（`cases/verify_midas_links.py` 12/12），但 Midas API 当前不可用，尚未做 Midas `*FRAME-RLS` 本体逐值对拍，BEAM7/非线性/稳定路径等仍显式拒绝（模态/屈曲已支持）；§29 新增 opt-in `midas_link_transfer.py`，ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE`、OFFS→刚体 `*CE`，32/32 PASS；**§31 补 TENS/COMP 单向连接**（活动集 + FEM SPRING，23/23 PASS）。Midas 本体真跑未取得，不宣称 FEM≡Midas。非零连接角、多自由度耦合、大转动刚臂仍 N。
+2. **梁端释放 / 刚域 / 弹性连接 / 刚性连接（P0-2 已完成 2D 释放 + 3D 求解对等）**：2D 梁端释放已 FEM↔Midas `/db/FRLS` 对拍；三维 `BEAM` `*RELEASE` 线性静力/阶段已接通静力凝聚，第七十八批通过释放凝聚支持模态与线性屈曲及释放模型自动冲击；释放模型已接入 2D/3D 命名作用组合（释放端永久/各作用状态/组合包络零值审计与车道冲击因子回显），前处理入口含 `grillage3d`/ModelDoc `releases_json`（`cases/verify_beam_release.py` 本机 36/36 / 无内核 CI 28/28，闭式与独立静力及梁格真跑对拍），Midas payload 已补 3D 7 位 `/db/FRLS` 标志与同单元合并（`cases/verify_midas_links.py` 12/12），但 Midas API 当前不可用，尚未做 Midas `*FRAME-RLS` 本体逐值对拍，BEAM7/非线性/稳定路径等仍显式拒绝（模态/屈曲已支持）；§29 新增 opt-in `midas_link_transfer.py`，ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE`、OFFS→刚体 `*CE`，32/32 PASS；**§31 补 TENS/COMP 单向连接**（活动集 + FEM SPRING，23/23 PASS）。Midas 本体真跑未取得，不宣称 FEM≡Midas。非零连接角、多自由度耦合、大转动刚臂仍 N。
 3. **七自由度梁结果闭环（P0-3 已完成）**：`beam7_results.py` 把 FEM-Eigen 已输出的 φ（第 7 DOF）与双力矩 B 接进统一结果表、CSV 与 Markdown；`midas_compare_beam7.py` 用纯弯曲悬臂梁完成 6DOF 共有子集 126 项 0 失败。翘曲正应力/剪应力、约束扭矩分解与 Midas A7 全量结果仍显式登记为边界。
 4. **结果文件一致性守卫**：已完成；后续所有新增对拍都应有“报告汇总 + 原始结果 + JSON 明细”一致性守卫。
 
@@ -360,7 +360,7 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 梁端铰接释放（`*FRAME-RLS`，按单元端部释放指定自由度） | P（三维 `BEAM` 线性静力/阶段、模态/屈曲释放凝聚与自动/显式车道冲击 + grillage3d/ModelDoc 入口；Midas 本体 3D 对拍未做） | `frame_b.mct` 有 4 行 `*FRAME-RLS`。FEM-Eigen 已为三维 `BEAM` 实现 `*RELEASE` 静力凝聚（N/VY/VZ/T/MY/MZ，释放端内力 0，分布/自重/温度/曲率/收缩初应变同凝聚；内铰零刚度转角自动约束）；`ModelSpec3D.Release3D` + `grillage3d`/ModelDoc `releases_json` 可导出 FEM `.dat`，模态/屈曲通过释放变换 `CᵀFC` 凝聚刚度、Guyan 一致质量与几何刚度（第七十八批）；释放模型车道活载留空或 `IMPACT=1.0` 时按释放模态基频自动求冲击，非 1.0 可显式覆盖，均可出内力与完整状态包络。`beam_release_payload` 已补 3D `/db/FRLS` 7 位标志与同单元两端合并（离线守卫），但 Midas API 当前返回 `client does not exist`，未做本体逐值对拍；BEAM7/非线性/稳定路径/索力优化仍不支持。跳过释放的 `frame_b` 对拍仍只代表"无释放子集"，不能当作 Midas 原始模型已验证 | Midas API 恢复后补 3D `*FRAME-RLS` 本体逐值对拍，再评估非线性/稳定路径释放（模态/屈曲已支持）；当前 `losses` 必须写明 3D 释放未与 Midas 本体对拍 |
+| 梁端铰接释放（`*FRAME-RLS`，按单元端部释放指定自由度） | P（三维 `BEAM` 线性静力/阶段、模态/屈曲释放凝聚与自动/显式车道冲击 + grillage3d/ModelDoc 入口；Midas 本体 3D 对拍未做） | `frame_b.mct` 有 4 行 `*FRAME-RLS`。FEM-Eigen 已为三维 `BEAM` 实现 `*RELEASE` 静力凝聚（N/VY/VZ/T/MY/MZ，释放端内力 0，分布/自重/温度/曲率/收缩初应变同凝聚；内铰零刚度转角自动约束）；`ModelSpec3D.Release3D` + `grillage3d`/ModelDoc `releases_json` 可导出 FEM `.dat`，模态/屈曲通过释放变换 `CᵀFC` 凝聚刚度、Guyan 一致质量与几何刚度（第七十八批）；释放模型车道活载留空或 `IMPACT=1.0` 时按释放模态基频自动求冲击，非 1.0 可显式覆盖，均可出内力与完整状态包络；释放模型已进入 2D/3D 命名作用组合（第七十九批，释放端归零审计与自动冲击因子回显）。`beam_release_payload` 已补 3D `/db/FRLS` 7 位标志与同单元两端合并（离线守卫），但 Midas API 当前返回 `client does not exist`，未做本体逐值对拍；BEAM7/非线性/稳定路径/索力优化仍不支持。跳过释放的 `frame_b` 对拍仍只代表"无释放子集"，不能当作 Midas 原始模型已验证 | Midas API 恢复后补 3D `*FRAME-RLS` 本体逐值对拍，再评估非线性/稳定路径释放（模态/屈曲已支持）；当前 `losses` 必须写明 3D 释放未与 Midas 本体对拍 |
 
 ### §7.7 对拍范围的判定法：等价子集（方法论，可复用）
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 import tempfile
@@ -69,6 +70,22 @@ def offline() -> None:
     check("3D 注入工程可被既有加载器解析",
           len(spec3.nodes) == len(m3.nodes) and len(acts3) == 1
           and len(rules3) >= 1, f"actions={len(acts3)} rules={len(rules3)}")
+
+    from bridge_spec import ReleaseDef
+    from model_spec_3d import Release3D
+    rel2 = copy.deepcopy(m2)
+    rel2.releases = [ReleaseDef(elem=1, end="J", types=["M"])]
+    rel3 = copy.deepcopy(m3)
+    rel3.releases = [Release3D(elem=1, end="J", types=["MY"])]
+    spec2_rel, _, _ = load_action_project_2d(
+        U.build_project_payload(rel2, p2, "2d"))
+    spec3_rel, _, _ = load_action_project_3d(
+        U.build_project_payload(rel3, p3, "3d"))
+    check("2D/3D 界面工程自动注入保留 *RELEASE 释放模型",
+          "*RELEASE\n1 J M\n" in spec2_rel.to_dat()
+          and "*RELEASE\n1 J MY\n" in spec3_rel.to_dat()
+          and rel2.releases[0] in spec2_rel.releases
+          and rel3.releases[0] in spec3_rel.releases)
 
     bad_cases = [
         ("{bad", "解析失败"),

@@ -213,6 +213,29 @@ def action_combination_tables(
             action_table["note"] += (
                 f" 阶段基准含 STAGEEVOL=1 龄期演化预张拉（各阶段 TIME={time_txt}）："
                 "最终累计 G 已反映末阶段有效力与生命周期，组合侧不重算损失。")
+    release = data.get("release_condensation")
+    if isinstance(release, Mapping) and release.get("enabled"):
+        note = (
+            f" 基准与全部作用/增量共用 {int(release.get('release_count', 0) or 0)} 条"
+            f"梁端释放（{int(release.get('released_dofs', 0) or 0)} 个释放分量）")
+        check = release.get("zero_check")
+        if isinstance(check, Mapping):
+            checked = int(check.get("checked_dofs", 0) or 0)
+            unchecked = check.get("unchecked_dofs") or []
+            if check.get("ok"):
+                note += (
+                    f"；已核查 {checked} 个释放分量在永久/各作用状态与组合包络"
+                    f"中保持 0（最大残差/容差={_num(check.get('max_residual_ratio'))}）")
+            else:
+                note += "；释放端零值审计未通过"
+            if unchecked:
+                note += f"，另有 {len(unchecked)} 个未纳入本次报告截面"
+        else:
+            note += "；预计算目标响应仅登记基准释放配置，未做全梁端零值审计"
+        if release.get("live_lane_factors"):
+            note += ("；内核回显车道冲击因子见 release_condensation."
+                     "live_lane_factors")
+        action_table["note"] += note + "。"
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
@@ -316,6 +339,14 @@ def build_action_combination_document(
     is_response = data.get("schema") == VEHICLE_RESPONSE_COMBINATION_SCHEMA
     title = title or info["title"]
     boundaries = list(data.get("boundaries") or info["boundaries"])
+    release = data.get("release_condensation")
+    if (isinstance(release, Mapping) and release.get("enabled")
+            and isinstance(release.get("zero_check"), Mapping)
+            and not any("release_condensation" in str(b) for b in boundaries)):
+        boundaries.append(
+            "梁端释放模型在永久基准与各作用/增量中沿用同一 *RELEASE 静力凝聚；"
+            "释放端对应内力保持 0，归零审计与车道冲击因子见结果 "
+            "release_condensation。")
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)
