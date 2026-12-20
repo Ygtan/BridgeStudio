@@ -527,6 +527,27 @@ def group_real_kernels() -> None:
                   ok_g and combo.data.get("stage_prestress_lifecycle") == info.get(
                       "stage_prestress_lifecycle"), f"sec={sec}")
 
+            # 2D 非线性正装：等价预张拉放张/激活同样由累计荷载闭环。
+            nl_on = copy.deepcopy(sp_on)
+            nl_on.analysis = "NONLINEAR"
+            nl_on.nonlinear_load_steps = 2
+            nl_ref = copy.deepcopy(sp_ref)
+            nl_ref.analysis = "NONLINEAR"
+            nl_ref.nonlinear_load_steps = 2
+            nl_off = copy.deepcopy(sp_all_off)
+            nl_off.analysis = "NONLINEAR"
+            nl_off.nonlinear_load_steps = 2
+            r_nl_on = solve_2d(nl_on, out_dir=tmp / "nl_on", dat_name="nl_on.dat")
+            r_nl_ref = solve_2d(nl_ref, out_dir=tmp / "nl_ref", dat_name="nl_ref.dat")
+            r_nl_off = solve_2d(nl_off, out_dir=tmp / "nl_off", dat_name="nl_off.dat")
+            nl_off_scale = max(abs(v) for f in r_nl_off.final_beam.values()
+                               for v in f.values())
+            check("真实 2D 非线性正装放张/重新激活恢复参考试件",
+                  same_beam(r_nl_ref, r_nl_on),
+                  f"onN={r_nl_on.final_beam[ids[0],'i']['N']:.6g}")
+            check("真实 2D 非线性正装全部放张归零",
+                  nl_off_scale < 1e-2, f"max={nl_off_scale:.3e}")
+
         # ModelDoc 前处理链：JSON → Stage2D → .dat → 真实阶段求解。
         from model_doc import ModelDoc
         p_doc = {
@@ -619,6 +640,31 @@ def group_real_kernels() -> None:
             check("真实 3D 命名组合 G 直接消费重新激活后的最终六分量",
                   ok_g and combo.data.get("stage_prestress_lifecycle") == info.get(
                       "stage_prestress_lifecycle"), f"sec={sec}")
+
+            # 3D 非线性正装（example_3d_stage_nl）：全量平衡 psKeep 下放张/激活。
+            import fem_eigen_stage_nl
+            if fem_eigen_stage_nl.stage_nl_available():
+                r_nl_ref = fem_eigen_stage_nl.solve_staged_result(
+                    m_ref, tmp / "nl_ref", "nl_ref.dat")
+                r_nl_off = fem_eigen_stage_nl.solve_staged_result(
+                    m_off, tmp / "nl_off", "nl_off.dat")
+                r_nl_on = fem_eigen_stage_nl.solve_staged_result(
+                    m_on, tmp / "nl_on", "nl_on.dat")
+
+                def nl_max(raw):
+                    return max(abs(f.get(c, 0.0)) for f in raw.final_beam.values()
+                               for c in comps)
+
+                check("真实 3D 非线性正装放张/重新激活恢复参考试件",
+                      r_nl_ref.converged and r_nl_on.converged
+                      and same_beam({"final_beam": r_nl_ref.final_beam},
+                                    {"final_beam": r_nl_on.final_beam}),
+                      f"ok={r_nl_ref.ok}/{r_nl_on.ok}")
+                check("真实 3D 非线性正装全部放张归零",
+                      r_nl_off.converged and nl_max(r_nl_off) < 1e-2,
+                      f"max={nl_max(r_nl_off):.3e}")
+            else:
+                print("  SKIP 真实 3D 非线性生命周期（缺 example_3d_stage_nl.exe）")
 
         # ModelDoc 3D 前处理链：JSON → Stage3D → .dat → 真实三维阶段求解。
         from model_doc import ModelDoc

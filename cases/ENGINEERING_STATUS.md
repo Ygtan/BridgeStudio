@@ -5833,3 +5833,30 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：生命周期仍只作用于固定有效系数阶段等效预张拉，不建立真实钢束单元，
      不含龄期演化、非线性或阶段徐变耦合；不自动判定承载力或裂缝，也不宣称
      与 Midas 逐值对拍。
+
+146. **【阶段 2 第六十八批：2D/3D 非线性正装阶段预应力生命周期闭环（2026-12-20）】**
+
+     FEM-Eigen 2D `solveModel2DStages()` 解除非线性生命周期拒绝：固定有效系数
+     EQUIV 阶段束在非线性累计荷载求解器中放张追加 `-Pe`、重新激活追加 `+Pe`，
+     累计荷载精确抵消/恢复；非线性下 `METHOD=AUTO` 按 TENDON 解释，与显式
+     TENDON/PROFILE 阶段束一并拒绝，`STAGEEVOL=1` 与 2D 倒拆仍显式拒绝。
+
+     3D `solveModel3DStagesNonlinear()` 新增 `LifecyclePrestress3D` /
+     `lifecyclePrestresses`，阶段束按输入顺序规范为 1..n；三维非线性全量平衡
+     在 `psKeep` 中保留原 `+Pe`，放张追加 `-Pe`、重新激活再追加 `+Pe`，直线与
+     曲线束复用同一 `prestressEquivalentLoadsAtPe()`，总节点荷载精确抵消/恢复。
+     校验未来/不存在/重复/冲突引用、状态转换、放张/激活阶段束单元激活、
+     `STAGEEVOL=1` 混用；线性/非线性倒拆继续通过 `buildStageCumulative3D()`
+     显式拒绝。BridgeStudio `Stage2D`/`Stage3D`、`ModelDoc.stage_lifecycle_json`
+     与命名作用组合契约保持不变，现有生命周期模型可直接进入非线性正装。
+
+     验证：FEM-Eigen `test_2d` **189/189**、`test_3d` **166/166**、
+     `test_3d_nl` **114/114**（直线/曲线束三阶段张拉→放张→重新激活、非线性放张
+     归零、程序化束号、非法引用/未激活/STAGEEVOL/倒拆拒绝）；BridgeStudio
+     `cases/verify_stage_prestress_lifecycle.py` 本机 **49/49**、无内核 CI
+     **33/33**（新增真实 2D `example_stage` 与 3D `example_3d_stage_nl` 非线性
+     正装放张/恢复与归零对拍）；能力矩阵 **427/427** 保持通过。
+
+     边界：仍为固定有效系数等效预张拉，不建立真实钢束单元，不含龄期演化、
+     阶段徐变耦合或规范设计验算；非线性倒拆不支持生命周期，不宣称与 Midas
+     逐值对拍。
