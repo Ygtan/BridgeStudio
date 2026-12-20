@@ -5615,3 +5615,56 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：规则模板只生成显式系数与 basis，不构成规范合格判定；3D 目标响应
      仍限单阶段固定线性 BEAM，车辆轴载原值不自动叠加冲击；不自动判定承载力、
      裂缝或正常使用限值。
+
+141. **【阶段 2 第六十三批：永久作用分量与逐分量分项系数闭环（2026-12-20）】**
+
+     `load_combination.py` 扩展 `CombinationRule`：新增可选
+     `permanent_coefficients`（永久作用名 → `unfavorable/favorable` 完整系数，
+     Python 亦接受二元组），未列分量沿用 `permanent_unfavorable/favorable`
+     标量默认。`combine_state_envelope()` 仍在“全部永久分量取不利系数”与
+     “全部取有利系数”两种全局模式下枚举，但每个分量按其自身系数参与求和，
+     不把不同永久分量拆成独立符号组合；`CombinedEnvelope` 新增
+     `permanent_mode_min/max` 与 `permanent_action_factors_min/max`，
+     `verify_controlling_state()` 按逐分量系数独立回算，
+     `parse_effect_document()` / `combine_effect_document()` 往返该字段。
+     单 `G` 且未给逐分量系数时，旧标量口径与 JSON 输出保持兼容。
+
+     `action_combinations_2d.py` 新增 `PermanentLoadComponent2D`（追加节点/单元
+     荷载，求解前校验保留名/重名/空荷载/节点/单元区间/非有限值）与 JTG
+     D60-2015 表 4.1.5-2 永久作用分类表 `JTG_PERMANENT_CATEGORIES`
+     （concrete_gravity 1.2/1.0、steel_gravity 1.1/1.0、prestress 1.2/1.0、
+     soil_gravity 1.2/1.0、shrinkage_creep 1.0/1.0、earth_pressure 1.4/1.0、
+     buoyancy 1.0/1.0）；`action_combinations_3d.py` 新增
+     `PermanentLoadComponent3D`（仅 `NodalLoad3D`，与阶段求解边界一致）。
+     基准永久作用仍为 `G`，每个追加分量单独求“基准 + 分量”减基准解，作为
+     独立永久状态进入 2D/3D 梁端及 3D 车辆目标响应组合；结果新增
+     `permanent_keys` / `permanent_components` 审计元数据，
+     `_combine_section` 与 `combine_section_action_states*` 支持多永久映射。
+
+     JTG 基本组合模板新增 `permanent_actions` / `permanent_categories` /
+     `permanent_coefficients`：分类系数乘 γ0，显式最终系数不再乘 γ0，未列
+     分量沿用标量默认（可被 `coefficient_overrides` 全局覆盖）；同一分量不得
+     同时给分类和显式覆盖，未知分类/未知分量显式拒绝。频遇/准永久永久作用
+     保持标准值 1.0，仅 SLS 模板拒绝永久分类/覆盖，`limit_state='all'` 只把
+     分类用于 ULS。工程 JSON 新增可选 `permanent_components` 与规则
+     `permanent_coefficients`；新增 `load_action_project_2d_bundle()` /
+     `load_action_project_3d_bundle()` /
+     `load_vehicle_response_project_3d_bundle()` 完整往返，`run_*`、CLI 与
+     `ui_action_combinations.build_project_payload()` 同源；旧三/四元加载器遇
+     `permanent_components` 显式拒绝并提示 bundle，不静默丢失分量。
+     `action_combination_report.py` 在作用表末尾追加永久分量行，系数表按
+     分量显示最终系数（如 `G=1.1；G_pav=1.4`），控制状态 ID 保留全部分量；
+     报告仍只消费已算结果，不重新求解、不判定承载力/裂缝。
+
+     验证：新增 `cases/verify_permanent_action_components.py` 本机 **34/34**、
+     无内核 CI **30/30**（组合闭式与负例、JSON 往返、JTG 表4.1.5-2 分类与
+     模板负例、2D/3D 替身求解与工程/CLI/UI、车辆目标响应与计算书、真实
+     2D/3D 内核分量差值 = 独立静力解之差且控制状态可回算）；既有
+     `verify_load_combination.py` 24/24、2D 组合 28/28、3D 组合 26/26、2D/3D
+     组合报告 12/12 与 14/14、组合 UI 21/21、2D 车辆组合 18/18、3D 车辆响应
+     19/19、2D 活载完整状态 10/10、多车道并发 9/9、能力矩阵 **421/421**
+     保持通过。
+
+     边界：仅单阶段固定线性 2D/3D BEAM；3D 永久分量只收 `NodalLoad3D`；
+     基础变位仍走支座沉降作用类别；不接多阶段/徐变/预应力/索/非线性，不自动
+     判定承载力、裂缝或正常使用限值，也不宣称与 Midas 逐值对拍。

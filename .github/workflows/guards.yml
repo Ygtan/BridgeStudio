@@ -221,6 +221,9 @@ jobs:
       - name: 8de/9 3D 车行道面实际车辆目标响应、工程 JSON/CLI/UI 与 JTG 规则模板守卫
         run: python cases/verify_vehicle_response_combinations_3d.py
 
+      - name: 8df/9 永久作用分量与逐分量分项系数守卫（2D/3D/车辆响应 + JTG 表4.1.5-2；无内核离线）
+        run: python cases/verify_permanent_action_components.py
+
       - name: 8e/9 梁端释放 2D 守卫（FEM 真跑锚点）
         run: python cases/verify_beam_release.py
 

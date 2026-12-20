@@ -53,12 +53,24 @@ class ActionCombination3DError(ValueError):
     """3D 命名作用定义、模型前提或结果不自洽；不静默补零或近似。"""
 
 
+@dataclass(frozen=True)
+class PermanentLoadComponent3D:
+    """在 3D 永久基准模型上追加的永久作用分量（仅 NodalLoad3D 静力差值）。"""
+
+    key: str
+    nodal_loads: tuple[Any, ...] = ()
+    description: str = ""
+
+
 def jtg_d60_2015_basic_rules(
     categories: Mapping[str, str], *, safety_class: str = "II",
     safety_factor: float | None = None,
     leading_actions: Sequence[str] | None = None,
     coefficient_overrides: Mapping[str, float] | None = None,
     vehicle_impact_factor: float = 1.0,
+    permanent_actions: Sequence[str] | None = None,
+    permanent_categories: Mapping[str, str] | None = None,
+    permanent_coefficients: Mapping[str, Any] | None = None,
 ) -> JtgRuleBook:
     """3D 名称下的 JTG D60-2015 §4.1.5 基本组合模板（系数内核与 2D 共用）。"""
     try:
@@ -66,7 +78,10 @@ def jtg_d60_2015_basic_rules(
             categories, safety_class=safety_class, safety_factor=safety_factor,
             leading_actions=leading_actions,
             coefficient_overrides=coefficient_overrides,
-            vehicle_impact_factor=vehicle_impact_factor)
+            vehicle_impact_factor=vehicle_impact_factor,
+            permanent_actions=permanent_actions,
+            permanent_categories=permanent_categories,
+            permanent_coefficients=permanent_coefficients)
     except _Action2DError as exc:
         raise ActionCombination3DError(str(exc)) from exc
 
@@ -192,6 +207,7 @@ class ActionCombination3DResult:
     envelopes: dict[tuple[int, str], dict[str, CombinedEnvelope]] = field(default_factory=dict)
     permanent_states: dict[tuple[int, str], list[EffectState]] = field(default_factory=dict)
     action_states: dict[str, dict[tuple[int, str], list[EffectState]]] = field(default_factory=dict)
+    permanent_keys: tuple[str, ...] = ("G",)
 
     def to_dict(self) -> dict[str, Any]:
         return copy.deepcopy(self.data)
@@ -207,6 +223,7 @@ class VehicleResponseCombination3DResult:
     action_states: dict[str, list[EffectState]] = field(default_factory=dict)
     components: tuple[str, ...] = ()
     component_map: dict[str, dict[str, Any]] = field(default_factory=dict)
+    permanent_states: dict[str, EffectState] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return copy.deepcopy(self.data)
@@ -493,6 +510,55 @@ def _add_nodal_loads(spec: Any, loads: Sequence[Any]) -> None:
         spec.stages[0].loads.append(ld)
 
 
+def _validate_permanent_components_3d(
+    spec: Any,
+    components: Sequence[PermanentLoadComponent3D],
+    variable_keys: set[str],
+) -> list[PermanentLoadComponent3D]:
+    """求解前校验 3D 永久分量：键唯一、不与 G/可变作用冲突、节点荷载有效。"""
+    if isinstance(components, (str, bytes)) or not isinstance(components, Sequence):
+        raise ActionCombination3DError("permanent_components 必须是永久分量数组")
+    node_ids = {int(n.id) for n in getattr(spec, "nodes", []) or []}
+    out: list[PermanentLoadComponent3D] = []
+    seen: set[str] = set()
+    for i, comp in enumerate(components):
+        if not isinstance(comp, PermanentLoadComponent3D):
+            raise ActionCombination3DError(
+                f"permanent_components[{i}] 必须是 PermanentLoadComponent3D")
+        if not isinstance(comp.key, str) or not comp.key.strip():
+            raise ActionCombination3DError(f"permanent_components[{i}] 的 key 不能为空")
+        key = comp.key.strip()
+        if key == "G":
+            raise ActionCombination3DError("永久分量 key 不能使用基准保留名 G")
+        if key in variable_keys:
+            raise ActionCombination3DError(f"永久分量 {key} 与可变作用重名")
+        if key in seen:
+            raise ActionCombination3DError(f"永久分量 key 重复：{key}")
+        seen.add(key)
+        if not isinstance(comp.nodal_loads, Sequence) \
+                or isinstance(comp.nodal_loads, (str, bytes)):
+            raise ActionCombination3DError(
+                f"永久分量 {key}.nodal_loads 必须是荷载数组")
+        if not comp.nodal_loads:
+            raise ActionCombination3DError(
+                f"永久分量 {key} 至少需要一个 NodalLoad3D（阶段求解不消费单元荷载）")
+        loads = []
+        for j, raw in enumerate(comp.nodal_loads):
+            try:
+                ld = _normalize_nodal_load(raw)
+            except ActionCombination3DError as exc:
+                raise ActionCombination3DError(
+                    f"永久分量 {key}.nodal_loads[{j}] 非法：{exc}") from exc
+            if int(ld.node) not in node_ids:
+                raise ActionCombination3DError(
+                    f"永久分量 {key} 的节点荷载引用不存在节点 {ld.node}")
+            loads.append(ld)
+        out.append(PermanentLoadComponent3D(
+            key=key, nodal_loads=tuple(loads),
+            description=str(comp.description or "")))
+    return out
+
+
 def _action_category(action: VariableAction3D) -> str:
     return str(getattr(action, "category", "") or "").strip().lower()
 
@@ -526,7 +592,8 @@ def _parse_rule_template_header(raw_template: Any) -> tuple[dict[str, Any], str]
     _exact_keys(
         tmpl, {"standard", "limit_state"},
         {"safety_class", "safety_factor", "leading_actions",
-         "coefficient_overrides", "vehicle_impact_factor"}, "rule_template")
+         "coefficient_overrides", "vehicle_impact_factor",
+         "permanent_categories", "permanent_coefficients"}, "rule_template")
     if str(tmpl["standard"]).strip() != "JTG D60-2015":
         raise ActionCombination3DError(
             f"不支持的自动规则标准：{tmpl['standard']!r}（当前仅 JTG D60-2015）")
@@ -541,10 +608,19 @@ def _parse_rule_template_header(raw_template: Any) -> tuple[dict[str, Any], str]
             and tmpl["coefficient_overrides"] is not None \
             and not isinstance(tmpl["coefficient_overrides"], dict):
         raise ActionCombination3DError("rule_template.coefficient_overrides 必须是对象")
+    for key in ("permanent_categories", "permanent_coefficients"):
+        if key in tmpl and tmpl[key] is not None and not isinstance(tmpl[key], dict):
+            raise ActionCombination3DError(f"rule_template.{key} 必须是对象")
     if limit_state in ("frequent", "quasi") \
             and tmpl.get("vehicle_impact_factor") is not None:
         raise ActionCombination3DError(
             "频遇/准永久组合必须不计冲击，不能设置 vehicle_impact_factor")
+    if limit_state in ("frequent", "quasi") and any(
+            tmpl.get(k) is not None
+            for k in ("permanent_categories", "permanent_coefficients")):
+        raise ActionCombination3DError(
+            "频遇/准永久组合永久作用取标准值 1.0，不接受 "
+            "permanent_categories/permanent_coefficients；如需覆盖请用显式 rules")
     return tmpl, limit_state
 
 
@@ -552,6 +628,8 @@ def _rules_from_template_3d(
     spec: Any,
     actions: Sequence[VariableAction3D],
     raw_template: Any,
+    *,
+    permanent_keys: Sequence[str] | None = None,
 ) -> list[CombinationRule]:
     """按 JTG D60-2015 模板生成 3D 显式规则，并核对 3D 活载冲击口径。"""
     from model_spec_3d import Lane3D
@@ -645,20 +723,27 @@ def _rules_from_template_3d(
             safety_factor=tmpl.get("safety_factor"),
             leading_actions=tmpl.get("leading_actions"),
             coefficient_overrides=tmpl.get("coefficient_overrides"),
-            vehicle_impact_factor=basic_impact).rules)
+            vehicle_impact_factor=basic_impact,
+            permanent_actions=permanent_keys,
+            permanent_categories=tmpl.get("permanent_categories"),
+            permanent_coefficients=tmpl.get("permanent_coefficients")).rules)
     if limit_state in ("frequent", "all"):
         generated.extend(jtg_d60_2015_frequent_rules(
             categories, coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
     if limit_state in ("quasi", "all"):
         generated.extend(jtg_d60_2015_quasi_rules(
             categories, coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
-    _validate_rule_action_keys(generated, set(categories))
+    _validate_rule_action_keys(
+        generated, set(categories),
+        permanent_keys=None if permanent_keys is None else set(permanent_keys))
     return generated
 
 
 def _rules_from_template_response_3d(
     actions: Sequence[VariableAction3D],
     raw_template: Any,
+    *,
+    permanent_keys: Sequence[str] | None = None,
 ) -> list[CombinationRule]:
     """为 3D 车辆目标响应组合按 JTG D60-2015 模板生成显式规则。"""
     tmpl, limit_state = _parse_rule_template_header(raw_template)
@@ -728,7 +813,10 @@ def _rules_from_template_response_3d(
             safety_factor=tmpl.get("safety_factor"),
             leading_actions=tmpl.get("leading_actions"),
             coefficient_overrides=tmpl.get("coefficient_overrides"),
-            vehicle_impact_factor=basic_impact).rules)
+            vehicle_impact_factor=basic_impact,
+            permanent_actions=permanent_keys,
+            permanent_categories=tmpl.get("permanent_categories"),
+            permanent_coefficients=tmpl.get("permanent_coefficients")).rules)
     if limit_state in ("frequent", "all"):
         generated.extend(jtg_d60_2015_frequent_rules(
             categories,
@@ -737,20 +825,34 @@ def _rules_from_template_response_3d(
         generated.extend(jtg_d60_2015_quasi_rules(
             categories,
             coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
-    _validate_rule_action_keys(generated, set(categories))
+    _validate_rule_action_keys(
+        generated, set(categories),
+        permanent_keys=None if permanent_keys is None else set(permanent_keys))
     return generated
 
 
 def combine_section_action_states_3d(
-    permanent: Sequence[EffectState],
+    permanent: Mapping[str, Sequence[EffectState]] | Sequence[EffectState],
     variable: Mapping[str, Sequence[EffectState]],
     rules: Sequence[CombinationRule],
     *,
     max_states: int = 200_000,
+    permanent_keys: Sequence[str] | None = None,
 ) -> dict[str, CombinedEnvelope]:
     """纯组合函数：对一个 3D 梁端截面的完整状态集执行组合规则。"""
+    if isinstance(permanent, Mapping):
+        perm_map = {str(k): list(v) for k, v in permanent.items()}
+    else:
+        seq = list(permanent)
+        if permanent_keys is None or list(permanent_keys) == ["G"]:
+            perm_map = {"G": seq}
+        else:
+            if len(seq) != len(permanent_keys):
+                raise ActionCombination3DError(
+                    f"永久作用状态数 {len(seq)} 与分量键数 {len(permanent_keys)} 不一致")
+            perm_map = {str(k): [st] for k, st in zip(permanent_keys, seq)}
     envs = combine_rules(
-        {"G": list(permanent)}, {k: list(v) for k, v in variable.items()},
+        perm_map, {k: list(v) for k, v in variable.items()},
         rules, max_states=max_states)
     return {env.rule.key: env for env in envs}
 
@@ -978,6 +1080,7 @@ def combine_vehicle_response_actions_3d(
     *,
     timeout: float = 120.0,
     max_states: int = 200_000,
+    permanent_components: Sequence[PermanentLoadComponent3D] = (),
 ) -> VehicleResponseCombination3DResult:
     """组合 3D 固定横向车辆多目标响应与永久/温度/沉降/附加荷载作用。
 
@@ -1020,7 +1123,11 @@ def combine_vehicle_response_actions_3d(
     if not any(isinstance(a, VehicleScanAction3D) for a in actions):
         raise ActionCombination3DError(
             "至少需要一个 VehicleScanAction3D（已算出的固定横向多目标 state_scan）")
-    _validate_rule_action_keys(rules, set(keys))
+    norm_components = _validate_permanent_components_3d(
+        permanent_spec, permanent_components, set(keys))
+    permanent_keys = ["G", *[c.key for c in norm_components]]
+    _validate_rule_action_keys(
+        rules, set(keys), permanent_keys=set(permanent_keys))
 
     prepared_vehicle: dict[str, list[EffectState]] = {}
     vehicle_cases: dict[str, list[str]] = {}
@@ -1056,6 +1163,28 @@ def combine_vehicle_response_actions_3d(
         for comp, meta in comp_map.items()
     }
     permanent_state = EffectState("G:base", permanent_values)
+    permanent_states: dict[str, EffectState] = {"G": permanent_state}
+    permanent_meta: list[dict[str, Any]] = [{
+        "key": "G", "kind": "base", "state_id": "G:base",
+        "state_count": 1, "description": "基准模型永久作用",
+    }]
+    for comp in norm_components:
+        comp_spec = copy.deepcopy(base_spec)
+        _add_nodal_loads(comp_spec, comp.nodal_loads)
+        variant = _solve_variant(comp_spec, out / "permanent" / comp.key,
+                                 f"G_{comp.key}", timeout)
+        delta_values = {
+            target: _target_value_from_raw_3d(
+                variant, int(meta["node"]), int(meta["dof"])) - permanent_values[target]
+            for target, meta in comp_map.items()
+        }
+        st = EffectState(f"{comp.key}:base", delta_values)
+        permanent_states[comp.key] = st
+        permanent_meta.append({
+            "key": comp.key, "kind": "load_delta", "state_id": st.state_id,
+            "state_count": 1,
+            "description": comp.description or "追加永久作用分量",
+        })
     action_states: dict[str, list[EffectState]] = {}
     action_meta: list[dict[str, Any]] = []
     for action in actions:
@@ -1148,7 +1277,7 @@ def combine_vehicle_response_actions_3d(
                 f"可变作用 {key} 的响应分量模式与目标不一致")
 
     envs = combine_rules(
-        {"G": [permanent_state]},
+        {k: [permanent_states[k]] for k in permanent_keys},
         {k: action_states[k] for k in keys},
         rules, max_states=max_states)
     env_by_rule = {env.rule.key: env for env in envs}
@@ -1162,6 +1291,8 @@ def combine_vehicle_response_actions_3d(
         "components": list(components),
         "component_map": copy.deepcopy(comp_map),
         "permanent_key": "G",
+        "permanent_keys": permanent_keys,
+        "permanent_components": permanent_meta,
         "sections": {section_key: {rk: env.to_dict()
                                    for rk, env in env_by_rule.items()}},
         "actions": action_meta,
@@ -1180,7 +1311,8 @@ def combine_vehicle_response_actions_3d(
     return VehicleResponseCombination3DResult(
         data=data, envelopes=env_by_rule, permanent_state=permanent_state,
         action_states=action_states, components=tuple(components),
-        component_map=copy.deepcopy(comp_map))
+        component_map=copy.deepcopy(comp_map),
+        permanent_states=permanent_states)
 
 
 def solve_action_combinations_3d(
@@ -1191,8 +1323,13 @@ def solve_action_combinations_3d(
     *,
     timeout: float = 120.0,
     max_states: int = 200_000,
+    permanent_components: Sequence[PermanentLoadComponent3D] = (),
 ) -> ActionCombination3DResult:
-    """求解永久基准与各命名可变作用，返回逐梁端的完整状态组合结果。"""
+    """求解永久基准与各命名可变作用，返回逐梁端的完整状态组合结果。
+
+    ``permanent_components`` 在永久基准上追加独立节点荷载分量，每个分量单独
+    求差值并按规则 ``permanent_coefficients`` 的逐分量系数参与组合。
+    """
     import live_state_concurrent as lsc
     from fem_eigen_3d import solve_live_state_influences
     from temperature_gradient import apply_profile_to_model3d
@@ -1212,6 +1349,11 @@ def solve_action_combinations_3d(
         keys.append(key)
     if len(keys) != len(set(keys)):
         raise ActionCombination3DError("可变作用 key 重复")
+    norm_components = _validate_permanent_components_3d(
+        permanent_spec, permanent_components, set(keys))
+    permanent_keys = ["G", *[c.key for c in norm_components]]
+    _validate_rule_action_keys(
+        rules, set(keys), permanent_keys=set(permanent_keys))
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -1234,6 +1376,25 @@ def solve_action_combinations_3d(
         permanent_states[sec] = [
             _effect_state(sec_obj, base_res["final_beam"][sec], "G:base")
         ]
+    permanent_meta: list[dict[str, Any]] = [{
+        "key": "G", "kind": "base", "state_id": "G:base",
+        "state_count": 1, "description": "基准模型永久作用",
+    }]
+    for comp in norm_components:
+        comp_spec = copy.deepcopy(base_spec)
+        _add_nodal_loads(comp_spec, comp.nodal_loads)
+        variant = _solve_variant(comp_spec, out / "permanent" / comp.key,
+                                 f"G_{comp.key}", timeout)
+        for sec in sections:
+            sec_obj = section_obj[int(sec[0])]
+            delta = _delta_from_base(base_res, variant, sec)
+            permanent_states[sec].append(_effect_state(
+                sec_obj, delta, f"{comp.key}:base"))
+        permanent_meta.append({
+            "key": comp.key, "kind": "load_delta", "state_id": f"{comp.key}:base",
+            "state_count": 1,
+            "description": comp.description or "追加永久作用分量",
+        })
 
     action_states: dict[str, dict[tuple[int, str], list[EffectState]]] = {}
     action_meta: list[dict[str, Any]] = []
@@ -1377,8 +1538,12 @@ def solve_action_combinations_3d(
         comp = set(permanent_states[sec][0].components)
         if any(set(st.components) != comp for states in var_map.values() for st in states):
             raise ActionCombination3DError(f"截面 {sec} 各作用的分量模式不一致")
+        perm_map = {
+            k: [st] for k, st in zip(permanent_keys, permanent_states[sec])
+        }
         envs = combine_section_action_states_3d(
-            permanent_states[sec], var_map, rules, max_states=max_states)
+            perm_map, var_map, rules, max_states=max_states,
+            permanent_keys=permanent_keys)
         envelopes[sec] = envs
         section_results[f"E{sec[0]}_{sec[1]}"] = {
             rk: env.to_dict() for rk, env in envs.items()
@@ -1393,14 +1558,10 @@ def solve_action_combinations_3d(
         "sections": section_results,
         "actions": action_meta,
         "permanent_key": "G",
+        "permanent_keys": permanent_keys,
+        "permanent_components": permanent_meta,
         "rules": [r.key for r in rules],
-        "rule_details": [{
-            "key": r.key, "name": r.name,
-            "permanent_unfavorable": r.permanent_unfavorable,
-            "permanent_favorable": r.permanent_favorable,
-            "variable_coefficients": dict(r.variable_coefficients),
-            "basis": r.basis, "use": r.use,
-        } for r in rules],
+        "rule_details": [_rule_dict(r) for r in rules],
         "component_scope": ["N", "My", "Vz"],
         "boundaries": [
             "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
@@ -1411,7 +1572,8 @@ def solve_action_combinations_3d(
     }
     return ActionCombination3DResult(
         data=data, envelopes=envelopes,
-        permanent_states=permanent_states, action_states=action_states)
+        permanent_states=permanent_states, action_states=action_states,
+        permanent_keys=tuple(permanent_keys))
 
 
 def write_action_combination_3d_json(path: str | Path,
@@ -1527,7 +1689,7 @@ def _parse_action_category_3d(a: Mapping[str, Any], default: str, label: str) ->
 
 
 def _rule_dict(r: CombinationRule) -> dict[str, Any]:
-    return {
+    out = {
         "key": r.key, "name": r.name,
         "permanent_unfavorable": float(r.permanent_unfavorable),
         "permanent_favorable": float(r.permanent_favorable),
@@ -1535,9 +1697,18 @@ def _rule_dict(r: CombinationRule) -> dict[str, Any]:
                                   for k, v in r.variable_coefficients.items()},
         "basis": r.basis, "use": r.use,
     }
+    if r.permanent_coefficients:
+        out["permanent_coefficients"] = {
+            str(k): {str(kk): float(vv) for kk, vv in vv_map.items()}
+            for k, vv_map in r.permanent_coefficients.items()
+        }
+    return out
 
 
-def _validate_rule_action_keys(rules: Sequence[CombinationRule], keys: set[str]) -> None:
+def _validate_rule_action_keys(
+    rules: Sequence[CombinationRule], keys: set[str], *,
+    permanent_keys: set[str] | None = None,
+) -> None:
     if not rules:
         raise ActionCombination3DError("至少需要一个 CombinationRule")
     seen: set[str] = set()
@@ -1552,6 +1723,12 @@ def _validate_rule_action_keys(rules: Sequence[CombinationRule], keys: set[str])
             raise ActionCombination3DError(
                 f"规则 {r.key} 的可变作用集合不匹配：缺少 {sorted(keys - coeffs)}，"
                 f"多余 {sorted(coeffs - keys)}；不使用的作用必须显式给 0 系数")
+        if permanent_keys is not None:
+            unknown_perm = sorted(set(r.permanent_coefficients) - permanent_keys)
+            if unknown_perm:
+                raise ActionCombination3DError(
+                    f"规则 {r.key} 的 permanent_coefficients 引用了未知永久作用："
+                    f"{unknown_perm}；当前永久作用为 {sorted(permanent_keys)}")
 
 
 def _serialize_static_action_3d(action: Any, key: str, cat: str) -> dict[str, Any]:
@@ -1611,6 +1788,7 @@ def action_project_to_dict(
     rules: Sequence[CombinationRule] | None = None,
     *,
     rule_template: Mapping[str, Any] | None = None,
+    permanent_components: Sequence[PermanentLoadComponent3D] | None = None,
 ) -> dict[str, Any]:
     """把 3D 基准模型、命名作用与显式规则或 JTG 模板序列化。"""
     from model_spec_3d import Lane3D, ModelSpec3D
@@ -1632,10 +1810,16 @@ def action_project_to_dict(
         keys.add(key)
     if (rules is None) == (rule_template is None):
         raise ActionCombination3DError("必须且只能给 rules 或 rule_template 之一")
+    norm_components = _validate_permanent_components_3d(
+        permanent_spec, permanent_components or (), keys)
+    permanent_keys = ["G", *[c.key for c in norm_components]]
     if rules is not None:
-        _validate_rule_action_keys(rules, keys)
+        _validate_rule_action_keys(
+            rules, keys, permanent_keys=set(permanent_keys))
     else:
-        _rules_from_template_3d(permanent_spec, actions, rule_template)
+        _rules_from_template_3d(
+            permanent_spec, actions, rule_template,
+            permanent_keys=permanent_keys)
 
     acts: list[dict[str, Any]] = []
     for action in actions:
@@ -1669,6 +1853,12 @@ def action_project_to_dict(
         "permanent_spec": permanent_spec.model_dump(mode="json"),
         "actions": acts,
     }
+    if norm_components:
+        out["permanent_components"] = [{
+            "key": c.key, "description": c.description,
+            "nodal_loads": [_normalize_nodal_load(x).model_dump(mode="json")
+                            for x in c.nodal_loads],
+        } for c in norm_components]
     if rules is not None:
         out["rules"] = [_rule_dict(r) for r in rules]
     else:
@@ -1716,12 +1906,37 @@ def _load_settlement_case_3d(obj: Any, label: str) -> SettlementCase3D:
     return SettlementCase3D(sid, vals)
 
 
-def _load_action_project_obj_3d(obj: Any
-                                ) -> tuple[Any, list[VariableAction3D], list[CombinationRule]]:
+@dataclass(frozen=True)
+class ActionProject3D:
+    """已校验的 3D 命名作用工程（含可选永久分量）。"""
+
+    spec: Any
+    actions: tuple[VariableAction3D, ...]
+    rules: tuple[CombinationRule, ...]
+    permanent_components: tuple[PermanentLoadComponent3D, ...] = ()
+
+
+def _load_permanent_component_3d(obj: Any, label: str) -> PermanentLoadComponent3D:
+    _exact_keys(obj, {"key"}, {"description", "nodal_loads"}, label)
+    key = str(obj["key"]).strip()
+    if not key:
+        raise ActionCombination3DError(f"{label} 的 key 不能为空")
+    raw_loads = obj.get("nodal_loads", [])
+    if not isinstance(raw_loads, list) or not raw_loads:
+        raise ActionCombination3DError(f"{label} 的 nodal_loads 必须是非空数组")
+    loads = tuple(_normalize_nodal_load(x) for x in raw_loads)
+    return PermanentLoadComponent3D(
+        key=key, nodal_loads=loads, description=str(obj.get("description", "")))
+
+
+def _load_action_project_obj_3d(obj: Any) -> tuple[
+        Any, list[VariableAction3D], list[CombinationRule],
+        list[PermanentLoadComponent3D]]:
     from model_spec_3d import Lane3D, ModelSpec3D
 
     _exact_keys(obj, {"schema", "schema_version", "permanent_spec", "actions"},
-                {"rules", "rule_template"}, "3D 作用组合工程")
+                {"rules", "rule_template", "permanent_components"},
+                "3D 作用组合工程")
     if obj["schema"] != ACTION_PROJECT_SCHEMA:
         raise ActionCombination3DError(
             f"不是 {ACTION_PROJECT_SCHEMA} 工程：{obj['schema']!r}")
@@ -1734,6 +1949,12 @@ def _load_action_project_obj_3d(obj: Any
         raise ActionCombination3DError(f"permanent_spec 校验失败：{exc}") from exc
     _validate_base_spec(spec)
     node_ids = {int(n.id) for n in spec.nodes}
+
+    raw_comps = obj.get("permanent_components", [])
+    if not isinstance(raw_comps, list):
+        raise ActionCombination3DError("permanent_components 必须是数组")
+    parsed_comps = [_load_permanent_component_3d(c, f"permanent_components[{i}]")
+                    for i, c in enumerate(raw_comps)]
 
     raw_actions = obj["actions"]
     if not isinstance(raw_actions, list) or not raw_actions:
@@ -1821,6 +2042,9 @@ def _load_action_project_obj_3d(obj: Any
         else:
             raise ActionCombination3DError(f"未知作用 kind：{kind!r}")
 
+    components = _validate_permanent_components_3d(spec, parsed_comps, seen_keys)
+    permanent_keys = ["G", *[c.key for c in components]]
+
     has_rules, has_template = "rules" in obj, "rule_template" in obj
     if has_rules == has_template:
         raise ActionCombination3DError(
@@ -1835,7 +2059,7 @@ def _load_action_project_obj_3d(obj: Any
             rlab = f"rules[{i}]"
             _exact_keys(r, {"key", "name", "permanent_unfavorable",
                             "permanent_favorable", "variable_coefficients", "basis"},
-                        {"use"}, rlab)
+                        {"use", "permanent_coefficients"}, rlab)
             rk = str(r["key"]).strip()
             if not rk or rk in seen_rules:
                 raise ActionCombination3DError(f"{rlab} 的 key 为空或重复：{rk!r}")
@@ -1849,25 +2073,46 @@ def _load_action_project_obj_3d(obj: Any
                     permanent_unfavorable=float(r["permanent_unfavorable"]),
                     permanent_favorable=float(r["permanent_favorable"]),
                     variable_coefficients={str(k): float(v) for k, v in vc.items()},
-                    basis=str(r["basis"]), use=str(r.get("use", "")))
+                    basis=str(r["basis"]), use=str(r.get("use", "")),
+                    permanent_coefficients=r.get("permanent_coefficients", {}))
             except (TypeError, ValueError) as exc:
                 raise ActionCombination3DError(f"{rlab} 规则非法：{exc}") from exc
             rules.append(rule)
-        _validate_rule_action_keys(rules, seen_keys)
+        _validate_rule_action_keys(
+            rules, seen_keys, permanent_keys=set(permanent_keys))
     else:
-        rules = _rules_from_template_3d(spec, actions, obj["rule_template"])
-    return spec, actions, rules
+        rules = _rules_from_template_3d(
+            spec, actions, obj["rule_template"], permanent_keys=permanent_keys)
+    return spec, actions, rules, components
+
+
+def load_action_project_3d_bundle(
+    source: str | Path | Mapping[str, Any],
+) -> ActionProject3D:
+    """读取 3D 工程并保留永久分量等全部字段。"""
+    if isinstance(source, Mapping):
+        obj = copy.deepcopy(dict(source))
+    else:
+        obj = json.loads(Path(source).read_text(encoding="utf-8"))
+    spec, actions, rules, components = _load_action_project_obj_3d(obj)
+    return ActionProject3D(
+        spec=spec, actions=tuple(actions), rules=tuple(rules),
+        permanent_components=tuple(components))
 
 
 def load_action_project_3d(
     source: str | Path | Mapping[str, Any],
 ) -> tuple[Any, list[VariableAction3D], list[CombinationRule]]:
-    """读取 bridgestudio.action_cases_3d v1 JSON/对象，返回 (ModelSpec3D, actions, rules)。"""
-    if isinstance(source, Mapping):
-        obj = copy.deepcopy(dict(source))
-    else:
-        obj = json.loads(Path(source).read_text(encoding="utf-8"))
-    return _load_action_project_obj_3d(obj)
+    """读取 bridgestudio.action_cases_3d v1 JSON/对象，返回 (ModelSpec3D, actions, rules)。
+
+    工程含 ``permanent_components`` 时改用 ``load_action_project_3d_bundle()``。
+    """
+    bundle = load_action_project_3d_bundle(source)
+    if bundle.permanent_components:
+        raise ActionCombination3DError(
+            "工程含 permanent_components；请改用 load_action_project_3d_bundle() "
+            "或 run_action_project_3d() 以保留永久分量")
+    return bundle.spec, list(bundle.actions), list(bundle.rules)
 
 
 def run_action_project_3d(
@@ -1879,9 +2124,11 @@ def run_action_project_3d(
     max_states: int = 200_000,
 ) -> ActionCombination3DResult:
     """一键运行 3D 命名作用工程；可选原子写审计 JSON。"""
-    spec, actions, rules = load_action_project_3d(project)
+    bundle = load_action_project_3d_bundle(project)
     result = solve_action_combinations_3d(
-        spec, actions, rules, out_dir, timeout=timeout, max_states=max_states)
+        bundle.spec, list(bundle.actions), list(bundle.rules), out_dir,
+        timeout=timeout, max_states=max_states,
+        permanent_components=list(bundle.permanent_components))
     if output_path is not None:
         write_action_combination_3d_json(output_path, result)
     return result
@@ -1981,6 +2228,7 @@ def vehicle_response_project_to_dict(
     rules: Sequence[CombinationRule] | None = None,
     *,
     rule_template: Mapping[str, Any] | None = None,
+    permanent_components: Sequence[PermanentLoadComponent3D] | None = None,
 ) -> dict[str, Any]:
     """把 3D 目标响应组合（含已算 state_scan）序列化为可审计工程 JSON。
 
@@ -2023,13 +2271,18 @@ def vehicle_response_project_to_dict(
     if not has_vehicle:
         raise ActionCombination3DError(
             "目标响应工程至少需要一个 VehicleScanAction3D")
+    norm_components = _validate_permanent_components_3d(
+        permanent_spec, permanent_components or (), set(keys))
+    permanent_keys = ["G", *[c.key for c in norm_components]]
     if rules is not None:
         if not rules:
             raise ActionCombination3DError("rules 必须是非空数组")
-        _validate_rule_action_keys(rules, set(keys))
+        _validate_rule_action_keys(
+            rules, set(keys), permanent_keys=set(permanent_keys))
         resolved_rules = list(rules)
     else:
-        resolved_rules = _rules_from_template_response_3d(actions, rule_template)
+        resolved_rules = _rules_from_template_response_3d(
+            actions, rule_template, permanent_keys=permanent_keys)
     acts: list[dict[str, Any]] = []
     for action in actions:
         key = str(action.key).strip()
@@ -2044,6 +2297,12 @@ def vehicle_response_project_to_dict(
         "permanent_spec": permanent_spec.model_dump(mode="json"),
         "actions": acts,
     }
+    if norm_components:
+        out["permanent_components"] = [{
+            "key": c.key, "description": c.description,
+            "nodal_loads": [_normalize_nodal_load(x).model_dump(mode="json")
+                            for x in c.nodal_loads],
+        } for c in norm_components]
     if rules is not None:
         out["rules"] = [_rule_dict(r) for r in resolved_rules]
     else:
@@ -2135,12 +2394,24 @@ def _load_vehicle_response_action_3d(
     raise ActionCombination3DError(f"未知作用 kind：{kind!r}")
 
 
+@dataclass(frozen=True)
+class VehicleResponseProject3D:
+    """已校验的 3D 车辆目标响应工程（含可选永久分量）。"""
+
+    spec: Any
+    actions: tuple[VariableAction3D, ...]
+    rules: tuple[CombinationRule, ...]
+    permanent_components: tuple[PermanentLoadComponent3D, ...] = ()
+
+
 def _load_vehicle_response_project_obj_3d(obj: Any) -> tuple[
-        Any, list[VariableAction3D], list[CombinationRule]]:
+        Any, list[VariableAction3D], list[CombinationRule],
+        list[PermanentLoadComponent3D]]:
     from model_spec_3d import ModelSpec3D
 
     _exact_keys(obj, {"schema", "schema_version", "permanent_spec", "actions"},
-                {"rules", "rule_template"}, "3D 车辆响应组合工程")
+                {"rules", "rule_template", "permanent_components"},
+                "3D 车辆响应组合工程")
     if obj["schema"] != VEHICLE_RESPONSE_PROJECT_SCHEMA:
         raise ActionCombination3DError(
             f"不是 {VEHICLE_RESPONSE_PROJECT_SCHEMA} 工程：{obj['schema']!r}")
@@ -2154,6 +2425,11 @@ def _load_vehicle_response_project_obj_3d(obj: Any) -> tuple[
         raise ActionCombination3DError(f"permanent_spec 校验失败：{exc}") from exc
     _validate_base_spec(spec)
     node_ids = {int(n.id) for n in spec.nodes}
+    raw_comps = obj.get("permanent_components", [])
+    if not isinstance(raw_comps, list):
+        raise ActionCombination3DError("permanent_components 必须是数组")
+    parsed_comps = [_load_permanent_component_3d(c, f"permanent_components[{i}]")
+                    for i, c in enumerate(raw_comps)]
     raw_actions = obj["actions"]
     if not isinstance(raw_actions, list) or not raw_actions:
         raise ActionCombination3DError("actions 必须是非空数组")
@@ -2180,12 +2456,15 @@ def _load_vehicle_response_project_obj_3d(obj: Any) -> tuple[
         actions.append(action)
     if not has_vehicle:
         raise ActionCombination3DError("目标响应工程至少需要一个 vehicle_scan 作用")
+    components = _validate_permanent_components_3d(spec, parsed_comps, seen_keys)
+    permanent_keys = ["G", *[c.key for c in components]]
     has_rules, has_template = "rules" in obj, "rule_template" in obj
     if has_rules == has_template:
         raise ActionCombination3DError(
             "车辆响应工程必须且只能给 rules 或 rule_template 之一")
     if has_template:
-        rules = _rules_from_template_response_3d(actions, obj["rule_template"])
+        rules = _rules_from_template_response_3d(
+            actions, obj["rule_template"], permanent_keys=permanent_keys)
     else:
         raw_rules = obj.get("rules")
         if not isinstance(raw_rules, list) or not raw_rules:
@@ -2196,7 +2475,7 @@ def _load_vehicle_response_project_obj_3d(obj: Any) -> tuple[
             rlab = f"rules[{i}]"
             _exact_keys(r, {"key", "name", "permanent_unfavorable",
                             "permanent_favorable", "variable_coefficients", "basis"},
-                        {"use"}, rlab)
+                        {"use", "permanent_coefficients"}, rlab)
             rk = str(r["key"]).strip()
             if not rk or rk in seen_rules:
                 raise ActionCombination3DError(f"{rlab} 的 key 为空或重复：{rk!r}")
@@ -2210,23 +2489,45 @@ def _load_vehicle_response_project_obj_3d(obj: Any) -> tuple[
                     permanent_unfavorable=float(r["permanent_unfavorable"]),
                     permanent_favorable=float(r["permanent_favorable"]),
                     variable_coefficients={str(k): float(v) for k, v in vc.items()},
-                    basis=str(r["basis"]), use=str(r.get("use", "")))
+                    basis=str(r["basis"]), use=str(r.get("use", "")),
+                    permanent_coefficients=r.get("permanent_coefficients", {}))
             except (TypeError, ValueError) as exc:
                 raise ActionCombination3DError(f"{rlab} 规则非法：{exc}") from exc
             rules.append(rule)
-        _validate_rule_action_keys(rules, seen_keys)
-    return spec, actions, rules
+        _validate_rule_action_keys(
+            rules, seen_keys, permanent_keys=set(permanent_keys))
+    return spec, actions, rules, components
+
+
+def load_vehicle_response_project_3d_bundle(
+    source: str | Path | Mapping[str, Any],
+) -> VehicleResponseProject3D:
+    """读取 3D 目标响应工程并保留永久分量等全部字段。"""
+    if isinstance(source, Mapping):
+        obj = copy.deepcopy(dict(source))
+    else:
+        obj = json.loads(Path(source).read_text(encoding="utf-8"))
+    spec, actions, rules, components = _load_vehicle_response_project_obj_3d(obj)
+    return VehicleResponseProject3D(
+        spec=spec, actions=tuple(actions), rules=tuple(rules),
+        permanent_components=tuple(components))
 
 
 def load_vehicle_response_project_3d(
     source: str | Path | Mapping[str, Any],
 ) -> tuple[Any, list[VariableAction3D], list[CombinationRule]]:
-    """读取 bridgestudio.vehicle_response_cases_3d v1 工程。"""
-    if isinstance(source, Mapping):
-        obj = copy.deepcopy(dict(source))
-    else:
-        obj = json.loads(Path(source).read_text(encoding="utf-8"))
-    return _load_vehicle_response_project_obj_3d(obj)
+    """读取 bridgestudio.vehicle_response_cases_3d v1 工程。
+
+    工程含 ``permanent_components`` 时改用
+    ``load_vehicle_response_project_3d_bundle()``。
+    """
+    bundle = load_vehicle_response_project_3d_bundle(source)
+    if bundle.permanent_components:
+        raise ActionCombination3DError(
+            "工程含 permanent_components；请改用 "
+            "load_vehicle_response_project_3d_bundle() 或 "
+            "run_vehicle_response_project_3d() 以保留永久分量")
+    return bundle.spec, list(bundle.actions), list(bundle.rules)
 
 
 def run_vehicle_response_project_3d(
@@ -2238,9 +2539,11 @@ def run_vehicle_response_project_3d(
     max_states: int = 200_000,
 ) -> VehicleResponseCombination3DResult:
     """一键运行 3D 车辆目标响应工程；可选原子写审计 JSON。"""
-    spec, actions, rules = load_vehicle_response_project_3d(project)
+    bundle = load_vehicle_response_project_3d_bundle(project)
     result = combine_vehicle_response_actions_3d(
-        spec, actions, rules, out_dir, timeout=timeout, max_states=max_states)
+        bundle.spec, list(bundle.actions), list(bundle.rules), out_dir,
+        timeout=timeout, max_states=max_states,
+        permanent_components=list(bundle.permanent_components))
     if output_path is not None:
         atomic_write_text(
             Path(output_path),

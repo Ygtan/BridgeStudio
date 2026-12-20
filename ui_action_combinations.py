@@ -67,7 +67,8 @@ def build_project_payload(
         raise ActionCombinationUIError("命名作用输入必须是 JSON 对象或其文本")
     if not isinstance(obj, dict):
         raise ActionCombinationUIError("命名作用 JSON 必须是一个对象")
-    allowed = {"actions", "rules", "rule_template", "vehicle_action_states"}
+    allowed = {"actions", "rules", "rule_template", "vehicle_action_states",
+               "permanent_components"}
     unknown = sorted(set(obj) - allowed)
     if unknown:
         raise ActionCombinationUIError(
@@ -76,6 +77,9 @@ def build_project_payload(
     if "vehicle_action_states" in obj and dim != "2d":
         raise ActionCombinationUIError(
             "vehicle_action_states 目前只支持 2D 预计算车辆完整状态组合")
+    if "permanent_components" in obj and not isinstance(
+            obj["permanent_components"], list):
+        raise ActionCombinationUIError("permanent_components 必须是数组")
     if "actions" not in obj or not isinstance(obj["actions"], list):
         raise ActionCombinationUIError("命名作用 JSON 必须包含 actions 数组")
     has_rules, has_template = "rules" in obj, "rule_template" in obj
@@ -110,6 +114,8 @@ def build_project_payload(
     out[key] = copy.deepcopy(obj[key])
     if "vehicle_action_states" in obj:
         out["vehicle_action_states"] = copy.deepcopy(obj["vehicle_action_states"])
+    if "permanent_components" in obj:
+        out["permanent_components"] = copy.deepcopy(obj["permanent_components"])
     return out
 
 
@@ -177,6 +183,9 @@ def render_panel(doc: Any, dimension: str, *, state_prefix: str) -> None:
             "以当前模型为永久作用基准，按 actions 分别求解温度/沉降/附加荷载/"
             "活载完整状态，再按 rules 或 JTG D60-2015 rule_template 组合。"
             "界面只填 actions 与 rules/rule_template；永久模型自动取当前模型。"
+            "可选 permanent_components 在基准永久作用上追加独立分量（2D 节点/"
+            "单元荷载，3D 节点荷载），规则用 permanent_coefficients 或模板 "
+            "permanent_categories 给逐分量系数。"
             "2D 可选填 vehicle_action_states（由 serialize_vehicle_action_states_2d "
             "生成的已算车辆完整状态）以直接组合车辆状态，不重算活载影响线。"
             "3D 可把已算固定横向多目标 state_scan 作为 kind='vehicle_scan' 作用并"

@@ -40,6 +40,20 @@ class ActionCombinationError(ValueError):
 
 
 @dataclass(frozen=True)
+class PermanentLoadComponent2D:
+    """在永久基准模型上追加的永久作用分量（线性静力差值，不进入可变枚举）。
+
+    ``key`` 不能是 ``G``，也不能与可变作用重名；求解时对“基准模型 + 本分量
+    荷载”作一次静力解并减去基准解，作为该永久分量的完整效应状态。
+    """
+
+    key: str
+    nodal_loads: tuple[Any, ...] = ()
+    elem_loads: tuple[Any, ...] = ()
+    description: str = ""
+
+
+@dataclass(frozen=True)
 class TemperatureProfileCase2D:
     """同一温度作用下的一个完整状态（如正温差/反温差）。"""
 
@@ -112,6 +126,19 @@ JTG_BASIC_ACTION_CATEGORIES = frozenset({
     "vehicle", "temperature", "crowd", "wind", "other",
     "settlement_concrete", "settlement_steel",
 })
+# JTG D60-2015 表 4.1.5-2 永久作用分项系数（不利 / 有利，未乘 γ0）。
+# 注：表序号 1 中钢桥采用钢桥面板时取 1.1（steel_gravity）；采用混凝土桥面板
+# 时取 1.2（concrete_gravity）。基础变位作用在当前程序中作为支座沉降作用
+# （settlement_concrete / settlement_steel）处理，不在此表重复登记。
+JTG_PERMANENT_CATEGORIES: dict[str, tuple[float, float]] = {
+    "concrete_gravity": (1.2, 1.0),
+    "steel_gravity": (1.1, 1.0),
+    "prestress": (1.2, 1.0),
+    "soil_gravity": (1.2, 1.0),
+    "shrinkage_creep": (1.0, 1.0),
+    "earth_pressure": (1.4, 1.0),
+    "buoyancy": (1.0, 1.0),
+}
 LIVE_IMPACT_MODES = frozenset({"include", "exclude"})
 
 
@@ -128,6 +155,121 @@ class JtgRuleBook:
     categories: Mapping[str, str]
     coefficient_overrides: Mapping[str, float]
     vehicle_impact_factor: float = 1.0
+    permanent_categories: Mapping[str, str] = field(default_factory=dict)
+    permanent_coefficients: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
+
+
+def _normalize_permanent_pair(raw: Any, label: str) -> dict[str, float]:
+    """规范化单个永久分量的不利/有利完整系数。"""
+    if isinstance(raw, Mapping):
+        if set(raw) != {"unfavorable", "favorable"}:
+            raise ActionCombinationError(
+                f"{label} 必须且只能给 unfavorable/favorable")
+        raw_u, raw_f = raw["unfavorable"], raw["favorable"]
+    elif isinstance(raw, Sequence) and not isinstance(raw, (str, bytes)) \
+            and len(raw) == 2:
+        raw_u, raw_f = raw[0], raw[1]
+    else:
+        raise ActionCombinationError(
+            f"{label} 必须给 unfavorable/favorable 或二元系数")
+    out: dict[str, float] = {}
+    for name, value in (("unfavorable", raw_u), ("favorable", raw_f)):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ActionCombinationError(f"{label}.{name} 必须为数值")
+        val = float(value)
+        if not math.isfinite(val) or val < 0.0:
+            raise ActionCombinationError(f"{label}.{name} 必须为有限非负数")
+        out[name] = val
+    return out
+
+
+def _resolve_permanent_template_factors(
+    permanent_actions: Sequence[str] | None,
+    permanent_categories: Mapping[str, str] | None,
+    permanent_coefficients: Mapping[str, Any] | None,
+    *,
+    g0: float,
+    base_unfav: float,
+    base_fav: float,
+) -> tuple[dict[str, dict[str, float]], str]:
+    """解析 JTG 永久分量类别/显式系数，返回逐分量完整系数与 basis 片段。"""
+    actions: list[str] | None = None
+    if permanent_actions is not None:
+        if isinstance(permanent_actions, (str, bytes)):
+            raise ActionCombinationError("permanent_actions 必须是作用名数组")
+        actions = []
+        for raw in permanent_actions:
+            key = str(raw).strip()
+            if not key:
+                raise ActionCombinationError("permanent_actions 含空作用名")
+            if key in actions:
+                raise ActionCombinationError(f"permanent_actions 作用名重复：{key}")
+            actions.append(key)
+
+    cats: dict[str, str] = {}
+    if permanent_categories is not None:
+        if not isinstance(permanent_categories, Mapping):
+            raise ActionCombinationError("permanent_categories 必须是对象")
+        for raw_key, raw_cat in permanent_categories.items():
+            key = str(raw_key).strip()
+            if not key:
+                raise ActionCombinationError("permanent_categories 含空作用名")
+            cat = str(raw_cat).strip().lower()
+            if cat not in JTG_PERMANENT_CATEGORIES:
+                raise ActionCombinationError(
+                    f"永久作用 {key} 的类别 {raw_cat!r} 不受支持；可选："
+                    + "/".join(JTG_PERMANENT_CATEGORIES))
+            cats[key] = cat
+
+    coeffs: dict[str, dict[str, float]] = {}
+    if permanent_coefficients is not None:
+        if not isinstance(permanent_coefficients, Mapping):
+            raise ActionCombinationError("permanent_coefficients 必须是对象")
+        for raw_key, raw_pair in permanent_coefficients.items():
+            key = str(raw_key).strip()
+            if not key:
+                raise ActionCombinationError("permanent_coefficients 含空作用名")
+            coeffs[key] = _normalize_permanent_pair(
+                raw_pair, f"permanent_coefficients.{key}")
+
+    if actions is not None:
+        known = set(actions)
+        bad_cats = sorted(set(cats) - known)
+        if bad_cats:
+            raise ActionCombinationError(
+                f"permanent_categories 引用了未知永久作用：{bad_cats}")
+        bad_coeffs = sorted(set(coeffs) - known)
+        if bad_coeffs:
+            raise ActionCombinationError(
+                f"permanent_coefficients 引用了未知永久作用：{bad_coeffs}")
+    overlap = sorted(set(cats) & set(coeffs))
+    if overlap:
+        raise ActionCombinationError(
+            f"同一永久作用不能同时给分类和显式覆盖：{overlap}")
+
+    keys = list(actions) if actions is not None else sorted(set(cats) | set(coeffs))
+    # 单 G 聚合兼容口径：未给任何分量类别/覆盖时不写 per-action 字段，
+    # 规则继续只用 permanent_unfavorable/favorable 标量，旧 JSON 保持逐位不变。
+    if actions is not None and keys == ["G"] and not cats and not coeffs:
+        return {}, ""
+
+    resolved: dict[str, dict[str, float]] = {}
+    parts: list[str] = []
+    for key in keys:
+        if key in coeffs:
+            pair = dict(coeffs[key])
+            source = "explicit"
+        elif key in cats:
+            raw_u, raw_f = JTG_PERMANENT_CATEGORIES[cats[key]]
+            pair = {"unfavorable": raw_u * g0, "favorable": raw_f * g0}
+            source = cats[key]
+        else:
+            pair = {"unfavorable": base_unfav, "favorable": base_fav}
+            source = "default"
+        resolved[key] = pair
+        parts.append(
+            f"{key}={pair['unfavorable']:g}/{pair['favorable']:g}（{source}）")
+    return resolved, "；".join(parts)
 
 
 def jtg_d60_2015_basic_rules(
@@ -138,6 +280,9 @@ def jtg_d60_2015_basic_rules(
     leading_actions: Sequence[str] | None = None,
     coefficient_overrides: Mapping[str, float] | None = None,
     vehicle_impact_factor: float = 1.0,
+    permanent_actions: Sequence[str] | None = None,
+    permanent_categories: Mapping[str, str] | None = None,
+    permanent_coefficients: Mapping[str, Any] | None = None,
 ) -> JtgRuleBook:
     """生成 JTG D60-2015 §4.1.5 承载能力基本组合规则（2D 线性命名作用）。
 
@@ -147,9 +292,11 @@ def jtg_d60_2015_basic_rules(
     支座变位表 4.1.5-2 分别计算；``coefficient_overrides`` 可按最终系数覆盖，
     覆盖记录写入每条规则的 ``basis``。
 
-    永久作用在基准模型中聚合为一个 G 状态，模板默认按常见重力/预加力取
-    1.2/1.0；钢桥面板结构重力 1.1、土侧压力 1.4、水浮力 1.0 等专用组成必须由
-    调用方通过 ``coefficient_overrides`` 覆盖。
+    永久作用可按 ``permanent_actions`` 列出的分量分别给系数：
+    ``permanent_categories`` 按 JTG D60-2015 表 4.1.5-2 分类并乘 γ0，
+    ``permanent_coefficients`` 直接给最终系数（不再乘 γ0）。未列出的分量
+    沿用永久作用标量默认（1.2×γ0/1.0×γ0，或被 ``coefficient_overrides``
+    覆盖后的标量）。单 G 且未给分量分类/覆盖时保持旧标量写法不变。
 
     本函数生成承载能力基本组合。频遇/准永久组合见
     ``jtg_d60_2015_frequent_rules`` / ``jtg_d60_2015_quasi_rules``；这两类组合
@@ -217,14 +364,18 @@ def jtg_d60_2015_basic_rules(
             raise ActionCombinationError(f"系数覆盖 {key} 必须为有限非负数")
         overrides[key] = val
 
+    perm_unfav = 1.2 * g0
+    perm_fav = 1.0 * g0
+    if "permanent_unfavorable" in overrides:
+        perm_unfav = overrides["permanent_unfavorable"]
+    if "permanent_favorable" in overrides:
+        perm_fav = overrides["permanent_favorable"]
+    resolved_perm, perm_note = _resolve_permanent_template_factors(
+        permanent_actions, permanent_categories, permanent_coefficients,
+        g0=g0, base_unfav=perm_unfav, base_fav=perm_fav)
+
     rules: list[CombinationRule] = []
     for lead in leads:
-        perm_unfav = 1.2 * g0
-        perm_fav = 1.0 * g0
-        if "permanent_unfavorable" in overrides:
-            perm_unfav = overrides["permanent_unfavorable"]
-        if "permanent_favorable" in overrides:
-            perm_fav = overrides["permanent_favorable"]
         coeffs: dict[str, float] = {}
         for key, kind in cat.items():
             if kind == "settlement_concrete":
@@ -250,8 +401,10 @@ def jtg_d60_2015_basic_rules(
             f"永久作用 γG={perm_unfav:g}/{perm_fav:g}；主导作用 {lead or '无'} "
             "γQ1=1.4；伴随可变作用 ψc=0.75（一般 γQ=1.4，风 γQ=1.1），γLj=1.0；"
             "车道荷载 γQ1=1.4（非车辆荷载 1.8）；支座变位按表 4.1.5-2 "
-            "混凝土 0.5 / 钢结构 1.0；聚合永久作用默认按重力/预加力 1.2/1.0，"
-            f"钢桥面板/土侧压力/浮力等专用组成须覆盖；车辆冲击系数={impact:g}"
+            "混凝土 0.5 / 钢结构 1.0；永久作用默认按混凝土/圬工重力 1.2/1.0，"
+            "钢桥面板重力 1.1/1.0、土侧压力 1.4/1.0、水浮力 1.0/1.0 等由分量类别给出；"
+            + (f"永久分量最终系数：{perm_note}；" if perm_note else "")
+            + f"车辆冲击系数={impact:g}"
             "（vehicle 类别乘以该系数；状态已含冲击时保持 1.0）；"
             f"系数覆盖：{ov_text}。")
         key_name = ("JTG_D60_2015_ULS" if lead is None
@@ -263,12 +416,15 @@ def jtg_d60_2015_basic_rules(
             permanent_favorable=perm_fav,
             variable_coefficients=coeffs,
             basis=basis,
-            use="承载能力极限状态基本组合（自动生成规则；覆盖值须工程师复核）"))
+            use="承载能力极限状态基本组合（自动生成规则；覆盖值须工程师复核）",
+            permanent_coefficients=copy.deepcopy(resolved_perm)))
     return JtgRuleBook(
         standard="JTG D60-2015", limit_state="basic", safety_class=sc,
         safety_factor=g0, leading_actions=tuple(leads), rules=tuple(rules),
         categories=copy.deepcopy(cat), coefficient_overrides=copy.deepcopy(overrides),
-        vehicle_impact_factor=impact)
+        vehicle_impact_factor=impact,
+        permanent_categories=copy.deepcopy(dict(permanent_categories or {})),
+        permanent_coefficients=copy.deepcopy(resolved_perm))
 
 
 def _action_category(action: VariableAction2D) -> str:
@@ -385,6 +541,152 @@ def jtg_d60_2015_quasi_rules(
         coefficient_overrides=coefficient_overrides)
 
 
+_RULE_TEMPLATE_OPTIONAL_2D = frozenset({
+    "safety_class", "safety_factor", "leading_actions",
+    "coefficient_overrides", "vehicle_impact_factor",
+    "permanent_categories", "permanent_coefficients",
+})
+
+
+def _parse_rule_template_header_2d(raw_template: Any) -> tuple[dict[str, Any], str]:
+    if not isinstance(raw_template, Mapping):
+        raise ActionCombinationError("rule_template 必须是对象")
+    tmpl = dict(raw_template)
+    _exact_keys(tmpl, {"standard", "limit_state"},
+                set(_RULE_TEMPLATE_OPTIONAL_2D), "rule_template")
+    if str(tmpl["standard"]).strip() != "JTG D60-2015":
+        raise ActionCombinationError(
+            f"不支持的自动规则标准：{tmpl['standard']!r}（当前仅 JTG D60-2015）")
+    limit_state = str(tmpl["limit_state"]).strip().lower()
+    if limit_state not in ("basic", "frequent", "quasi", "all"):
+        raise ActionCombinationError(
+            "rule_template.limit_state 只能是 basic/frequent/quasi/all")
+    if "leading_actions" in tmpl and tmpl["leading_actions"] is not None \
+            and not isinstance(tmpl["leading_actions"], list):
+        raise ActionCombinationError("rule_template.leading_actions 必须是数组或 null")
+    if "coefficient_overrides" in tmpl \
+            and tmpl["coefficient_overrides"] is not None \
+            and not isinstance(tmpl["coefficient_overrides"], dict):
+        raise ActionCombinationError("rule_template.coefficient_overrides 必须是对象")
+    for key in ("permanent_categories", "permanent_coefficients"):
+        if key in tmpl and tmpl[key] is not None and not isinstance(tmpl[key], dict):
+            raise ActionCombinationError(f"rule_template.{key} 必须是对象")
+    if limit_state in ("frequent", "quasi") \
+            and tmpl.get("vehicle_impact_factor") is not None:
+        raise ActionCombinationError(
+            "频遇/准永久组合必须不计冲击，不能设置 vehicle_impact_factor")
+    if limit_state in ("frequent", "quasi") and any(
+            tmpl.get(k) is not None
+            for k in ("permanent_categories", "permanent_coefficients")):
+        raise ActionCombinationError(
+            "频遇/准永久组合永久作用取标准值 1.0，不接受 "
+            "permanent_categories/permanent_coefficients；如需覆盖请用显式 rules")
+    return tmpl, limit_state
+
+
+def _rules_from_template_2d(
+    spec: Any,
+    actions: Sequence[VariableAction2D],
+    raw_template: Any,
+    *,
+    permanent_keys: Sequence[str] | None = None,
+) -> list[CombinationRule]:
+    """按 JTG D60-2015 模板生成 2D 显式规则（含活载冲击口径核对）。"""
+    tmpl, limit_state = _parse_rule_template_header_2d(raw_template)
+    live_vehicle = [a for a in actions
+                    if isinstance(a, LiveLoadAction2D)
+                    and _action_category(a) == "vehicle"]
+    need_sls = limit_state in ("frequent", "quasi", "all")
+    if need_sls:
+        bad_modes = [a.key for a in live_vehicle
+                     if str(a.impact_mode).strip().lower() != "exclude"]
+        if bad_modes:
+            if limit_state == "all":
+                raise ActionCombinationError(
+                    "limit_state='all' 需要同一套活载状态同时满足含冲击基本组合"
+                    "与不计冲击频遇/准永久组合；请用 impact_mode='exclude' 并提供 "
+                    "vehicle_impact_factor")
+            raise ActionCombinationError(
+                "频遇/准永久组合要求活载 impact_mode='exclude'（汽车不计冲击），"
+                f"当前作用 {bad_modes} 仍含冲击；请修改仍含冲击的 LiveLoadAction2D")
+
+    categories = categories_from_actions(actions)
+    if limit_state in ("basic", "all") and live_vehicle:
+        modes = {str(a.impact_mode).strip().lower() for a in live_vehicle}
+        if modes == {"include"}:
+            if limit_state == "all":
+                raise ActionCombinationError(
+                    "limit_state='all' 需要同一套活载状态同时满足含冲击基本组合"
+                    "与不计冲击频遇/准永久组合；请用 impact_mode='exclude' 并提供 "
+                    "vehicle_impact_factor")
+            if tmpl.get("vehicle_impact_factor") not in (None, 1, 1.0):
+                raise ActionCombinationError(
+                    "活载 impact_mode='include' 已含冲击，不能再设置 "
+                    "vehicle_impact_factor")
+            basic_impact = 1.0
+        elif modes == {"exclude"}:
+            if tmpl.get("vehicle_impact_factor") is not None:
+                try:
+                    basic_impact = float(tmpl["vehicle_impact_factor"])
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombinationError(
+                        "vehicle_impact_factor 必须为数值") from exc
+                if not math.isfinite(basic_impact) or basic_impact <= 0.0:
+                    raise ActionCombinationError(
+                        "vehicle_impact_factor 必须为正的有限数")
+            else:
+                factors: set[float] = set()
+                auto_seen = False
+                for a in live_vehicle:
+                    lanes = list(a.lanes) if a.lanes else list(spec.lanes)
+                    if not lanes:
+                        raise ActionCombinationError(
+                            f"活载作用 {a.key} 没有可推断冲击系数的车道")
+                    for lane in lanes:
+                        imp = float(getattr(lane, "impact", 1.0) or 1.0)
+                        if not math.isfinite(imp) or imp <= 0.0:
+                            raise ActionCombinationError(
+                                f"活载作用 {a.key} 的车道冲击系数非法")
+                        if abs(imp - 1.0) <= 1e-12:
+                            auto_seen = True
+                            factors = set()
+                            break
+                        factors.add(round(imp, 12))
+                    if auto_seen:
+                        break
+                basic_impact = (next(iter(factors))
+                                if not auto_seen and len(factors) == 1 else None)
+            if basic_impact is None:
+                raise ActionCombinationError(
+                    "基本组合使用 impact_mode='exclude' 活载时必须给 "
+                    "rule_template.vehicle_impact_factor（自动冲击系数须由内核计算后显式传入）")
+        else:
+            raise ActionCombinationError(
+                "同一工程中多个活载 vehicle 作用的 impact_mode 不一致，无法生成自动规则")
+    else:
+        basic_impact = 1.0
+
+    generated: list[CombinationRule] = []
+    if limit_state in ("basic", "all"):
+        generated.extend(jtg_d60_2015_basic_rules(
+            categories,
+            safety_class=str(tmpl.get("safety_class", "II")),
+            safety_factor=tmpl.get("safety_factor"),
+            leading_actions=tmpl.get("leading_actions"),
+            coefficient_overrides=tmpl.get("coefficient_overrides"),
+            vehicle_impact_factor=basic_impact,
+            permanent_actions=permanent_keys,
+            permanent_categories=tmpl.get("permanent_categories"),
+            permanent_coefficients=tmpl.get("permanent_coefficients")).rules)
+    if limit_state in ("frequent", "all"):
+        generated.extend(jtg_d60_2015_frequent_rules(
+            categories, coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
+    if limit_state in ("quasi", "all"):
+        generated.extend(jtg_d60_2015_quasi_rules(
+            categories, coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
+    return generated
+
+
 @dataclass
 class ActionCombinationResult:
     """组合结果容器；``data`` 可直接 JSON 序列化。"""
@@ -393,6 +695,7 @@ class ActionCombinationResult:
     envelopes: dict[tuple[int, str], dict[str, CombinedEnvelope]] = field(default_factory=dict)
     permanent_states: dict[tuple[int, str], list[EffectState]] = field(default_factory=dict)
     action_states: dict[str, dict[tuple[int, str], list[EffectState]]] = field(default_factory=dict)
+    permanent_keys: tuple[str, ...] = ("G",)
 
     def to_dict(self) -> dict[str, Any]:
         return copy.deepcopy(self.data)
@@ -698,30 +1001,151 @@ def _set_boundary_delta(spec: Any, node: int, dof: int, delta: float) -> None:
     hits[0].value = float(hits[0].value or 0.0) + float(delta)
 
 
+def _validate_permanent_components_2d(
+    spec: Any,
+    components: Sequence[PermanentLoadComponent2D],
+    variable_keys: set[str],
+) -> list[PermanentLoadComponent2D]:
+    """求解前校验 2D 永久分量：键唯一、不与 G/可变作用冲突、荷载引用有效。"""
+    from bridge_spec import ElemLoadDef, NodalLoadDef
+
+    if isinstance(components, (str, bytes)) or not isinstance(components, Sequence):
+        raise ActionCombinationError("permanent_components 必须是永久分量数组")
+    node_ids = {int(n.id) for n in getattr(spec, "nodes", []) or []}
+    elems = list(getattr(spec, "elements", []) or [])
+    out: list[PermanentLoadComponent2D] = []
+    seen: set[str] = set()
+    for i, comp in enumerate(components):
+        if not isinstance(comp, PermanentLoadComponent2D):
+            raise ActionCombinationError(
+                f"permanent_components[{i}] 必须是 PermanentLoadComponent2D")
+        if not isinstance(comp.key, str) or not comp.key.strip():
+            raise ActionCombinationError(f"permanent_components[{i}] 的 key 不能为空")
+        key = comp.key.strip()
+        if key == "G":
+            raise ActionCombinationError("永久分量 key 不能使用基准保留名 G")
+        if key in variable_keys:
+            raise ActionCombinationError(f"永久分量 {key} 与可变作用重名")
+        if key in seen:
+            raise ActionCombinationError(f"永久分量 key 重复：{key}")
+        seen.add(key)
+        for field_name, value in (("nodal_loads", comp.nodal_loads),
+                                  ("elem_loads", comp.elem_loads)):
+            if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+                raise ActionCombinationError(
+                    f"永久分量 {key}.{field_name} 必须是荷载数组")
+        if not comp.nodal_loads and not comp.elem_loads:
+            raise ActionCombinationError(
+                f"永久分量 {key} 至少需要一个节点荷载或单元荷载")
+        nods: list[Any] = []
+        for j, raw in enumerate(comp.nodal_loads):
+            try:
+                ld = raw if isinstance(raw, NodalLoadDef) else NodalLoadDef.model_validate(raw)
+            except Exception as exc:  # noqa: BLE001
+                raise ActionCombinationError(
+                    f"永久分量 {key}.nodal_loads[{j}] 格式非法：{exc}") from exc
+            if int(ld.node) not in node_ids:
+                raise ActionCombinationError(
+                    f"永久分量 {key} 的节点荷载引用不存在节点 {ld.node}")
+            if not (1 <= int(ld.dof) <= 3):
+                raise ActionCombinationError(
+                    f"永久分量 {key} 的节点荷载 dof={ld.dof} 越界（应为 1~3）")
+            if not math.isfinite(float(ld.value)):
+                raise ActionCombinationError(f"永久分量 {key} 含非有限节点荷载")
+            nods.append(ld)
+        els: list[Any] = []
+        for j, raw in enumerate(comp.elem_loads):
+            try:
+                ld = raw if isinstance(raw, ElemLoadDef) else ElemLoadDef.model_validate(raw)
+            except Exception as exc:  # noqa: BLE001
+                raise ActionCombinationError(
+                    f"永久分量 {key}.elem_loads[{j}] 格式非法：{exc}") from exc
+            lo = int(ld.e_from)
+            hi = int(ld.e_to) if ld.e_to is not None else lo
+            if hi < lo or not any(lo <= int(e.id) <= hi for e in elems):
+                raise ActionCombinationError(
+                    f"永久分量 {key} 的单元荷载区间 {lo}-{hi} 内没有单元")
+            vals = [float(ld.q)] + ([float(ld.q2)] if ld.q2 is not None else [])
+            if not all(math.isfinite(v) for v in vals):
+                raise ActionCombinationError(f"永久分量 {key} 含非有限单元荷载")
+            els.append(ld)
+        out.append(PermanentLoadComponent2D(
+            key=key, nodal_loads=tuple(nods), elem_loads=tuple(els),
+            description=str(comp.description or "")))
+    return out
+
+
+def _validate_rules_for_actions_2d(
+    rules: Sequence[CombinationRule],
+    variable_keys: set[str],
+    permanent_keys: set[str],
+) -> None:
+    if not rules:
+        raise ActionCombinationError("至少需要一个 CombinationRule")
+    seen: set[str] = set()
+    for i, r in enumerate(rules):
+        if not isinstance(r, CombinationRule):
+            raise ActionCombinationError(f"rules[{i}] 不是 CombinationRule")
+        if r.key in seen:
+            raise ActionCombinationError(f"规则 key 重复：{r.key}")
+        seen.add(r.key)
+        coeffs = set(r.variable_coefficients)
+        if coeffs != variable_keys:
+            raise ActionCombinationError(
+                f"规则 {r.key} 可变作用集合不匹配：缺少 {sorted(variable_keys - coeffs)}，"
+                f"多余 {sorted(coeffs - variable_keys)}；不使用的作用必须显式给 0 系数")
+        unknown_perm = sorted(set(r.permanent_coefficients) - permanent_keys)
+        if unknown_perm:
+            raise ActionCombinationError(
+                f"规则 {r.key} 的 permanent_coefficients 引用了未知永久作用："
+                f"{unknown_perm}；当前永久作用为 {sorted(permanent_keys)}")
+
+
+def _permanent_map_for_section(
+    permanent: Mapping[str, Sequence[EffectState]] | Sequence[EffectState],
+    permanent_keys: Sequence[str] | None = None,
+) -> dict[str, list[EffectState]]:
+    if isinstance(permanent, Mapping):
+        return {str(k): list(v) for k, v in permanent.items()}
+    seq = list(permanent)
+    if permanent_keys is None or list(permanent_keys) == ["G"]:
+        return {"G": seq}
+    if len(seq) != len(permanent_keys):
+        raise ActionCombinationError(
+            f"永久作用状态数 {len(seq)} 与分量键数 {len(permanent_keys)} 不一致")
+    return {str(k): [st] for k, st in zip(permanent_keys, seq)}
+
+
 def _combine_section(
     section: tuple[int, str],
-    permanent: Sequence[EffectState],
+    permanent: Mapping[str, Sequence[EffectState]] | Sequence[EffectState],
     variable: Mapping[str, Sequence[EffectState]],
     rules: Sequence[CombinationRule],
     max_states: int,
+    *,
+    permanent_keys: Sequence[str] | None = None,
 ) -> dict[str, CombinedEnvelope]:
+    perm_map = _permanent_map_for_section(permanent, permanent_keys)
     envs = combine_rules(
-        {"G": list(permanent)}, {k: list(v) for k, v in variable.items()},
+        perm_map, {k: list(v) for k, v in variable.items()},
         rules, max_states=max_states)
     return {env.rule.key: env for env in envs}
 
 
 def combine_section_action_states(
     section: tuple[int, str],
-    permanent: Sequence[EffectState],
+    permanent: Mapping[str, Sequence[EffectState]] | Sequence[EffectState],
     variable: Mapping[str, Sequence[EffectState]],
     rules: Sequence[CombinationRule],
     *,
     max_states: int = 200_000,
+    permanent_keys: Sequence[str] | None = None,
 ) -> dict[str, CombinedEnvelope]:
     """纯组合函数：给一个截面的完整作用状态与规则，返回各组合完整包络。"""
     del section  # 截面标签由调用方/外层结果记录；组合数学与标签无关。
-    return _combine_section((0, "i"), permanent, variable, rules, max_states)
+    return _combine_section(
+        (0, "i"), permanent, variable, rules, max_states,
+        permanent_keys=permanent_keys)
 
 
 def solve_action_combinations_2d(
@@ -735,13 +1159,16 @@ def solve_action_combinations_2d(
     vehicle_action_states: Mapping[
         str, Mapping[tuple[int, str], Sequence[EffectState]]
     ] | None = None,
+    permanent_components: Sequence[PermanentLoadComponent2D] = (),
 ) -> ActionCombinationResult:
     """求解永久基准与各可变作用，返回逐截面的完整状态组合结果。
 
     ``vehicle_action_states`` 可把 ``vehicle_action_states_2d()`` 从已算车辆
     结果提取的完整状态直接交给对应的 ``LiveLoadAction2D``，无需重做活载影响线
     求解。此时组合截面范围收敛到这些车辆状态覆盖的 BEAM 梁端，未覆盖截面不会
-    被补零；多个覆盖作用必须给出相同的截面集合。
+    被补零；多个覆盖作用必须给出相同的截面集合。``permanent_components`` 在
+    永久基准模型之上追加独立永久作用分量，每个分量单独求差值并按规则中
+    ``permanent_coefficients`` 的逐分量系数参与组合。
     """
     from solve_2d import solve_2d
     import live_state_concurrent as lsc
@@ -762,6 +1189,11 @@ def solve_action_combinations_2d(
         keys.append(key)
     if len(keys) != len(set(keys)):
         raise ActionCombinationError("可变作用 key 重复")
+
+    norm_components = _validate_permanent_components_2d(
+        permanent_spec, permanent_components, set(keys))
+    permanent_keys = ["G", *[c.key for c in norm_components]]
+    _validate_rules_for_actions_2d(rules, set(keys), set(permanent_keys))
 
     vehicle_overrides: dict[str, dict[tuple[int, str], list[EffectState]]] = {}
     if vehicle_action_states is not None:
@@ -834,6 +1266,26 @@ def solve_action_combinations_2d(
         permanent_states[sec] = [
             _effect_state(sec_obj, base_res.final_beam[sec], "G:base")
         ]
+    permanent_meta: list[dict[str, Any]] = [{
+        "key": "G", "kind": "base", "state_id": "G:base",
+        "state_count": 1, "description": "基准模型永久作用",
+    }]
+    for comp in norm_components:
+        comp_spec = copy.deepcopy(base_spec)
+        comp_spec.nodal_loads.extend(list(comp.nodal_loads))
+        comp_spec.elem_loads.extend(list(comp.elem_loads))
+        variant = _solve_variant(comp_spec, out / "permanent" / comp.key,
+                                 f"G_{comp.key}", timeout)
+        for sec in sections:
+            sec_obj = section_obj[int(sec[0])]
+            delta = _delta_from_base(base_res, variant, sec)
+            permanent_states[sec].append(_effect_state(
+                sec_obj, delta, f"{comp.key}:base"))
+        permanent_meta.append({
+            "key": comp.key, "kind": "load_delta", "state_id": f"{comp.key}:base",
+            "state_count": 1,
+            "description": comp.description or "追加永久作用分量",
+        })
 
     action_states: dict[str, dict[tuple[int, str], list[EffectState]]] = {}
     action_meta: list[dict[str, Any]] = []
@@ -968,7 +1420,12 @@ def solve_action_combinations_2d(
         comp = set(permanent_states[sec][0].components)
         if any(set(st.components) != comp for states in var_map.values() for st in states):
             raise ActionCombinationError(f"截面 {sec} 各作用的分量模式不一致")
-        envs = _combine_section(sec, permanent_states[sec], var_map, rules, max_states)
+        perm_map = {
+            k: [st] for k, st in zip(permanent_keys, permanent_states[sec])
+        }
+        envs = _combine_section(
+            sec, perm_map, var_map, rules, max_states,
+            permanent_keys=permanent_keys)
         envelopes[sec] = envs
         section_results[f"E{sec[0]}_{sec[1]}"] = {
             rk: env.to_dict() for rk, env in envs.items()
@@ -983,11 +1440,14 @@ def solve_action_combinations_2d(
         "sections": section_results,
         "actions": action_meta,
         "permanent_key": "G",
+        "permanent_keys": permanent_keys,
+        "permanent_components": permanent_meta,
         "rules": [r.key for r in rules],
     }
     return ActionCombinationResult(
         data=data, envelopes=envelopes,
-        permanent_states=permanent_states, action_states=action_states)
+        permanent_states=permanent_states, action_states=action_states,
+        permanent_keys=tuple(permanent_keys))
 
 
 def write_action_combination_json(path: str | Path, result: ActionCombinationResult) -> Path:
@@ -1149,17 +1609,23 @@ def action_project_to_dict(
     vehicle_action_states: Mapping[
         str, Mapping[tuple[int, str], Sequence[EffectState]]
     ] | None = None,
+    permanent_components: Sequence[PermanentLoadComponent2D] | None = None,
 ) -> dict[str, Any]:
     """把基准模型、命名作用和组合规则序列化为可审计 JSON 工程。
 
     可选 ``vehicle_action_states`` 将已算车辆完整状态写入工程，运行工程时
-    对应 ``LiveLoadAction2D`` 不再重算活载影响线。
+    对应 ``LiveLoadAction2D`` 不再重算活载影响线。``permanent_components``
+    可选写入永久作用分量（追加节点/单元荷载），默认不写该键。
     """
     from bridge_spec import BridgeSpec
     if not isinstance(permanent_spec, BridgeSpec):
         raise ActionCombinationError("permanent_spec 必须是 BridgeSpec")
     if (rules is None) == (rule_template is None):
         raise ActionCombinationError("必须且只能给 rules 或 rule_template 之一")
+    variable_keys = {str(getattr(a, "key", "")).strip() for a in actions}
+    comps = _validate_permanent_components_2d(
+        permanent_spec, permanent_components or (), variable_keys)
+    permanent_keys = ["G", *[c.key for c in comps]]
     acts: list[dict[str, Any]] = []
     for action in actions:
         if isinstance(action, TemperatureAction2D):
@@ -1210,6 +1676,12 @@ def action_project_to_dict(
         "permanent_spec": permanent_spec.model_dump(mode="json"),
         "actions": acts,
     }
+    if comps:
+        out["permanent_components"] = [{
+            "key": c.key, "description": c.description,
+            "nodal_loads": [_dump_model_or_dict(x) for x in c.nodal_loads],
+            "elem_loads": [_dump_model_or_dict(x) for x in c.elem_loads],
+        } for c in comps]
     if vehicle_action_states is not None:
         live_keys = {str(a.key) for a in actions if isinstance(a, LiveLoadAction2D)}
         serialized = serialize_vehicle_action_states_2d(vehicle_action_states)
@@ -1219,6 +1691,8 @@ def action_project_to_dict(
                 f"vehicle_action_states 的作用 key 没有对应 LiveLoadAction2D：{extra}")
         out["vehicle_action_states"] = serialized
     if rules is not None:
+        _validate_rules_for_actions_2d(
+            rules, variable_keys, set(permanent_keys))
         out["rules"] = [{
             "key": r.key, "name": r.name,
             "permanent_unfavorable": float(r.permanent_unfavorable),
@@ -1226,8 +1700,15 @@ def action_project_to_dict(
             "variable_coefficients": {str(k): float(v)
                                       for k, v in r.variable_coefficients.items()},
             "basis": r.basis, "use": r.use,
+            **({"permanent_coefficients": {
+                str(k): {str(kk): float(vv) for kk, vv in vv_map.items()}
+                for k, vv_map in r.permanent_coefficients.items()
+            }} if r.permanent_coefficients else {}),
         } for r in rules]
     else:
+        _rules_from_template_2d(
+            permanent_spec, actions, rule_template,
+            permanent_keys=permanent_keys)
         out["rule_template"] = copy.deepcopy(dict(rule_template or {}))
     return out
 
@@ -1293,12 +1774,45 @@ def _parse_action_category(a: Mapping[str, Any], default: str, label: str) -> st
     return cat
 
 
+@dataclass(frozen=True)
+class ActionProject2D:
+    """已校验的 2D 命名作用工程（含可选永久分量与预计算车辆状态）。"""
+
+    spec: Any
+    actions: tuple[VariableAction2D, ...]
+    rules: tuple[CombinationRule, ...]
+    vehicle_states: dict[str, dict[tuple[int, str], list[EffectState]]] | None = None
+    permanent_components: tuple[PermanentLoadComponent2D, ...] = ()
+
+
+def _load_permanent_component_2d(obj: Any, label: str) -> PermanentLoadComponent2D:
+    from bridge_spec import ElemLoadDef, NodalLoadDef
+    _exact_keys(obj, {"key"}, {"description", "nodal_loads", "elem_loads"}, label)
+    key = str(obj["key"]).strip()
+    if not key:
+        raise ActionCombinationError(f"{label} 的 key 不能为空")
+    nl = obj.get("nodal_loads", [])
+    el = obj.get("elem_loads", [])
+    if not isinstance(nl, list) or not isinstance(el, list):
+        raise ActionCombinationError(f"{label} 的荷载必须是数组")
+    try:
+        nods = tuple(NodalLoadDef.model_validate(x) for x in nl)
+        elems = tuple(ElemLoadDef.model_validate(x) for x in el)
+    except ValueError as exc:
+        raise ActionCombinationError(f"{label} 的荷载格式非法：{exc}") from exc
+    return PermanentLoadComponent2D(
+        key=key, nodal_loads=nods, elem_loads=elems,
+        description=str(obj.get("description", "")))
+
+
 def _load_action_project_obj(obj: Any) -> tuple[
         Any, list[VariableAction2D], list[CombinationRule],
-        dict[str, dict[tuple[int, str], list[EffectState]]] | None]:
-    from bridge_spec import (BridgeSpec, ElemLoadDef, Lane2D, NodalLoadDef)
+        dict[str, dict[tuple[int, str], list[EffectState]]] | None,
+        list[PermanentLoadComponent2D]]:
+    from bridge_spec import BridgeSpec, ElemLoadDef, Lane2D, NodalLoadDef
     _exact_keys(obj, {"schema", "schema_version", "permanent_spec", "actions"},
-                {"rules", "rule_template", "vehicle_action_states"},
+                {"rules", "rule_template", "vehicle_action_states",
+                 "permanent_components"},
                 "作用组合工程")
     if obj["schema"] != ACTION_PROJECT_SCHEMA:
         raise ActionCombinationError(
@@ -1310,6 +1824,13 @@ def _load_action_project_obj(obj: Any) -> tuple[
         spec = BridgeSpec.model_validate(obj["permanent_spec"])
     except ValueError as exc:
         raise ActionCombinationError(f"permanent_spec 校验失败：{exc}") from exc
+
+    raw_comps = obj.get("permanent_components", [])
+    if not isinstance(raw_comps, list):
+        raise ActionCombinationError("permanent_components 必须是数组")
+    parsed_comps: list[PermanentLoadComponent2D] = [
+        _load_permanent_component_2d(c, f"permanent_components[{i}]")
+        for i, c in enumerate(raw_comps)]
 
     raw_actions = obj["actions"]
     if not isinstance(raw_actions, list) or not raw_actions:
@@ -1392,6 +1913,9 @@ def _load_action_project_obj(obj: Any) -> tuple[
         else:
             raise ActionCombinationError(f"未知作用 kind：{kind!r}")
 
+    components = _validate_permanent_components_2d(spec, parsed_comps, seen_keys)
+    permanent_keys = ["G", *[c.key for c in components]]
+
     rules: list[CombinationRule] = []
     has_rules, has_template = "rules" in obj, "rule_template" in obj
     if has_rules == has_template:
@@ -1405,7 +1929,8 @@ def _load_action_project_obj(obj: Any) -> tuple[
         for i, r in enumerate(raw_rules):
             rlab = f"rules[{i}]"
             _exact_keys(r, {"key", "name", "permanent_unfavorable", "permanent_favorable",
-                            "variable_coefficients", "basis"}, {"use"}, rlab)
+                            "variable_coefficients", "basis"},
+                        {"use", "permanent_coefficients"}, rlab)
             rk = str(r["key"]).strip()
             if not rk or rk in seen_rules:
                 raise ActionCombinationError(f"{rlab} 的 key 为空或重复：{rk!r}")
@@ -1419,116 +1944,15 @@ def _load_action_project_obj(obj: Any) -> tuple[
                     permanent_unfavorable=float(r["permanent_unfavorable"]),
                     permanent_favorable=float(r["permanent_favorable"]),
                     variable_coefficients={str(k): float(v) for k, v in vc.items()},
-                    basis=str(r["basis"]), use=str(r.get("use", "")))
+                    basis=str(r["basis"]), use=str(r.get("use", "")),
+                    permanent_coefficients=r.get("permanent_coefficients", {}))
             except (TypeError, ValueError) as exc:
                 raise ActionCombinationError(f"{rlab} 规则非法：{exc}") from exc
             rules.append(rule)
+        _validate_rules_for_actions_2d(rules, seen_keys, set(permanent_keys))
     else:
-        tmpl = obj["rule_template"]
-        _exact_keys(tmpl, {"standard", "limit_state"},
-                    {"safety_class", "safety_factor", "leading_actions",
-                     "coefficient_overrides", "vehicle_impact_factor"}, "rule_template")
-        if str(tmpl["standard"]).strip() != "JTG D60-2015":
-            raise ActionCombinationError(
-                f"不支持的自动规则标准：{tmpl['standard']!r}（当前仅 JTG D60-2015）")
-        limit_state = str(tmpl["limit_state"]).strip().lower()
-        if limit_state not in ("basic", "frequent", "quasi", "all"):
-            raise ActionCombinationError(
-                "rule_template.limit_state 只能是 basic/frequent/quasi/all")
-        if "leading_actions" in tmpl and tmpl["leading_actions"] is not None \
-                and not isinstance(tmpl["leading_actions"], list):
-            raise ActionCombinationError("rule_template.leading_actions 必须是数组或 null")
-        if "coefficient_overrides" in tmpl \
-                and not isinstance(tmpl["coefficient_overrides"], dict):
-            raise ActionCombinationError("rule_template.coefficient_overrides 必须是对象")
-        if limit_state in ("frequent", "quasi") \
-                and tmpl.get("vehicle_impact_factor") is not None:
-            raise ActionCombinationError(
-                "频遇/准永久组合必须不计冲击，不能设置 vehicle_impact_factor")
-
-        live_vehicle = [a for a in actions
-                        if isinstance(a, LiveLoadAction2D)
-                        and _action_category(a) == "vehicle"]
-        need_sls = limit_state in ("frequent", "quasi", "all")
-        if need_sls:
-            bad_modes = [a.key for a in live_vehicle
-                         if str(a.impact_mode).strip().lower() != "exclude"]
-            if bad_modes:
-                raise ActionCombinationError(
-                    "频遇/准永久组合要求活载 impact_mode='exclude'（汽车不计冲击），"
-                    f"当前作用 {bad_modes} 仍含冲击；请修改仍含冲击的 LiveLoadAction2D")
-
-        categories = categories_from_actions(actions)
-        if limit_state in ("basic", "all") and live_vehicle:
-            modes = {str(a.impact_mode).strip().lower() for a in live_vehicle}
-            if modes == {"include"}:
-                if limit_state == "all":
-                    raise ActionCombinationError(
-                        "limit_state='all' 需要同一套活载状态同时满足含冲击基本组合"
-                        "与不计冲击频遇/准永久组合；请用 impact_mode='exclude' 并提供 "
-                        "vehicle_impact_factor")
-                if tmpl.get("vehicle_impact_factor") not in (None, 1, 1.0):
-                    raise ActionCombinationError(
-                        "活载 impact_mode='include' 已含冲击，不能再设置 "
-                        "vehicle_impact_factor")
-                basic_impact = 1.0
-            elif modes == {"exclude"}:
-                if tmpl.get("vehicle_impact_factor") is not None:
-                    try:
-                        basic_impact = float(tmpl["vehicle_impact_factor"])
-                    except (TypeError, ValueError) as exc:
-                        raise ActionCombinationError(
-                            "vehicle_impact_factor 必须为数值") from exc
-                else:
-                    factors: set[float] = set()
-                    auto_seen = False
-                    for a in live_vehicle:
-                        lanes = list(a.lanes) if a.lanes else list(spec.lanes)
-                        if not lanes:
-                            raise ActionCombinationError(
-                                f"活载作用 {a.key} 没有可推断冲击系数的车道")
-                        for lane in lanes:
-                            imp = float(getattr(lane, "impact", 1.0) or 1.0)
-                            if not math.isfinite(imp) or imp <= 0.0:
-                                raise ActionCombinationError(
-                                    f"活载作用 {a.key} 的车道冲击系数非法")
-                            if abs(imp - 1.0) <= 1e-12:
-                                auto_seen = True
-                                factors = set()
-                                break
-                            factors.add(round(imp, 12))
-                        if auto_seen:
-                            break
-                    basic_impact = (next(iter(factors))
-                                    if not auto_seen and len(factors) == 1 else None)
-                if basic_impact is None:
-                    raise ActionCombinationError(
-                        "基本组合使用 impact_mode='exclude' 活载时必须给 "
-                        "rule_template.vehicle_impact_factor（自动冲击系数须由内核计算后显式传入）")
-            else:
-                raise ActionCombinationError(
-                    "同一工程中多个活载 vehicle 作用的 impact_mode 不一致，无法生成自动规则")
-        else:
-            basic_impact = 1.0
-
-        generated: list[CombinationRule] = []
-        if limit_state in ("basic", "all"):
-            generated.extend(jtg_d60_2015_basic_rules(
-                categories,
-                safety_class=str(tmpl.get("safety_class", "II")),
-                safety_factor=tmpl.get("safety_factor"),
-                leading_actions=tmpl.get("leading_actions"),
-                coefficient_overrides=tmpl.get("coefficient_overrides"),
-                vehicle_impact_factor=basic_impact).rules)
-        if limit_state in ("frequent", "all"):
-            generated.extend(jtg_d60_2015_frequent_rules(
-                categories,
-                coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
-        if limit_state in ("quasi", "all"):
-            generated.extend(jtg_d60_2015_quasi_rules(
-                categories,
-                coefficient_overrides=tmpl.get("coefficient_overrides")).rules)
-        rules = generated
+        rules = _rules_from_template_2d(
+            spec, actions, obj["rule_template"], permanent_keys=permanent_keys)
     vehicle_states = None
     if "vehicle_action_states" in obj:
         vehicle_states = parse_vehicle_action_states_2d(obj["vehicle_action_states"])
@@ -1539,27 +1963,54 @@ def _load_action_project_obj(obj: Any) -> tuple[
             raise ActionCombinationError(
                 "vehicle_action_states 的作用 key 没有对应 LiveLoadAction2D："
                 + str(extra))
-    return spec, actions, rules, vehicle_states
+    return spec, actions, rules, vehicle_states, components
+
+
+def load_action_project_2d_bundle(
+    source: str | Path | Mapping[str, Any],
+) -> ActionProject2D:
+    """读取 2D 工程并保留全部字段（含永久分量与预计算车辆状态）。"""
+    if isinstance(source, Mapping):
+        obj = copy.deepcopy(dict(source))
+    else:
+        obj = json.loads(Path(source).read_text(encoding="utf-8"))
+    spec, actions, rules, vehicle_states, components = _load_action_project_obj(obj)
+    return ActionProject2D(
+        spec=spec, actions=tuple(actions), rules=tuple(rules),
+        vehicle_states=vehicle_states,
+        permanent_components=tuple(components))
 
 
 def load_action_project_2d(
     source: str | Path | Mapping[str, Any],
 ) -> tuple[Any, list[VariableAction2D], list[CombinationRule]]:
-    """读取 bridgestudio.action_cases_2d v1 JSON 或对象，返回 (基准模型, 作用, 规则)。"""
-    spec, actions, rules, _vehicle = load_action_project_2d_full(source)
-    return spec, actions, rules
+    """读取 bridgestudio.action_cases_2d v1 JSON 或对象，返回 (基准模型, 作用, 规则)。
+
+    工程含 ``permanent_components`` 时改用 ``load_action_project_2d_bundle()``，
+    避免旧三元组返回静默丢弃永久分量。
+    """
+    bundle = load_action_project_2d_bundle(source)
+    if bundle.permanent_components:
+        raise ActionCombinationError(
+            "工程含 permanent_components；请改用 load_action_project_2d_bundle() "
+            "或 run_action_project_2d() 以保留永久分量")
+    return bundle.spec, list(bundle.actions), list(bundle.rules)
 
 
 def load_action_project_2d_full(
     source: str | Path | Mapping[str, Any],
 ) -> tuple[Any, list[VariableAction2D], list[CombinationRule],
            dict[str, dict[tuple[int, str], list[EffectState]]] | None]:
-    """读取工程并额外返回可选 ``vehicle_action_states``（无则 None）。"""
-    if isinstance(source, Mapping):
-        obj = copy.deepcopy(dict(source))
-    else:
-        obj = json.loads(Path(source).read_text(encoding="utf-8"))
-    return _load_action_project_obj(obj)
+    """读取工程并额外返回可选 ``vehicle_action_states``（无则 None）。
+
+    工程含 ``permanent_components`` 时改用 ``load_action_project_2d_bundle()``。
+    """
+    bundle = load_action_project_2d_bundle(source)
+    if bundle.permanent_components:
+        raise ActionCombinationError(
+            "工程含 permanent_components；请改用 load_action_project_2d_bundle() "
+            "或 run_action_project_2d() 以保留永久分量")
+    return bundle.spec, list(bundle.actions), list(bundle.rules), bundle.vehicle_states
 
 
 def run_action_project_2d(
@@ -1571,10 +2022,12 @@ def run_action_project_2d(
     max_states: int = 200_000,
 ) -> ActionCombinationResult:
     """一键运行命名作用工程；可选原子写审计 JSON。"""
-    spec, actions, rules, vehicle_states = load_action_project_2d_full(project)
+    bundle = load_action_project_2d_bundle(project)
     result = solve_action_combinations_2d(
-        spec, actions, rules, out_dir, timeout=timeout, max_states=max_states,
-        vehicle_action_states=vehicle_states)
+        bundle.spec, list(bundle.actions), list(bundle.rules), out_dir,
+        timeout=timeout, max_states=max_states,
+        vehicle_action_states=bundle.vehicle_states,
+        permanent_components=list(bundle.permanent_components))
     if output_path is not None:
         write_action_combination_json(output_path, result)
     return result

@@ -16,7 +16,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -63,6 +63,13 @@ class CombinationRule:
     ``variable_coefficients[a]`` 是作用 ``a`` 乘到效应上的完整系数（已含分项
     系数、组合值系数等）；引擎不再二次乘系数。永久作用同时枚举不利/有利
     系数，分别参与包络，因此不同分量的正负号不需规则额外猜测。
+
+    ``permanent_coefficients`` 可按永久作用分量给出各自的完整系数：键为
+    永久作用名（如 ``G``、``G_pav``），值为
+    ``{"unfavorable": x, "favorable": y}``。未列出的永久作用沿用
+    ``permanent_unfavorable`` / ``permanent_favorable`` 标量默认值。
+    引擎仍按“全部永久分量取各自不利系数”与“全部取各自有利系数”两种
+    全局模式枚举，不把不同永久分量拼成独立符号组合。
     """
 
     key: str
@@ -72,6 +79,7 @@ class CombinationRule:
     variable_coefficients: dict[str, float]
     basis: str
     use: str = ""
+    permanent_coefficients: dict[str, dict[str, float]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not isinstance(self.key, str) or not self.key.strip():
@@ -93,6 +101,46 @@ class CombinationRule:
         object.__setattr__(self, "permanent_unfavorable", float(self.permanent_unfavorable))
         object.__setattr__(self, "permanent_favorable", float(self.permanent_favorable))
         object.__setattr__(self, "variable_coefficients", coeffs)
+        perm_raw = self.permanent_coefficients
+        if perm_raw is None:
+            perm_raw = {}
+        if not isinstance(perm_raw, Mapping):
+            raise CombinationInputError(
+                f"规则 {self.key} 的 permanent_coefficients 必须是对象")
+        perm_coeffs: dict[str, dict[str, float]] = {}
+        for action, pair in perm_raw.items():
+            if not isinstance(action, str) or not action.strip():
+                raise CombinationInputError(
+                    f"规则 {self.key} 的永久作用分量名不能为空")
+            if action in coeffs:
+                raise CombinationInputError(
+                    f"规则 {self.key} 的永久分量 {action} 与可变作用重名")
+            if isinstance(pair, Mapping):
+                if set(pair) != {"unfavorable", "favorable"}:
+                    raise CombinationInputError(
+                        f"规则 {self.key} 的永久分量 {action} 必须且只能给 "
+                        "unfavorable/favorable")
+                raw_unfav, raw_fav = pair["unfavorable"], pair["favorable"]
+            elif isinstance(pair, Sequence) and not isinstance(pair, (str, bytes)) \
+                    and len(pair) == 2:
+                raw_unfav, raw_fav = pair[0], pair[1]
+            else:
+                raise CombinationInputError(
+                    f"规则 {self.key} 的永久分量 {action} 必须给 "
+                    "unfavorable/favorable 或二元系数")
+            clean_pair: dict[str, float] = {}
+            for label, value in (("unfavorable", raw_unfav), ("favorable", raw_fav)):
+                if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                        or not math.isfinite(float(value)):
+                    raise CombinationInputError(
+                        f"规则 {self.key} 的永久分量 {action}.{label} 非有限")
+                val = float(value)
+                if val < 0.0:
+                    raise CombinationInputError(
+                        f"规则 {self.key} 的永久分量 {action}.{label} 不能为负")
+                clean_pair[label] = val
+            perm_coeffs[action] = clean_pair
+        object.__setattr__(self, "permanent_coefficients", perm_coeffs)
         if not isinstance(self.basis, str) or not self.basis.strip():
             raise CombinationInputError(f"规则 {self.key} 缺少系数依据 basis")
 
@@ -110,6 +158,10 @@ class CombinedEnvelope:
     permanent_factor_min: dict[str, float]
     permanent_factor_max: dict[str, float]
     evaluated_states: int
+    permanent_mode_min: dict[str, str] = field(default_factory=dict)
+    permanent_mode_max: dict[str, str] = field(default_factory=dict)
+    permanent_action_factors_min: dict[str, dict[str, float]] = field(default_factory=dict)
+    permanent_action_factors_max: dict[str, dict[str, float]] = field(default_factory=dict)
 
     @property
     def concurrent_states(self) -> bool:
@@ -120,16 +172,20 @@ class CombinedEnvelope:
         return False
 
     def to_dict(self) -> dict[str, Any]:
+        rule_payload: dict[str, Any] = {
+            "key": self.rule.key, "name": self.rule.name,
+            "permanent_unfavorable": self.rule.permanent_unfavorable,
+            "permanent_favorable": self.rule.permanent_favorable,
+            "variable_coefficients": dict(self.rule.variable_coefficients),
+            "basis": self.rule.basis, "use": self.rule.use,
+        }
+        if self.rule.permanent_coefficients:
+            rule_payload["permanent_coefficients"] = {
+                k: dict(v) for k, v in self.rule.permanent_coefficients.items()}
         return {
             "schema": COMBINATION_SCHEMA,
             "schema_version": COMBINATION_SCHEMA_VERSION,
-            "rule": {
-                "key": self.rule.key, "name": self.rule.name,
-                "permanent_unfavorable": self.rule.permanent_unfavorable,
-                "permanent_favorable": self.rule.permanent_favorable,
-                "variable_coefficients": dict(self.rule.variable_coefficients),
-                "basis": self.rule.basis, "use": self.rule.use,
-            },
+            "rule": rule_payload,
             "concurrent_states": True,
             "marginal_component_corners": False,
             "components": list(self.components),
@@ -139,6 +195,12 @@ class CombinedEnvelope:
             "max_states": {k: dict(v) for k, v in self.max_states.items()},
             "permanent_factor_min": dict(self.permanent_factor_min),
             "permanent_factor_max": dict(self.permanent_factor_max),
+            "permanent_mode_min": dict(self.permanent_mode_min),
+            "permanent_mode_max": dict(self.permanent_mode_max),
+            "permanent_action_factors_min": {
+                k: dict(v) for k, v in self.permanent_action_factors_min.items()},
+            "permanent_action_factors_max": {
+                k: dict(v) for k, v in self.permanent_action_factors_max.items()},
             "evaluated_states": self.evaluated_states,
         }
 
@@ -195,6 +257,11 @@ def combine_state_envelope(
         raise CombinationInputError(
             f"规则 {rule.key} 可变作用集合不匹配；缺少 {missing}，多余 {extra}；"
             "不使用的作用必须显式给 0 系数")
+    unknown_perm = sorted(set(rule.permanent_coefficients) - set(p_names))
+    if unknown_perm:
+        raise CombinationInputError(
+            f"规则 {rule.key} 的 permanent_coefficients 引用了未知永久作用："
+            f"{unknown_perm}；当前永久作用为 {list(p_names)}")
 
     per_action = [len(p_states[n]) for n in p_names]
     var_action = [len(v_states[n]) for n in v_names]
@@ -211,10 +278,22 @@ def combine_state_envelope(
     v_max_ids: dict[str, dict[str, str]] = {}
     p_factor_min: dict[str, float] = {}
     p_factor_max: dict[str, float] = {}
+    p_mode_min: dict[str, str] = {}
+    p_mode_max: dict[str, str] = {}
+    p_action_min: dict[str, dict[str, float]] = {}
+    p_action_max: dict[str, dict[str, float]] = {}
     evaluated = 0
 
     p_lists = [p_states[n] for n in p_names]
     v_lists = [v_states[n] for n in v_names]
+    p_modes: list[tuple[str, float, dict[str, float]]] = []
+    for mode_name, scalar in (("unfavorable", rule.permanent_unfavorable),
+                              ("favorable", rule.permanent_favorable)):
+        factors = {
+            n: float(rule.permanent_coefficients.get(n, {}).get(mode_name, scalar))
+            for n in p_names
+        }
+        p_modes.append((mode_name, float(scalar), factors))
     for p_combo in itertools.product(*p_lists):
         for v_combo in itertools.product(*v_lists):
             evaluated += 1
@@ -222,30 +301,38 @@ def combine_state_envelope(
                 **{n: s.state_id for n, s in zip(p_names, p_combo)},
                 **{n: s.state_id for n, s in zip(v_names, v_combo)},
             }
-            # 永久作用同时评估不利/有利分项系数；max/min 在完整状态值上取，
-            # 不预设某分量永远有利或不利。
-            for pg, is_unfav in ((rule.permanent_unfavorable, True),
-                                 (rule.permanent_favorable, False)):
+            # 永久作用按各分量系数同时评估不利/有利两种全局模式；max/min
+            # 在完整状态值上取，不预设某分量永远有利或不利。
+            for mode_name, mode_scalar, p_factors in p_modes:
                 vals: dict[str, float] = {}
                 for c in components:
-                    total_val = pg * sum(s.components[c] for s in p_combo)
+                    total_val = sum(
+                        p_factors[n] * s.components[c]
+                        for n, s in zip(p_names, p_combo))
                     for n, s in zip(v_names, v_combo):
                         total_val += rule.variable_coefficients[n] * s.components[c]
                     vals[c] = total_val
                     if total_val < v_min[c]:
                         v_min[c] = total_val
                         v_min_ids[c] = dict(state_ids)
-                        p_factor_min[c] = pg
+                        p_factor_min[c] = mode_scalar
+                        p_mode_min[c] = mode_name
+                        p_action_min[c] = dict(p_factors)
                     if total_val > v_max[c]:
                         v_max[c] = total_val
                         v_max_ids[c] = dict(state_ids)
-                        p_factor_max[c] = pg
+                        p_factor_max[c] = mode_scalar
+                        p_mode_max[c] = mode_name
+                        p_action_max[c] = dict(p_factors)
 
     return CombinedEnvelope(
         rule=rule, components=components, min_values=v_min, max_values=v_max,
         min_states=v_min_ids, max_states=v_max_ids,
         permanent_factor_min=p_factor_min, permanent_factor_max=p_factor_max,
         evaluated_states=evaluated,
+        permanent_mode_min=p_mode_min, permanent_mode_max=p_mode_max,
+        permanent_action_factors_min=p_action_min,
+        permanent_action_factors_max=p_action_max,
     )
 
 
@@ -280,13 +367,18 @@ def verify_controlling_state(
     ids = (envelope.min_states if side == "min" else envelope.max_states)[component]
     factor = (envelope.permanent_factor_min if side == "min"
               else envelope.permanent_factor_max)[component]
+    action_factors = (envelope.permanent_action_factors_min if side == "min"
+                      else envelope.permanent_action_factors_max).get(component, {})
     by_action: dict[str, Sequence[EffectState]] = {**dict(permanent), **dict(variable)}
     lookup = {name: {s.state_id: s for s in states} for name, states in by_action.items()}
     total = 0.0
     for name, sid in ids.items():
         if sid not in lookup.get(name, {}):
             raise CombinationInputError(f"控制状态 {name}:{sid} 不在输入集合中")
-        coef = factor if name in permanent else envelope.rule.variable_coefficients[name]
+        if name in permanent:
+            coef = float(action_factors.get(name, factor))
+        else:
+            coef = envelope.rule.variable_coefficients[name]
         total += coef * lookup[name][sid].components[component]
     expected = (envelope.min_values if side == "min" else envelope.max_values)[component]
     if abs(total - expected) > 1e-9 * max(1.0, abs(expected)):
@@ -343,7 +435,8 @@ def parse_effect_document(
                 permanent_unfavorable=row["permanent_unfavorable"],
                 permanent_favorable=row["permanent_favorable"],
                 variable_coefficients=row["variable_coefficients"],
-                basis=row["basis"], use=row.get("use", "")))
+                basis=row["basis"], use=row.get("use", ""),
+                permanent_coefficients=row.get("permanent_coefficients", {})))
         except KeyError as exc:
             raise CombinationInputError(f"rules[{i}] 缺少 {exc.args[0]}") from exc
     return permanent, variable, rules

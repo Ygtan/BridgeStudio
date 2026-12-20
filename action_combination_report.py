@@ -152,6 +152,20 @@ def action_combination_tables(
             str(a.get("key", "")), str(a.get("kind", "")),
             str(a.get("category", "")), str(a.get("state_count", "")), extra,
         ])
+    # 追加永久分量排在可变作用之后，保持无永久分量工程的既有行序不变。
+    for p in data.get("permanent_components") or []:
+        if not isinstance(p, Mapping):
+            raise ActionCombinationReportError("permanent_components 每项必须是对象")
+        pkey = str(p.get("key", ""))
+        if not pkey or pkey == "G":
+            continue
+        extra_parts = ["追加永久分量=基准永久作用之外的独立静力差值"]
+        if p.get("description"):
+            extra_parts.append(str(p.get("description")))
+        action_rows.append([
+            pkey, "permanent_load_delta", "permanent",
+            str(p.get("state_count", 1)), "；".join(extra_parts),
+        ])
     action_table = {
         "title": "命名作用与完整状态",
         "headers": ["作用", "类型", "JTG 类别", "状态数", "冲击口径/说明"],
@@ -171,9 +185,21 @@ def action_combination_tables(
         rd = rule_defs[rk]
         vc = rd.get("variable_coefficients") or {}
         coef_text = "；".join(f"{k}={_num(v)}" for k, v in sorted(vc.items()))
+        perm_c = rd.get("permanent_coefficients") or {}
+        if isinstance(perm_c, Mapping) and perm_c and all(
+                isinstance(v, Mapping) for v in perm_c.values()):
+            p_unfav_text = "；".join(
+                f"{k}={_num((v or {}).get('unfavorable', 0))}"
+                for k, v in sorted(perm_c.items()))
+            p_fav_text = "；".join(
+                f"{k}={_num((v or {}).get('favorable', 0))}"
+                for k, v in sorted(perm_c.items()))
+        else:
+            p_unfav_text = _num(rd.get("permanent_unfavorable", 0))
+            p_fav_text = _num(rd.get("permanent_favorable", 0))
         factor_rows.append([
-            rk, str(rd.get("name", "")), _num(rd.get("permanent_unfavorable", 0)),
-            _num(rd.get("permanent_favorable", 0)), coef_text,
+            rk, str(rd.get("name", "")), p_unfav_text,
+            p_fav_text, coef_text,
         ])
         basis_rows.append([rk, str(rd.get("basis", "")), str(rd.get("use", ""))])
     factor_table = {
@@ -181,7 +207,9 @@ def action_combination_tables(
         "headers": ["规则", "规则名称", "永久不利系数", "永久有利系数", "可变作用系数"],
         "rows": factor_rows,
         "note": ("可变作用系数已包含调用方给出的分项/组合/冲击/覆盖值；"
-                 "永久作用系数由每分量实际控制状态记录，详见控制结果表的系数列。"),
+                 "永久作用按分量列出各自最终系数（未单列时套用标量默认），"
+                 "每个控制分量的实际应用系数另记于包络 JSON 的 "
+                 "permanent_action_factors_min/max。"),
     }
     basis_table = {
         "title": "规则依据与用途",
