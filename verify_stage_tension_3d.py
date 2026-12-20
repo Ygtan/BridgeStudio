@@ -20,6 +20,10 @@ BridgeStudio 却既没有建造器参数、也没有控件，用户只能手写 
 5. 编号：全部建造器统一走紧凑分块（契约 §5.1），默认 `.dat` 黄金哈希
    已按新字节刷新；各宽参数下节点/单元号唯一、张拉链引用完整，
    live 闭式解仍是 ``−P·loss/n_lines``。
+6. 曲线线形（第 73 批）：归一化 `PARABOLIC` / `POLYLINE` JSON 经
+   `stage_tension_profile` 在每跨梁节点采样为逐节点 `PROFILE=`；
+   `ModelDoc` / 工作台控件 `stage_tension_profile_json`、截面半高极值校验、
+   与标量 e/s 互斥及真实内核“PROFILE vs 独立手算节点荷载”对拍同源。
 
 理论口径：等效荷载法把 Pe=P·loss 换成轴向缩短与端部偏心弯矩（曲线筋再加
 跨内均布与锚固竖向力），不是 TENDON 的筋-混凝土协同，也不含 JTG 3362
@@ -125,6 +129,123 @@ def prestress_tokens(dat: str, sid: int) -> list[str]:
 def longitudinal_elements(m) -> list[int]:
     """纵梁单元按 etype 判定，不从单元号反解（编号规则可能变化）。"""
     return [e.id for e in m.elements if e.etype == 1]
+
+
+PARABOLIC_PROFILE = {
+    "profile": "PARABOLIC", "e0": -0.3, "e1": -0.1, "sag": -0.4,
+}
+POLYLINE_PROFILE = {
+    "profile": "POLYLINE",
+    "points": [{"s": 0.0, "e": 0.1}, {"s": 0.3, "e": -0.6},
+               {"s": 0.7, "e": 0.5}, {"s": 1.0, "e": -0.2}],
+}
+
+
+def _expected_local_profile(spec: dict, s_values: list[float]) -> list[float]:
+    """独立于生产类的手算局部偏心 oracle。"""
+    out: list[float] = []
+    if spec["profile"] == "PARABOLIC":
+        e0, e1, sag = float(spec["e0"]), float(spec["e1"]), float(spec["sag"])
+        for s in s_values:
+            out.append(e0 + (e1 - e0) * s + 4.0 * sag * s * (1.0 - s))
+        return out
+    pts = spec["points"]
+    for s in s_values:
+        k = 0
+        while k < len(pts) - 2 and s > pts[k + 1]["s"] + 1e-12:
+            k += 1
+        a, b = pts[k], pts[k + 1]
+        t = (s - a["s"]) / (b["s"] - a["s"])
+        out.append(a["e"] + (b["e"] - a["e"]) * t)
+    return out
+
+
+def _profile_load_rows(m, ps, pe: float) -> list:
+    """独立按逐段直线筋 Pe·u 与 r×F 生成手工等效节点荷载。"""
+    from model_spec_3d import NodalLoad3D
+
+    by_id = {e.id: e for e in m.elements}
+    nodes = {n.id: n for n in m.nodes}
+    edges = [by_id[eid] for eid in ps.elems]
+    chain = [edges[0].n1, edges[0].n2]
+    for e in edges[1:]:
+        if e.n1 == chain[-1]:
+            chain.append(e.n2)
+        elif e.n2 == chain[-1]:
+            chain.append(e.n1)
+        else:
+            raise ValueError("手工 oracle：ELEM 不是连续链")
+    acc: dict[int, list[float]] = {}
+
+    def add(nd: int, fv: tuple[float, float, float],
+            mv: tuple[float, float, float]) -> None:
+        v = acc.setdefault(nd, [0.0] * 6)
+        for i in range(3):
+            v[i] += fv[i]
+            v[i + 3] += mv[i]
+
+    def cross(a: tuple[float, float, float],
+              b: tuple[float, float, float]) -> tuple[float, float, float]:
+        return (a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0])
+
+    for k in range(len(chain) - 1):
+        p, q = nodes[chain[k]], nodes[chain[k + 1]]
+        p0 = (p.x, p.y, p.z + ps.profile[k])
+        p1 = (q.x, q.y, q.z + ps.profile[k + 1])
+        d = tuple(p1[i] - p0[i] for i in range(3))
+        length = math.sqrt(sum(v * v for v in d))
+        fv = tuple(pe * d[i] / length for i in range(3))
+        r0 = (0.0, 0.0, ps.profile[k])
+        r1 = (0.0, 0.0, ps.profile[k + 1])
+        add(chain[k], fv, cross(r0, fv))
+        add(chain[k + 1], tuple(-v for v in fv),
+            cross(r1, tuple(-v for v in fv)))
+    rows = []
+    for nd in sorted(acc):
+        for dof, val in enumerate(acc[nd], 1):
+            if abs(val) > 1e-12:
+                rows.append(NodalLoad3D(node=nd, dof=dof, value=val))
+    return rows
+
+
+def _manual_profile_model(model):
+    """把阶段 PROFILE 束替换为独立手算节点荷载，几何/阶段荷载不变。"""
+    from model_spec_3d import NodalLoad3D
+
+    m = model.model_copy(deep=True)
+    for st in m.stages:
+        acc: dict[tuple[int, int], float] = {}
+        for ld in st.loads:
+            key = (ld.node, ld.dof)
+            acc[key] = acc.get(key, 0.0) + ld.value
+        for ps in st.prestress:
+            if not ps.profile:
+                raise ValueError("手工 oracle 只接受显式 profile 束")
+            for ld in _profile_load_rows(m, ps, ps.P * ps.loss):
+                key = (ld.node, ld.dof)
+                acc[key] = acc.get(key, 0.0) + ld.value
+        st.prestress = []
+        st.loads = [NodalLoad3D(node=nd, dof=dof, value=val)
+                    for (nd, dof), val in sorted(acc.items())
+                    if abs(val) > 1e-12]
+    return m
+
+
+def _max_response_diff(a: dict, b: dict) -> tuple[float, float, float, float]:
+    da, db = a.get("final_disp", {}), b.get("final_disp", {})
+    keys = set(da) | set(db)
+    du = max((abs(da.get(k, 0.0) - db.get(k, 0.0)) for k in keys), default=0.0)
+    us = max((abs(da.get(k, 0.0)) for k in keys), default=0.0)
+    fa, fb = a.get("final_beam", {}), b.get("final_beam", {})
+    comps = ("N", "Vy", "Vz", "T", "My", "Mz")
+    fk = set(fa) | set(fb)
+    df = max((abs(fa.get(k, {}).get(c, 0.0) - fb.get(k, {}).get(c, 0.0))
+              for k in fk for c in comps), default=0.0)
+    fs = max((abs(fa.get(k, {}).get(c, 0.0)) for k in fk for c in comps),
+             default=0.0)
+    return du, us, df, fs
 
 
 # ---------------------------------------------------------------- 离线
@@ -287,6 +408,166 @@ def offline() -> None:
             check(f"3D STAGEEVOL 非法阶段 TIME 硬报错：{needle}",
                   needle in str(e), str(e)[:55])
 
+    # 逐跨归一化曲线线形 → 每跨逐节点 PROFILE（第 73 批）。
+    from tendon_geometry import LocalTendonProfile3D, parse_local_tendon_profile
+
+    p_spec = parse_local_tendon_profile(json.dumps(PARABOLIC_PROFILE))
+    p_alias = parse_local_tendon_profile(
+        {"profile": "parabola", "e0": -0.3, "e1": -0.1, "sag": -0.4})
+    check("线形 JSON 解析与 PARABOLA 别名归一",
+          isinstance(p_spec, LocalTendonProfile3D)
+          and p_alias is not None and p_spec.sample([0, 0.5, 1]) == p_alias.sample([0, 0.5, 1])
+          and abs(p_spec.max_abs_eccentricity() - 0.60625) < 1e-12,
+          str(p_spec.sample([0, 0.5, 1])))
+
+    m_prof = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
+        stage_tension_profile=PARABOLIC_PROFILE,
+        stage_tension_Ap_mm2=1400.0, stage_tension_fpk_MPa=1860.0)
+    dat_prof = m_prof.to_dat()
+    node_by_id = {n.id: n for n in m_prof.nodes}
+    elem_by_id = {e.id: e for e in m_prof.elements}
+    prof_ok = True
+    prof_len_ok = True
+    for st in m_prof.stages:
+        for ps in st.prestress:
+            if len(ps.profile) != len(ps.elems) + 1:
+                prof_len_ok = False
+            edges = [elem_by_id[eid] for eid in ps.elems]
+            chain_nodes = [edges[0].n1] + [e.n2 for e in edges]
+            x0 = node_by_id[chain_nodes[0]].x
+            x1 = node_by_id[chain_nodes[-1]].x
+            sv = [(node_by_id[nd].x - x0) / (x1 - x0) for nd in chain_nodes]
+            want = _expected_local_profile(PARABOLIC_PROFILE, sv)
+            if any(abs(a - b) > 1e-12 for a, b in zip(ps.profile, want)):
+                prof_ok = False
+    check("变高/曲线 PARABOLIC 每跨按梁节点采样为 PROFILE",
+          prof_len_ok and prof_ok
+          and all(ps.e == 0.0 and ps.s == 0.0 and ps.loss == LOSS
+                  for st in m_prof.stages for ps in st.prestress),
+          f"第一跨点数={len(m_prof.stages[0].prestress[0].profile)}")
+    ptokens = [t for k in (1, 2, 3) for t in prestress_tokens(dat_prof, k)]
+    check(".dat 曲线 profile 写 PROFILE= 且不混写 E/S",
+          len(ptokens) == 9
+          and all(":PROFILE=" in t and ":E=" not in t and ":S=" not in t
+                  for t in ptokens),
+          ptokens[0][:110] if ptokens else "")
+    from tendon_geometry import tables as tendon_tables
+
+    prof_refs = {(s.id, i + 1): {"Pe": ps.P * ps.loss}
+                 for s in m_prof.stages for i, ps in enumerate(s.prestress)}
+    prof_tabs = tendon_tables(m_prof.tendons, prof_refs, n_samples=5)
+    check("曲线 profile 模型校验通过、9 条 TendonDef 几何同源",
+          not validate_model_3d(m_prof)[0]
+          and len(m_prof.tendons) == 9
+          and all(t.profile == "PARABOLIC" and abs(t.z0 + 0.3) < 1e-12
+                  and abs(t.z1 + 0.1) < 1e-12 and abs(t.sag + 0.4) < 1e-12
+                  and t.arc_length(t.x1) > (t.x1 - t.x0)
+                  for t in m_prof.tendons),
+          str(validate_model_3d(m_prof)[0])[:60])
+    check("曲线 profile 的 9 条 TendonDef 可出几何/PSC 辅助表",
+          len(prof_tabs.get("tendon_psc_table", {}).get("rows", [])) == 9
+          and len(prof_tabs.get("tendon_geometry_table", {}).get("rows", [])) == 9,
+          f"PSC={len(prof_tabs.get('tendon_psc_table', {}).get('rows', []))} "
+          f"几何={len(prof_tabs.get('tendon_geometry_table', {}).get('rows', []))}")
+
+    m_poly = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_profile=POLYLINE_PROFILE)
+    ps_poly = m_poly.stages[0].prestress[0]
+    edges_p = [elem_by_id[eid] for eid in ps_poly.elems]
+    chain_p = [edges_p[0].n1] + [e.n2 for e in edges_p]
+    x0p = node_by_id[chain_p[0]].x
+    x1p = node_by_id[chain_p[-1]].x
+    sp = [(node_by_id[nd].x - x0p) / (x1p - x0p) for nd in chain_p]
+    want_p = _expected_local_profile(POLYLINE_PROFILE, sp)
+    check("POLYLINE 归一化控制点逐梁节点插值",
+          len(ps_poly.profile) == len(ps_poly.elems) + 1
+          and all(abs(a - b) < 1e-12 for a, b in zip(ps_poly.profile, want_p))
+          and any(abs(v) > 0.4 for v in ps_poly.profile)
+          and not validate_model_3d(m_poly)[0], str(ps_poly.profile[:4]))
+    check("POLYLINE .dat 写 PROFILE= 且 TendonDef 保留折线控制点",
+          all(":PROFILE=" in t and ":E=" not in t
+              for k in (1, 2, 3) for t in prestress_tokens(m_poly.to_dat(), k))
+          and m_poly.tendons[0].profile == "POLYLINE"
+          and len(m_poly.tendons[0].points) == 4
+          and m_poly.tendons[0].arc_length(m_poly.tendons[0].x1)
+          > (m_poly.tendons[0].x1 - m_poly.tendons[0].x0))
+
+    m_pref = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN,
+        stage_tension_loss_table=loss_tab,
+        stage_tension_profile=PARABOLIC_PROFILE)
+    dref = m_pref.to_dat()
+    check("PROFILE + LOSSREF 组合写 PROFILE= 与 LOSSREF=1",
+          "*PRESTRESS_LOSS" in dref
+          and all(":PROFILE=" in t and t.endswith(":LOSSREF=1")
+                  and ":LOSS=" not in t
+                  for k in (1, 2, 3) for t in prestress_tokens(dref, k))
+          and not validate_model_3d(m_pref)[0])
+    m_plife = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN,
+        stage_tension_profile=PARABOLIC_PROFILE,
+        stage_lifecycle=[{"stage": 4, "release": [[1, 1]]}])
+    check("PROFILE + 生命周期写 PRESTRESS_OFF 且校验通过",
+          "PRESTRESS_OFF=1:1" in m_plife.to_dat()
+          and not validate_model_3d(m_plife)[0],
+          str(validate_model_3d(m_plife)[0])[:60])
+    m_p_age = build_box_grillage_3d(
+        **BASE, stage_tension_kN=P_TOTAL_KN,
+        stage_tension_loss_table=age_tab,
+        stage_times_days=(7.0, 30.0, 100.0),
+        stage_tension_profile=POLYLINE_PROFILE)
+    check("PROFILE + STAGEEVOL 组合写 PROFILE/TIME/STAGEEVOL",
+          "FINAL=1 STAGEEVOL=1" in m_p_age.to_dat()
+          and all(f"TIME={v:g}" in m_p_age.to_dat()
+                  for v in (7.0, 30.0, 100.0))
+          and all(":PROFILE=" in t for k in (1, 2, 3)
+                  for t in prestress_tokens(m_p_age.to_dat(), k))
+          and not validate_model_3d(m_p_age)[0])
+
+    poly_one = {"profile": "POLYLINE", "points": [{"s": 0.0, "e": 0.0}]}
+    poly_bad_s = {"profile": "POLYLINE",
+                  "points": [{"s": 0.1, "e": 0.0}, {"s": 1.0, "e": 0.0}]}
+    poly_dup_s = {"profile": "POLYLINE",
+                  "points": [{"s": 0.0, "e": 0.0}, {"s": 0.5, "e": 0.0},
+                             {"s": 0.5, "e": 0.2}, {"s": 1.0, "e": 0.0}]}
+    poly_sag = {"profile": "POLYLINE", "sag": 1.0,
+                "points": [{"s": 0.0, "e": 0.0}, {"s": 1.0, "e": 0.0}]}
+    profile_bad = [
+        (dict(stage_tension_profile="{bad"), "JSON 解析失败"),
+        (dict(stage_tension_profile="[]"), "非空对象"),
+        (dict(stage_tension_profile={"profile": "PARABOLIC", "oops": 1}),
+         "存在未知键"),
+        (dict(stage_tension_profile={"profile": "ELLIPSE"}), "PARABOLIC"),
+        (dict(stage_tension_profile={"profile": "PARABOLIC",
+                                     "points": [{"s": 0, "e": 0},
+                                                {"s": 1, "e": 0}]}),
+         "不接受 points"),
+        (dict(stage_tension_profile=poly_one), "至少需要"),
+        (dict(stage_tension_profile=poly_bad_s), "从 0 开始"),
+        (dict(stage_tension_profile=poly_dup_s), "严格递增"),
+        (dict(stage_tension_profile=poly_sag), "不接受非零"),
+        (dict(stage_tension_profile=PARABOLIC_PROFILE,
+              stage_tension_e=-0.1), "互斥"),
+        (dict(stage_tension_profile=PARABOLIC_PROFILE,
+              stage_tension_s=-0.1), "互斥"),
+        (dict(stage_tension_profile={"profile": "PARABOLIC",
+                                     "e0": 1.0, "sag": 1.0}),
+         "超出截面半高"),
+        (dict(stage_tension_profile=PARABOLIC_PROFILE, staged=False),
+         "staged=True"),
+        (dict(stage_tension_profile=PARABOLIC_PROFILE,
+              stage_tension_kN=0.0), "stage_tension_kN > 0"),
+    ]
+    for extra, needle in profile_bad:
+        try:
+            build_box_grillage_3d(**{**BASE, "stage_tension_kN": P_TOTAL_KN,
+                                     **extra})
+            check(f"曲线钢束线形非法参数硬报错：{needle}", False, "静默通过了")
+        except ValueError as e:
+            check(f"曲线钢束线形非法参数硬报错：{needle}",
+                  needle in str(e), str(e)[:64])
+
     curved = build_box_grillage_3d(**BASE, stage_tension_kN=P_TOTAL_KN,
                                    stage_tension_s=S_M)
     check("曲线筋走关键字模式且写 S=",
@@ -331,6 +612,7 @@ def doc_chain() -> None:
           and d.get("stage_tension_e") == 0.0
           and d.get("stage_tension_loss") == 1.0
           and d.get("stage_tension_s") == 0.0
+          and d.get("stage_tension_profile_json") == ""
           and d.get("stage_tension_Ap_mm2") == 0.0
           and d.get("stage_tension_Ep_GPa") == 195.0
           and d.get("stage_tension_fpk_MPa") == 1860.0)
@@ -346,6 +628,7 @@ def doc_chain() -> None:
           all(k in keys(doc) for k in ("stage_tension_kN", "stage_tension_e",
                                        "stage_tension_loss", "stage_tension_s"))
           and "stage_loss_json" in keys(doc)
+          and "stage_tension_profile_json" in keys(doc)
           and all(k in keys(doc) for k in ("stage_tension_Ap_mm2",
                                            "stage_tension_Ep_GPa",
                                            "stage_tension_fpk_MPa")))
@@ -363,6 +646,62 @@ def doc_chain() -> None:
         stage_tension_loss=LOSS, stage_tension_s=0.0)
     check("ModelDoc.to_dat 与建造器同源",
           doc.to_dat() == direct.to_dat())
+
+    doc_prof = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
+    doc_prof.params.update(
+        staged=True, stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
+        stage_tension_e=0.0, stage_tension_s=0.0,
+        stage_tension_profile_json=json.dumps(PARABOLIC_PROFILE),
+        stage_tension_Ap_mm2=1400.0, stage_tension_Ep_GPa=200.0,
+        stage_tension_fpk_MPa=1860.0)
+    direct_prof = build_box_grillage_3d(
+        spans=SPANS, B=doc_prof.params["B"], h=doc_prof.params["h"],
+        tf=doc_prof.params["tf"], tw=doc_prof.params["tw"],
+        n_lines=doc_prof.params["n_lines"], panel=doc_prof.params["panel"],
+        q_deck=doc_prof.params["q"] * 1e3, staged=True,
+        lane_code="JTG_D60" if doc_prof.params["lane"] else "",
+        stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
+        stage_tension_profile=PARABOLIC_PROFILE,
+        stage_tension_Ap_mm2=1400.0, stage_tension_Ep_GPa=200.0,
+        stage_tension_fpk_MPa=1860.0)
+    check("ModelDoc 曲线线形 JSON validate 通过且与建造器 .dat 同源",
+          doc_prof.validate() == []
+          and doc_prof.to_dat() == direct_prof.to_dat()
+          and all(":PROFILE=" in t for k in (1, 2, 3)
+                  for t in prestress_tokens(doc_prof.to_dat(), k)),
+          "；".join(doc_prof.validate())[:70])
+    for raw, needle, label in [
+        ("{bad", "JSON 解析失败", "语法错误"),
+        (json.dumps({"profile": "PARABOLIC", "oops": 1}),
+         "存在未知键", "未知键"),
+        (json.dumps({"profile": "PARABOLIC", "e0": 2.0}),
+         "超出截面半高", "超截面"),
+    ]:
+        d_bad = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]),
+                         dimension="3d")
+        d_bad.params.update(
+            staged=True, stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
+            stage_tension_e=0.0, stage_tension_s=0.0,
+            stage_tension_profile_json=raw)
+        errs = d_bad.validate()
+        check(f"ModelDoc 曲线线形中文校验：{label}",
+              any(needle in e for e in errs), "；".join(errs)[:80])
+    d_conf_p = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]),
+                        dimension="3d")
+    d_conf_p.params.update(
+        staged=True, stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
+        stage_tension_e=E_M, stage_tension_profile_json=json.dumps(PARABOLIC_PROFILE))
+    check("ModelDoc 曲线线形与标量 e/s 互斥校验",
+          any("互斥" in e for e in d_conf_p.validate()),
+          "；".join(d_conf_p.validate())[:80])
+    d_zero_p = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]),
+                        dimension="3d")
+    d_zero_p.params.update(
+        staged=True, stage_tension_kN=0.0,
+        stage_tension_profile_json=json.dumps(PARABOLIC_PROFILE))
+    check("ModelDoc 曲线线形无张拉力被中文拦下",
+          any("逐跨张拉力" in e for e in d_zero_p.validate()),
+          "；".join(d_zero_p.validate())[:80])
 
     doc_psc = ModelDoc("beam_bridge", dict(DEFAULTS["grillage3d"]), dimension="3d")
     doc_psc.params.update(stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
@@ -530,6 +869,15 @@ def live() -> None:
         r3 = solve_3d(build_box_grillage_3d(
             **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_s=S_M),
             out_dir=OUT / "curved", dat_name="curved.dat")
+        m_pf = build_box_grillage_3d(
+            **BASE, stage_tension_kN=P_TOTAL_KN, stage_tension_loss=LOSS,
+            stage_tension_profile=PARABOLIC_PROFILE,
+            stage_tension_Ap_mm2=1400.0, stage_tension_fpk_MPa=1860.0)
+        m_pf_man = _manual_profile_model(m_pf)
+        r_pf = solve_3d(m_pf, out_dir=OUT / "profile",
+                        dat_name="profile.dat")
+        r_pf_man = solve_3d(m_pf_man, out_dir=OUT / "profile_manual",
+                            dat_name="profile_manual.dat")
     except Exception as e:                       # noqa: BLE001 - 要打印内核报错
         check("live 求解不抛异常", False, f"{type(e).__name__}: {str(e)[:180]}")
         return
@@ -573,6 +921,19 @@ def live() -> None:
     check("曲线筋不破坏轴压闭式解",
           all(abs(r3["final_beam"][(e, "i")]["N"] + P_LINE) < 1e-6 * P_LINE
               for e in lon))
+
+    # 逐节点 PROFILE：同一梁格直接求解 vs 独立手算节点荷载对拍。
+    du, us, df, fs = _max_response_diff(r_pf, r_pf_man)
+    check("PROFILE 曲线束 live 求解回传 9 束·Pe=P·loss",
+          len(r_pf.get("stage_prestress", {})) == 9
+          and all(abs(v["Pe"] - LOSS * P_LINE) < 1e-6
+                  for v in r_pf.get("stage_prestress", {}).values()),
+          str(r_pf.get("stage_prestress", {}).get((1, 1))))
+    check("真实 3D 梁格 PROFILE 与独立手算节点荷载一致",
+          us > 1e-9 and fs > 1e3
+          and du <= max(1e-9, 1e-7 * us)
+          and df <= max(1e-2, 1e-7 * fs),
+          f"Δu={du:.3e} (u0={us:.3e}) ΔF={df:.3e} (F0={fs:.3e})")
 
     # opt-in 分项损失表：3D 梁格每跨每线束走 LOSSREF=1，Pe 与闭环轴力同源。
     loss_tab = _loss3d()

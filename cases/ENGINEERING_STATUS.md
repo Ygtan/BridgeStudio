@@ -6015,3 +6015,50 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      仍是等效荷载法而非独立钢束单元或钢束—混凝土逐阶段协同；不自动判定
      承载力或裂缝。报告只消费已算出的结果，不重新求解、不自动给出承载力或
      裂缝合格判定，也不宣称与 Midas 逐值对拍。
+
+151. **【阶段 2 第七十三批：3D 梁格曲线钢束归一化 JSON 接入建造器、ModelDoc 与工作台（2026-12-20）】**
+
+     第七十二批把内核 `PROFILE` 和 `TendonDef.prestress_profile_kwargs()` 打通，
+     但三跨箱梁梁格建造器仍只能用统一端部偏心 `e` 与单一矢高 `s`，用户无法在
+     界面直接输入多点折线或自定义抛物线，也未获得逐跨逐节点采样与截面越界
+     校验。本批把用户输入到 `.dat`、几何审计与求解主链补齐。
+
+     `tendon_geometry.py` 新增 `LocalTendonPoint3D`、`LocalTendonProfile3D` 与
+     `parse_local_tendon_profile()`：以归一化跨内里程 `s∈[0,1]` 与相对梁形心
+     的竖向偏心 `e`（m，向上为正）描述一跨线形；`PARABOLIC` 使用
+     `e(s)=e0+(e1-e0)s+4sag·s(1-s)`，`POLYLINE` 由 `points:[{s,e}]` 线性连接，
+     要求 `s` 从 0 严格递增到 1；`sample()` 按梁节点里程采样，
+     `max_abs_eccentricity()` 计算端点/控制点及抛物线顶点（若在跨内）的真实
+     最大偏心，`to_tendon_def()` 生成用于清单/几何审计的同源 `TendonDef`。
+     解析严格拒绝未知键、错误段型、非有限值、点数不足、控制点乱序或端点未
+     覆盖 `[0,1]`，并给中文定位信息。
+
+     `grillage_3d.build_box_grillage_3d()` 新增 `stage_tension_profile`（JSON
+     字符串、字典或 `LocalTendonProfile3D`）。非空时要求 `staged=True`、
+     `stage_tension_kN>0` 且与标量 `stage_tension_e/stage_tension_s` 互斥，按
+     每跨实际梁节点 x 采样为 `Prestress3D.profile`，并检查全跨最大偏心不超过
+     `h/2`；每跨每条纵梁线生成对应 `TendonDef`（PARABOLIC/POLYLINE），PSC、
+     弧长和几何审计可自动消费。`.dat` 写出 `:PROFILE=...`，可与 `LOSS=`、
+     `LOSSREF=`、生命周期 `PRESTRESS_OFF/ON`、`STAGEEVOL=1` 组合；默认空时
+     逐字节保持旧位置/E/S 输出与 12 格默认 `.dat` 黄金哈希不变。
+
+     `ModelDoc.DEFAULTS/FIELDS["grillage3d"]` 新增默认空的
+     `stage_tension_profile_json` 文本控件（逐跨施工即显示，Streamlit 参数面板
+     经统一渲染获得入口）；`_grillage3d_tension_checks()` 对非法 JSON、未知键、
+     无张拉力、与标量 e/s 互斥、真实最大偏心超截面半高中文拦截；
+     `content_sha256` 与项目 JSON 自动保留该参数。
+
+     验证：`verify_stage_tension_3d.py` 由 145 扩至 **177/177**（归一化
+     PARABOLIC/POLYLINE 采样、全跨顶点偏心、`.dat` PROFILE、LOSSREF/生命周期/
+     STAGEEVOL 组合、20+ 非法参数、ModelDoc/控件/中文校验，以及真实 3D 梁格
+     `PROFILE` 与独立手算节点荷载位移/梁端六分量对拍）；
+     `cases/verify_tendon_geometry.py` 由 71 扩至 **77/77**（归一化线形对象
+     采样/极值/对象生成与负例）；`verify_capability_matrix.py` **427/427**
+     （§3 `grillage3d` 覆盖更新为 `22/23/0`）；`verify_model_doc.py` 56/56、
+     `cases/verify_workbench_ui.py` 83/83、`cases/verify_optin_reachability.py`
+     155/155 保持通过；默认 12 格 `.dat` 黄金哈希逐位不变。
+
+     边界：归一化线形按当前等截面箱梁梁格梁形心 z=0 解释，`e` 仅表示竖向
+     局部偏心；不提供独立横桥向偏位、真实钢束单元或钢束—混凝土逐阶段协同，
+     不自动判定承载力或裂缝。报告仍只消费已算结果，不重新求解、不自动给出
+     承载力或裂缝合格判定，也不宣称与 Midas 逐值对拍。

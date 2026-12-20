@@ -444,6 +444,78 @@ def main() -> int:
                        id="NF", x0=0.0, x1=20.0, sag=float("nan"), P=1e6),
                        "有限")))
 
+    # --- 3c. 3D 梁格归一化线形对象（第 73 批）--------------------------
+    from tendon_geometry import LocalTendonProfile3D, parse_local_tendon_profile
+
+    lp = parse_local_tendon_profile(
+        '{"profile":"parabola","e0":-0.3,"e1":-0.1,"sag":-0.4}')
+    checks.append(("归一化 PARABOLIC 采样与顶点极值",
+                   isinstance(lp, LocalTendonProfile3D)
+                   and _close_seq(lp.sample([0.0, 0.5, 1.0]),
+                                  [-0.3, -0.6, -0.1])
+                   and abs(lp.max_abs_eccentricity() - 0.60625) < 1e-12))
+    lp_poly = parse_local_tendon_profile({
+        "profile": "POLYLINE",
+        "points": [{"s": 0.0, "e": 0.1}, {"s": 0.3, "e": -0.6},
+                   {"s": 0.7, "e": 0.5}, {"s": 1.0, "e": -0.2}],
+    })
+    checks.append(("归一化 POLYLINE 分段插值与最大偏心",
+                   lp_poly is not None
+                   and _close_seq(lp_poly.sample([0.0, 0.15, 0.3, 0.5, 0.7, 1.0]),
+                                  [0.1, -0.25, -0.6, -0.05, 0.5, -0.2])
+                   and abs(lp_poly.max_abs_eccentricity() - 0.6) < 1e-12))
+    checks.append(("归一化线形空输入返回 None",
+                   parse_local_tendon_profile(None) is None
+                   and parse_local_tendon_profile("") is None
+                   and parse_local_tendon_profile("  ") is None))
+    td_lp = lp.to_tendon_def(
+        id="LP1", x0=10.0, x1=40.0, y=1.2, elems=[1, 2], P=1e6,
+        loss=0.9, loss_ref=0, Ap=0.0014, Ep=2.0e11, fpk=1.86e9,
+        stage=2, ordinal=3)
+    checks.append(("LocalTendonProfile3D 生成 PARABOLIC TendonDef",
+                   td_lp.profile == "PARABOLIC" and td_lp.x0 == 10.0
+                   and td_lp.x1 == 40.0 and td_lp.y == 1.2
+                   and abs(td_lp.z0 + 0.3) < 1e-12
+                   and abs(td_lp.z1 + 0.1) < 1e-12
+                   and abs(td_lp.sag + 0.4) < 1e-12
+                   and td_lp.stage == 2 and td_lp.ordinal == 3
+                   and td_lp.arc_length(td_lp.x1) > 30.0))
+    td_lpoly = lp_poly.to_tendon_def(
+        id="LP2", x0=10.0, x1=40.0, y=-2.0, elems=[3], P=8e5)
+    checks.append(("LocalTendonProfile3D 生成 POLYLINE TendonDef",
+                   td_lpoly.profile == "POLYLINE"
+                   and len(td_lpoly.points) == 4
+                   and abs(td_lpoly.points[0].x - 10.0) < 1e-12
+                   and abs(td_lpoly.points[-1].x - 40.0) < 1e-12
+                   and abs(td_lpoly.points[1].x - 19.0) < 1e-12
+                   and abs(td_lpoly.points[1].z + 0.6) < 1e-12
+                   and td_lpoly.y == -2.0
+                   and td_lpoly.arc_length(td_lpoly.x1) > 30.0))
+    loc_bad = [
+        ("{bad", "JSON 解析失败"), ("[]", "非空对象"), ("{}", "非空对象"),
+        ({"profile": "PARABOLIC", "oops": 1}, "存在未知键"),
+        ({"profile": "ELLIPSE"}, "PARABOLIC"),
+        ({"profile": "PARABOLIC", "e0": float("nan")}, "有限"),
+        ({"profile": "PARABOLIC",
+          "points": [{"s": 0.0, "e": 0.0}, {"s": 1.0, "e": 0.0}]},
+         "不接受 points"),
+        ({"profile": "POLYLINE", "points": [{"s": 0.0, "e": 0.0}]},
+         "至少需要"),
+        ({"profile": "POLYLINE",
+          "points": [{"s": 0.1, "e": 0.0}, {"s": 1.0, "e": 0.0}]},
+         "从 0 开始"),
+        ({"profile": "POLYLINE",
+          "points": [{"s": 0.0, "e": 0.0}, {"s": 0.5, "e": 0.0},
+                     {"s": 0.5, "e": 0.2}, {"s": 1.0, "e": 0.0}]},
+         "严格递增"),
+        ({"profile": "POLYLINE", "sag": 1.0,
+          "points": [{"s": 0.0, "e": 0.0}, {"s": 1.0, "e": 0.0}]},
+         "不接受非零"),
+    ]
+    checks.append(("归一化线形解析拒绝非法 JSON/段型/控制点",
+                   all(_raises(lambda v=v: parse_local_tendon_profile(v), msg)
+                       for v, msg in loc_bad)))
+
     # --- 4. PSC 辅助表 ----------------------------------------------------
     refs = {(1, 1): {"Pe": 9.0e5}, (1, 2): {"Pe": 9.0e5}}
     tabs = tg.tables([st, cv], refs, n_samples=5)

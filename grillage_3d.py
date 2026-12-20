@@ -146,6 +146,9 @@ def build_box_grillage_3d(
     # 系数，与 stage_tension_loss 互斥（后者必须保持 1.0）。默认 None 零污染。
     stage_tension_loss_table: PrestressLoss3D | dict | None = None,
     stage_tension_s: float = 0.0,       # 曲线筋矢高 m（0=直线筋）
+    # opt-in 逐跨归一化曲线线形（JSON/dict）：PARABOLIC 或 POLYLINE；
+    # 非空时每跨按梁节点采样为 Prestress3D.profile，并与标量 e/s 互斥。
+    stage_tension_profile: Any = None,
     stage_tension_Ap_mm2: float = 0.0,  # 单束面积 mm²（信息性，不写 .dat）
     stage_tension_Ep_GPa: float = 195.0,  # 单束 Ep GPa（信息性，不写 .dat）
     stage_tension_fpk_MPa: float = 1860.0,  # 单束 fpk MPa（信息性，不写 .dat）
@@ -175,6 +178,13 @@ def build_box_grillage_3d(
       0 = 直线筋）、``loss`` 是**总**损失系数，不是 JTG 3362 分项损失
        （分项走独立的 ``stage_tension_loss_table`` / ``*PRESTRESS_LOSS`` +
        ``LOSSREF=1``；两者互斥）；
+    * ``stage_tension_profile`` 为 opt-in 归一化线形 JSON/对象：
+      ``{"profile":"PARABOLIC","e0":...,"e1":...,"sag":...}`` 或
+      ``{"profile":"POLYLINE","points":[{"s":0,"e":...},...,
+      {"s":1,"e":...}]}``（``s`` 为 0..1 归一化跨内里程，``e`` 为
+      相对梁形心的竖向偏心 m、向上为正）。给出时每跨按该跨梁节点采样为
+      ``Prestress3D.profile``，与标量 ``e/s`` 互斥，截面半高检查覆盖线形
+      极值；默认 None 不写 ``PROFILE=``，既有 ``.dat`` 逐位不变；
     * ``stage_tension_Ap_mm2`` / ``stage_tension_Ep_GPa`` /
        ``stage_tension_fpk_MPa`` 只进 Python 侧的钢束几何与 PSC 辅助表及
        σpe≤0.75fpk / 伸长量信息，不写 ``.dat``；
@@ -239,6 +249,24 @@ def build_box_grillage_3d(
         raise ValueError("stage_tension_Ep_GPa 必须为正有限数")
     if not math.isfinite(stage_tension_fpk_MPa) or stage_tension_fpk_MPa <= 0.0:
         raise ValueError("stage_tension_fpk_MPa 必须为正有限数")
+    from tendon_geometry import parse_local_tendon_profile
+
+    profile_spec = parse_local_tendon_profile(stage_tension_profile)
+    if profile_spec is not None:
+        if not staged:
+            raise ValueError("3D 梁格曲线钢束线形要求 staged=True")
+        if stage_tension_kN <= 0.0:
+            raise ValueError(
+                "3D 梁格曲线钢束线形需要 stage_tension_kN > 0"
+                "（没有阶段束时不会应用）")
+        if abs(stage_tension_e) > 1e-15 or abs(stage_tension_s) > 1e-15:
+            raise ValueError(
+                "stage_tension_profile 与标量 stage_tension_e / "
+                "stage_tension_s 互斥；给出逐节点线形时标量应留 0")
+        max_abs = profile_spec.max_abs_eccentricity()
+        if max_abs > h / 2 + 1e-12 * max(1.0, h):
+            raise ValueError(
+                f"钢束线形最大偏心 |e|={max_abs:g} m 超出截面半高 {h/2:g} m")
     if stage_tension_kN > 0.0:
         if not staged:
             raise ValueError("3D 梁格逐跨张拉要求 staged=True")
@@ -429,6 +457,15 @@ def build_box_grillage_3d(
                 ap_m2 = stage_tension_Ap_mm2 * 1e-6
                 ep_pa = stage_tension_Ep_GPa * 1e9
                 fpk_pa = stage_tension_fpk_MPa * 1e6
+                prof_vals: list[float] = []
+                if profile_spec is not None:
+                    span_x = xs[i0:i1 + 1]
+                    span_len = span_x[-1] - span_x[0]
+                    if not span_len > 1e-12:
+                        raise ValueError(
+                            f"第 {k + 1} 跨长度必须大于 0 才能采样曲线钢束线形")
+                    s_nodes = [(x - span_x[0]) / span_len for x in span_x]
+                    prof_vals = profile_spec.sample(s_nodes)
                 for li in range(n_lines):
                     chain = [girder_id(li, i) for i in range(i0, i1)]
                     missing = [eid for eid in chain if eid not in act_set]
@@ -439,24 +476,37 @@ def build_box_grillage_3d(
                     loss_value = (1.0 if loss_table is not None
                                   else stage_tension_loss)
                     loss_ref = 1 if loss_table is not None else 0
-                    ps_list.append(Prestress3D(
-                        elems=chain,
-                        P=p_line,
-                        e=stage_tension_e,
-                        s=stage_tension_s,
-                        loss=loss_value,
-                        loss_ref=loss_ref,
-                        Ap=ap_m2,
-                        fpk=fpk_pa,
-                    ))
-                    tendon_defs.append(TendonDef(
-                        id=f"G{k + 1}-{li + 1}", stage=k + 1, ordinal=li + 1,
-                        x0=x_lo, x1=x_hi, y=float(ys[li]),
-                        z0=stage_tension_e, z1=stage_tension_e,
-                        sag=stage_tension_s, elems=chain, P=p_line,
-                        e=stage_tension_e, loss=loss_value,
-                        loss_ref=loss_ref, Ap=ap_m2, Ep=ep_pa, fpk=fpk_pa,
-                    ))
+                    if profile_spec is None:
+                        ps_list.append(Prestress3D(
+                            elems=chain,
+                            P=p_line,
+                            e=stage_tension_e,
+                            s=stage_tension_s,
+                            loss=loss_value,
+                            loss_ref=loss_ref,
+                            Ap=ap_m2,
+                            fpk=fpk_pa,
+                        ))
+                        tendon_defs.append(TendonDef(
+                            id=f"G{k + 1}-{li + 1}", stage=k + 1,
+                            ordinal=li + 1,
+                            x0=x_lo, x1=x_hi, y=float(ys[li]),
+                            z0=stage_tension_e, z1=stage_tension_e,
+                            sag=stage_tension_s, elems=chain, P=p_line,
+                            e=stage_tension_e, loss=loss_value,
+                            loss_ref=loss_ref, Ap=ap_m2, Ep=ep_pa, fpk=fpk_pa,
+                        ))
+                    else:
+                        ps_list.append(Prestress3D(
+                            elems=chain, P=p_line, profile=list(prof_vals),
+                            loss=loss_value, loss_ref=loss_ref,
+                            Ap=ap_m2, fpk=fpk_pa))
+                        tendon_defs.append(profile_spec.to_tendon_def(
+                            id=f"G{k + 1}-{li + 1}", stage=k + 1,
+                            ordinal=li + 1, x0=x_lo, x1=x_hi,
+                            y=float(ys[li]), elems=chain, P=p_line,
+                            loss=loss_value, loss_ref=loss_ref,
+                            Ap=ap_m2, Ep=ep_pa, fpk=fpk_pa))
             stages.append(Stage3D(
                 id=k + 1, activate=act, loads=loads_k, prestress=ps_list,
                 time=(stage_times[k] if stage_times is not None else 0.0)))

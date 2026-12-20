@@ -309,6 +309,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "stage_tension_e": 0.0,             # 端部偏心 m，形心上方为正
         "stage_tension_loss": 1.0,          # 总损失系数（非规范分项损失）
         "stage_tension_s": 0.0,             # 曲线筋矢高 m，0 = 直线筋
+        # opt-in 归一化曲线线形 JSON（PARABOLIC / POLYLINE）；默认空零污染。
+        "stage_tension_profile_json": "",
         # 信息性 PSC 参数：单束面积 / 弹模 / 抗拉强度标准值，不写 .dat。
         "stage_tension_Ap_mm2": 0.0,
         "stage_tension_Ep_GPa": 195.0,
@@ -738,6 +740,14 @@ FIELDS: dict[str, list[list[Field]]] = {
             {"key": "stage_tension_s", "label": "曲线筋矢高 s (m，0 = 直线筋)",
              "type": "float", "min": -2.0, "max": 2.0, "step": 0.05,
              "when": lambda p: p.get("staged")},
+            {"key": "stage_tension_profile_json",
+             "label": "曲线钢束线形 JSON（留空 = 用 e/s 标量）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "归一化跨内里程 s∈[0,1] 的 PARABOLIC（e0/e1/sag）或 "
+                     "POLYLINE（points:[{s,e}]）JSON；e 为相对梁形心竖向偏心 m、"
+                     "向上为正。每跨按梁节点采样为 PROFILE=，与标量 e/s 互斥；"
+                     "留空不写 PROFILE=，既有 .dat 逐位不变。"},
         ],
         [
             {"key": "stage_loss_json",
@@ -2005,6 +2015,7 @@ class ModelDoc:
             loss_table = PrestressLoss3D(**obj)
         lifecycle = parse_stage_lifecycle(
             str(p.get("stage_lifecycle_json") or ""))
+        raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
         return build_box_grillage_3d(
             spans=(float(p["sp1"]), float(p["sp2"]), float(p["sp1"])),
             B=float(p["B"]), h=float(p["h"]),
@@ -2019,6 +2030,7 @@ class ModelDoc:
             stage_tension_loss=float(p.get("stage_tension_loss") or 1.0),
             stage_tension_loss_table=loss_table,
             stage_tension_s=float(p.get("stage_tension_s") or 0.0),
+            stage_tension_profile=(raw_profile or None),
             stage_tension_Ap_mm2=float(p.get("stage_tension_Ap_mm2") or 0.0),
             stage_tension_Ep_GPa=(
                 195.0 if p.get("stage_tension_Ep_GPa") is None
@@ -2652,6 +2664,7 @@ class ModelDoc:
         p = self.params
         pt = float(p.get("stage_tension_kN") or 0.0)
         raw_loss = str(p.get("stage_loss_json") or "").strip()
+        raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
         raw_life = str(p.get("stage_lifecycle_json") or "").strip()
         if pt <= 0.0:
             early_errs: list[str] = []
@@ -2663,6 +2676,10 @@ class ModelDoc:
                 early_errs.append(
                     "填写 3D 梁格阶段束放张/激活 JSON 需要同时设置逐跨张拉力 > 0"
                     "（否则没有可引用的阶段束）")
+            if raw_profile:
+                early_errs.append(
+                    "填写 3D 梁格曲线钢束线形需要同时设置逐跨张拉力 > 0"
+                    "（否则没有可应用的阶段束）")
             return early_errs
         errs: list[str] = []
         if not p.get("staged"):
@@ -2716,6 +2733,28 @@ class ModelDoc:
                             PrestressLoss3D(**obj)
                         except Exception as e:           # noqa: BLE001
                             errs.append(f"分项损失参数不合法：{e}")
+        profile_obj = None
+        if raw_profile:
+            from tendon_geometry import parse_local_tendon_profile
+
+            try:
+                profile_obj = parse_local_tendon_profile(raw_profile)
+            except ValueError as e:
+                errs.append(str(e))
+            if profile_obj is not None:
+                e0 = float(p.get("stage_tension_e") or 0.0)
+                s0 = float(p.get("stage_tension_s") or 0.0)
+                if abs(e0) > 1e-15 or abs(s0) > 1e-15:
+                    errs.append(
+                        "曲线钢束线形 JSON 与标量钢束偏心/矢高互斥，"
+                        "请将 stage_tension_e 与 stage_tension_s 留 0")
+                h0 = float(p.get("h") or 0.0)
+                max_e = profile_obj.max_abs_eccentricity()
+                if (h0 > 0
+                        and max_e > h0 / 2 + 1e-12 * max(1.0, h0)):
+                    errs.append(
+                        f"曲线钢束线形最大偏心 |e|={max_e:g} m "
+                        f"超出截面半高 {h0 / 2:g} m")
         raw_times = str(p.get("stage_time_days") or "").strip()
         stage_times: list[float] = []
         if raw_times:
@@ -2762,7 +2801,7 @@ class ModelDoc:
                        for k in range(1, len(all_times))):
                     errs.append("启用 stage_evolve 时施工阶段 TIME 不能倒退")
         h = float(p.get("h") or 0.0)
-        if h > 0:
+        if h > 0 and profile_obj is None:
             e = float(p.get("stage_tension_e") or 0.0)
             if abs(e) > h / 2:
                 errs.append(

@@ -23,11 +23,13 @@
 """
 from __future__ import annotations
 
+import json
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 TOL = 1e-9
 DEFAULT_FPK = 1.86e9       # Pa，与 result_3d 的默认口径一致
@@ -545,6 +547,175 @@ class TendonDef(BaseModel):
             _r(float(kw["s"]), 3), loss,
             "候选仅作人工核对；需调用方显式构造 Prestress3D 才进入求解",
         ]
+
+
+class LocalTendonPoint3D(BaseModel):
+    """跨内归一化控制点：s∈[0,1]，e 为相对梁形心的竖向偏心 m（向上为正）。"""
+
+    model_config = ConfigDict(extra="forbid")
+    s: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    e: float = Field(allow_inf_nan=False)
+
+
+class LocalTendonProfile3D(BaseModel):
+    """3D 梁格逐跨曲线束的归一化线形（Python-only，不写 ``.dat``）。
+
+    ``PARABOLIC``：``e(s)=e0+(e1-e0)·s+4·sag·s(1-s)``，``sag`` 与
+    ``Prestress3D.s`` 同号（向上为正）；``POLYLINE``：由 ``points`` 的
+    ``(s,e)`` 控制点线性连接，``s`` 必须从 0 严格递增到 1。
+
+    该对象只描述一跨内重复使用的归一化线形；建造器按每跨端点和梁节点
+    实际里程采样成各跨逐节点 ``Prestress3D.profile``。它不修改模型、不写
+    文件，也不自行进入求解。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    profile: Literal["PARABOLIC", "POLYLINE"] = "PARABOLIC"
+    e0: float = Field(default=0.0, allow_inf_nan=False)
+    e1: float = Field(default=0.0, allow_inf_nan=False)
+    sag: float = Field(default=0.0, allow_inf_nan=False)
+    points: list[LocalTendonPoint3D] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_profile_name(cls, data: Any) -> Any:
+        if isinstance(data, Mapping):
+            obj = dict(data)
+            raw = obj.get("profile")
+            if isinstance(raw, str):
+                name = raw.strip().upper()
+                if name == "PARABOLA":
+                    name = "PARABOLIC"
+                obj["profile"] = name
+            return obj
+        return data
+
+    @model_validator(mode="after")
+    def _check_shape(self) -> "LocalTendonProfile3D":
+        if self.profile == "PARABOLIC":
+            if self.points:
+                raise ValueError(
+                    "PARABOLIC 线形不接受 points；折线请写 profile=POLYLINE")
+            return self
+        if len(self.points) < 2:
+            raise ValueError("POLYLINE 线形至少需要 2 个控制点")
+        if any(abs(float(v)) > TOL for v in (self.e0, self.e1, self.sag)):
+            raise ValueError(
+                "POLYLINE 线形由 points 定义，不接受非零 e0/e1/sag")
+        ss = [float(p.s) for p in self.points]
+        if any(b <= a for a, b in zip(ss, ss[1:])):
+            raise ValueError("POLYLINE 控制点 s 必须严格递增")
+        if abs(ss[0]) > TOL or abs(ss[-1] - 1.0) > TOL:
+            raise ValueError(
+                "POLYLINE 控制点 s 必须从 0 开始、到 1 结束（归一化跨内里程）")
+        return self
+
+    def sample(self, s_values: Sequence[float]) -> list[float]:
+        """按归一化跨内里程 ``s∈[0,1]`` 采样局部竖向偏心列表（m）。"""
+        vals: list[float] = []
+        for raw in s_values:
+            try:
+                s = float(raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"钢束线形采样里程不是数值：{raw!r}") from exc
+            if not math.isfinite(s) or s < -TOL or s > 1.0 + TOL:
+                raise ValueError(
+                    f"钢束线形采样里程 s={s:g} 超出归一化范围 [0,1]")
+            s = min(1.0, max(0.0, s))
+            if self.profile == "PARABOLIC":
+                vals.append(
+                    self.e0 + (self.e1 - self.e0) * s
+                    + 4.0 * self.sag * s * (1.0 - s))
+                continue
+            seg = 0
+            while (seg < len(self.points) - 2
+                   and s > self.points[seg + 1].s + TOL):
+                seg += 1
+            a, b = self.points[seg], self.points[seg + 1]
+            t = (s - a.s) / (b.s - a.s)
+            vals.append(a.e + (b.e - a.e) * min(1.0, max(0.0, t)))
+        return vals
+
+    def max_abs_eccentricity(self) -> float:
+        """跨内最大绝对局部偏心（m），供截面半高越界检查。"""
+        if self.profile == "POLYLINE":
+            return max(abs(float(p.e)) for p in self.points)
+        candidates = [abs(self.e0), abs(self.e1)]
+        if abs(self.sag) > 1e-15:
+            s_vertex = 0.5 + (self.e1 - self.e0) / (8.0 * self.sag)
+            if 0.0 < s_vertex < 1.0:
+                candidates.append(abs(self.sample([s_vertex])[0]))
+        return max(candidates)
+
+    def to_tendon_def(self, *, id: str, label: str = "",
+                      x0: float, x1: float, y: float = 0.0,
+                      elems: list[int], P: float, loss: float = 1.0,
+                      loss_ref: int = 0, Ap: float = 0.0,
+                      Ep: float = 1.95e11, fpk: float = 0.0,
+                      stage: int = 0, ordinal: int = 0) -> "TendonDef":
+        """生成用于清单/几何审计的全局 ``TendonDef``（不进入求解）。"""
+        common = dict(
+            id=id, label=label, x0=float(x0), x1=float(x1), y=float(y),
+            elems=list(elems), stage=int(stage), ordinal=int(ordinal),
+            P=float(P), e=float(self.e0), loss=float(loss),
+            loss_ref=int(loss_ref), Ap=float(Ap), Ep=float(Ep),
+            fpk=float(fpk),
+        )
+        if self.profile == "PARABOLIC":
+            return TendonDef(
+                profile="PARABOLIC", z0=float(self.e0), z1=float(self.e1),
+                sag=float(self.sag), **common)
+        pts = [TendonPoint3D(
+            x=float(x0) + float(p.s) * (float(x1) - float(x0)),
+            y=float(y), z=float(p.e)) for p in self.points]
+        poly_common = dict(common)
+        poly_common["e"] = float(pts[0].z)
+        return TendonDef(
+            profile="POLYLINE", z0=float(pts[0].z), z1=float(pts[-1].z),
+            sag=0.0, points=pts, **poly_common)
+
+
+def parse_local_tendon_profile(value: Any) -> LocalTendonProfile3D | None:
+    """解析 ``stage_tension_profile``（JSON 字符串、dict 或已建对象）。"""
+    if value is None:
+        return None
+    if isinstance(value, LocalTendonProfile3D):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"钢束线形 JSON 解析失败：{exc.msg}"
+                f"（第 {exc.lineno} 行第 {exc.colno} 列）") from exc
+    elif isinstance(value, Mapping):
+        data = dict(value)
+    else:
+        raise ValueError("钢束线形必须为 JSON 字符串或对象")
+    if not isinstance(data, Mapping) or not data:
+        raise ValueError("钢束线形 JSON 必须是非空对象")
+    try:
+        return LocalTendonProfile3D.model_validate(data)
+    except ValidationError as exc:
+        err = exc.errors()[0]
+        loc = ".".join(str(v) for v in err.get("loc", ()))
+        msg = str(err.get("msg", "无效")).removeprefix("Value error, ")
+        etype = str(err.get("type", ""))
+        if etype == "extra_forbidden":
+            msg = "存在未知键"
+        elif etype == "missing":
+            msg = "缺少必填字段"
+        elif etype == "literal_error":
+            msg = "profile 只支持 PARABOLIC 或 POLYLINE"
+        elif etype in ("finite_number", "float_parsing", "float_type"):
+            msg = "必须为有限数值"
+        elif etype in ("greater_than_equal", "less_than_equal"):
+            msg = "超出允许范围 [0,1]"
+        where = f"（{loc}）" if loc else ""
+        raise ValueError(f"钢束线形配置无效{where}：{msg}") from exc
 
 
 def apply_geometry_to_loss(tendon: TendonDef, loss: Any, *,
