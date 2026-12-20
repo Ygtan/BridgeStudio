@@ -440,7 +440,10 @@ def solve_live_state_influences(
     model, out_dir: str | Path, dat_name: str = "model_3d.dat",
     timeout: float = 120.0,
 ) -> dict:
-    """显式请求 FEM-Eigen 写出逐车道位置的 N/My/Vz 完整状态影响线。
+    """显式请求 FEM-Eigen 写出逐车道位置的六分量完整状态影响线。
+
+    新版内核输出 N/Vy/Vz/T/My/Mz；2D 与旧版 3D 文件仅含 N/My/Vz，解析器
+    均可读回，3D 命名作用组合要求六分量以免静默丢掉 Vy/T/Mz。
 
     该入口不改变默认 ``solve_3d`` 产物；支持线性三维成桥构型梁格中的一条或
     多条显式 ``*LANE_3D``，每条车道独立输出元数据与完整影响线。内核不自动把

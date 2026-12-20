@@ -181,8 +181,9 @@ def kernel_checks() -> None:
               and all(data.lanes[i].nodes == tuple(model.lanes[i].nodes)
                       for i in range(4)))
         expected_targets = 4 * len(model.elements) * 2
-        check("每条车道的每根梁单元两端均有 N/My/Vz 影响线",
-              len(data.targets) == expected_targets,
+        check("每条车道的每根梁单元两端均有 N/Vy/Vz/T/My/Mz 六分量影响线",
+              len(data.targets) == expected_targets
+              and all(t.has_full_forces for t in data.targets.values()),
               f"{len(data.targets)} = 4×{len(model.elements)}×2")
 
         max_abs: list[float] = []

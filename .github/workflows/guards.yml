@@ -197,10 +197,10 @@ jobs:
       - name: 8d6/9 2D 命名作用组合计算书四出口守卫（状态 ID / 系数依据 / JSON-DOCX-CSV 同源）
         run: python cases/verify_action_combination_report.py
 
-      - name: 8d7/9 3D 梁格显式多车道完整状态守卫（真实节点链 + 静力对拍；无内核时离线锚点）
+      - name: 8d7/9 3D 梁格显式多车道六分量完整状态守卫（真实节点链 + 静力对拍；无内核时离线锚点）
         run: python cases/verify_grillage_multilane.py
 
-      - name: 8d8/9 3D 命名作用组合与规则模板守卫（四类作用 + JTG 模板 + CLI 同源；无内核时离线锚点）
+      - name: 8d8/9 3D 命名作用六分量内力组合与规则模板守卫（四类作用 + JTG 模板 + CLI 同源；无内核时离线锚点）
         run: python cases/verify_action_combinations_3d.py
 
       - name: 8d9/9 3D 命名作用组合计算书四出口守卫（只读结果/状态 ID/四出口；无内核时合成锚点）

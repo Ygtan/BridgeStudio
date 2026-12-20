@@ -5668,3 +5668,48 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仅单阶段固定线性 2D/3D BEAM；3D 永久分量只收 `NodalLoad3D`；
      基础变位仍走支座沉降作用类别；不接多阶段/徐变/预应力/索/非线性，不自动
      判定承载力、裂缝或正常使用限值，也不宣称与 Midas 逐值对拍。
+
+142. **【阶段 2 第六十四批：3D 梁端六分量活载状态影响线与命名组合闭环（2026-12-20）】**
+
+     FEM-Eigen `fem_3d.hpp` 的 `LiveBeamStateInfluence3D` 新增 `Vy/T/Mz`，
+     `compute3DLiveBeamStateInfluences()` 将每车道每梁端影响线由
+     N/My/Vz 扩为 N/Vy/Vz/T/My/Mz 六分量；`example_3d_grillage.cpp` 的
+     `<stem>_live_state.txt` 目标行同步写出 `N/Vy/Vz/T/My/Mz`（旧三力字段
+     仍在，旧解析器可忽略新增字段）。`test_live_state_3d.cpp` 增加横向
+     lane（DOF=2）的 Vy/Mz 与绕梁轴扭矩 lane（DOF=4）的 T 单位荷载闭式
+     锚点，验证 Vy=-1、Mz=10、T=±1 与零无关分量。
+
+     BridgeStudio `live_state_concurrent.py` 的 `TargetInfluence` 增加可选
+     `Vy/T/Mz`、`has_full_forces` 与 `vector()`；`parse_live_state_text()`
+     保留六分量，兼容旧 3 分量文件，并显式拒绝只给部分 Vy/T/Mz 或向量
+     长度与车道位置数不一致。`_functional_spec()` / `_functional_plan()`
+     支持旧 3 元 (N,My,Vz) 与 6 元 (N,Vy,Vz,T,My,Mz) 泛函，同一调用混用
+     显式拒绝；`generate_linear_response_states()` 与
+     `generate_multilane_response_states()` 按泛函长度输出三力或六分量，
+     2D/旧 CLI 并发应力路径保持三力 + 线性应力旧口径。
+
+     `action_combinations_3d.py` 的 `_section_functionals()` 改为六分量内力
+     + N/My 正应力 + Vz 剪应力共 9 个 6 元泛函；`_effect_state()` 与
+     `_delta_from_base()` 要求并保留 N/Vy/Vz/T/My/Mz；
+     `solve_action_combinations_3d()` 对缺少 Vy/T/Mz 的旧内核影响线显式
+     拒绝并提示重新编译 `example_3d_grillage.exe`；`component_scope` 与
+     `action_combination_report.py` 的 3D 边界说明同步更新为六分量内力，
+     控制表/计算书仍只消费已算状态，不重新求解，不自动给出承载力或裂缝
+     合格判定。
+
+     验证：FEM-Eigen CTest `live_state_influences_3d` 与
+     `live_state_influences_2d` **2/2**；`live_state_3d` 锚点
+     `ALL PASS — live six-component state influences`。BridgeStudio
+     `cases/verify_action_combinations_3d.py` 离线 **20/20**、本机真跑
+     **31/31**（旧三力兼容、缺项/混用负例、六元泛函、过零/单位荷载锚点、
+     四作用直接静力解六分量逐项对拍、单车道 2×9×2=36 候选）；
+     `cases/verify_grillage_multilane.py` **17/17**；
+     `verify_live_state_concurrent.py` 21/21、2D 活载完整状态 10/10、多车道
+     并发 9/9、永久分量守卫 34/34、2D/3D 组合报告 12/12 与 14/14、组合 UI
+     21/21、3D 车辆响应 19/19 保持通过；能力矩阵新增六分量行后
+     **423/423**。
+
+     边界：T/Vy/Mz 仅作为梁端内力分量进入组合，未做弯扭组合应力、扭转
+     翘曲应力或规范设计验算；2D/旧三力文件继续可用，但 3D 命名作用组合
+     不静默降级为三力；仍是单阶段一次成桥固定线性 BEAM，不宣称与 Midas
+     移动荷载逐值对拍。

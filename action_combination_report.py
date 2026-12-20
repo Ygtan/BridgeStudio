@@ -39,7 +39,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "kind": "3d_action_combination",
         "boundaries": [
             "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
-            "3D 完整状态覆盖 N/My/Vz 及对应线性应力/剪力；扭曲/Vy/Mz 未纳入。",
+            "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ],
@@ -174,7 +174,11 @@ def action_combination_tables(
             "每个作用的状态均为同一工况下的完整目标响应向量（固定横向车辆状态 "
             "保留同一车头位置 x 的全部目标分量）；组合规则系数由 basis 说明。"
             if is_response else
-            "每个作用的状态均为同一工况下的完整 N/My/Vz 向量及线性应力分量；"
+            ("每个作用的状态均为同一工况下的完整 N/Vy/Vz/T/My/Mz 六分量梁端"
+             "内力及由 N/My/Vz 换算的线性应力分量；"
+             if data.get("schema") == ACTION_COMBINATION_SCHEMA_3D else
+             "每个作用的状态均为同一工况下的完整 N/My/Vz 向量及线性应力分量；")
+            +
             "活载 impact_mode=exclude 表示已逐车道去除冲击，供频遇/准永久组合使用；"
             "预计算车辆作用保留已算工况/分组与车头位置状态 ID，不补零未覆盖截面。"),
     }
@@ -246,8 +250,11 @@ def action_combination_tables(
                 break
         if truncated:
             break
+    force_label = ("N/Vy/Vz/T/My/Mz"
+                   if data.get("schema") == ACTION_COMBINATION_SCHEMA_3D
+                   else "N/My/Vz")
     note = ("每个最小值/最大值均来自同一完整状态；状态 ID 记录该控制状态下实际参与的"
-            "永久作用与各可变作用，禁止把不同状态的 N/My/Vz 边际极值拼成伪并发角点。"
+            f"永久作用与各可变作用，禁止把不同状态的 {force_label} 边际极值拼成伪并发角点。"
             "永久作用有利/不利系数在各控制状态下独立选择。")
     if truncated:
         note += f" 表格仅显示前 {max_control_rows} 行，完整结果见 JSON。"

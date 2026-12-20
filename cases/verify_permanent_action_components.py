@@ -381,18 +381,25 @@ def group_2d_fake() -> None:
 def _fake_3d(spec, out_dir, stem, timeout):
     del out_dir, stem, timeout
     secs = _beam_sections_3d(spec)
-    vals = {sec: {"N": 100.0, "My": 50.0, "Vz": 5.0} for sec in secs}
+    vals = {sec: {"N": 100.0, "Vy": 20.0, "Vz": 50.0, "T": 10.0,
+                  "My": 50.0, "Mz": 30.0} for sec in secs}
     loads = spec.stages[0].loads
     if any(abs(float(ld.value) + 1000.0) < 1e-9 for ld in loads):
         for sec in secs:
             vals[sec]["N"] -= 10.0
+            vals[sec]["Vy"] -= 4.0
             vals[sec]["My"] -= 20.0
-            vals[sec]["Vz"] -= 2.0
+            vals[sec]["Vz"] -= 20.0
+            vals[sec]["T"] -= 2.0
+            vals[sec]["Mz"] -= 6.0
     if any(abs(float(ld.value) + 500.0) < 1e-9 for ld in loads):
         for sec in secs:
             vals[sec]["N"] += 30.0
+            vals[sec]["Vy"] += 6.0
             vals[sec]["My"] += 40.0
-            vals[sec]["Vz"] += 4.0
+            vals[sec]["Vz"] += 40.0
+            vals[sec]["T"] += 3.0
+            vals[sec]["Mz"] += 12.0
     return {"final_beam": vals}
 
 
@@ -457,8 +464,12 @@ def group_3d_fake() -> None:
     check("3D 永久分量元数据、状态 ID 与逐分量组合一致",
           res.permanent_keys == ("G", "G_pav")
           and [x["key"] for x in res.data["permanent_components"]] == ["G", "G_pav"]
+          and {"N", "Vy", "Vz", "T", "My", "Mz"} <= set(env.components)
           and close(env.min_values["N"], 132.0) and close(env.max_values["N"], 138.0)
+          and close(env.min_values["Vy"], 24.4) and close(env.max_values["Vy"], 24.8)
           and close(env.min_values["My"], 83.0) and close(env.max_values["My"], 86.0)
+          and close(env.min_values["Mz"], 40.8) and close(env.max_values["Mz"], 41.4)
+          and close(env.min_values["T"], 12.2) and close(env.max_values["T"], 12.4)
           and close(verify_controlling_state(
               env, "My", "max",
               {"G": [res.permanent_states[sec][0]],
@@ -699,7 +710,8 @@ def group_real_kernels() -> None:
                       {"P": res.action_states["P"][sec]}),
                       (env.min_values if side == "min" else env.max_values)[c],
                       2e-6, 1e-3)
-                      for c in ("N", "My", "Vz") for side in ("min", "max")))
+                      for c in ("N", "Vy", "Vz", "T", "My", "Mz")
+                      for side in ("min", "max")))
 
 
 def main() -> int:

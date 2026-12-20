@@ -2,12 +2,14 @@
 
 适用范围：3D 线性成桥构型（``linear_elastic_final_stage_lane_model``）与
 2D 线性车道模型（``linear_elastic_2d_lane_model``）。内核文件给出每条车道、
-每根梁端在同一组位置单位集中力下的 N/My/Vz 影响线；3D 显式多车道还回显每条
-车道真实纵列节点链 ``nodes``，供核对横向位置未被横向分布系数替代。本模块按
-某个线性响应泛函选择同一组均布/集中荷载位置，再同时计算 N、My、Vz。对线性
+每根梁端在同一组位置单位集中力下的内力影响线：2D/旧文件为 N/My/Vz，3D
+六分量文件为 N/Vy/Vz/T/My/Mz；3D 显式多车道还回显每条车道真实纵列节点链
+``nodes``，供核对横向位置未被横向分布系数替代。本模块按某个线性响应泛函
+选择同一组均布/集中荷载位置，再同时计算全部可用分量。3 元泛函 (N, My, Vz)
+保持既有三力口径；6 元泛函按 (N, Vy, Vz, T, My, Mz) 同时输出六分量。对线性
 上下缘正应力和 signed Vz/AW，极值精确等于该车道模型的标量影响线包络；显式
 多车道联合按 lane_ids 在同一状态求和并乘调用方组系数，不把不同位置的
-My/Vz 边际极值拼角点，也不声称覆盖实际车轮轮位或非线性 von Mises 最值。
+边际极值拼角点，也不声称覆盖实际车轮轮位或非线性 von Mises 最值。
 """
 
 from __future__ import annotations
@@ -36,6 +38,10 @@ SOURCE = (
 
 class LiveStateError(ValueError):
     pass
+
+
+FORCE_KEYS_3 = ("N", "My", "Vz")
+FORCE_KEYS_6 = ("N", "Vy", "Vz", "T", "My", "Mz")
 
 
 def _vec(text: str) -> tuple[float, ...]:
@@ -77,6 +83,29 @@ class TargetInfluence:
     N: tuple[float, ...]
     My: tuple[float, ...]
     Vz: tuple[float, ...]
+    # 3D 六分量新格式可选；2D/旧 3D 文件缺省为空元组，保持三力兼容。
+    Vy: tuple[float, ...] = ()
+    T: tuple[float, ...] = ()
+    Mz: tuple[float, ...] = ()
+
+    @property
+    def has_full_forces(self) -> bool:
+        return bool(self.Vy) and bool(self.T) and bool(self.Mz)
+
+    def vector(self, name: str) -> tuple[float, ...]:
+        if name == "N":
+            return self.N
+        if name == "Vy":
+            return self.Vy
+        if name == "Vz":
+            return self.Vz
+        if name == "T":
+            return self.T
+        if name == "My":
+            return self.My
+        if name == "Mz":
+            return self.Mz
+        raise LiveStateError(f"未知内力分量：{name!r}")
 
 
 @dataclass(frozen=True)
@@ -158,9 +187,16 @@ def parse_live_state_text(text: str) -> LiveStateData:
             for x in tok[4:]:
                 if "=" not in x: raise LiveStateError(f"第 {no} 行字段非法：{x}")
                 k, v = x.split("=", 1); kv[k] = v
+            extra_force_keys = ("Vy", "T", "Mz")
+            present_extra = [k for k in extra_force_keys if k in kv]
+            if present_extra and len(present_extra) != len(extra_force_keys):
+                raise LiveStateError(
+                    f"第 {no} 行六分量影响线需同时给 Vy/T/Mz，当前仅 {present_extra}")
             try:
                 row = TargetInfluence(lidx, elem, tok[3], _vec(kv["N"]),
-                                      _vec(kv["My"]), _vec(kv["Vz"]))
+                                      _vec(kv["My"]), _vec(kv["Vz"]),
+                                      *(_vec(kv[k]) for k in extra_force_keys
+                                        if k in kv))
             except KeyError as exc: raise LiveStateError(f"第 {no} 行缺 {exc.args[0]}") from exc
             key = (lidx, elem, tok[3])
             if key in targets: raise LiveStateError(f"第 {no} 行 target {key} 重复")
@@ -180,6 +216,10 @@ def parse_live_state_text(text: str) -> LiveStateData:
         n = lanes[lidx].npos
         if not (len(row.N) == len(row.My) == len(row.Vz) == n):
             raise LiveStateError(f"target {(lidx, elem, end)} 向量长度与车道位置数不一致")
+        if row.has_full_forces and not (
+                len(row.Vy) == len(row.T) == len(row.Mz) == n):
+            raise LiveStateError(
+                f"target {(lidx, elem, end)} 六分量向量长度与车道位置数不一致")
     return LiveStateData(lanes=lanes, targets=targets, basis=basis)
 
 
@@ -239,44 +279,110 @@ def _select_lane_positions(phi: Sequence[float], lane: LaneInfluence,
     return active, pidx
 
 
+def _functional_spec(coeffs: Any, name: str
+                     ) -> tuple[tuple[float, ...], tuple[str, ...]]:
+    if isinstance(coeffs, (str, bytes)) or not isinstance(coeffs, Sequence):
+        raise LiveStateError(f"泛函 {name} 系数非法")
+    try:
+        vals = tuple(float(x) for x in coeffs)
+    except (TypeError, ValueError) as exc:
+        raise LiveStateError(f"泛函 {name} 系数非法") from exc
+    if not vals or not all(math.isfinite(v) for v in vals):
+        raise LiveStateError(f"泛函 {name} 系数非法")
+    if len(vals) == 3:
+        # 兼容旧 (N, My, Vz) 顺序，输出仍保持三力口径。
+        return vals, FORCE_KEYS_3
+    if len(vals) == 6:
+        return vals, FORCE_KEYS_6
+    raise LiveStateError(
+        f"泛函 {name} 系数长度只能为 3 (N,My,Vz) 或 6 (N,Vy,Vz,T,My,Mz)")
+
+
+def _functional_plan(
+    functionals: Mapping[str, Sequence[float]],
+) -> tuple[list[tuple[str, tuple[float, ...]]], tuple[str, ...]]:
+    if not isinstance(functionals, Mapping) or not functionals:
+        raise LiveStateError("functionals 必须是非空对象")
+    plan: list[tuple[str, tuple[float, ...]]] = []
+    force_keys: tuple[str, ...] | None = None
+    for name, coeffs in sorted(functionals.items()):
+        vals, keys = _functional_spec(coeffs, name)
+        if force_keys is None:
+            force_keys = keys
+        elif keys != force_keys:
+            raise LiveStateError("同一调用中泛函系数长度必须一致（3 元或 6 元）")
+        plan.append((name, vals))
+    assert force_keys is not None
+    return plan, force_keys
+
+
+def _target_vectors(inp: TargetInfluence, lane: LaneInfluence,
+                    force_keys: Sequence[str], label: str
+                    ) -> dict[str, tuple[float, ...]]:
+    vecs: dict[str, tuple[float, ...]] = {}
+    for key in force_keys:
+        vec = inp.vector(key)
+        if not vec:
+            raise LiveStateError(
+                f"{label} 缺少 {key} 分量影响线；请用支持六分量的 FEM-Eigen "
+                "example_3d_grillage.exe 重新生成")
+        if len(vec) != lane.npos:
+            raise LiveStateError(
+                f"{label} 的 {key} 向量长度 {len(vec)} 与车道位置数 "
+                f"{lane.npos} 不一致")
+        vecs[key] = vec
+    return vecs
+
+
+def _functional_values(vecs: Mapping[str, Sequence[float]],
+                       force_keys: Sequence[str], coeffs: Sequence[float],
+                       npos: int) -> list[float]:
+    return [sum(coeffs[j] * vecs[force_keys[j]][i]
+                for j in range(len(force_keys))) for i in range(npos)]
+
+
 def _lane_raw_components(inp: TargetInfluence, lane: LaneInfluence,
                          factor: float, active: Sequence[int],
-                         pidx: int) -> dict[str, float]:
+                         pidx: int, force_keys: Sequence[str] = FORCE_KEYS_3
+                         ) -> dict[str, float]:
+    vecs = _target_vectors(inp, lane, force_keys, f"E{inp.elem}.{inp.end}")
+
     def response(eta: Sequence[float]) -> float:
         qsum = sum(lane.q * eta[i] * lane.weights[i] for i in active)
         return factor * (qsum + lane.p * eta[pidx])
-    return {"N": response(inp.N), "My": response(inp.My), "Vz": response(inp.Vz)}
+    return {key: response(vecs[key]) for key in force_keys}
 
 
 def generate_linear_response_states(
     data: LiveStateData, elem: int, end: str,
-    functionals: Mapping[str, tuple[float, float, float]],
+    functionals: Mapping[str, Sequence[float]],
     *,
     include_impact: bool = True,
 ) -> list[EffectState]:
-    """为每条车道、每个线性泛函生成 ± 两种真实加载布置，并同时输出 N/My/Vz。
+    """为每条车道、每个线性泛函生成 ± 两种真实加载布置，并同时输出完整向量。
 
-    functional 系数顺序为 (N, My, Vz)。均布荷载加载在该泛函影响线同号区，
-    集中荷载放在泛函最不利位置；同一个 active/p 位置对 N/My/Vz 同时积分。
+    泛函支持两种系数顺序：3 元 ``(N, My, Vz)`` 输出兼容 N/My/Vz 三力；
+    6 元 ``(N, Vy, Vz, T, My, Mz)`` 输出六分量内力。均布荷载加载在该泛函
+    影响线同号区，集中荷载放在泛函最不利位置；同一个 active/p 位置对全部
+    分量同时积分。
 
     ``include_impact=False`` 只用于需要“汽车不计冲击”的频遇/准永久组合：
     从车道总系数中除掉 ``lane.impact``，其余横向/车道系数保持不变。
     """
+    plan, force_keys = _functional_plan(functionals)
     out: list[EffectState] = []
     for (lidx, eid, pend), inp in sorted(data.targets.items()):
         if eid != elem or pend != end:
             continue
         lane = data.lanes[lidx]
         factor = _effective_lane_factor(lane, lidx, include_impact)
-        for name, coeffs in sorted(functionals.items()):
-            if len(coeffs) != 3 or not all(math.isfinite(float(x)) for x in coeffs):
-                raise LiveStateError(f"泛函 {name} 系数非法")
-            a, b, c = map(float, coeffs)
-            phi = [a * inp.N[i] + b * inp.My[i] + c * inp.Vz[i]
-                   for i in range(lane.npos)]
+        vecs = _target_vectors(inp, lane, force_keys, f"E{elem}.{end}")
+        for name, coeffs in plan:
+            phi = _functional_values(vecs, force_keys, coeffs, lane.npos)
             for side in ("max", "min"):
                 active, pidx = _select_lane_positions(phi, lane, side)
-                raw = _lane_raw_components(inp, lane, factor, active, pidx)
+                raw = _lane_raw_components(
+                    inp, lane, factor, active, pidx, force_keys)
                 out.append(EffectState(
                     f"L{lidx}:E{elem}:{end}:{name}:{side}", raw))
     if not out:
@@ -286,7 +392,7 @@ def generate_linear_response_states(
 
 def generate_multilane_response_states(
     data: LiveStateData, elem: int, end: str,
-    functionals: Mapping[str, tuple[float, float, float]],
+    functionals: Mapping[str, Sequence[float]],
     *,
     lane_ids: Sequence[int] | None = None,
     lane_group_factor: float = 1.0,
@@ -296,7 +402,7 @@ def generate_multilane_response_states(
 
     对一个线性响应泛函，每条被选车道的均布荷载放在该车道自身影响线同号区，
     集中荷载放在该车道自身最不利位置；各车道在同一“联合状态”中同时加载，
-    再把 N/My/Vz 向量求和并乘 ``lane_group_factor``。因此泛函极值严格等于
+    再把完整内力向量求和并乘 ``lane_group_factor``。因此泛函极值严格等于
     各车道独立泛函极值之和（各车道 P 位置可不同），不是单车道包络的外包。
 
     ``lane_group_factor`` 由调用方显式给（例如多车道横向折减/偏载的组合
@@ -318,25 +424,25 @@ def generate_multilane_response_states(
     if not math.isfinite(group) or group <= 0.0:
         raise LiveStateError("lane_group_factor 必须为正有限数")
 
+    plan, force_keys = _functional_plan(functionals)
     out: list[EffectState] = []
     tag = "ML[" + ",".join(str(i) for i in ids) + "]"
-    for name, coeffs in sorted(functionals.items()):
-        if len(coeffs) != 3 or not all(math.isfinite(float(x)) for x in coeffs):
-            raise LiveStateError(f"泛函 {name} 系数非法")
-        a, b, c = map(float, coeffs)
+    for name, coeffs in plan:
         for side in ("max", "min"):
-            total = {"N": 0.0, "My": 0.0, "Vz": 0.0}
+            total = {key: 0.0 for key in force_keys}
             for lidx in ids:
                 inp = data.targets.get((lidx, elem, end))
                 if inp is None:
                     raise LiveStateError(
                         f"车道 {lidx} 缺少单元 {elem}·{end} 的完整状态影响线")
                 lane = data.lanes[lidx]
-                phi = [a * inp.N[i] + b * inp.My[i] + c * inp.Vz[i]
-                       for i in range(lane.npos)]
+                vecs = _target_vectors(
+                    inp, lane, force_keys, f"车道 {lidx}·E{elem}.{end}")
+                phi = _functional_values(vecs, force_keys, coeffs, lane.npos)
                 active, pidx = _select_lane_positions(phi, lane, side)
                 factor = _effective_lane_factor(lane, lidx, include_impact)
-                raw = _lane_raw_components(inp, lane, factor, active, pidx)
+                raw = _lane_raw_components(
+                    inp, lane, factor, active, pidx, force_keys)
                 for comp in total:
                     total[comp] += raw[comp]
             raw_total = {k: v * group for k, v in total.items()}

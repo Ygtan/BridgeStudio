@@ -332,6 +332,80 @@ def offline_checks() -> None:
               base, actions, [project_rule], rule_template=tmpl_all),
               "只能给 rules 或 rule_template"))
 
+    print("[5b] 3D 六分量活载状态影响线解析与候选状态")
+    six_sample = "\n".join([
+        "live state influence",
+        "schema=bridgestudio.live_state_influence",
+        "schema_version=1",
+        "basis=linear_elastic_final_stage_lane_model",
+        "lane_count=1",
+        "L0 npos=2 q=-1000 p=-5000 impact=1.2 reduction=1 lane_count=1 "
+        "eccentricity=1 factor=1.2 weights=5,5 nodes=1,2",
+        "T 0 E1 i N=0,1 Vy=2,3 Vz=4,5 T=6,7 My=8,9 Mz=10,11",
+        "end",
+    ])
+    old_sample = "\n".join([
+        "live state influence",
+        "schema=bridgestudio.live_state_influence",
+        "schema_version=1",
+        "basis=linear_elastic_final_stage_lane_model",
+        "lane_count=1",
+        "L0 npos=2 q=-1000 p=-5000 impact=1.2 reduction=1 lane_count=1 "
+        "eccentricity=1 factor=1.2 weights=5,5 nodes=1,2",
+        "T 0 E1 i N=0,1 My=8,9 Vz=4,5",
+        "end",
+    ])
+    six = LSC.parse_live_state_text(six_sample)
+    old = LSC.parse_live_state_text(old_sample)
+    inp6 = six.targets[(0, 1, "i")]
+    inp3 = old.targets[(0, 1, "i")]
+    check("六分量影响线解析保留 N/Vy/Vz/T/My/Mz 且旧三力文件兼容",
+          inp6.has_full_forces and inp6.Vy == (2.0, 3.0)
+          and inp6.T == (6.0, 7.0) and inp6.Mz == (10.0, 11.0)
+          and not inp3.has_full_forces and inp3.Vy == () and inp3.T == ()
+          and inp3.vector("My") == (8.0, 9.0))
+    bad_partial = six_sample.replace(" Vy=2,3 Vz=4,5 T=6,7 My=8,9 Mz=10,11",
+                                     " Vy=2,3 Vz=4,5 My=8,9")
+    bad_len = six_sample.replace("Vy=2,3", "Vy=2,3,4")
+    check("六分量影响线缺项(T/Mz)或向量长度不一致显式拒绝",
+          raises(lambda: LSC.parse_live_state_text(bad_partial), "Vy/T/Mz")
+          and raises(lambda: LSC.parse_live_state_text(bad_len), "六分量向量长度"))
+
+    sec_obj = A3._section_for_elem(base, 1)
+    funcs = A3._section_functionals(sec_obj)
+    func3 = {"My": (0.0, 1.0, 0.0)}
+    func6 = {"My": (0.0, 0.0, 0.0, 0.0, 1.0, 0.0)}
+    states6 = LSC.generate_linear_response_states(six, 1, "i", func6)
+    states3 = LSC.generate_linear_response_states(six, 1, "i", func3)
+    s6 = next(s for s in states6 if s.state_id.endswith(":My:max"))
+    s3 = next(s for s in states3 if s.state_id.endswith(":My:max"))
+    check("六元泛函输出六分量，三元泛函保持 N/My/Vz 且 My 同值",
+          set(funcs) >= {"N", "Vy", "Vz", "T", "My", "Mz"}
+          and all(len(funcs[k]) == 6 for k in ("N", "Vy", "Vz", "T", "My", "Mz"))
+          and set(s6.components) == {"N", "Vy", "Vz", "T", "My", "Mz"}
+          and set(s3.components) == {"N", "My", "Vz"}
+          and close(s6.components["My"], s3.components["My"], 1e-12, 1e-12))
+    check("混合 3/6 元泛函与旧三力文件请求六分量均显式拒绝",
+          raises(lambda: LSC.generate_linear_response_states(
+              six, 1, "i", {"My": (0.0, 1.0, 0.0), "T": (0.0, 0.0, 0.0, 1.0, 0.0, 0.0)}),
+              "长度必须一致")
+          and raises(lambda: LSC.generate_linear_response_states(old, 1, "i", func6),
+                     "缺少 Vy"))
+
+    raw6 = {"N": 1.0, "Vy": 2.0, "Vz": 3.0, "T": 4.0, "My": 5.0, "Mz": 6.0}
+    st6 = A3._effect_state(sec_obj, raw6, "raw6")
+    check("3D 六分量状态换算保留 Vy/T/Mz 且差值与状态缺项显式拒绝",
+          {"N", "Vy", "Vz", "T", "My", "Mz"} <= set(st6.components)
+          and close(st6.components["Vy"], 2.0)
+          and close(st6.components["T"], 4.0) and close(st6.components["Mz"], 6.0)
+          and raises(lambda: A3._effect_state(
+              sec_obj, {k: v for k, v in raw6.items() if k != "T"}, "bad"),
+              "N/Vy/Vz/T/My/Mz")
+          and raises(lambda: A3._delta_from_base(
+              {"final_beam": {(1, "i"): {"N": 0.0, "My": 0.0, "Vz": 0.0}}},
+              {"final_beam": {(1, "i"): {"N": 0.0, "My": 0.0, "Vz": 0.0}}},
+              (1, "i")), "六分量"))
+
 
 def _with_temperature(base):
     m = copy.deepcopy(base)
@@ -393,6 +467,7 @@ def kernel_checks() -> None:
               and doc.get("basis") == A3.ACTION_BASIS
               and doc.get("concurrent_states") is True
               and doc.get("marginal_component_corners") is False
+              and doc.get("component_scope") == ["N", "Vy", "Vz", "T", "My", "Mz"]
               and len(result.envelopes) == 2 * len(model.elements)
               and len(doc.get("sections", {})) == len(result.envelopes),
               f"{len(result.envelopes)} 梁端")
@@ -409,7 +484,7 @@ def kernel_checks() -> None:
         comps_ok = True
         for sec, sec_envs in result.envelopes.items():
             real = A3._section_for_elem(model, int(sec[0]))
-            want = {"N", "My", "Vz"}
+            want = {"N", "Vy", "Vz", "T", "My", "Mz"}
             if float(real.WT) > 0.0 or float(real.WB) > 0.0:
                 want |= {"sigma_top_pa", "sigma_bot_pa"}
             else:
@@ -417,7 +492,7 @@ def kernel_checks() -> None:
             if float(real.AW) > 0.0:
                 want.add("signed_shear_pa")
             comps_ok &= all(set(env.components) == want for env in sec_envs.values())
-        check("每个梁端按自身截面属性生成一致的 N/My/Vz 与应力分量", comps_ok)
+        check("每个梁端按自身截面属性生成一致的六分量内力与应力分量", comps_ok)
 
         keys = [a.key for a in actions]
         all_verify = True
@@ -431,7 +506,7 @@ def kernel_checks() -> None:
                             verify_controlling_state(env, comp, side, p_states, v_states)
                         except Exception:
                             all_verify = False
-        check("每个控制状态的 G/T/S/L/Q 状态 ID 可独立回算全部 6 分量", all_verify)
+        check("每个控制状态的 G/T/S/L/Q 状态 ID 可独立回算全部内力/应力分量", all_verify)
 
         s_dat = tmp / "actions" / "S" / "case_0" / "S_0.dat"
         s_lines = s_dat.read_text(encoding="utf-8").splitlines() if s_dat.is_file() else []
@@ -461,7 +536,8 @@ def kernel_checks() -> None:
                      if s.state_id.endswith(":My:max"))
             exp = {c: (1.2 * g.components[c] + 0.8 * t.components[c]
                        + 0.5 * s.components[c] + 1.0 * l.components[c]
-                       + 1.4 * q.components[c]) for c in ("N", "My", "Vz")}
+                       + 1.4 * q.components[c])
+                   for c in ("N", "Vy", "Vz", "T", "My", "Mz")}
             score = max(abs(v) for v in exp.values())
             if chosen is None or score > chosen[0]:
                 chosen = (score, sec, exp, q.state_id)
@@ -501,9 +577,7 @@ def kernel_checks() -> None:
         solved = fem_eigen_3d.solve_3d(direct, tmp / "direct", dat_name="direct.dat")
         got = solved["final_beam"][sec]
         check("四类作用按规则系数的完整状态 = 同时施加的 3D 直接静力解",
-              close(got["N"], expected["N"])
-              and close(got["My"], expected["My"])
-              and close(got["Vz"], expected["Vz"]),
+              all(close(got[c], expected[c]) for c in expected),
               f"{sec} Q={q_state_id}")
 
         # 冲击排除 + 单车道路径：状态 ID 必须保留真实车道，且无冲击结果一致。
@@ -524,7 +598,7 @@ def kernel_checks() -> None:
         check("impact_mode=exclude + per-lane 候选保留 L0/L1 状态且与完整影响线一致",
               meta_x["load_layout"] == "per_lane_candidates"
               and meta_x["impact_mode"] == "exclude"
-              and len(q_states) == 2 * 6 * 2
+              and len(q_states) == 2 * 9 * 2
               and any(s.state_id.startswith("L1:") for s in q_states)
               and close(l0.components["My"], single_l0.components["My"], 1e-10, 1e-10))
 
@@ -573,7 +647,7 @@ def kernel_checks() -> None:
               and len(cli_doc.get("sections", {})) == len(result.envelopes)
               and cli_doc.get("rule_details", [{}])[0].get("basis") == "验证用显式系数"
               and same_env,
-              f"{key_sec} 6 分量 min/max/state ID")
+              f"{key_sec} 六分量内力+应力 min/max/state ID")
 
         jtg_actions = [A3.LiveLoadAction3D("Q", impact_mode="include")]
         jtg_template = {

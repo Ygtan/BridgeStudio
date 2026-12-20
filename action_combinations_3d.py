@@ -2,8 +2,8 @@
 
 把“一次成桥的 3D 线性 BEAM 基准 + 永久作用”与命名温度折线、支座沉降、
 附加节点荷载和显式线车道活载分别求解，利用线弹性叠加隔离每个可变作用，
-再交给 ``load_combination.combine_rules`` 在 ``N / My / Vz`` 及由同一截面
-换算的线性应力分量上做完整状态组合。
+再交给 ``load_combination.combine_rules`` 在 ``N / Vy / Vz / T / My / Mz``
+六分量梁端内力及由 N/My/Vz 换算的线性应力分量上做完整状态组合。
 
 边界：当前只支持恰好一个一次成桥阶段、全部单元激活的线性 BEAM 模型；
 不含多阶段时变/徐变/收缩/预应力/索张拉、CABLE/STRUT、K0 或非线性路径。
@@ -262,37 +262,42 @@ def _section_values(section: Any) -> tuple[float, float, float, float]:
     return A, WT, WB, AW
 
 
-def _section_functionals(section: Any) -> dict[str, tuple[float, float, float]]:
-    """影响线法生成候选状态所需的线性泛函（N, My, Vz 顺序）。"""
+def _section_functionals(section: Any) -> dict[str, tuple[float, ...]]:
+    """影响线法生成候选状态所需的线性泛函（N,Vy,Vz,T,My,Mz 顺序）。"""
     A, WT, WB, AW = _section_values(section)
-    out: dict[str, tuple[float, float, float]] = {
-        "N": (1.0, 0.0, 0.0),
-        "My": (0.0, 1.0, 0.0),
-        "Vz": (0.0, 0.0, 1.0),
+    out: dict[str, tuple[float, ...]] = {
+        "N": (1.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        "Vy": (0.0, 1.0, 0.0, 0.0, 0.0, 0.0),
+        "Vz": (0.0, 0.0, 1.0, 0.0, 0.0, 0.0),
+        "T": (0.0, 0.0, 0.0, 1.0, 0.0, 0.0),
+        "My": (0.0, 0.0, 0.0, 0.0, 1.0, 0.0),
+        "Mz": (0.0, 0.0, 0.0, 0.0, 0.0, 1.0),
     }
     if WT > 0.0 or WB > 0.0:
         wt = WT if WT > 0.0 else WB
         wb = WB if WB > 0.0 else WT
-        out["sigma_top"] = (1.0 / A, -1.0 / wt, 0.0)
-        out["sigma_bot"] = (1.0 / A, 1.0 / wb, 0.0)
+        out["sigma_top"] = (1.0 / A, 0.0, 0.0, 0.0, -1.0 / wt, 0.0)
+        out["sigma_bot"] = (1.0 / A, 0.0, 0.0, 0.0, 1.0 / wb, 0.0)
     else:
-        out["sigma_axial"] = (1.0 / A, 0.0, 0.0)
+        out["sigma_axial"] = (1.0 / A, 0.0, 0.0, 0.0, 0.0, 0.0)
     if AW > 0.0:
-        out["signed_shear"] = (0.0, 0.0, 1.0 / AW)
+        out["signed_shear"] = (0.0, 0.0, 1.0 / AW, 0.0, 0.0, 0.0)
     return out
 
 
 def _effect_state(section: Any, raw: Mapping[str, float], state_id: str) -> EffectState:
     A, WT, WB, AW = _section_values(section)
+    force_keys = ("N", "Vy", "Vz", "T", "My", "Mz")
     try:
-        N = float(raw["N"])
-        My = float(raw["My"])
-        Vz = float(raw["Vz"])
+        forces = {k: float(raw[k]) for k in force_keys}
     except (KeyError, TypeError, ValueError) as exc:
-        raise ActionCombination3DError(f"状态 {state_id} 缺 N/My/Vz 完整向量") from exc
-    if not all(math.isfinite(v) for v in (N, My, Vz)):
-        raise ActionCombination3DError(f"状态 {state_id} 的 N/My/Vz 含非有限值")
-    comps: dict[str, float] = {"N": N, "My": My, "Vz": Vz}
+        raise ActionCombination3DError(
+            f"状态 {state_id} 缺 N/Vy/Vz/T/My/Mz 六分量完整向量") from exc
+    if not all(math.isfinite(v) for v in forces.values()):
+        raise ActionCombination3DError(
+            f"状态 {state_id} 的 N/Vy/Vz/T/My/Mz 含非有限值")
+    N, Vz, My = forces["N"], forces["Vz"], forces["My"]
+    comps: dict[str, float] = dict(forces)
     if WT > 0.0 or WB > 0.0:
         wt = WT if WT > 0.0 else WB
         wb = WB if WB > 0.0 else WT
@@ -413,10 +418,11 @@ def _delta_from_base(base_res: Any, variant_res: Any,
     a = base_beam[section]
     b = var_beam[section]
     try:
-        return {c: float(b[c]) - float(a[c]) for c in ("N", "My", "Vz")}
+        return {c: float(b[c]) - float(a[c])
+                for c in ("N", "Vy", "Vz", "T", "My", "Mz")}
     except (KeyError, TypeError, ValueError) as exc:
         raise ActionCombination3DError(
-            f"截面 {section} 的成桥态梁端结果缺 N/My/Vz") from exc
+            f"截面 {section} 的成桥态梁端结果缺 N/Vy/Vz/T/My/Mz 六分量") from exc
 
 
 def _apply_settlement_deltas(spec: Any,
@@ -1085,7 +1091,7 @@ def combine_vehicle_response_actions_3d(
     """组合 3D 固定横向车辆多目标响应与永久/温度/沉降/附加荷载作用。
 
     该入口处理的是**车行道面响应目标**（任意节点/DOF 分量），不是梁端
-    N/My/Vz；永久作用与静态变体在相同 ``component_map`` 的目标节点/DOF 上
+    六分量内力；永久作用与静态变体在相同 ``component_map`` 的目标节点/DOF 上
     读取位移（或转动）响应并取变体差值，车辆作用直接消费已算出的
     ``state_scan``。一个控制状态覆盖全部目标分量，绝不把不同车头位置的
     目标极值拼成伪并发状态。
@@ -1107,7 +1113,7 @@ def combine_vehicle_response_actions_3d(
         if isinstance(a, LiveLoadAction3D):
             raise ActionCombination3DError(
                 "combine_vehicle_response_actions_3d 处理目标节点/DOF 响应；"
-                "LiveLoadAction3D 只用于梁端 N/My/Vz 组合，请把已算 vehicle "
+                "LiveLoadAction3D 只用于梁端六分量内力组合，请把已算 vehicle "
                 "state_scan 包装为 VehicleScanAction3D")
         if not isinstance(a, (VehicleScanAction3D, TemperatureAction3D,
                               SettlementAction3D, LoadDeltaAction3D)):
@@ -1432,6 +1438,13 @@ def solve_action_combinations_3d(
             live_res = solve_live_state_influences(
                 spec, action_dir, dat_name=f"{key}.dat", timeout=timeout)
             data = live_res["data"]
+            missing_full = [
+                tkey for tkey, inp in sorted(data.targets.items())
+                if not inp.has_full_forces]
+            if not data.targets or missing_full:
+                raise ActionCombination3DError(
+                    "3D 活载完整状态影响线缺少 Vy/T/Mz 六分量；请重新编译/"
+                    "更新 FEM-Eigen example_3d_grillage.exe 后再运行六分量组合")
             for sec in sections:
                 eid, end = sec
                 sec_obj = section_obj[int(eid)]
@@ -1562,10 +1575,10 @@ def solve_action_combinations_3d(
         "permanent_components": permanent_meta,
         "rules": [r.key for r in rules],
         "rule_details": [_rule_dict(r) for r in rules],
-        "component_scope": ["N", "My", "Vz"],
+        "component_scope": ["N", "Vy", "Vz", "T", "My", "Mz"],
         "boundaries": [
             "当前为单阶段一次成桥的 3D 固定线性 BEAM 模型；多阶段/徐变收缩/预应力/索/非线性不适用。",
-            "3D 完整状态覆盖 N/My/Vz 及对应线性应力/剪力；扭曲/Vy/Mz 未纳入。",
+            "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ],
