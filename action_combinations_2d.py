@@ -11,11 +11,14 @@
 截面收敛到车辆状态覆盖的 BEAM 梁端，未覆盖截面不补零。
 
 边界：仅支持 ``analysis='LINEAR'``、且不含 CABLE/STRUT 活动集的二维模型。
-无阶段模型直接以基准永久荷载作 G；施工阶段模型可用固定线性阶段荷载与
+无阶段模型直接以基准永久荷载作 G；施工阶段模型可用固定线性阶段荷载、
 固定有效系数或 ``STAGEEVOL=1`` 龄期演化的等效预张拉（含阶段放张/重新激活
-``PRESTRESS_OFF/ON``），取最终阶段累计 ``final_beam`` 作为 G，温度/沉降/
-活载/附加荷载/追加永久分量在成桥线性结构上增量求解。阶段 TIME 仅允许用于
-纯弹性 ``STAGEEVOL=1`` 预张拉演化；阶段/模型徐变收缩、阶段支座增减、阶段
+``PRESTRESS_OFF/ON``），以及阶段级徐变/收缩或模型龄期曲线驱动的阶段时变，
+取最终阶段累计 ``final_beam`` 作为 G（已含徐变/收缩/阶段龄期效应）。
+温度/沉降/活载/附加荷载/追加永久分量在清除时变参数后的成桥线性结构上
+瞬时增量求解，组合侧不重演时变。阶段 ``TIME`` 用于 ``STAGEEVOL=1`` 或
+模型徐变/收缩龄期曲线（有限、不倒退，且同阶段不得与阶段徐变/收缩混用）；
+模型顶层 ``*CREEP``/``*SHRINKAGE`` 不被阶段求解消费、阶段支座增减、阶段
 温差、索/非线性显式拒绝。规范组合
 系数由调用方以 ``CombinationRule`` 显式给出并写 basis，本模块不猜系数。
 支持带 ``BridgeSpec.releases`` 的梁端释放模型：永久基准、各可变作用与
@@ -1090,23 +1093,63 @@ def _validate_case_ids(cases: Sequence[Any], label: str) -> None:
 
 def _model_has_time_effects_2d(spec: Any) -> bool:
     """模型是否配置了会使阶段 TIME 产生徐变/收缩的长期作用。"""
+    return any(_model_age_curve_flags_2d(spec))
+
+
+def _model_age_curve_flags_2d(spec: Any) -> tuple[bool, bool]:
+    """返回 2D 模型是否配置了随阶段 TIME 发展的徐变/收缩龄期曲线。
+
+    顶层 ``*CREEP``/``*SHRINKAGE`` 是一次性初应变，不随阶段 TIME 发展，
+    不计入这里。
+    """
     def _num(name: str) -> float:
         try:
             return float(getattr(spec, name, 0.0) or 0.0)
         except (TypeError, ValueError):
             return 0.0
 
-    return bool(
-        getattr(spec, "creep_specs", None)
-        or getattr(spec, "shrinkage_specs", None)
-        or str(getattr(spec, "creep_model", "") or "").strip()
+    creep = bool(
+        str(getattr(spec, "creep_model", "") or "").strip()
         or _num("creep_phi0") > 0.0
+        or _num("creep_beta_h") > 0.0
+        or _num("creep_power") > 0.0
         or getattr(spec, "creep_curve", None)
-        or str(getattr(spec, "shrinkage_model", "") or "").strip()
+        or (_num("creep_rh") > 0.0 and _num("creep_fcm") > 0.0))
+    shrinkage = bool(
+        str(getattr(spec, "shrinkage_model", "") or "").strip()
         or _num("shrinkage_ecs_inf") > 0.0
+        or _num("shrinkage_alpha_ds") > 0.0
+        or _num("shrinkage_power") > 0.0
         or getattr(spec, "shrinkage_curve", None)
-        or (_num("creep_rh") > 0.0 and _num("creep_fcm") > 0.0)
-        or _num("shrinkage_ts") > 0.0)
+        or (_num("creep_rh") > 0.0 and _num("creep_fcm") > 0.0))
+    return creep, shrinkage
+
+
+def _time_effect_info_2d(spec: Any, stages: Sequence[Any]) -> dict[str, Any]:
+    """汇总永久阶段基准实际配置的徐变/收缩/龄期效应（只审计，不重算）。"""
+    age_creep, age_shrinkage = _model_age_curve_flags_2d(spec)
+    model_creep = bool(age_creep)
+    model_shrinkage = bool(age_shrinkage)
+    stage_creep = any(bool(getattr(st, "creep_specs", None)) for st in stages)
+    stage_shrinkage = any(bool(getattr(st, "shrinkage_specs", None)) for st in stages)
+    stage_times: list[float] = []
+    for st in stages:
+        try:
+            tm = float(getattr(st, "time", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            tm = 0.0
+        if math.isfinite(tm) and tm > 0.0:
+            stage_times.append(tm)
+    creep = bool(model_creep or stage_creep)
+    shrinkage = bool(model_shrinkage or stage_shrinkage)
+    return {
+        "enabled": bool(creep or shrinkage),
+        "creep": creep, "shrinkage": shrinkage,
+        "model_creep": bool(model_creep), "stage_creep": bool(stage_creep),
+        "model_shrinkage": bool(model_shrinkage),
+        "stage_shrinkage": bool(stage_shrinkage),
+        "stage_times": stage_times,
+    }
 
 
 def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
@@ -1115,13 +1158,19 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     阶段束生命周期 ``PRESTRESS_OFF/PRESTRESS_ON`` 也属于固定线性等效预张拉
     历史：最终累计 ``final_beam`` 已包含放张/重新激活后的状态，组合侧只消费
     该最终结果，不再重算预张拉。``STAGEEVOL=1`` 龄期演化同样由阶段求解器
-    一次算出最终 ``Pe(t)``；组合侧只要求阶段 ``TIME>0``、不倒退，并且模型
-    未配置徐变/收缩等长期作用。
+    一次算出最终 ``Pe(t)``；组合侧只要求阶段 ``TIME>0``、不倒退。施工阶段
+    徐变/收缩（阶段参数或模型龄期曲线）也由阶段求解器一次算入永久 G，
+    可变作用在清除时变参数后的成桥弹性结构上增量求解。
     """
     stages = list(getattr(spec, "stages", []) or [])
     if not stages:
         return {"staged": False, "stage_count": 0, "stage_ids": [],
                 "stage_prestress_lifecycle": []}
+    if getattr(spec, "creep_specs", None) or getattr(spec, "shrinkage_specs", None):
+        raise ActionCombinationError(
+            "2D 施工阶段基准不消费模型顶层 *CREEP/*SHRINKAGE（阶段求解会按阶段覆盖）；"
+            "请改用阶段 creep_specs/shrinkage_specs，或模型龄期曲线 + 阶段 TIME")
+    model_time_effects = any(_model_age_curve_flags_2d(spec))
     elem_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
     loss_tables = getattr(spec, "prestress_losses", {}) or {}
     active: set[int] = set()
@@ -1135,9 +1184,10 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
         and bool(getattr(loss_tables[int(getattr(ps, "loss_ref", 0))],
                          "stage_evolve", False))
         for st in stages for ps in (getattr(st, "prestresses", []) or []))
-    model_time_effects = _model_has_time_effects_2d(spec)
     stage_times: list[float] = []
     prev_time: float | None = None
+    prev_model_time: float | None = None
+    any_stage_time_positive = False
     for st in stages:
         sid = int(getattr(st, "id", 0) or 0)
         if sid <= 0 or sid in seen_ids:
@@ -1161,9 +1211,6 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
             raise ActionCombinationError(
                 "施工阶段基准不支持阶段内增减支座（added/removed boundaries）；"
                 "请使用固定最终支座配置")
-        if getattr(st, "creep_specs", None) or getattr(st, "shrinkage_specs", None):
-            raise ActionCombinationError(
-                "施工阶段基准不支持阶段徐变/收缩参数（creep_specs/shrinkage_specs）")
         try:
             stage_time = float(getattr(st, "time", 0.0) or 0.0)
         except (TypeError, ValueError) as exc:
@@ -1172,11 +1219,14 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
         if not math.isfinite(stage_time) or stage_time < 0.0:
             raise ActionCombinationError(
                 f"施工阶段 {sid} 的 TIME 必须为非负有限数值")
+        any_stage_time_positive = any_stage_time_positive or stage_time > 0.0
+        if stage_time > 0.0 and (
+                getattr(st, "creep_specs", None)
+                or getattr(st, "shrinkage_specs", None)):
+            raise ActionCombinationError(
+                f"施工阶段 {sid} 同时给了 TIME 和阶段徐变/收缩参数；"
+                "写了 TIME 走模型龄期曲线，二者只能取一")
         if stage_evolve_used:
-            if model_time_effects:
-                raise ActionCombinationError(
-                    "STAGEEVOL=1 阶段基准不支持同时配置阶段/模型徐变/收缩；"
-                    "请使用纯弹性龄期损失模型")
             if stage_time <= 0.0:
                 raise ActionCombinationError(
                     f"STAGEEVOL=1 阶段基准要求施工阶段 {sid} 的 TIME>0")
@@ -1186,10 +1236,17 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
                     f"阶段 {sid} TIME={stage_time:g} < {prev_time:g}")
             prev_time = stage_time
             stage_times.append(stage_time)
+        elif model_time_effects:
+            if ((prev_model_time is not None)
+                    and stage_time < prev_model_time - 1e-12):
+                raise ActionCombinationError(
+                    "2D 施工阶段基准的徐变/收缩龄期 TIME 不能倒退："
+                    f"阶段 {sid} TIME={stage_time:g} < {prev_model_time:g}")
+            prev_model_time = stage_time
         elif stage_time > 0.0:
             raise ActionCombinationError(
-                "施工阶段基准不支持阶段徐变/收缩/龄期 TIME；"
-                "仅 STAGEEVOL=1 龄期演化预张拉可使用阶段 TIME")
+                f"施工阶段 {sid} 设置了 TIME={stage_time:g}，但模型未配置"
+                "徐变/收缩龄期曲线且未启用 STAGEEVOL=1；阶段 TIME 不会生效")
         if getattr(st, "temp_profiles", None):
             raise ActionCombinationError(
                 "施工阶段基准含阶段温度梯度；请把温度放入 TemperatureAction2D，"
@@ -1259,6 +1316,10 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
         raise ActionCombinationError(
             "施工阶段基准的最终阶段必须激活全部单元；"
             f"当前未激活 {missing[:8]}{'…' if len(missing) > 8 else ''}")
+    if model_time_effects and not any_stage_time_positive:
+        raise ActionCombinationError(
+            "模型配置了 2D 徐变/收缩龄期曲线，但所有施工阶段均未设置 TIME>0；"
+            "龄期曲线不会生效，请补充阶段 TIME 或移除模型龄期曲线")
     info = {
         "staged": True,
         "stage_count": len(stages),
@@ -1268,6 +1329,9 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     if stage_evolve_used:
         info["stage_prestress_evolve"] = True
         info["stage_times"] = stage_times
+    time_info = _time_effect_info_2d(spec, stages)
+    if time_info.get("enabled"):
+        info["base_time_effects"] = time_info
     return info
 
 
@@ -1306,6 +1370,23 @@ def _completion_base_2d(spec: Any) -> Any:
     base.gravity = 0.0
     base.prestresses = []
     base.prestress_losses = {}
+    base.creep_model = ""
+    base.creep_phi0 = 0.0
+    base.creep_beta_h = 0.0
+    base.creep_power = 0.0
+    base.creep_curve = []
+    base.creep_rh = 0.0
+    base.creep_h = 0.0
+    base.creep_fcm = 0.0
+    base.creep_t0 = 7.0
+    base.shrinkage_model = ""
+    base.shrinkage_ecs_inf = 0.0
+    base.shrinkage_alpha_ds = 0.0
+    base.shrinkage_power = 0.0
+    base.shrinkage_curve = []
+    base.shrinkage_ts = 0.0
+    base.creep_specs = []
+    base.shrinkage_specs = []
     return _clean_base(base)
 
 
@@ -1523,8 +1604,9 @@ def solve_action_combinations_2d(
     被补零；多个覆盖作用必须给出相同的截面集合。``permanent_components`` 在
     永久基准模型之上追加独立永久作用分量，每个分量单独求差值并按规则中
     ``permanent_coefficients`` 的逐分量系数参与组合。施工阶段基准只在原模型
-    上求一次最终阶段累计永久状态，后续作用与分量均在成桥线性零永久模型上
-    增量求解，结果记录 ``base_permanent_source='staged_final_cumulative'``。
+    上求一次最终阶段累计永久状态（已含阶段徐变/收缩/龄期效应），后续作用与
+    分量均在清除时变参数后的成桥线性零永久模型上瞬时增量求解，结果记录
+    ``base_permanent_source='staged_final_cumulative'`` 与 ``base_time_effects``。
     """
     from solve_2d import solve_2d
     import live_state_concurrent as lsc
@@ -1837,6 +1919,8 @@ def solve_action_combinations_2d(
                                      else "single_stage_linear_elastic"),
         "rules": [r.key for r in rules],
     }
+    if base_info.get("base_time_effects"):
+        data["base_time_effects"] = copy.deepcopy(base_info["base_time_effects"])
     if release_audit is not None:
         data["release_condensation"] = release_audit
     if base_info.get("stage_prestress_evolve"):

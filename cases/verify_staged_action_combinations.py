@@ -27,8 +27,10 @@ import action_combination_report as ACR  # noqa: E402
 import action_combinations_2d as A2  # noqa: E402
 import action_combinations_3d as A3  # noqa: E402
 import ui_action_combinations as UI  # noqa: E402
-from bridge_spec import (NodalLoadDef, PrestressLoss2D, StageBoundaryDef,  # noqa: E402
-                         StagePrestressDef, _dof_set, build_beam_bridge)
+from bridge_spec import (NodalLoadDef, PrestressLoss2D, Stage2D,  # noqa: E402
+                         StageBoundaryDef, StageCreepDef, StageLoadDef,
+                         StagePrestressDef, StageShrinkageDef, TopCreepDef,
+                         _dof_set, build_beam_bridge)
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from load_combination import (CombinationRule, EffectState,  # noqa: E402
                               verify_controlling_state)
@@ -145,8 +147,6 @@ def group_validation() -> None:
           and comp2.prestresses == [] and comp2.lanes == []
           and float(comp2.gravity) == 0.0)
 
-    bad_time = copy.deepcopy(spec2)
-    bad_time.stages[0].time = 1.0
     bad_bound = copy.deepcopy(spec2)
     bad_bound.stages[0].added_boundaries = [StageBoundaryDef(node=1, dofs="2")]
     bad_deact = copy.deepcopy(spec2)
@@ -154,13 +154,76 @@ def group_validation() -> None:
     bad_temp = copy.deepcopy(spec2)
     bad_temp.stages[0].temp_profiles = [object()]
     rej2 = [
-        raises(lambda s=bad_time: A2._validate_base_spec(s), A2.ActionCombinationError, "徐变/收缩/龄期"),
         raises(lambda s=bad_bound: A2._validate_base_spec(s), A2.ActionCombinationError, "支座"),
         raises(lambda s=bad_deact: A2._validate_base_spec(s), A2.ActionCombinationError, "最终阶段必须激活全部单元"),
         raises(lambda s=bad_temp: A2._validate_base_spec(s), A2.ActionCombinationError, "温度"),
     ]
-    check("2D 阶段支座增减/最终未全激活/阶段温差/非演化 TIME 全部拒绝",
+    check("2D 阶段支座增减/最终未全激活/阶段温差全部拒绝",
           all(rej2), str(rej2))
+
+    time2 = copy.deepcopy(spec2)
+    time2.creep_model = "USER"
+    time2.creep_phi0 = 2.0
+    time2.shrinkage_model = "USER"
+    time2.shrinkage_ecs_inf = 3.0e-4
+    for st, tm in zip(time2.stages, (7.0, 100.0)):
+        st.time = tm
+    info_t2 = A2._validate_base_spec(time2)
+    comp_t2 = A2._completion_base_2d(time2)
+    jtg2 = copy.deepcopy(time2)
+    jtg2.creep_model = ""
+    jtg2.creep_phi0 = 0.0
+    jtg2.shrinkage_model = ""
+    jtg2.shrinkage_ecs_inf = 0.0
+    jtg2.creep_rh = 55.0
+    jtg2.creep_fcm = 40.0
+    jtg2.shrinkage_ts = 0.0
+    info_jtg2 = A2._validate_base_spec(jtg2)
+    check("2D 施工阶段徐变/收缩/龄期纳入永久 G 审计且成桥增量清除时变",
+          info_t2.get("base_time_effects", {}).get("enabled") is True
+          and info_t2["base_time_effects"].get("creep") is True
+          and info_t2["base_time_effects"].get("shrinkage") is True
+          and info_t2["base_time_effects"].get("stage_times") == [7.0, 100.0]
+          and info_jtg2.get("base_time_effects", {}).get("creep") is True
+          and info_jtg2.get("base_time_effects", {}).get("shrinkage") is True
+          and comp_t2.creep_model == "" and comp_t2.creep_phi0 == 0.0
+          and comp_t2.shrinkage_model == "" and comp_t2.shrinkage_ecs_inf == 0.0
+          and comp_t2.creep_specs == [] and comp_t2.shrinkage_specs == [],
+          str(info_t2.get("base_time_effects")))
+
+    stage_sc2 = copy.deepcopy(spec2)
+    stage_sc2.stages[0].creep_specs = [StageCreepDef(
+        elems=[int(e.id) for e in spec2.elements[:2]], phi=0.5, chi=0.8)]
+    stage_sc2.stages[0].shrinkage_specs = [StageShrinkageDef(
+        elems=[int(e.id) for e in spec2.elements[:2]], ecs=1.0e-4)]
+    info_sc2 = A2._validate_base_spec(stage_sc2)
+    mix_time = copy.deepcopy(stage_sc2)
+    mix_time.stages[0].time = 7.0
+    check("2D 阶段级徐变/收缩可进入 G，但与 TIME 混用显式拒绝",
+          info_sc2.get("base_time_effects", {}).get("stage_creep") is True
+          and info_sc2.get("base_time_effects", {}).get("stage_shrinkage") is True
+          and raises(lambda: A2._validate_base_spec(mix_time),
+                     A2.ActionCombinationError, "二者只能取一"))
+
+    top_only2 = copy.deepcopy(spec2)
+    top_only2.creep_specs = [TopCreepDef(
+        elems=[int(e.id) for e in spec2.elements[:2]], phi=0.5)]
+    no_time2 = copy.deepcopy(time2)
+    for st in no_time2.stages:
+        st.time = 0.0
+    back_time2 = copy.deepcopy(time2)
+    back_time2.stages[1].time = 5.0
+    dead_time2 = copy.deepcopy(spec2)
+    dead_time2.stages[-1].time = 28.0
+    check("2D 阶段时变拒绝顶层 *CREEP、缺/倒退/无曲线 TIME",
+          raises(lambda: A2._validate_base_spec(top_only2),
+                 A2.ActionCombinationError, "顶层")
+          and raises(lambda: A2._validate_base_spec(no_time2),
+                     A2.ActionCombinationError, "均未设置 TIME>0")
+          and raises(lambda: A2._validate_base_spec(back_time2),
+                     A2.ActionCombinationError, "不能倒退")
+          and raises(lambda: A2._validate_base_spec(dead_time2),
+                     A2.ActionCombinationError, "不会生效"))
 
     evo2 = _evolved_2d_model()
     info2e = A2._validate_base_spec(evo2)
@@ -174,13 +237,14 @@ def group_validation() -> None:
     bad_e_time = copy.deepcopy(evo2); bad_e_time.stages[0].time = 0.0
     bad_e_back = copy.deepcopy(evo2); bad_e_back.stages[1].time = 2.0
     bad_e_creep = copy.deepcopy(evo2); bad_e_creep.creep_phi0 = 1.0
-    check("2D STAGEEVOL 阶段组合拒绝缺 TIME/倒退/徐变收缩",
+    info_e_creep = A2._validate_base_spec(bad_e_creep)
+    check("2D STAGEEVOL 阶段组合拒绝缺 TIME/倒退且允许叠加徐变/收缩",
           raises(lambda: A2._validate_base_spec(bad_e_time),
                  A2.ActionCombinationError, "TIME>0")
           and raises(lambda: A2._validate_base_spec(bad_e_back),
                      A2.ActionCombinationError, "不能倒退")
-          and raises(lambda: A2._validate_base_spec(bad_e_creep),
-                     A2.ActionCombinationError, "徐变/收缩"))
+          and info_e_creep.get("base_time_effects", {}).get("creep") is True,
+          str(info_e_creep.get("base_time_effects")))
 
     model3 = _staged_3d_model()
     info3 = A3._validate_base_spec(model3)
@@ -197,6 +261,24 @@ def group_validation() -> None:
           and comp3.self_weights == [] and comp3.lanes == []
           and tuple(float(x) for x in comp3.gravity) == (0.0, 0.0, 0.0)
           and float(comp3.creep_phi) == 0.0)
+
+    time3 = copy.deepcopy(model3)
+    time3.creep_phi = 0.2
+    time3.creep_chi = 0.8
+    time3.shrinkage_ecs = 1.0e-4
+    time3.stages[1].creep_dphi = 0.1
+    info_t3 = A3._validate_base_spec(time3)
+    comp_t3 = A3._completion_base_3d(time3)
+    check("3D 施工阶段徐变/收缩/DPHI 纳入永久 G 审计且成桥增量清除时变",
+          info_t3.get("base_time_effects", {}).get("enabled") is True
+          and info_t3["base_time_effects"].get("creep") is True
+          and info_t3["base_time_effects"].get("shrinkage") is True
+          and info_t3["base_time_effects"].get("stage_dphis") == [0.0, 0.1, 0.0]
+          and comp_t3.creep_phi == 0.0 and comp_t3.creep_chi == 0.8
+          and comp_t3.shrinkage_ecs == 0.0
+          and comp_t3.stages[0].creep_dphi == 0.0
+          and comp_t3.stages[0].time == 0.0,
+          str(info_t3.get("base_time_effects")))
 
     model3p = build_box_grillage_3d(
         spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
@@ -223,20 +305,19 @@ def group_validation() -> None:
     bad_3_back = copy.deepcopy(model3e); bad_3_back.stages[4].time = 50.0
     bad_3_creep = copy.deepcopy(model3e); bad_3_creep.creep_phi = 0.2
     bad_3_sc = copy.deepcopy(model3e); bad_3_sc.stages[3].creep_dphi = 0.2
-    check("3D STAGEEVOL 阶段组合拒绝缺 TIME/倒退/阶段或模型徐变",
+    info_3_creep = A3._validate_base_spec(bad_3_creep)
+    info_3_sc = A3._validate_base_spec(bad_3_sc)
+    check("3D STAGEEVOL 阶段组合拒绝缺 TIME/倒退且允许叠加徐变/DPHI",
           raises(lambda: A3._validate_base_spec(bad_3_time),
                  A3.ActionCombination3DError, "TIME>0")
           and raises(lambda: A3._validate_base_spec(bad_3_back),
                      A3.ActionCombination3DError, "不能倒退")
-          and raises(lambda: A3._validate_base_spec(bad_3_creep),
-                     A3.ActionCombination3DError, "徐变/收缩")
-          and raises(lambda: A3._validate_base_spec(bad_3_sc),
-                     A3.ActionCombination3DError, "阶段徐变"))
+          and info_3_creep.get("base_time_effects", {}).get("creep") is True
+          and info_3_sc.get("base_time_effects", {}).get("creep") is True,
+          f"{info_3_creep.get('base_time_effects')} / {info_3_sc.get('base_time_effects')}")
 
     bads = []
     for mutate, needle in (
-        (lambda m: setattr(m.stages[1], "time", 28.0), "龄期 TIME"),
-        (lambda m: setattr(m.stages[1], "creep_dphi", 0.2), "阶段徐变"),
         (lambda m: setattr(m.stages[1], "ce_constants", {1: 0.01}), "CE"),
         (lambda m: setattr(m.stages[1], "tensions", {1: 1000.0}), "索张拉"),
         (lambda m: setattr(m.stages[1], "temp_profiles", [object()]), "温度"),
@@ -247,8 +328,20 @@ def group_validation() -> None:
         mutate(badm)
         bads.append(raises(lambda b=badm: A3._validate_base_spec(b),
                            A3.ActionCombination3DError, needle))
-    check("3D 阶段龄期/徐变/CE 覆盖/索张拉/阶段温差/最终未全激活全部拒绝",
+    check("3D 阶段 CE 覆盖/索张拉/阶段温差/最终未全激活全部拒绝",
           all(bads), str(bads))
+
+    bad_3_time_plain = copy.deepcopy(model3)
+    bad_3_time_plain.stages[1].time = 28.0
+    bad_3_curve = copy.deepcopy(model3)
+    bad_3_curve.creep_phi0 = 2.0
+    check("3D 非 STAGEEVOL 阶段 TIME 与模型龄期曲线字段仍显式拒绝",
+          raises(lambda: A3._validate_base_spec(bad_3_time_plain),
+                 A3.ActionCombination3DError, "DPHI")
+          and raises(lambda: A3._validate_base_spec(bad_3_curve),
+                     A3.ActionCombination3DError, "龄期曲线")
+          and not raises(lambda: A3._validate_base_spec(time3),
+                         A3.ActionCombination3DError))
 
 
 def group_2d_fake() -> None:
@@ -644,6 +737,61 @@ def group_real_kernels() -> None:
                           for c in ("N", "My", "Vz")),
                   f"G={g_e} P={v_e}")
 
+        # 2D 阶段徐变/收缩纳入永久 G；可变作用在清除时变参数后的成桥弹性模型增量。
+        base_t2 = build_beam_bridge(
+            span=10.0, n_spans=2, n_elem=4, udl_kN=0.0, gravity=0.0,
+            staged=False, lane=False)
+        ids_t2 = [int(e.id) for e in base_t2.elements]
+        m_t2 = copy.deepcopy(base_t2)
+        m_t2.stages = [
+            Stage2D(id=1, activate=ids_t2,
+                    loads=[StageLoadDef(node=2, dof=2, value=-10000.0)],
+                    creep_specs=[StageCreepDef(elems=[3, 4], phi=0.5, chi=0.8)],
+                    shrinkage_specs=[StageShrinkageDef(elems=[3, 4], ecs=1.0e-4)]),
+            Stage2D(id=2),
+        ]
+        m_t2_plain = copy.deepcopy(m_t2)
+        m_t2_plain.stages[0].creep_specs = []
+        m_t2_plain.stages[0].shrinkage_specs = []
+        with tempfile.TemporaryDirectory(prefix="bs_staged_time2d_") as td_t2:
+            tmp_t2 = Path(td_t2)
+            r_t2 = solve_2d(m_t2, out_dir=tmp_t2 / "base", dat_name="base.dat")
+            r_t2_plain = solve_2d(m_t2_plain, out_dir=tmp_t2 / "plain",
+                                  dat_name="plain.dat")
+            act_t2 = A2.LoadDeltaAction2D("P", (
+                A2.LoadDeltaCase2D("P1", nodal_loads=(
+                    NodalLoadDef(node=2, dof=2, value=-7000.0),)),))
+            rule_t2 = CombinationRule(
+                "ULS", "2D阶段徐变", 1.2, 1.0, {"P": 1.4}, "阶段时变真跑")
+            res_t2 = A2.solve_action_combinations_2d(
+                m_t2, [act_t2], [rule_t2], tmp_t2 / "combo")
+            comp_t2 = A2._completion_base_2d(m_t2)
+            comp_t2.nodal_loads.extend(act_t2.cases[0].nodal_loads)
+            r_t2_inc = solve_2d(comp_t2, out_dir=tmp_t2 / "inc",
+                                dat_name="inc.dat")
+            sec_t2 = next(
+                s for s in sorted(res_t2.envelopes)
+                if abs(r_t2.final_beam[s]["My"]) > 1.0)
+            g_ok = all(close(res_t2.permanent_states[sec_t2][0].components[c],
+                             r_t2.final_beam[sec_t2][c], 1e-5, 1e-2)
+                       for c in ("N", "My", "Vz"))
+            inc_ok = all(close(res_t2.action_states["P"][sec_t2][0].components[c],
+                               r_t2_inc.final_beam[sec_t2][c], 1e-5, 1e-2)
+                         for c in ("N", "My", "Vz"))
+            creep_diff = max(abs(r_t2.final_beam[sec_t2][c]
+                                 - r_t2_plain.final_beam[sec_t2][c])
+                             for c in ("N", "My", "Vz"))
+            check("真实 2D 阶段徐变/收缩进入永久 G、可变作用按成桥弹性增量求解",
+                  res_t2.data.get("base_time_effects", {}).get("creep") is True
+                  and res_t2.data.get("base_time_effects", {}).get("shrinkage") is True
+                  and res_t2.data["base_time_effects"].get("stage_creep") is True
+                  and res_t2.data["base_time_effects"].get("stage_shrinkage") is True
+                  and creep_diff > 1.0 and g_ok and inc_ok
+                  and comp_t2.creep_specs == [] and comp_t2.shrinkage_specs == [],
+                  f"G={r_t2.final_beam[sec_t2]['My']:.3f} "
+                  f"plain={r_t2_plain.final_beam[sec_t2]['My']:.3f} "
+                  f"creep_diff={creep_diff:.3g}")
+
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 真实 3D 阶段组合（缺 example_3d_grillage.exe）")
@@ -719,6 +867,59 @@ def group_real_kernels() -> None:
                   and zc_r.get("all_checked") is True
                   and zero_ok_r and fixed_ok_r,
                   f"release={rc_r.get('release_count')}")
+
+            # 3D 阶段徐变/收缩/DPHI 纳入永久 G；可变作用清时变后的成桥弹性增量。
+            m3_t = build_box_grillage_3d(
+                spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
+                q_deck=10e3, staged=True, lane_code="")
+            m3_t.creep_phi = 0.2
+            m3_t.creep_chi = 0.8
+            m3_t.shrinkage_ecs = 1.0e-4
+            m3_t.stages[1].creep_dphi = 0.1
+            m3_t.stages[2].creep_dphi = 0.1
+            m3_t_plain = copy.deepcopy(m3_t)
+            m3_t_plain.creep_phi = 0.0
+            m3_t_plain.shrinkage_ecs = 0.0
+            for st in m3_t_plain.stages:
+                st.creep_dphi = 0.0
+            r3_t = fem_eigen_3d.solve_3d(
+                m3_t, tmp / "t3base", "t3base.dat")
+            r3_t_plain = fem_eigen_3d.solve_3d(
+                m3_t_plain, tmp / "t3plain", "t3plain.dat")
+            node_t3 = min(m3_t.nodes,
+                          key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
+            act_t3 = A3.LoadDeltaAction3D("P", (
+                A3.NodalLoadCase3D("P1", (
+                    NodalLoad3D(node=node_t3.id, dof=3, value=-5e3),)),))
+            rule_t3 = CombinationRule(
+                "ULS", "3D阶段徐变", 1.2, 1.0, {"P": 1.4}, "阶段时变真跑")
+            res_t3 = A3.solve_action_combinations_3d(
+                m3_t, [act_t3], [rule_t3], tmp / "combo_t3",
+                max_states=200_000)
+            comp_t3 = A3._completion_base_3d(m3_t)
+            A3._add_nodal_loads(comp_t3, act_t3.cases[0].nodal_loads)
+            r3_t_inc = fem_eigen_3d.solve_3d(
+                comp_t3, tmp / "t3inc", "t3inc.dat")
+            comps3 = ("N", "Vy", "Vz", "T", "My", "Mz")
+            g3_ok = all(
+                close(res_t3.permanent_states[sec][0].components[c],
+                      r3_t["final_beam"][sec][c], 1e-5, 1e-2)
+                for sec in res_t3.permanent_states for c in comps3)
+            p3_ok = all(
+                close(res_t3.action_states["P"][sec][0].components[c],
+                      r3_t_inc["final_beam"][sec][c], 1e-5, 1e-2)
+                for sec in res_t3.permanent_states for c in comps3)
+            creep_diff3 = max(
+                abs(r3_t["final_beam"][sec][c]
+                    - r3_t_plain["final_beam"][sec][c])
+                for sec in r3_t["final_beam"] for c in comps3)
+            check("真实 3D 阶段徐变/收缩进入永久 G、可变作用按成桥弹性增量求解",
+                  res_t3.data.get("base_time_effects", {}).get("creep") is True
+                  and res_t3.data.get("base_time_effects", {}).get("shrinkage") is True
+                  and creep_diff3 > 1.0 and g3_ok and p3_ok
+                  and comp_t3.creep_phi == 0.0
+                  and comp_t3.shrinkage_ecs == 0.0,
+                  f"creep_diff={creep_diff3:.3g}")
 
             # 阶段基准上的真实六分量活载路径（成桥单阶段零荷载模型）。
             rule_q = CombinationRule(

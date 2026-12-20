@@ -112,6 +112,22 @@ def main() -> int:
           and "live_lane_factors" in rel_tables["action_states_table"]["note"]
           and "release_condensation" in rel_html)
 
+    time_data = copy.deepcopy(data)
+    time_data["base_time_effects"] = {
+        "enabled": True, "creep": True, "shrinkage": True,
+        "model_creep": True, "stage_creep": False,
+        "model_shrinkage": True, "stage_shrinkage": False,
+        "stage_times": [7.0, 100.0],
+    }
+    time_tables = ACR.action_combination_tables(time_data)
+    time_html = render_html(ACR.build_action_combination_document(time_data))
+    time_note = time_tables["action_states_table"]["note"]
+    check("阶段时变在表注与报告边界写明 G 含徐变/收缩、增量清时变且不重演",
+          "含徐变、收缩、阶段龄期 7、100效应" in time_note
+          and "清除时变参数后的成桥弹性结构上瞬时增量求解" in time_note
+          and "组合侧不重演时变" in time_note
+          and "组合侧不重演时变" in time_html)
+
     trunc = ACR.action_combination_tables(data, max_control_rows=2)
     check("控制表可限行且明确标注截断",
           len(trunc["combination_control_table"]["rows"]) == 2

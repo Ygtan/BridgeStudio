@@ -29,7 +29,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "2D 命名作用完整状态组合计算书",
         "kind": "2d_action_combination",
         "boundaries": [
-            "当前为 2D 线性固定刚度命名作用模型（无阶段或固定线性施工阶段）；非线性、含 CABLE/STRUT 活动集不适用。",
+            "当前为 2D 线性固定刚度命名作用模型（无阶段或线性施工阶段成桥态）；施工阶段时变由阶段求解器一次算入永久 G，组合侧不重演时变；非线性、含 CABLE/STRUT 活动集不适用。",
             "组合系数与规范依据以规则 basis 为准；规则模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ],
@@ -38,7 +38,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "3D 命名作用完整状态组合计算书",
         "kind": "3d_action_combination",
         "boundaries": [
-            "当前为 3D 固定线性 BEAM 命名作用模型（单阶段一次成桥或固定线性施工阶段成桥态）；时变、索承体系/非线性不适用。",
+            "当前为 3D 固定线性 BEAM 命名作用模型（单阶段一次成桥或线性施工阶段成桥态）；施工阶段徐变/收缩/阶段 DPHI 由阶段求解器一次算入永久 G，可变作用在清除时变参数后的成桥弹性结构上增量求解；索承体系/非线性不适用。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -236,6 +236,20 @@ def action_combination_tables(
             note += ("；内核回显车道冲击因子见 release_condensation."
                      "live_lane_factors")
         action_table["note"] += note + "。"
+    time_eff = data.get("base_time_effects")
+    if isinstance(time_eff, Mapping) and time_eff.get("enabled"):
+        bits: list[str] = []
+        if time_eff.get("creep"):
+            bits.append("徐变")
+        if time_eff.get("shrinkage"):
+            bits.append("收缩")
+        times = time_eff.get("stage_times") or []
+        if times:
+            bits.append("阶段龄期 " + "、".join(f"{float(t):g}" for t in times))
+        action_table["note"] += (
+            " 永久基准 G 取自施工阶段最终累计成桥响应，含" + "、".join(bits)
+            + "效应；温度/沉降/附加荷载/活载与追加永久分量在清除时变参数后的"
+            "成桥弹性结构上瞬时增量求解，组合侧不重演时变。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
@@ -347,6 +361,13 @@ def build_action_combination_document(
             "梁端释放模型在永久基准与各作用/增量中沿用同一 *RELEASE 静力凝聚；"
             "释放端对应内力保持 0，归零审计与车道冲击因子见结果 "
             "release_condensation。")
+    time_eff = data.get("base_time_effects")
+    if (isinstance(time_eff, Mapping) and time_eff.get("enabled")
+            and not any("组合侧不重演时变" in str(b) for b in boundaries)):
+        boundaries.append(
+            "永久基准 G 为施工阶段最终累计成桥响应，已含徐变/收缩/阶段龄期效应；"
+            "可变作用与追加永久分量在清除时变参数后的成桥弹性结构上增量求解，"
+            "组合侧不重演时变。")
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)

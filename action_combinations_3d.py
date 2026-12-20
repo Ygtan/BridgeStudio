@@ -7,11 +7,13 @@
 
 边界：支持一次成桥单阶段或施工阶段序列的固定线性 BEAM 模型；阶段序列
 允许固定线性阶段荷载、固定有效系数或 ``STAGEEVOL=1`` 龄期演化的等效预张拉
-（含阶段放张/重新激活 ``PRESTRESS_OFF/ON``），最终阶段须激活全部单元，
-其最终累计成桥内力作为永久 G，可变作用与追加永久分量在成桥线性结构上
-增量求解。阶段 TIME 仅允许用于纯弹性 ``STAGEEVOL=1`` 预张拉演化；不含阶段/
-模型徐变收缩、阶段温差、索张拉、阶段 CE 覆盖、
-CABLE/STRUT、K0 或非线性路径。3D 阶段求解不消费 *ELEMENT_LOAD /
+（含阶段放张/重新激活 ``PRESTRESS_OFF/ON``），以及多阶段静力徐变/收缩
+``creep_phi/creep_chi/shrinkage_ecs`` 与阶段 ``creep_dphi``；最终阶段须激活
+全部单元，其最终累计成桥内力作为永久 G（已含阶段时变），可变作用与追加
+永久分量在清除时变参数后的成桥线性结构上瞬时增量求解，组合侧不重演时变。
+非 ``STAGEEVOL`` 阶段 TIME、模型龄期曲线字段 ``creep_phi0/creep_rh/
+shrinkage_ts``、K0 耦合、阶段温差、索张拉、阶段 CE 覆盖、
+CABLE/STRUT 或非线性路径仍显式拒绝。3D 阶段求解不消费 *ELEMENT_LOAD /
 *GRAVITY / *SELF_WEIGHT，附加荷载仅接受已折算的 ``NodalLoad3D``。
 组合系数仍由调用方显式给出并填写 basis。
 支持带 ``ModelSpec3D.releases`` 的梁端释放模型：永久基准、各可变作用与
@@ -397,6 +399,31 @@ def _audit_release_condensation_3d(
     return out
 
 
+def _time_effect_info_3d(spec: Any, stages: Sequence[Any]) -> dict[str, Any]:
+    """汇总多阶段永久基准实际配置的 3D 徐变/收缩/阶段 DPHI 审计信息。"""
+    def _num(obj: Any, name: str) -> float:
+        try:
+            return float(getattr(obj, name, 0.0) or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    creep_phi = _num(spec, "creep_phi")
+    creep_chi = _num(spec, "creep_chi")
+    shrinkage_ecs = _num(spec, "shrinkage_ecs")
+    dphis = [_num(st, "creep_dphi") for st in stages]
+    times = [_num(st, "time") for st in stages]
+    creep = bool(abs(creep_phi) > 0.0 or any(abs(d) > 0.0 for d in dphis))
+    shrinkage = bool(abs(shrinkage_ecs) > 0.0)
+    return {
+        "enabled": bool(creep or shrinkage),
+        "creep": creep, "shrinkage": shrinkage,
+        "creep_phi": creep_phi, "creep_chi": creep_chi,
+        "shrinkage_ecs": shrinkage_ecs,
+        "stage_dphis": dphis,
+        "stage_times": [t for t in times if math.isfinite(t) and t > 0.0],
+    }
+
+
 def _section_for_elem(spec: Any, elem_id: int) -> Any:
     et_by_id = {int(t.id): t for t in getattr(spec, "etypes", []) or []}
     real_by_id = {int(r.id): r for r in getattr(spec, "reals", []) or []}
@@ -553,9 +580,14 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             if getattr(st, "ce_constants", None):
                 raise ActionCombination3DError(
                     "施工阶段基准不支持阶段 CE 常量覆盖（ce_constants）")
-            if float(getattr(st, "creep_dphi", 0.0) or 0.0) != 0.0:
+            try:
+                stage_dphi = float(getattr(st, "creep_dphi", 0.0) or 0.0)
+            except (TypeError, ValueError) as exc:
                 raise ActionCombination3DError(
-                    "施工阶段基准不支持阶段徐变/龄期参数（creep_dphi）")
+                    f"施工阶段 {sid} 的 DPHI 必须为有限数值") from exc
+            if not math.isfinite(stage_dphi) or stage_dphi < 0.0:
+                raise ActionCombination3DError(
+                    f"施工阶段 {sid} 的 DPHI 必须为非负有限数值")
             try:
                 stage_time = float(getattr(st, "time", 0.0) or 0.0)
             except (TypeError, ValueError) as exc:
@@ -576,8 +608,9 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                 stage_times.append(stage_time)
             elif stage_time > 0.0:
                 raise ActionCombination3DError(
-                    "施工阶段基准不支持阶段徐变/收缩/龄期 TIME；"
-                    "仅 STAGEEVOL=1 龄期演化预张拉可使用阶段 TIME")
+                    "3D 非 STAGEEVOL 阶段不消费 TIME；"
+                    "请改用阶段 DPHI 与模型 creep_phi/shrinkage_ecs，"
+                    "或启用 STAGEEVOL")
             if getattr(st, "temp_profiles", None):
                 raise ActionCombination3DError(
                     "施工阶段基准含阶段温度梯度；请把温度放入 TemperatureAction3D，"
@@ -656,6 +689,9 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         if stage_evolve_used:
             base_info["stage_prestress_evolve"] = True
             base_info["stage_times"] = stage_times
+        time_info = _time_effect_info_3d(spec, stages)
+        if time_info.get("enabled"):
+            base_info["base_time_effects"] = time_info
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
     if getattr(spec, "tendons", None) and not staged:
@@ -664,12 +700,34 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             "阶段等效预张拉请写成 Stage3D.prestress")
     if getattr(spec, "plate_cases", None):
         raise ActionCombination3DError("3D 命名作用编排不支持板壳专项 plate_cases")
-    if any(float(getattr(spec, k, 0.0) or 0.0) != 0.0
-           for k in ("creep_phi", "creep_phi0", "creep_rh",
-                     "shrinkage_ts", "shrinkage_ecs")) or getattr(
-                         spec, "k0_creep_couple", False):
-        raise ActionCombination3DError(
-            "3D 命名作用编排不支持徐变/收缩/K0 耦合；这些模型不是固定弹性叠加系统")
+    if not staged:
+        if any(float(getattr(spec, k, 0.0) or 0.0) != 0.0
+               for k in ("creep_phi", "creep_phi0", "creep_rh",
+                         "shrinkage_ts", "shrinkage_ecs")) or getattr(
+                             spec, "k0_creep_couple", False):
+            raise ActionCombination3DError(
+                "3D 单阶段命名作用编排不支持徐变/收缩/K0 耦合；"
+                "请使用多阶段施工阶段基准")
+    else:
+        if getattr(spec, "k0_creep_couple", False):
+            raise ActionCombination3DError(
+                "3D 命名作用编排不支持 K0 徐变耦合（K0Y/K0Z 无应力曲率已拒绝）")
+        if any(float(getattr(spec, k, 0.0) or 0.0) != 0.0
+               for k in ("creep_phi0", "creep_rh", "shrinkage_ts")):
+            raise ActionCombination3DError(
+                "3D 多阶段时变基准仅支持 creep_phi/creep_chi、shrinkage_ecs "
+                "与阶段 DPHI；不支持模型龄期曲线字段 creep_phi0/creep_rh/shrinkage_ts")
+        for key in ("creep_phi", "creep_chi", "shrinkage_ecs"):
+            try:
+                val = float(getattr(spec, key, 0.0) or 0.0)
+            except (TypeError, ValueError) as exc:
+                raise ActionCombination3DError(
+                    f"3D 施工阶段基准的 {key} 必须为有限数值") from exc
+            if not math.isfinite(val) or (key != "shrinkage_ecs" and val < 0.0):
+                raise ActionCombination3DError(
+                    f"3D 施工阶段基准的 {key} 必须为非负有限数值"
+                    if key != "shrinkage_ecs" else
+                    "3D 施工阶段基准的 shrinkage_ecs 必须为有限数值")
 
     kinds = _elem_kind_map(spec)
     bad = sorted({kind for e in getattr(spec, "elements", []) or []
@@ -723,10 +781,18 @@ def _completion_base_3d(spec: Any) -> Any:
     base.element_temperatures = []
     base.temp_profiles = []
     base.creep_phi = 0.0
+    base.creep_chi = 0.8
     base.creep_phi0 = 0.0
+    base.creep_t0 = 7.0
+    base.creep_beta_h = 700.0
+    base.creep_power = 0.3
     base.creep_rh = 0.0
+    base.creep_h = 0.0
+    base.creep_fcm = 0.0
     base.shrinkage_ts = 0.0
     base.shrinkage_ecs = 0.0
+    base.k0_creep_couple = False
+    base.k0_creep_t = 0.0
     base.prestress_losses = {}
     base.influences = []
     base.lane_surface = None
@@ -1673,11 +1739,13 @@ def combine_vehicle_response_actions_3d(
     ]
     if staged:
         response_boundaries.append(
-            "施工阶段基准支持固定线性阶段荷载及固定有效系数或 STAGEEVOL=1 "
-            "龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期）；阶段 TIME "
-            "仅用于纯弹性 STAGEEVOL=1 预张拉演化，注入组合前已由阶段求解器算出"
-            "最终累计 G；不含阶段/模型徐变收缩、阶段温差、索张拉/下料长度、"
-            "阶段 CE 覆盖、非 BEAM、K0 或非线性；最终阶段须激活全部单元。")
+            "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 "
+            "龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 "
+            "creep_phi/creep_chi/shrinkage_ecs 与阶段 creep_dphi；时变效应由阶段"
+            "求解器一次算入最终累计 G，可变作用与追加永久分量在清除时变参数后的"
+            "成桥弹性结构上瞬时增量求解，组合侧不重演时变；非 STAGEEVOL 阶段 "
+            "TIME、模型龄期曲线字段、阶段温差、索张拉/下料长度、阶段 CE 覆盖、"
+            "非 BEAM、K0 或非线性显式拒绝；最终阶段须激活全部单元。")
     response_boundaries.extend([
         "预计算车辆状态按已给轴载口径，不自动叠加冲击；组合规则系数由调用方"
         "显式给出并写 basis。",
@@ -1715,6 +1783,8 @@ def combine_vehicle_response_actions_3d(
     if release_enabled:
         release_info["zero_check"] = None
         data["release_condensation"] = release_info
+    if base_info.get("base_time_effects"):
+        data["base_time_effects"] = copy.deepcopy(base_info["base_time_effects"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
@@ -1999,8 +2069,8 @@ def solve_action_combinations_3d(
 
     if staged:
         boundaries = [
-            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络）；温度、沉降、附加荷载、活载与追加永久分量在成桥线性结构上增量求解。",
-            "施工阶段基准支持固定线性阶段荷载及固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期）；阶段 TIME 仅用于纯弹性 STAGEEVOL=1 预张拉演化，组合侧只消费阶段最终累计 G；不含阶段/模型徐变收缩、阶段温差、索张拉/下料长度、阶段 CE 覆盖、非 BEAM、K0 或非线性；最终阶段须激活全部单元。",
+            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络，已含阶段徐变/收缩/阶段 DPHI 效应）；温度、沉降、附加荷载、活载与追加永久分量在清除时变参数后的成桥弹性结构上瞬时增量求解，组合侧不重演时变。",
+            "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 creep_phi/creep_chi/shrinkage_ecs 与阶段 creep_dphi；非 STAGEEVOL 阶段 TIME、模型龄期曲线字段、阶段温差、索张拉/下料长度、阶段 CE 覆盖、非 BEAM、K0 或非线性显式拒绝；最终阶段须激活全部单元。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -2043,6 +2113,8 @@ def solve_action_combinations_3d(
     }
     if release_audit is not None:
         data["release_condensation"] = release_audit
+    if base_info.get("base_time_effects"):
+        data["base_time_effects"] = copy.deepcopy(base_info["base_time_effects"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])

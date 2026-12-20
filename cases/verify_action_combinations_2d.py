@@ -121,7 +121,7 @@ def group_offline() -> None:
             bad_stage.append(False)
         except AC.ActionCombinationError:
             bad_stage.append(True)
-    check("施工阶段固定线性基准可接受，阶段龄期/最终未全激活显式拒绝",
+    check("施工阶段固定线性基准可接受；无时变模型阶段龄期/最终未全激活显式拒绝",
           staged_info.get("staged") is True
           and staged_info.get("stage_count") == len(staged.stages)
           and all(bad_stage))

@@ -141,10 +141,17 @@ def offline_checks() -> None:
 
     staged = make_model(staged=True)
     staged_info = A3._validate_base_spec(staged)
+    dphi_ok = copy.deepcopy(staged)
+    dphi_ok.stages[1].creep_dphi = 0.2
+    dphi_info = A3._validate_base_spec(dphi_ok)
+    creep_ok = copy.deepcopy(staged)
+    creep_ok.creep_phi = 0.2
+    creep_ok.shrinkage_ecs = 1.0e-4
+    creep_info = A3._validate_base_spec(creep_ok)
     bad_stage_specs = []
     for mutate in (
-        lambda sp: setattr(sp.stages[1], "creep_dphi", 0.2),
         lambda sp: setattr(sp.stages[1], "time", 28.0),
+        lambda sp: setattr(sp.stages[1], "creep_dphi", -0.1),
         lambda sp: setattr(sp.stages[1], "ce_constants", {1: 0.01}),
         lambda sp: setattr(sp.stages[-1], "deactivate",
                            [sp.stages[-1].activate[-1]]),
@@ -152,10 +159,20 @@ def offline_checks() -> None:
         bad = copy.deepcopy(staged)
         mutate(bad)
         bad_stage_specs.append(raises(lambda b=bad: A3._validate_base_spec(b)))
-    check("施工阶段固定线性基准可接受；阶段徐变/龄期/CE 覆盖/最终未全激活拒绝",
+    curve_bad = copy.deepcopy(staged)
+    curve_bad.creep_phi0 = 1.0
+    k0_bad = copy.deepcopy(staged)
+    k0_bad.k0_creep_couple = True
+    check("施工阶段基准接纳 DPHI/模型徐变收缩；非演化 TIME/负 DPHI/曲线字段/K0/CE/未全激活拒绝",
           staged_info.get("staged") is True
           and staged_info.get("stage_count") == len(staged.stages)
-          and all(bad_stage_specs), str(bad_stage_specs))
+          and dphi_info.get("base_time_effects", {}).get("creep") is True
+          and creep_info.get("base_time_effects", {}).get("creep") is True
+          and creep_info.get("base_time_effects", {}).get("shrinkage") is True
+          and all(bad_stage_specs)
+          and raises(lambda: A3._validate_base_spec(curve_bad), "龄期曲线")
+          and raises(lambda: A3._validate_base_spec(k0_bad), "K0"),
+          str(bad_stage_specs))
 
     rule = CombinationRule("R", "测试", 1.2, 1.0, {"Q": 1.4}, "显式测试")
     act = A3.LiveLoadAction3D("Q")
@@ -246,7 +263,7 @@ def offline_checks() -> None:
         return False
 
     bad_stage_model = make_model(staged=True)
-    bad_stage_model.stages[1].creep_dphi = 0.2
+    bad_stage_model.stages[1].time = 28.0
     negs = [
         bad_project(lambda o: o.__setitem__("schema", "bad"), "不是"),
         bad_project(lambda o: o.__setitem__("schema_version", 2), "版本"),
@@ -266,7 +283,7 @@ def offline_checks() -> None:
         bad_project(lambda o: o["rules"].append(copy.deepcopy(o["rules"][0])), "重复"),
         bad_project(lambda o: o.__setitem__(
             "permanent_spec", bad_stage_model.model_dump(mode="json")),
-            "徐变/龄期"),
+            "DPHI"),
     ]
     check("错误 schema/版本/字段/作用/温度/沉降/荷载/活载/规则/非法阶段均拒绝",
           all(negs), f"{sum(negs)}/{len(negs)}")

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import io
 import json
 import sys
@@ -124,6 +125,20 @@ def offline_checks() -> None:
           "ML[0,1]:E1:i:My:max" in html and "§4.1.5" in html
           and "不自动判定承载力" in html and "合成 3D 测试结果" in html
           and "校核完成" not in html and "验算通过" not in html)
+    time_data = copy.deepcopy(data)
+    time_data["base_time_effects"] = {
+        "enabled": True, "creep": True, "shrinkage": True,
+        "creep_phi": 0.2, "creep_chi": 0.8, "shrinkage_ecs": 1.0e-4,
+        "stage_dphis": [0.0, 0.1, 0.0], "stage_times": [],
+    }
+    time_tables = ACR.action_combination_tables(time_data)
+    time_html = render_html(ACR.build_action_combination_document(time_data))
+    time_note = time_tables["action_states_table"]["note"]
+    check("3D 阶段时变在表注与报告边界写明 G 含徐变/收缩且组合侧不重演",
+          "含徐变、收缩效应" in time_note
+          and "清除时变参数后的成桥弹性结构上瞬时增量求解" in time_note
+          and "组合侧不重演时变" in time_note
+          and "组合侧不重演时变" in time_html)
     trunc = ACR.action_combination_tables(data, max_control_rows=2)
     check("控制表可限行并明确标注完整结果见 JSON",
           len(trunc["combination_control_table"]["rows"]) == 2

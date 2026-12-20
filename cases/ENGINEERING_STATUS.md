@@ -6364,3 +6364,55 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仍为等效荷载法，不建立真实钢束单元或钢束—混凝土逐阶段协同；
      `TENDON`/非线性 `AUTO`、两端 `dof1` 固定与倒拆仍拒绝；不自动判定承载力或
      裂缝，不宣称 Midas 逐值对拍。
+
+159. **【阶段 2 第八十一批：施工阶段徐变/收缩/阶段 DPHI 纳入命名作用组合永久基准 G（2026-12-21）】**
+
+     第 65/71 批的阶段基准此前将阶段/模型徐变收缩一律拒绝，导致已经由 FEM-Eigen
+     阶段求解器算出的徐变、收缩与阶段龄期效应不能进入命名作用组合。本批复用既有
+     阶段时变求解器，将时变结果纳入永久 G，并保持可变作用为成桥弹性瞬时增量。
+
+     `action_combinations_2d.py` 新增 `_model_age_curve_flags_2d()` /
+     `_time_effect_info_2d()`：`_validate_staged_base_2d()` 接纳阶段
+     `StageCreepDef` / `StageShrinkageDef`（`creep_specs` / `shrinkage_specs`）
+     及模型龄期曲线 + 阶段 `TIME`，允许与 `STAGEEVOL=1`、`PRESTRESS_OFF/ON`
+     叠加。非 `STAGEEVOL` 正 `TIME` 必须有模型徐变/收缩龄期曲线、有限且不倒退；
+     配置龄期曲线却所有阶段 `TIME=0` 显式拒绝；同一阶段 `TIME>0` 与阶段级
+     徐变/收缩互斥（内核写 `TIME` 会忽略 `*STAGE_CREEP` / `*STAGE_SHRINKAGE`）；
+     模型顶层 `*CREEP` / `*SHRINKAGE` 会被 `solveModel2DStages()` 的阶段参数
+     覆盖，阶段组合显式拒绝并提示改用阶段参数或模型龄期曲线。
+     `_completion_base_2d()` 清除模型与阶段全部徐变/收缩字段，保证后续作用与
+     追加永久分量在无时变的成桥弹性结构上瞬时增量。
+
+     `action_combinations_3d.py` 新增 `_time_effect_info_3d()`：多阶段 `_validate_base_spec()`
+     接纳 `creep_phi` / `creep_chi` / `shrinkage_ecs` 与阶段 `creep_dphi`
+     （有限，`creep_phi` / `creep_chi` / `creep_dphi` 非负），允许与
+     `STAGEEVOL=1`、生命周期叠加；继续拒绝非 `STAGEEVOL` 阶段 `TIME`、模型
+     龄期曲线字段 `creep_phi0` / `creep_rh` / `shrinkage_ts`、`k0_creep_couple`
+     与元素无应力曲率。`_completion_base_3d()` 将全部徐变/收缩/K0 参数清零
+     或复位，并把阶段替换为全激活单阶段空阶段。2D/3D 阶段求解器仍只解一次，
+     最终累计 `final_beam` 作为永久 G 且已含阶段时变；2D/3D 常规组合与 3D
+     车辆目标响应在配置时变时写 `base_time_effects`（2D 记录模型/阶段来源与
+     `stage_times`，3D 记录系数、`stage_dphis` 与 `stage_times`）。
+     `action_combination_report.py` 作用表注/报告边界与 `ui_action_combinations.py`
+     面板说明同步写明永久 G 含时变、增量前清除时变参数、组合侧不重演时变；
+     报告仍只消费已算结果，不重新求解、不自动判定承载力或裂缝。
+
+     验证：`cases/verify_staged_action_combinations.py` 本机 **40/40**、无内核
+     CI **29/29**（新增 2D/3D 时变校验负例、顶层 `*CREEP` 与无曲线/倒退 TIME
+     拒绝、2D 阶段徐变/收缩真实核跨中弯矩差 390.625、3D `creep_phi` /
+     `shrinkage_ecs` / `creep_dphi` 真实六分量差 4.72e6，以及 G/增量对拍）；
+     `cases/verify_action_combinations_2d.py` 本机 **32/32** / 无内核 **24/24**、
+     `cases/verify_action_combinations_3d.py` 本机 **36/36** / 无内核 **23/23**、
+     `cases/verify_action_combination_report.py` **14/14**、
+     `cases/verify_action_combination_report_3d.py` **15/15**、
+     `cases/verify_action_combination_ui.py` **22/22**、`verify_capability_matrix.py`
+     **427/427**、`verify_model_doc.py` 56/56、`cases/verify_workbench_ui.py` 83/83、
+     `verify_stage_tension_3d.py` 177/177、`cases/verify_stage_prestress_lifecycle.py`
+     111/111、`cases/verify_midas_links.py` 12/12、`cases/verify_midas_feature_gap.py`
+     60/60 保持通过。
+
+     边界：只将阶段求解器一次算出的徐变/收缩/阶段龄期纳入永久 G，可变作用不
+     重新发展徐变/收缩；3D 模型龄期曲线与非 `STAGEEVOL` 阶段 `TIME` 仍拒绝；
+     模型顶层 2D `*CREEP`/`*SHRINKAGE` 在阶段组合拒绝；不含钢束—混凝土逐阶段
+     协同、截面形成、规范承载力/裂缝验算或 Midas 逐值对拍，报告不自动给出合格
+     判定。
