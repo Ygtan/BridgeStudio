@@ -41,6 +41,7 @@ from artifact_lineage import (PROJECT_INPUT_UNITS, PROJECT_SCHEMA,
                               PROJECT_SCHEMA_VERSION, atomic_write_text,
                               canonical_json_bytes, sha256_bytes, sha256_text)
 from model_spec import Load, ModelSpec, Section, Support
+from stage_lifecycle import StageLifecycleError, parse_stage_lifecycle
 
 Kind = Literal["beam", "arch", "truss", "beam_bridge",
                "cable_stayed", "suspension", "discrete", "beam7"]
@@ -287,6 +288,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "stage_tension_Ap_mm2": 0.0,
         "stage_tension_Ep_GPa": 195.0,
         "stage_tension_fpk_MPa": 1860.0,
+        # 阶段束放张/重新激活 JSON（默认空=不启用，.dat 零污染）：
+        # [{"stage":4,"release":[[1,1]]},{"stage":5,"reactivate":[[1,1]]}]
+        "stage_lifecycle_json": "",
         "lane": False,            # JTG D60 车道活载 + 影响线最不利布载包络
     },
     # ---- 三维：参数名沿用建造器（sp1/sp2 而不是 span/n_spans）----
@@ -315,6 +319,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # 三阶段 TIME（d，逗号分隔，例 "7,30,100"）；默认空不写，零污染。
         # STAGEEVOL=1 必须显式给出且 >0、不倒退。
         "stage_time_days": "",
+        # 阶段束放张/重新激活 JSON（默认空=不启用，.dat 零污染）。
+        "stage_lifecycle_json": "",
     },
     "cable_stayed": {
         "Lm": 200.0, "Ls": 80.0, "Ht": 60.0,
@@ -670,6 +676,17 @@ FIELDS: dict[str, list[list[Field]]] = {
              "when": lambda p: p.get("staged"),
              "help": "仅在给出 Ap 后参与 0.75fpk 上限比较；不写 .dat。"},
         ],
+        [
+            {"key": "stage_lifecycle_json",
+             "label": "阶段束放张/激活 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: (p.get("staged")
+                                and float(p.get("stage_tension_kN") or 0.0) > 0.0),
+             "help": "JSON 数组，例 [{\"stage\":4,\"release\":[[1,1],[2,1]]},"
+                     "{\"stage\":5,\"reactivate\":[[1,1]]}]；stage 是执行阶段，"
+                     "refs 是 [张拉阶段,束号]。需逐跨施工且张拉力>0；留空不写 "
+                     "PRESTRESS_OFF/ON。仅固定有效系数等效预张拉，不能与 STAGEEVOL 同用。"},
+        ],
     ],
     "grillage3d": [
         [
@@ -754,6 +771,17 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "float", "min": 1000.0, "max": 2200.0, "step": 10.0,
              "when": lambda p: p.get("staged"),
              "help": "仅在给出 Ap 后参与 0.75fpk 上限比较；不写 .dat。"},
+        ],
+        [
+            {"key": "stage_lifecycle_json",
+             "label": "阶段束放张/激活 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: (p.get("staged")
+                                and float(p.get("stage_tension_kN") or 0.0) > 0.0),
+             "help": "JSON 数组，例 [{\"stage\":4,\"release\":[[1,1],[2,1]]},"
+                     "{\"stage\":5,\"reactivate\":[[1,1]]}]；3D 每阶段每根纵梁线"
+                     "按顺序编号 1..n_lines。需逐跨施工且张拉力>0；留空不写 "
+                     "PRESTRESS_OFF/ON。仅固定有效系数等效预张拉，不能与 STAGEEVOL 同用。"},
         ],
     ],
     "cable_stayed": [
@@ -1922,6 +1950,8 @@ class ModelDoc:
         from bridge_spec import build_beam_bridge
 
         p = self.params
+        lifecycle = parse_stage_lifecycle(
+            str(p.get("stage_lifecycle_json") or ""))
         return build_beam_bridge(
             span=float(p["span"]), n_spans=int(p["n_spans"]),
             shape=p.get("shape", "box"), h=float(p["h"]), b=float(p["b"]),
@@ -1949,6 +1979,7 @@ class ModelDoc:
             creep_t0=float(p.get("creep_t0") or 7.0),
             creep_t_end=float(p.get("creep_t_end") or 0.0),
             shrinkage_ts=float(p.get("shrinkage_ts") or 0.0),
+            stage_lifecycle=lifecycle,
         )
 
     def _build_grillage3d(self):
@@ -1969,6 +2000,8 @@ class ModelDoc:
             if not isinstance(obj, dict):
                 raise ValueError("stage_loss_json 必须是 JSON 对象")
             loss_table = PrestressLoss3D(**obj)
+        lifecycle = parse_stage_lifecycle(
+            str(p.get("stage_lifecycle_json") or ""))
         return build_box_grillage_3d(
             spans=(float(p["sp1"]), float(p["sp2"]), float(p["sp1"])),
             B=float(p["B"]), h=float(p["h"]),
@@ -1992,6 +2025,7 @@ class ModelDoc:
                 else float(p.get("stage_tension_fpk_MPa"))),
             lane_code="JTG_D60" if p.get("lane", True) else "",
             lane_ys=lane_ys if lane_ys else None,
+            stage_lifecycle=lifecycle,
         )
 
     def _build_cable_stayed(self):
@@ -2615,14 +2649,28 @@ class ModelDoc:
         p = self.params
         pt = float(p.get("stage_tension_kN") or 0.0)
         raw_loss = str(p.get("stage_loss_json") or "").strip()
+        raw_life = str(p.get("stage_lifecycle_json") or "").strip()
         if pt <= 0.0:
+            early_errs: list[str] = []
             if raw_loss:
-                return ["填写 3D 梁格分项损失表需要同时设置逐跨张拉力 > 0"
-                        "（否则损失表不会应用到任何阶段束）"]
-            return []
+                early_errs.append(
+                    "填写 3D 梁格分项损失表需要同时设置逐跨张拉力 > 0"
+                    "（否则损失表不会应用到任何阶段束）")
+            if raw_life:
+                early_errs.append(
+                    "填写 3D 梁格阶段束放张/激活 JSON 需要同时设置逐跨张拉力 > 0"
+                    "（否则没有可引用的阶段束）")
+            return early_errs
         errs: list[str] = []
         if not p.get("staged"):
             errs.append("3D 梁格逐跨张拉需要先开启「逐跨施工（3 阶段）」")
+        if raw_life:
+            if not p.get("staged"):
+                errs.append("填写阶段束放张/激活 JSON 需要先开启「逐跨施工（3 阶段）」")
+            try:
+                parse_stage_lifecycle(raw_life)
+            except StageLifecycleError as exc:
+                errs.append(str(exc))
         loss = float(p.get("stage_tension_loss") or 0.0)
         if not 0.0 < loss <= 1.0:
             errs.append("预应力总损失系数必须在 (0, 1]")
@@ -2677,6 +2725,9 @@ class ModelDoc:
                 elif any(v < 0.0 for v in stage_times):
                     errs.append("施工阶段 TIME 不能为负")
         if loss_obj is not None and loss_obj.get("stage_evolve"):
+            if raw_life:
+                errs.append(
+                    "阶段束放张/激活 JSON 暂不支持与 stage_evolve 同用")
             if not stage_times:
                 errs.append("启用 stage_evolve 必须填写施工阶段 TIME（3 个龄期，d）")
             elif len(stage_times) == 3:
@@ -2740,6 +2791,18 @@ class ModelDoc:
         # 顺带把"偏心超出截面半高"这种几何自洽但物理荒谬的输入拦下来。
         if self.builder_key == "beam_bridge":
             pt = float(p.get("stage_tension_kN") or 0.0)
+            raw_life = str(p.get("stage_lifecycle_json") or "").strip()
+            if raw_life:
+                if not p.get("staged") or int(p.get("n_spans") or 1) < 2:
+                    errs.append(
+                        "填写阶段束放张/激活 JSON 需要开启「逐跨施工」且跨数 ≥ 2")
+                if pt <= 0:
+                    errs.append(
+                        "填写阶段束放张/激活 JSON 需要同时设置逐跨张拉力 > 0")
+                try:
+                    parse_stage_lifecycle(raw_life)
+                except StageLifecycleError as exc:
+                    errs.append(str(exc))
             if pt > 0:
                 if not p.get("staged") or int(p.get("n_spans") or 1) < 2:
                     errs.append("逐跨张拉需要先开启「逐跨施工」且跨数 ≥ 2")

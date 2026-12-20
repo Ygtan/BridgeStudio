@@ -331,8 +331,128 @@ def group_action_metadata() -> None:
           note[-120:])
 
 
+def group_frontend_config() -> None:
+    print("\n[5] ModelDoc / 工作台阶段生命周期 JSON 前处理（离线）")
+    from model_doc import ModelDoc
+    from stage_lifecycle import StageLifecycleError, parse_stage_lifecycle
+
+    lifecycle_json = (
+        '[{"stage":4,"release":[[2,1],[1,1]]},'
+        '{"stage":5,"reactivate":[[1,1]]}]')
+    parsed = parse_stage_lifecycle(lifecycle_json)
+    check("生命周期 JSON 规范化阶段顺序与引用",
+          parsed == [
+              {"stage": 4, "release": [(1, 1), (2, 1)], "reactivate": []},
+              {"stage": 5, "release": [], "reactivate": [(1, 1)]},
+          ], str(parsed))
+    bad_payloads = [
+        "not json", "{}", '[{"stage":0,"release":[[1,1]]}]',
+        '[{"stage":4,"release":[[1,1,2]]}]',
+        '[{"stage":4,"release":[[1,1]],"unknown":1}]',
+        '[{"stage":4,"release":[]}]',
+        '[{"stage":4,"release":[[1,1]]},{"stage":4,"reactivate":[[1,1]]}]',
+        '[{"stage":4,"release":[[1,0]]}]',
+    ]
+    rejected = []
+    for raw in bad_payloads:
+        try:
+            parse_stage_lifecycle(raw)
+        except StageLifecycleError:
+            rejected.append(True)
+        else:
+            rejected.append(False)
+    check("生命周期 JSON 非法格式/未知键/非正引用全部拒绝",
+          all(rejected), str(rejected))
+
+    p2 = {
+        "span": 10.0, "n_spans": 3, "udl": 0.0, "self_weight": False,
+        "staged": True, "stage_tension_kN": 500.0,
+        "stage_tension_e": -0.25, "stage_tension_loss": 0.85,
+        "lane": False, "stage_lifecycle_json": lifecycle_json,
+    }
+    doc2 = ModelDoc("beam_bridge", p2, dimension="2d")
+    errs2 = doc2.validate()
+    model2 = doc2.model
+    dat2 = doc2.to_dat()
+    check("2D ModelDoc 生命周期模型校验通过并追加阶段 4/5",
+          not errs2 and len(model2.stages) == 5
+          and model2.stages[3].prestress_release == [(1, 1), (2, 1)]
+          and model2.stages[4].prestress_reactivate == [(1, 1)],
+          "; ".join(errs2))
+    check("2D ModelDoc .dat 写出 PRESTRESS_OFF/ON",
+          "PRESTRESS_OFF=1:1,2:1" in dat2 and "PRESTRESS_ON=1:1" in dat2)
+    doc2_plain = ModelDoc("beam_bridge", {**p2, "stage_lifecycle_json": ""},
+                          dimension="2d")
+    dat2_plain = doc2_plain.to_dat()
+    check("2D ModelDoc 默认空生命周期零污染",
+          "PRESTRESS_OFF=" not in dat2_plain
+          and "PRESTRESS_ON=" not in dat2_plain
+          and len(doc2_plain.model.stages) == 3)
+    restored = ModelDoc.from_dict(doc2.to_dict())
+    check("2D ModelDoc 工程 JSON 往返保留生命周期配置",
+          restored.params.get("stage_lifecycle_json") == lifecycle_json
+          and restored.to_dat() == dat2)
+    check("2D ModelDoc 参数面板包含生命周期控件",
+          any(f["key"] == "stage_lifecycle_json"
+              for row in doc2.param_rows() for f in row))
+    bad_ref2 = ModelDoc("beam_bridge", {
+        **p2, "stage_lifecycle_json": '[{"stage":4,"release":[[1,2]]}]',
+    }, dimension="2d")
+    check("2D ModelDoc 拦截越界束号引用",
+          any("不存在" in e for e in bad_ref2.validate()))
+    bad_double2 = ModelDoc("beam_bridge", {
+        **p2, "stage_lifecycle_json": (
+            '[{"stage":4,"release":[[1,1]]},'
+            '{"stage":5,"release":[[1,1]]}]'),
+    }, dimension="2d")
+    check("2D ModelDoc 拦截连续两次放张",
+          any("已处于放张状态" in e for e in bad_double2.validate()))
+    bad_no_tension = ModelDoc("beam_bridge", {
+        **p2, "stage_tension_kN": 0.0, "stage_lifecycle_json": lifecycle_json,
+    }, dimension="2d")
+    check("2D ModelDoc 生命周期缺张拉力时明确拒绝",
+          any("逐跨张拉力 > 0" in e for e in bad_no_tension.validate()))
+    bad_json = ModelDoc("beam_bridge", {
+        **p2, "stage_lifecycle_json": "not json",
+    }, dimension="2d")
+    check("2D ModelDoc 非法 JSON 返回中文错误而不抛异常",
+          any("解析失败" in e for e in bad_json.validate()))
+
+    p3 = {
+        "sp1": 10.0, "sp2": 10.0, "B": 12.0, "h": 2.5, "q": 20.0,
+        "panel": 5.0, "n_lines": 3, "staged": True, "lane": False,
+        "stage_tension_kN": 900.0, "stage_tension_e": -0.4,
+        "stage_tension_s": 0.15, "stage_lifecycle_json": lifecycle_json,
+    }
+    doc3 = ModelDoc("beam_bridge", p3, dimension="3d")
+    errs3 = doc3.validate()
+    model3 = doc3.model
+    dat3 = doc3.to_dat()
+    check("3D ModelDoc 生命周期模型校验通过并追加阶段 4/5",
+          not errs3 and len(model3.stages) == 5
+          and model3.stages[3].prestress_release == [(1, 1), (2, 1)]
+          and model3.stages[4].prestress_reactivate == [(1, 1)],
+          "; ".join(errs3))
+    check("3D ModelDoc .dat 写出 PRESTRESS_OFF/ON",
+          "PRESTRESS_OFF=1:1,2:1" in dat3 and "PRESTRESS_ON=1:1" in dat3)
+    doc3_plain = ModelDoc("beam_bridge", {**p3, "stage_lifecycle_json": ""},
+                          dimension="3d")
+    check("3D ModelDoc 默认空生命周期零污染",
+          "PRESTRESS_OFF=" not in doc3_plain.to_dat()
+          and "PRESTRESS_ON=" not in doc3_plain.to_dat()
+          and len(doc3_plain.model.stages) == 3)
+    bad_ref3 = ModelDoc("beam_bridge", {
+        **p3, "stage_lifecycle_json": '[{"stage":4,"release":[[1,4]]}]',
+    }, dimension="3d")
+    check("3D ModelDoc 拦截越界束号引用",
+          any("不存在" in e for e in bad_ref3.validate()))
+    check("3D ModelDoc 参数面板包含生命周期控件",
+          any(f["key"] == "stage_lifecycle_json"
+              for row in doc3.param_rows() for f in row))
+
+
 def group_real_kernels() -> None:
-    print("\n[5] 真实 FEM-Eigen 2D/3D 生命周期求解与组合对拍")
+    print("\n[6] 真实 FEM-Eigen 2D/3D 生命周期求解与组合对拍")
     from solve_2d import solve_2d, stage_solver_available
     if not stage_solver_available():
         print("  SKIP 真实 2D 生命周期（缺 example_stage.exe）")
@@ -407,6 +527,43 @@ def group_real_kernels() -> None:
                   ok_g and combo.data.get("stage_prestress_lifecycle") == info.get(
                       "stage_prestress_lifecycle"), f"sec={sec}")
 
+        # ModelDoc 前处理链：JSON → Stage2D → .dat → 真实阶段求解。
+        from model_doc import ModelDoc
+        p_doc = {
+            "span": 10.0, "n_spans": 2, "udl": 0.0, "self_weight": False,
+            "staged": True, "stage_tension_kN": 500.0,
+            "stage_tension_e": -0.25, "stage_tension_loss": 0.85, "lane": False,
+        }
+        doc_off = ModelDoc("beam_bridge", {
+            **p_doc, "stage_lifecycle_json":
+                '[{"stage":3,"release":[[1,1],[2,1]]}]',
+        }, dimension="2d")
+        doc_on = ModelDoc("beam_bridge", {
+            **p_doc, "stage_lifecycle_json":
+                '[{"stage":3,"release":[[1,1],[2,1]]},'
+                '{"stage":4,"reactivate":[[1,1]]}]',
+        }, dimension="2d")
+        with tempfile.TemporaryDirectory(prefix="bs_lifecycle_doc2d_") as td:
+            tmp = Path(td)
+            r_off = solve_2d(doc_off.model, out_dir=tmp / "off", dat_name="off.dat")
+            r_on = solve_2d(doc_on.model, out_dir=tmp / "on", dat_name="on.dat")
+            ref_spec = copy.deepcopy(doc_on.model)
+            ref_spec.stages = ref_spec.stages[:2]
+            ref_spec.stages[1].prestresses = []
+            r_ref = solve_2d(ref_spec, out_dir=tmp / "ref", dat_name="ref.dat")
+
+            def same(a, b):
+                return set(a.final_beam) == set(b.final_beam) and all(
+                    close(a.final_beam[sec][c], b.final_beam[sec][c], 1e-5, 1e-2)
+                    for sec in a.final_beam for c in ("N", "My", "Vz"))
+
+            off_scale = max(abs(v) for f in r_off.final_beam.values()
+                            for v in f.values())
+            check("真实 2D ModelDoc 生命周期 JSON 全部放张归零",
+                  off_scale < 1e-2, f"max={off_scale:.3e}")
+            check("真实 2D ModelDoc 重新激活最终 G 与对应参考模型一致",
+                  same(r_on, r_ref))
+
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 真实 3D 生命周期（缺 example_3d_grillage.exe）")
@@ -463,12 +620,40 @@ def group_real_kernels() -> None:
                   ok_g and combo.data.get("stage_prestress_lifecycle") == info.get(
                       "stage_prestress_lifecycle"), f"sec={sec}")
 
+        # ModelDoc 3D 前处理链：JSON → Stage3D → .dat → 真实三维阶段求解。
+        from model_doc import ModelDoc
+        p_doc3 = {
+            "sp1": 10.0, "sp2": 10.0, "B": 12.0, "h": 2.5, "q": 20.0,
+            "panel": 5.0, "n_lines": 3, "staged": True, "lane": False,
+            "stage_tension_kN": 900.0, "stage_tension_e": -0.4,
+            "stage_tension_s": 0.15,
+        }
+        all_refs3 = [[k, j] for k in (1, 2, 3) for j in (1, 2, 3)]
+        import json as _json
+        doc3_life = ModelDoc("beam_bridge", {
+            **p_doc3, "stage_lifecycle_json": _json.dumps(
+                [{"stage": 4, "release": all_refs3}]),
+        }, dimension="3d")
+        doc3_plain = ModelDoc("beam_bridge", p_doc3, dimension="3d")
+        with tempfile.TemporaryDirectory(prefix="bs_lifecycle_doc3d_") as td:
+            tmp = Path(td)
+            r_life = fem_eigen_3d.solve_3d(doc3_life.model, tmp / "life", "life.dat")
+            r_plain = fem_eigen_3d.solve_3d(doc3_plain.model, tmp / "plain", "plain.dat")
+            diff = max(abs((r_life["final_beam"].get(sec, {}).get(c, 0.0))
+                           - (r_plain["final_beam"].get(sec, {}).get(c, 0.0)))
+                       for sec in set(r_life["final_beam"]) | set(r_plain["final_beam"])
+                       for c in comps)
+            check("真实 3D ModelDoc 生命周期 JSON 进入 .dat 并改变最终六分量",
+                  bool(r_life.get("final_beam")) and diff > 1.0,
+                  f"max_diff={diff:.6g}")
+
 
 def main() -> int:
     group_serialization()
     group_2d_validation()
     group_3d_validation()
     group_action_metadata()
+    group_frontend_config()
     group_real_kernels()
     bad = [n for n, ok, _ in CHECKS if not ok]
     print(f"\n{len(CHECKS) - len(bad)}/{len(CHECKS)} 通过")

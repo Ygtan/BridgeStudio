@@ -31,6 +31,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 import compact_dat_2d  # 第十七次：2D .dat opt-in 紧凑导出（默认关闭）
+from stage_lifecycle import apply_stage_lifecycle, parse_stage_lifecycle
 from vehicle_load_2d import MovingLoadCase2D, MovingLoadLaneGroup2D
 
 # ---------------------------------------------------------------- 基础定义
@@ -2333,6 +2334,7 @@ def build_beam_bridge(
     creep_t_end: float = 0.0,
     shrinkage_ts: float = 0.0,
     stage_tension_F: float = 0.0,
+    stage_lifecycle: Any = None,
 ) -> BridgeSpec:
     """简支 / 连续梁桥。用于与拱桥、桁架桥在同一内核上做对比。
 
@@ -2348,6 +2350,10 @@ def build_beam_bridge(
     默认 0 时完全不写该段，既有 `.dat` 逐位不变。
     `stage_tension_Ap_mm2` / `stage_tension_Ep_GPa` / `stage_tension_fpk_MPa`
     只写入 Python 侧 `StagePrestressDef` 供阶段 PSC 辅助表使用，不写 `.dat`。
+    `stage_lifecycle` 是 opt-in 的阶段束放张/重新激活配置（JSON 字符串或
+    解析后的列表，形如 `[{"stage":4,"release":[[1,1]]},{"stage":5,
+    "reactivate":[[1,1]]}]`）；缺省空不改变 `.dat`，非空要求已开启逐跨施工
+    且 `stage_tension_kN > 0`，必要时按连续阶段号追加空阶段承载动作。
     """
     if not math.isfinite(stage_tension_Ap_mm2) or stage_tension_Ap_mm2 < 0.0:
         raise ValueError("stage_tension_Ap_mm2 必须为非负有限数")
@@ -2455,6 +2461,18 @@ def build_beam_bridge(
                     s.time = creep_t0 + i * 7.0
             if stages[-1].time + 1e-9 < creep_t_end:
                 stages.append(Stage2D(id=stages[-1].id + 1, time=creep_t_end))
+
+    # 阶段束放张/重新激活（opt-in）：空配置不改既有 .dat；非空时要求
+    # 已开启逐跨施工并生成阶段束，必要时按连续阶段号追加空阶段承载动作。
+    _lifecycle_entries = parse_stage_lifecycle(stage_lifecycle)
+    if _lifecycle_entries:
+        if not (staged and n_spans >= 2):
+            raise ValueError("阶段预应力生命周期需要开启逐跨施工且跨数 ≥ 2")
+        if stage_tension_kN <= 0.0:
+            raise ValueError(
+                "阶段预应力生命周期需要先设置 stage_tension_kN > 0 生成阶段束")
+        apply_stage_lifecycle(stages, _lifecycle_entries,
+                              lambda sid: Stage2D(id=sid))
 
     lanes: list[Lane2D] = []
     if lane:

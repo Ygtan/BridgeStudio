@@ -32,8 +32,10 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from typing import Any
 
 from block_numbering import BlockNumbering
+from stage_lifecycle import apply_stage_lifecycle, parse_stage_lifecycle
 from model_spec_3d import (
     Boundary3D,
     Element3D,
@@ -159,6 +161,7 @@ def build_box_grillage_3d(
     stirrup_dia: float = 12.0,           # 箍筋直径 mm（双肢，0=不配箍筋）
     stirrup_sv: float = 150.0,           # 箍筋间距 mm
     title: str = "三跨连续箱梁 3D 梁格",
+    stage_lifecycle: Any = None,         # 阶段束放张/重新激活 JSON/列表（opt-in）
 ) -> ModelSpec3D:
     """生成三跨连续箱梁空间梁格模型。
 
@@ -182,6 +185,10 @@ def build_box_grillage_3d(
     * 必须 ``staged=True``；参数非法一律硬报错，不静默忽略，也不拿
       「一次成桥」兜底。默认全 0 时完全不写 ``PRESTRESS=``，既有 ``.dat``
       逐位不变。
+    * ``stage_lifecycle`` 为 opt-in 阶段束放张/重新激活配置（JSON 字符串或
+      解析后列表）；空默认不写 ``PRESTRESS_OFF/ON``，非空要求 ``staged=True``
+      且 ``stage_tension_kN > 0``，必要时按连续阶段号追加空阶段，每阶段束号
+      按纵梁线生成顺序 1..n_lines。
     """
     if n_lines < 3 or n_lines % 2 == 0:
         raise ValueError("n_lines 必须为 ≥3 的奇数（含中梁线，对称）")
@@ -458,6 +465,16 @@ def build_box_grillage_3d(
                 loads.append(NodalLoad3D(node=node_id(li, i), dof=3,
                                          value=-q_line * trib[i]))
         stages = [Stage3D(id=1, activate=[e.id for e in elements], loads=loads)]
+
+    # 阶段束放张/重新激活（opt-in）：空配置不改既有 .dat；非空时要求
+    # 已开启逐跨施工并生成阶段束，必要时按连续阶段号追加空阶段承载动作。
+    _lifecycle_entries = parse_stage_lifecycle(stage_lifecycle)
+    if _lifecycle_entries:
+        if not staged or stage_tension_kN <= 0.0:
+            raise ValueError(
+                "3D 梁格阶段预应力生命周期需要开启逐跨施工并设置逐跨张拉力 > 0")
+        apply_stage_lifecycle(stages, _lifecycle_entries,
+                              lambda sid: Stage3D(id=sid))
 
     # ---- 车道荷载与影响线（可选）----
     influences = []

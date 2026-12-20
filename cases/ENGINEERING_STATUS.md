@@ -5801,3 +5801,35 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      不含 `STAGEEVOL` 龄期演化、非线性阶段、阶段徐变/收缩耦合或规范设计验算；
      3D 放张/重新激活按释放阶段当前激活构型施加反向/正向等效荷载，因此结果
      取决于阶段体系转换历史，不宣称与 Midas 逐值对拍。
+
+145. **【阶段 2 第六十七批：阶段预应力生命周期接入建造器、ModelDoc 与工作台（2026-12-20）】**
+
+     新增 `stage_lifecycle.py`：`parse_stage_lifecycle()` 严格解析并规范化
+     `[{"stage":4,"release":[[1,1],[2,1]]},{"stage":5,"reactivate":[[1,1]]}]`，
+     仅允许 `stage` / `release` / `reactivate`，拒绝非 JSON、非数组、未知键、
+     空动作、非正/布尔值、重复阶段与重复引用；`apply_stage_lifecycle()` 按连续
+     阶段号追加空 `Stage2D` / `Stage3D` 到最大引用阶段，再把动作挂接到对应阶段，
+     并拒绝已存在生命周期引用的阶段覆盖。
+
+     `build_beam_bridge(..., stage_lifecycle=...)` 与
+     `build_box_grillage_3d(..., stage_lifecycle=...)` 可直接接收 JSON 字符串或
+     解析后列表；非空要求已开启逐跨施工并设置逐跨张拉力 > 0，否则显式报错。
+     引用束号是否存在、状态转换、梁单元激活与 STAGEEVOL/非线性等边界仍由
+     `BridgeSpec.validate_model()` / `ModelSpec3D` 唯一校验器把关。`ModelDoc`
+     的 `beam_bridge` / `grillage3d` 在 DEFAULTS 新增默认空 `stage_lifecycle_json`，
+     在 FIELDS 新增文本框（仅 `staged` 且张拉力 > 0 显示），`_build_*` 解析透传，
+     `validate()` 给中文错误，工程 JSON 往返保留；空默认 `.dat` 与 12 格黄金
+     哈希逐位不变。
+
+     验证：扩展 `cases/verify_stage_prestress_lifecycle.py` 至本机 **45/45**、
+     无内核 CI **33/33**（JSON 正负例、2D/3D ModelDoc 阶段追加/校验/`.dat`/
+     工程往返/面板控件、真实 2D/3D ModelDoc 求解与最终 G 对拍）；
+     `verify_workbench_ui.py` 83/83、`verify_stage_tension_2d.py` 60/60、
+     `verify_stage_tension_3d.py` 145/145、
+     `cases/verify_staged_action_combinations.py` 21/21、能力矩阵 **427/427**
+     保持通过；能力矩阵 §3 覆盖计数同步为 `beam_bridge 20/20/0`、
+     `grillage3d 21/22/0`。
+
+     边界：生命周期仍只作用于固定有效系数阶段等效预张拉，不建立真实钢束单元，
+     不含龄期演化、非线性或阶段徐变耦合；不自动判定承载力或裂缝，也不宣称
+     与 Midas 逐值对拍。
