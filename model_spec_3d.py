@@ -31,11 +31,12 @@
 
 from __future__ import annotations
 
+import json
 import math
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from dynamic_3d import SpectrumCase, TimeHistoryCase
 from tendon_geometry import TendonDef
@@ -579,6 +580,80 @@ class Release3D(BaseModel):
         if len(set(self.types)) != len(self.types):
             raise ValueError(f"三维梁端释放 {self.elem} 的释放分量重复")
         return self
+
+
+def parse_release_3d_spec(value: Any) -> list[Release3D]:
+    """解析三维梁端释放输入：``Release3D`` 数组、dict 或 JSON 字符串。
+
+    空值/空串返回空表（不写 ``*RELEASE``）。JSON 对象键严格限制为
+    ``elem`` / ``end`` / ``types``；``types`` 仅接受 N/VY/VZ/T/MY/MZ。
+    该函数统一供 3D 建造器、ModelDoc 与测试调用，避免各处各写一套校验。
+    """
+    if value is None:
+        return []
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            return []
+        try:
+            value = json.loads(raw)
+        except Exception as exc:                       # noqa: BLE001
+            raise ValueError(f"梁端释放 JSON 解析失败：{exc}") from exc
+        if value is None:
+            return []
+    if isinstance(value, Release3D):
+        return [value]
+    if isinstance(value, dict):
+        items: list[Any] = [value]
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        raise ValueError("梁端释放必须是 Release3D 数组、对象或 JSON 字符串")
+
+    out: list[Release3D] = []
+    allowed_keys = set(Release3D.model_fields)
+    for idx, item in enumerate(items, start=1):
+        if isinstance(item, Release3D):
+            out.append(item)
+            continue
+        if not isinstance(item, dict):
+            raise ValueError(f"梁端释放第 {idx} 项必须是对象")
+        unknown = sorted(set(item) - allowed_keys)
+        if unknown:
+            raise ValueError(
+                f"梁端释放第 {idx} 项含未知键：{'、'.join(unknown)}；"
+                "可用键：elem、end、types")
+        obj = dict(item)
+        if isinstance(obj.get("end"), str):
+            end_raw = obj["end"].strip().upper()
+            obj["end"] = {"1": 1, "2": 2}.get(end_raw, end_raw)
+        raw_types = obj.get("types")
+        if raw_types is not None:
+            if not isinstance(raw_types, (list, tuple)):
+                raise ValueError(
+                    f"梁端释放第 {idx} 项的 types 必须是数组，如 [\"MY\"]")
+            norm_types: list[str] = []
+            for t in raw_types:
+                s = str(t).strip().upper()
+                if s not in VALID_RELEASE_COMPONENTS_3D:
+                    raise ValueError(
+                        f"梁端释放第 {idx} 项含不支持的分量 {t!r}"
+                        "（仅支持 N/VY/VZ/T/MY/MZ）")
+                norm_types.append(s)
+            if not norm_types:
+                raise ValueError(f"梁端释放第 {idx} 项的 types 不能为空")
+            if len(set(norm_types)) != len(norm_types):
+                raise ValueError(f"梁端释放第 {idx} 项的分量重复")
+            obj["types"] = norm_types
+        try:
+            out.append(Release3D(**obj))
+        except ValidationError as exc:
+            first = exc.errors()[0] if exc.errors() else {}
+            loc = ".".join(str(p) for p in first.get("loc", ()))
+            msg = first.get("msg", str(exc))
+            where = f"（{loc}）" if loc else ""
+            raise ValueError(f"梁端释放第 {idx} 项非法{where}：{msg}") from exc
+    return out
 
 
 class ElementTemp3D(BaseModel):

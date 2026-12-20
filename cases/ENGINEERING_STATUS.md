@@ -6156,3 +6156,47 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      Streamlit 释放控件。3D 释放已用闭式解与独立静力对拍，但尚未做 Midas
      `*FRAME-RLS` 本体逐值对拍，不宣称与 Midas 等价；不自动判定承载力或裂缝，
      报告仍只消费已算结果。
+
+154. **【阶段 2 第七十六批：三维梁端释放前处理可达与 Midas 3D FRLS payload（2026-12-20）】**
+
+     第七十五批补齐了 FEM 内核与 `ModelSpec3D`，但三维梁格参数面板尚不能填
+     释放，Midas 侧 `/db/FRLS` 也仍只有 2D N/V/M 映射。本批把释放能力接到
+     `grillage3d` 建造器、`ModelDoc`/Streamlit 参数面板，并补齐 3D `/db/FRLS`
+     离线 payload 契约。
+
+     `model_spec_3d.py` 新增 `parse_release_3d_spec()`：接受 `Release3D` 数组、
+     dict 或 JSON 字符串，空值/空串返回空表；JSON 键严格限制为 `elem`/`end`/
+     `types`，`end` 兼容 `I/J/1/2`，`types` 统一大写并仅允许 `N/VY/VZ/T/MY/MZ`，
+     中文拒绝坏 JSON、未知键、空/重复/不支持分量（如旧 2D `M`）。
+     `grillage_3d.build_box_grillage_3d()` 新增 `releases` 参数：默认 None 不写
+     `*RELEASE`，既有 `.dat` 与 12 格黄金哈希逐位不变；非空检查梁格单元存在，
+     当前与 `lane_code='JTG_D60'` 活载影响线互斥（活载自动冲击需要模态基频，
+     尚未接入释放），冲突显式中文报错，不静默忽略。
+
+     `ModelDoc.DEFAULTS/FIELDS["grillage3d"]` 新增默认空 `releases_json` 文本
+     控件（Streamlit 参数面板按元数据自动显示）；`_grillage3d_release_checks()`
+     在 `validate()` 建模前拦截坏 JSON/旧分量/与 JTG 车道活载冲突，建造器再统一
+     复核单元存在性；`content_sha256` 与工程 JSON 自动保留该参数，默认空不改变
+     `.dat`。`workbench_config.py` 原有 2D 释放表继续不向 3D 下发，提示同步指向
+     三维梁格参数面板、Python API 或 `.dat`。
+
+     `midas_links.beam_release_payload()` 由仅 2D `N/V/M` 扩展为 2D/3D 共用
+     `/db/FRLS` 7 位标志 `[Fx,Fy,Fz,Mx,My,Mz,Mb]`：三维 `N/VY/VZ/T/MY/MZ`
+     对应前 6 位（T/MY/MZ 为第 3/4/5 位），`Mb` 恒 0；同一单元两端/多条释放
+     按位 OR 合并为一个 `ITEMS` 记录，避免后者覆盖前者；拒绝 2D/3D 混合定义。
+
+     验证：`cases/verify_beam_release.py` 本机 18→**29/29** / 无内核 exe CI
+     **13→23/23**（新增 grillage3d 建造器与 ModelDoc 的默认零污染、写段、车道
+     冲突、坏 JSON、旧分量、不存在单元正负例；有 3D exe 时真跑小梁格释放，
+     核对 E1J `My=0` 且节点位移相对无释放模型改变）；`cases/verify_midas_links.py`
+     8→**12/12**（3D J 端 T+MY、I 端 N+VY+VZ+MZ 位序、同单元两端合并、拒绝
+     2D/3D 混合）；`verify_capability_matrix.py` **427/427**（§2 更新释放行、
+     §3 `grillage3d` 23/24/0）、`verify_model_doc.py` 56/56、
+     `cases/verify_workbench_ui.py` 83/83、`verify_stage_tension_3d.py` 177/177
+     保持通过。
+
+     边界：本批探测 Midas Civil NX 云端 API 返回 `client does not exist`，因此
+     3D `/db/FRLS` 只完成离线 payload 形状守卫，未做 Midas `*FRAME-RLS` 本体
+     逐值对拍，不宣称与 Midas 等价；三维释放仍仅支持线性 BEAM 静力/阶段，
+     与车道活载、模态/屈曲、非线性及 BEAM7 互斥；报告只消费已算结果，不自动
+     判定承载力或裂缝。

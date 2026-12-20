@@ -52,6 +52,7 @@ from model_spec_3d import (
     RebarSpec3D,
     Stage3D,
     TempSectionPoint3D,
+    parse_release_3d_spec,
 )
 
 
@@ -165,6 +166,7 @@ def build_box_grillage_3d(
     stirrup_sv: float = 150.0,           # 箍筋间距 mm
     title: str = "三跨连续箱梁 3D 梁格",
     stage_lifecycle: Any = None,         # 阶段束放张/重新激活 JSON/列表（opt-in）
+    releases: Any = None,                # 三维梁端释放（opt-in）：Release3D 列表/对象/JSON
 ) -> ModelSpec3D:
     """生成三跨连续箱梁空间梁格模型。
 
@@ -200,6 +202,10 @@ def build_box_grillage_3d(
       解析后列表）；空默认不写 ``PRESTRESS_OFF/ON``，非空要求 ``staged=True``
       且 ``stage_tension_kN > 0``，必要时按连续阶段号追加空阶段，每阶段束号
       按纵梁线生成顺序 1..n_lines；可与 ``stage_evolve`` 同用。
+    * ``releases`` 为 opt-in 三维梁端释放（``Release3D`` 数组/dict/JSON）；
+      默认 None 不写 ``*RELEASE``，既有 ``.dat`` 逐位不变。仅 BEAM 线性静力/
+      线性阶段；当前与 ``lane_code='JTG_D60'`` 活载影响线互斥，填写时须关闭
+      车道活载。
     """
     if n_lines < 3 or n_lines % 2 == 0:
         raise ValueError("n_lines 必须为 ≥3 的奇数（含中梁线，对称）")
@@ -528,6 +534,21 @@ def build_box_grillage_3d(
         apply_stage_lifecycle(stages, _lifecycle_entries,
                               lambda sid: Stage3D(id=sid))
 
+    # 三维梁端释放（opt-in）：空输入不写 *RELEASE，既有 .dat 逐位不变。
+    # 仅支持线性静力/线性阶段；车道活载当前需要模态基频/影响线路径，
+    # 与三维释放的线性静力边界不兼容，显式拒绝而不是静默忽略或误算。
+    release_defs = parse_release_3d_spec(releases)
+    if release_defs and lane_code:
+        raise ValueError(
+            "三维梁端释放暂不支持 JTG D60 车道活载/影响线（需模态基频自动冲击），"
+            "请关闭车道活载或清空 lane_code 后再使用 *RELEASE")
+    if release_defs:
+        girder_element_ids = {e.id for e in elements}
+        for rel_item in release_defs:
+            if rel_item.elem not in girder_element_ids:
+                raise ValueError(
+                    f"三维梁端释放引用了不存在的梁格单元 {rel_item.elem}")
+
     # ---- 车道荷载与影响线（可选）----
     influences = []
     lanes = []
@@ -614,4 +635,5 @@ def build_box_grillage_3d(
         prestress_losses={1: loss_table} if loss_table is not None else {},
         influences=influences,
         lanes=lanes,
+        releases=release_defs,
     )

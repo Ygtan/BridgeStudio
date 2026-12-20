@@ -574,8 +574,9 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
             # 不静默把 2D 类型写成 3D *RELEASE，避免污染 .dat；3D 当前走
             # Python API / 显式 .dat，后续另设 3D 专用入口。
             report["notes"].append(
-                "3D 梁端释放请用 Python API（ModelSpec3D.releases / Release3D）或 "
-                ".dat；本工作台释放表是 2D 口径（N/V/M），对 3D 不启用。")
+                "3D 梁端释放请用「三维梁格」参数面板的梁端释放 JSON、Python API"
+                "（ModelSpec3D.releases / Release3D）或 .dat；本工作台释放表是 "
+                "2D 口径（N/V/M），对 3D 不启用。")
         elif hasattr(model, "releases"):
             from bridge_spec import ReleaseDef as _Release
             model.releases = [_Release(

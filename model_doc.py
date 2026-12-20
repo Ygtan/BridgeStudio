@@ -325,6 +325,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "stage_time_days": "",
         # 阶段束放张/重新激活 JSON（默认空=不启用，.dat 零污染）。
         "stage_lifecycle_json": "",
+        # 三维梁端释放 JSON（默认空=不启用，.dat 零污染）；仅 grillage3d 入口。
+        "releases_json": "",
     },
     "cable_stayed": {
         "Lm": 200.0, "Ls": 80.0, "Ht": 60.0,
@@ -731,6 +733,16 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "text", "default": "", "when": lambda p: p.get("lane", True),
              "help": "例：-4.5,-1.5,1.5,4.5。每条车道必须落在已有纵梁节点线上，"
                      "程序不做梁间插值或横向分布近似；留空=原中梁单车道。"},
+        ],
+        [
+            {"key": "releases_json",
+             "label": "三维梁端释放 JSON（留空 = 无释放）",
+             "type": "text", "default": "",
+             "help": "JSON 数组，例 [{\"elem\":56,\"end\":\"J\",\"types\":[\"MY\"]},"
+                     "{\"elem\":57,\"end\":\"I\",\"types\":[\"MY\"]}]；"
+                     "end 为 I/J（或 1/2），types 取 N/VY/VZ/T/MY/MZ（局部轴）。"
+                     "仅 BEAM 线性静力/阶段；当前与 JTG 车道活载互斥，填写后请关闭"
+                     "车道活载。留空不写 *RELEASE，既有 .dat 逐位不变。"},
         ],
         # 3D 梁格逐跨张拉：只在开了逐跨施工时出现。默认张拉力 0 不写
         # PRESTRESS=，不改任何既有 .dat；loss 是总损失系数，分项损失要另走
@@ -2028,6 +2040,7 @@ class ModelDoc:
         lifecycle = parse_stage_lifecycle(
             str(p.get("stage_lifecycle_json") or ""))
         raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
+        raw_releases = str(p.get("releases_json") or "").strip()
         return build_box_grillage_3d(
             spans=(float(p["sp1"]), float(p["sp2"]), float(p["sp1"])),
             B=float(p["B"]), h=float(p["h"]),
@@ -2053,6 +2066,7 @@ class ModelDoc:
             lane_code="JTG_D60" if p.get("lane", True) else "",
             lane_ys=lane_ys if lane_ys else None,
             stage_lifecycle=lifecycle,
+            releases=raw_releases or None,
         )
 
     def _build_cable_stayed(self):
@@ -2390,6 +2404,9 @@ class ModelDoc:
             if early:
                 return early
         if self.builder_key == "grillage3d":
+            early = self._grillage3d_release_checks()
+            if early:
+                return early
             early = self._grillage3d_tension_checks()
             if early:
                 return early
@@ -2666,6 +2683,24 @@ class ModelDoc:
             if A and A < 500:
                 e.append(f"单索面积 {A:g} mm² 过小，请核对是否写成 cm²")
         return e
+
+    def _grillage3d_release_checks(self) -> list[str]:
+        """3D 梁格梁端释放 JSON 的界面先验校验（构造器再统一复核）。"""
+        p = self.params
+        raw = str(p.get("releases_json") or "").strip()
+        if not raw:
+            return []
+        from model_spec_3d import parse_release_3d_spec
+
+        try:
+            rel = parse_release_3d_spec(raw)
+        except ValueError as exc:
+            return [str(exc)]
+        if rel and p.get("lane", True):
+            return [
+                "填写三维梁端释放时需关闭「JTG D60 车道活载」：当前三维释放只支持"
+                "线性静力/线性阶段，尚未支持车道影响线与模态基频自动冲击。"]
+        return []
 
     def _grillage3d_tension_checks(self) -> list[str]:
         """3D 梁格逐跨张拉：建造器会硬拦，这里先给界面中文提示。

@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
 
 from bridge_spec import (BeamOffsetDef, ElasticLinkDef, RigidLinkDef,  # noqa: E402
                          ReleaseDef)
+from model_spec_3d import Release3D  # noqa: E402
 from midas_links import (beam_offset_payload, beam_release_payload,  # noqa: E402
                          elastic_link_payload, rigid_link_payload)
 from verify_beam_release import beam_spec  # noqa: E402
@@ -37,6 +38,41 @@ def main() -> int:
     checks.append(("FRLS J 端 Mz 释放",
                    frls["Assign"]["1"]["ITEMS"][0]["FLAG_J"] == "0000010"
                    and frls["Assign"]["1"]["ITEMS"][0]["FLAG_I"] == "0000000"))
+
+    # 3D Release3D：同一 7 位标志 [Fx,Fy,Fz,Mx,My,Mz,Mb]，T/MY/MZ 位序 3/4/5。
+    frls3 = beam_release_payload([
+        Release3D(elem=1, end="J", types=["T", "MY"]),
+    ])
+    item3 = frls3["Assign"]["1"]["ITEMS"][0]
+    checks.append(("FRLS 3D J 端 T+MY 位序",
+                   item3["FLAG_J"] == "0001100"
+                   and item3["FLAG_I"] == "0000000"
+                   and len(item3["VALUE_J"]) == 7))
+    frls3_i = beam_release_payload([
+        Release3D(elem=2, end="I", types=["N", "VY", "VZ", "MZ"]),
+    ])
+    item3_i = frls3_i["Assign"]["2"]["ITEMS"][0]
+    checks.append(("FRLS 3D I 端 N+VY+VZ+MZ 位序",
+                   item3_i["FLAG_I"] == "1110010"
+                   and item3_i["FLAG_J"] == "0000000"))
+    frls3_multi = beam_release_payload([
+        Release3D(elem=3, end="I", types=["MZ"]),
+        Release3D(elem=3, end="J", types=["MY"]),
+        Release3D(elem=3, end="J", types=["T"]),
+    ])
+    multi_items = frls3_multi["Assign"]["3"]["ITEMS"]
+    checks.append(("FRLS 3D 同单元两端/多分量合并",
+                   len(frls3_multi["Assign"]) == 1
+                   and len(multi_items) == 1
+                   and multi_items[0]["FLAG_I"] == "0000010"
+                   and multi_items[0]["FLAG_J"] == "0001100"))
+    try:
+        beam_release_payload([Release3D(elem=1, end="J", types=["MY"]),
+                              ReleaseDef(elem=2, end="J", types=["M"])])
+        mixed_rejected = False
+    except ValueError:
+        mixed_rejected = True
+    checks.append(("FRLS 拒绝 2D/3D 混合列表", mixed_rejected))
 
     elnk = elastic_link_payload(spec.elastic_links)
     item = elnk["Assign"]["1"]

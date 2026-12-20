@@ -8,7 +8,9 @@
 3. 非 BEAM / 不存在单元的释放被明确拒绝；
 4. 有内核时真跑“固支—铰—滚支”两跨梁，释放端弯矩必须为 0；
 5. 三维 `Release3D` 写出 `<elem> I|J N/VY/VZ/T/MY/MZ`，拒绝不存在/非 BEAM/
-   BEAM7 单元与重复分量；有 3D 内核时真跑跨中双 MY 铰，核对闭式挠度与释放端弯矩 0。
+   BEAM7 单元与重复分量；有 3D 内核时真跑跨中双 MY 铰，核对闭式挠度与释放端弯矩 0；
+6. `grillage3d` 建造器与 `ModelDoc` 的 `releases_json` 入口：默认零污染、
+   车道活载冲突/坏 JSON/旧 2D 分量/不存在单元拒绝，有 3D 内核时真跑梁格释放。
 """
 from __future__ import annotations
 
@@ -181,10 +183,101 @@ def main() -> int:
             checks.append(("3D 真跑释放端梁端 My 为零",
                            abs(my1) < 1e-4 and abs(my2) < 1e-4,
                            f"My1J={my1:.3e} My2I={my2:.3e}"))
+
+            # 前处理主链：grillage3d 建造器 → ModelSpec3D → FEM 真跑。
+            from grillage_3d import build_box_grillage_3d
+            gr_kw = dict(spans=(20.0, 20.0, 20.0), B=6.0, h=1.5,
+                         n_lines=3, panel=5.0, q_deck=50e3,
+                         staged=False, lane_code="")
+            gr_base = build_box_grillage_3d(**gr_kw)
+            gr_rel = build_box_grillage_3d(
+                **gr_kw,
+                releases=[Release3D(elem=1, end="J", types=["MY"])])
+            raw_g0 = solve_3d(gr_base, out_dir=out3,
+                              dat_name="grillage_base.dat")
+            raw_g1 = solve_3d(gr_rel, out_dir=out3,
+                              dat_name="grillage_rel.dat")
+            g0_my = raw_g0.get("final_beam", {}).get((1, "j"), {}).get("My", math.nan)
+            g1_my = raw_g1.get("final_beam", {}).get((1, "j"), {}).get("My", math.nan)
+            g0_uz = raw_g0.get("final_disp", {}).get((2, 3), math.nan)
+            g1_uz = raw_g1.get("final_disp", {}).get((2, 3), math.nan)
+            checks.append(("3D 梁格释放真跑 E1J My 归零且改变响应",
+                           abs(g0_my) > 1.0 and abs(g1_my) < 1e-3
+                           and abs(g1_uz - g0_uz) > 1e-7,
+                           f"My0={g0_my:.4g} My1={g1_my:.4g} "
+                           f"uz0={g0_uz:.6g} uz1={g1_uz:.6g}"))
         except Exception as exc:  # noqa: BLE001
             checks.append((f"3D 真跑失败（{type(exc).__name__}: {str(exc)[:80]}）", False))
     else:
         print("  SKIP 3D 真跑（未找到 example_3d_grillage.exe）")
+
+    # ---- grillage3d 建造器 / ModelDoc 三维释放前处理入口（纯离线）----
+    from grillage_3d import build_box_grillage_3d
+    from model_doc import ModelDoc
+
+    gr_clean = build_box_grillage_3d(staged=False, lane_code="", q_deck=0.0)
+    checks.append(("3D 梁格默认无 RELEASE",
+                   "*RELEASE" not in gr_clean.to_dat()))
+    gr_with_rel = build_box_grillage_3d(
+        staged=False, lane_code="", q_deck=0.0,
+        releases=[Release3D(elem=1, end="J", types=["MY"])])
+    checks.append(("3D 梁格建造器写 *RELEASE",
+                   "*RELEASE\n1 J MY\n" in gr_with_rel.to_dat()))
+    try:
+        build_box_grillage_3d(
+            staged=False, lane_code="JTG_D60", q_deck=0.0,
+            releases=[Release3D(elem=1, end="J", types=["MY"])])
+        gr_lane_rejected = False
+    except ValueError as exc:
+        gr_lane_rejected = "车道活载" in str(exc)
+    checks.append(("3D 梁格建造器释放+车道活载显式拒绝", gr_lane_rejected))
+    try:
+        build_box_grillage_3d(
+            staged=False, lane_code="", q_deck=0.0,
+            releases=[Release3D(elem=999999, end="J", types=["MY"])])
+        gr_elem_rejected = False
+    except ValueError as exc:
+        gr_elem_rejected = "不存在的梁格单元 999999" in str(exc)
+    checks.append(("3D 梁格建造器拒绝不存在单元", gr_elem_rejected))
+
+    doc0 = ModelDoc("grillage3d", params={"lane": False})
+    checks.append(("ModelDoc grillage3d 默认无 RELEASE",
+                   "*RELEASE" not in doc0.to_dat()))
+    doc1 = ModelDoc("grillage3d", params={
+        "lane": False,
+        "releases_json": '[{"elem":1,"end":"I","types":["MY"]}]',
+    })
+    checks.append(("ModelDoc grillage3d releases_json 写 *RELEASE",
+                   "*RELEASE\n1 I MY\n" in doc1.to_dat()
+                   and doc1.validate() == []))
+
+    bad_lane = ModelDoc("grillage3d", params={
+        "lane": True,
+        "releases_json": '[{"elem":1,"end":"I","types":["MY"]}]',
+    })
+    checks.append(("ModelDoc 释放+车道活载冲突中文拒绝",
+                   any("关闭" in e and "车道活载" in e
+                       for e in bad_lane.validate())))
+    bad_json = ModelDoc("grillage3d", params={
+        "lane": False, "releases_json": "[{",
+    })
+    checks.append(("ModelDoc 释放坏 JSON 中文拒绝",
+                   any("JSON 解析失败" in e
+                       for e in bad_json.validate())))
+    bad_comp = ModelDoc("grillage3d", params={
+        "lane": False,
+        "releases_json": '[{"elem":1,"end":"J","types":["M"]}]',
+    })
+    checks.append(("ModelDoc 释放 2D 旧分量 M 中文拒绝",
+                   any("不支持的分量" in e
+                       for e in bad_comp.validate())))
+    bad_md_elem = ModelDoc("grillage3d", params={
+        "lane": False,
+        "releases_json": '[{"elem":999999,"end":"J","types":["MY"]}]',
+    })
+    checks.append(("ModelDoc 释放不存在单元拒绝",
+                   any("不存在的梁格单元 999999" in e
+                       for e in bad_md_elem.validate())))
 
     bad = [c for c in checks if not c[1]]
     if bad:
@@ -193,7 +286,7 @@ def main() -> int:
         print("FAIL verify_beam_release:", ", ".join(c[0] for c in bad))
         return 1
     print(f"PASS verify_beam_release: {len(checks)}/{len(checks)} "
-          "2D/3D 梁端释放 opt-in 导出、负例与可选真跑均通过")
+          "2D/3D 梁端释放、grillage3d/ModelDoc 入口与可选真跑均通过")
     return 0
 
 
