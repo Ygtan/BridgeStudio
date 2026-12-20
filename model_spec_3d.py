@@ -554,6 +554,33 @@ class Element3D(BaseModel):
     h: float = 0.0                  # 梁高 m（梯度用；随 *R H= 继承，可覆盖）
 
 
+ReleaseComponent3D = Literal["N", "VY", "VZ", "T", "MY", "MZ"]
+VALID_RELEASE_COMPONENTS_3D = frozenset({"N", "VY", "VZ", "T", "MY", "MZ"})
+
+
+class Release3D(BaseModel):
+    """三维 `*RELEASE` 梁端释放（仅 BEAM，线性静力/阶段；BEAM7 暂不支持）。
+
+    ``end`` 用 ``I``/``J``（或 1/2）；``types`` 为局部自由度释放组合：
+    N 轴力、VY/VZ 两个剪力、T 扭矩、MY/MZ 两个弯矩（与内核输出分量同名）。
+    静力凝聚后释放端对应内力为 0；非线性/模态/屈曲路径暂不支持。
+    """
+
+    elem: int
+    end: Literal["I", "J", 1, 2] = "J"
+    types: list[ReleaseComponent3D] = Field(min_length=1)
+
+    @property
+    def end_code(self) -> str:
+        return "I" if str(self.end).upper() in ("I", "1") else "J"
+
+    @model_validator(mode="after")
+    def _unique_types(self) -> "Release3D":
+        if len(set(self.types)) != len(self.types):
+            raise ValueError(f"三维梁端释放 {self.elem} 的释放分量重复")
+        return self
+
+
 class ElementTemp3D(BaseModel):
     """三维 `*ELEMENT_TEMPERATURE`。温差 ℃，正值为升温。
 
@@ -1141,6 +1168,8 @@ class ModelSpec3D(BaseModel):
     etypes: list[ElemTypeDef3D] = Field(default_factory=list)
     elements: list[Element3D] = Field(default_factory=list)
     boundaries: list[Boundary3D] = Field(default_factory=list)
+    # 三维梁端释放（opt-in，默认空 -> 不写 *RELEASE 段、既有 .dat 逐位不变）
+    releases: list[Release3D] = Field(default_factory=list)
     loads: list[NodalLoad3D] = Field(default_factory=list)  # 仅静力求解用
     # opt-in 动力工况：只作为模态后处理的输入，**不写进 .dat**。
     # 两者全空时求解链逐位不变；有工况时才在 SolveResult.dynamic 出结果。
@@ -1256,6 +1285,22 @@ class ModelSpec3D(BaseModel):
 
         kind_of = {t.id: t.kind for t in self.etypes}
         real_of = {r.id: r for r in self.reals}
+        elem_by_id = {e.id: e for e in self.elements}
+        for r in self.releases:
+            e = elem_by_id.get(r.elem)
+            if e is None:
+                raise ValueError(f"三维梁端释放引用了不存在的单元 {r.elem}")
+            if kind_of[e.etype] != "BEAM":
+                raise ValueError(
+                    f"三维梁端释放仅适用于 BEAM 单元（BEAM7 暂不支持）；"
+                    f"单元 {r.elem} 是 {kind_of[e.etype]}")
+            bad_types = [t for t in r.types if t not in VALID_RELEASE_COMPONENTS_3D]
+            if bad_types:
+                raise ValueError(
+                    f"三维梁端释放 {r.elem} 含不支持的分量 "
+                    f"{', '.join(map(str, bad_types))}（仅支持 N/VY/VZ/T/MY/MZ）")
+            if len(set(r.types)) != len(r.types):
+                raise ValueError(f"三维梁端释放 {r.elem} 的释放分量重复")
         # BEAM7 节点按内核 buildDofMap3D 的 need=7 处理；其余节点仍是 6DOF。
         # dof7 只允许出现在真正挂了 BEAM7 的节点上，避免普通 6DOF 梁写出
         # 内核无法装配的第 7 个自由度。
@@ -2010,6 +2055,12 @@ class ModelSpec3D(BaseModel):
                     parts.append(f"K={fmt(b.k)}")
                 L.append(" ".join(parts))
 
+        if self.releases:
+            L.append("*RELEASE")
+            for r in self.releases:
+                L.append(
+                    f"{int(r.elem)} {r.end_code} " + " ".join(r.types))
+
         if self.loads:
             L.append("*CLOAD")
             for ld in self.loads:
@@ -2399,6 +2450,25 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
         errors.append(
             f"单元长度为 0（两节点坐标重合，局部坐标退化）：{sorted(zero_len)[:8]}"
             + ("…" if len(zero_len) > 8 else ""))
+
+    elem_by_id_3d = {e.id: e for e in model.elements}
+    for r in model.releases:
+        e = elem_by_id_3d.get(r.elem)
+        if e is None:
+            errors.append(f"三维梁端释放引用了不存在的单元 {r.elem}")
+        else:
+            t = et_by_id.get(e.etype)
+            if t is None or t.kind != "BEAM":
+                errors.append(
+                    f"三维梁端释放仅适用于 BEAM 单元（BEAM7 暂不支持）；"
+                    f"单元 {r.elem} 不是 BEAM")
+        if len(set(r.types)) != len(r.types):
+            errors.append(f"三维梁端释放 {r.elem} 的释放分量重复")
+        bad_types = [t for t in r.types if t not in VALID_RELEASE_COMPONENTS_3D]
+        if bad_types:
+            errors.append(
+                f"三维梁端释放 {r.elem} 含不支持的分量 "
+                f"{', '.join(map(str, bad_types))}（仅支持 N/VY/VZ/T/MY/MZ）")
 
     # S1 离散单元参数自检（与内核 parseElementLine 同口径）。
     for e in model.elements:

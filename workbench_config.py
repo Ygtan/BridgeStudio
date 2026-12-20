@@ -568,7 +568,15 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
     # ---- 梁端释放：FEM 同构 ----
     rel = cfg["boundary"]["releases"]
     if rel:
-        if hasattr(model, "releases"):
+        if is_3d:
+            # ModelSpec3D 也有 releases（Release3D，3D 6 分量），但本工作台
+            # 释放表是 2D 口径（N/V/M，其中 M 在 3D 下对应 MY 还是 MZ 不唯一）。
+            # 不静默把 2D 类型写成 3D *RELEASE，避免污染 .dat；3D 当前走
+            # Python API / 显式 .dat，后续另设 3D 专用入口。
+            report["notes"].append(
+                "3D 梁端释放请用 Python API（ModelSpec3D.releases / Release3D）或 "
+                ".dat；本工作台释放表是 2D 口径（N/V/M），对 3D 不启用。")
+        elif hasattr(model, "releases"):
             from bridge_spec import ReleaseDef as _Release
             model.releases = [_Release(
                 elem=int(r["elem"]), end=r.get("end", "J"),

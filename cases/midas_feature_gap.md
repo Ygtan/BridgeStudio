@@ -50,7 +50,7 @@
 | --- | --- | --- | --- |
 | 一般支承、点弹簧、接地弹性支承 | Y | 2D CB05 已对拍；**§42 新增 3D NSPR+RIGD 本体真跑 7/7 PASS、worst_rel=2.51e-12**，Midas 接地弹簧 ↔ FEM SPRING/`*CE` | 已满足主需求；ELNK 本体真跑另立 |
 | 弹性连接、刚性连接、一般连接、非线性连接 | 3D Y（GEN 刚度 / rigid、TENS/COMP opt-in）/ 2D N | **P0-2 已补 Midas payload + §29 3D 求解对等**：`midas_link_transfer.py` 把 ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE` 主从约束，32/32 PASS；**§31 补 TENS/COMP**：`midas_tenscomp.py` 活动集迭代 + FEM SPRING，23/23 PASS。Midas 本体 ELNK/GEN、TENS/COMP、OFFS 真跑未取得；**§42 只把 NSPR+RIGD 3D 小位移通道升为 LIVE 对拍**（7/7 PASS）。一般/非线性连接仍 N | 保持 3D 单自由度小位移边界；ELNK 刚度未进 Midas 分析的通道问题、多自由度耦合与大转动刚臂另立 |
-| 梁端释放、梁端刚域、板端释放 | 2D Y / 3D 刚域 Y（不含大转动） | **已闭环 2D 释放与 3D 刚域**：FEM `*RELEASE` ↔ `/db/FRLS` 5 项 0 失败；`/db/OFFS` 刚域 → 含 `ω×r` 耦合的 6 条刚体 `*CE`，刚臂解=等效弯矩解=解析（§29）。板端释放仍 N | 刚域限小位移；板端释放与大转动随动刚臂另立 |
+| 梁端释放、梁端刚域、板端释放 | 2D Y / 3D 线性释放 Y + 刚域 Y（不含大转动） | **2D 释放已闭环，3D 释放已补内核**：FEM 2D `*RELEASE` ↔ `/db/FRLS` 5 项 0 失败；三维 `BEAM` `*RELEASE` 已支持 N/VY/VZ/T/MY/MZ 静力凝聚（线性静力/线性阶段，释放端内力 0、分布/自重/温度/曲率/收缩初应变同凝聚），BEAM7/非线性/模态/屈曲拒绝，尚未做 Midas `*FRAME-RLS` 本体逐值对拍；`/db/OFFS` 刚域 → 含 `ω×r` 耦合的 6 条刚体 `*CE`（§29）。板端释放仍 N | 刚域限小位移；3D 释放补 Midas `*FRAME-RLS` 本体对拍与非线性/模态扩展另立；板端释放与大转动随动刚臂另立 |
 | 土弹簧、阻尼器、隔震支座、滞回系统 | P/N | 离散阻尼/质量已 opt-in；无 Midas seismic device 库 | P2，除非做桥梁抗震专项 |
 
 ### G03 荷载类型
@@ -186,7 +186,7 @@ Midas 非线性 API/GUI 通道仍不可用，不宣称 FEM≡Midas；回退荷�
 ### P0：低风险、高价值，应优先补
 
 1. **温度荷载接通（P0-1 已完成 2D，§30 补 3D 线性）**：2D 均匀经 Midas `/db/ETMP` 5 项 0 失败、梯度经 `/db/GTMP` 11/11 0 失败；3D 新增 opt-in 温度入口（alpha/h + 全局/单元温度段），闭式锚点 8/8 PASS、内核 CTest 7/7。Midas 3D 温度真跑未取得，不宣称 FEM≡Midas；JTG 非线性温度梯度仍 N。
-2. **梁端释放 / 刚域 / 弹性连接 / 刚性连接（P0-2 已完成 2D 释放 + 3D 求解对等）**：梁端释放已 FEM↔Midas 对拍；§29 新增 opt-in `midas_link_transfer.py`，ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE`、OFFS→刚体 `*CE`，32/32 PASS；**§31 补 TENS/COMP 单向连接**（活动集 + FEM SPRING，23/23 PASS）。Midas 本体真跑未取得，不宣称 FEM≡Midas。非零连接角、多自由度耦合、大转动刚臂仍 N。
+2. **梁端释放 / 刚域 / 弹性连接 / 刚性连接（P0-2 已完成 2D 释放 + 3D 求解对等）**：2D 梁端释放已 FEM↔Midas `/db/FRLS` 对拍；三维 `BEAM` `*RELEASE` 线性静力/阶段已接通静力凝聚（`cases/verify_beam_release.py` 本机 17/17，闭式与独立静力对拍），但尚未做 Midas `*FRAME-RLS` 本体逐值对拍，BEAM7/非线性/模态/屈曲显式拒绝；§29 新增 opt-in `midas_link_transfer.py`，ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE`、OFFS→刚体 `*CE`，32/32 PASS；**§31 补 TENS/COMP 单向连接**（活动集 + FEM SPRING，23/23 PASS）。Midas 本体真跑未取得，不宣称 FEM≡Midas。非零连接角、多自由度耦合、大转动刚臂仍 N。
 3. **七自由度梁结果闭环（P0-3 已完成）**：`beam7_results.py` 把 FEM-Eigen 已输出的 φ（第 7 DOF）与双力矩 B 接进统一结果表、CSV 与 Markdown；`midas_compare_beam7.py` 用纯弯曲悬臂梁完成 6DOF 共有子集 126 项 0 失败。翘曲正应力/剪应力、约束扭矩分解与 Midas A7 全量结果仍显式登记为边界。
 4. **结果文件一致性守卫**：已完成；后续所有新增对拍都应有“报告汇总 + 原始结果 + JSON 明细”一致性守卫。
 
@@ -360,7 +360,7 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 梁端铰接释放（`*FRAME-RLS`，按单元端部释放指定自由度） | N（未支持，导入时整段跳过） | `frame_b.mct` 有 4 行 `*FRAME-RLS`。梁端释放直接改写单元刚度矩阵的边界行（弯矩归零），跳过它等于把铰接梁当刚接梁算 —— 杆端弯矩与跨中挠度都会错，且**不报错**。本程序只能在"无释放"子集上求解 | 短期：`losses` 明确写"该模型的杆端弯矩/挠度不可信"。中期：需要内核支持单元端部释放（静力凝聚），属内核改动 |
+| 梁端铰接释放（`*FRAME-RLS`，按单元端部释放指定自由度） | P（三维 `BEAM` 线性静力/线性阶段已支持；Midas 本体 3D 对拍未做） | `frame_b.mct` 有 4 行 `*FRAME-RLS`。FEM-Eigen 已为三维 `BEAM` 实现 `*RELEASE` 静力凝聚（N/VY/VZ/T/MY/MZ，释放端内力 0，分布/自重/温度/曲率/收缩初应变同凝聚；内铰零刚度转角自动约束）；`ModelSpec3D.Release3D` 可导出 FEM `.dat`。但 BridgeStudio 尚未给 `build_midas` 写 `/db/FRAME-RLS`，也无本构 3D 逐值对拍；BEAM7/非线性/模态/屈曲仍不支持。跳过释放的 `frame_b` 对拍仍只代表"无释放子集"，不能当作 Midas 原始模型已验证 | 下一步：补 3D `*FRAME-RLS` payload/本体逐值对拍，再评估非线性与模态释放；当前 `losses` 必须写明 3D 释放未与 Midas 本体对拍 |
 
 ### §7.7 对拍范围的判定法：等价子集（方法论，可复用）
 
@@ -373,8 +373,11 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
    **非结构性**（移动荷载、绘图、钢束标注、分组管理、配色）；
 2. 结构性项逐个问：`build_midas` 是否**也主动省略**了同一项？
    * **两侧都省略** → **等价子集，可对拍**。`*RIGIDLINK`（`g11zero`）与
-     `*FRAME-RLS`（`frame_b`）都是这种情况：`ModelSpec3D` 里没有承载它们的字段，
-     `build_midas` 也就不会写 `/db/RIGIDLINK` / `/db/FRAME-RLS`；
+     `*FRAME-RLS`（`frame_b`）的原实测均属这种情况：`ModelSpec3D` 当时没有承载
+     它们的字段，`build_midas` 也不会写 `/db/RIGIDLINK` / `/db/FRAME-RLS`。
+     第七十五批起 `ModelSpec3D.releases` 已能表达三维 FEM `*RELEASE`，但
+     `build_midas` 仍未写 `/db/FRAME-RLS`，所以 `frame_b` 的既有对拍仍必须按
+     "去掉释放后的等价子集"解读，不能写成 Midas 原始模型逐值通过；
    * **只省略一侧** → 不等价，才是真排除；
 3. 结论必须写明"验证的是去掉 X 后的子集，不是原始模型"——否则会把"子集对拍通过"
    误读成"Midas 刚性连接/梁端释放行为已验证"。

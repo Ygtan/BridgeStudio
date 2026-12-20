@@ -6106,3 +6106,53 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仍为等效荷载法，不建立真实钢束单元或钢束—混凝土逐阶段协同；
      PROFILE 仅表达竖向局部偏心，生命周期与 PROFILE 暂不共存，也不自动判定
      承载力或裂缝；报告只消费已算结果，不重新求解。
+
+153. **【阶段 2 第七十五批：三维梁端释放（静力凝聚）与 ModelSpec3D `*RELEASE`（2026-12-20）】**
+
+     第七十五批补齐三维梁端释放，对标 Midas FRAME-RLS。此前三维模型遇到铰接
+     梁端只能按固结计算；本批把释放能力接到三维 BEAM 线性主链，并与 2D
+     既有释放口径保持一致。
+
+     FEM-Eigen `fem_3d.hpp`：`Element3D.releases` 记录局部自由度 0..11；新增
+     `BeamRelease3D` / `condenseBeamRelease3D()` 对 12×12 局部刚度与等效荷载
+     做静力凝聚（`Kc=Kff−Kfr·Krr⁻¹·Krf`、`Fc=Ff−Kfr·Krr⁻¹·Fr`，`Krr` 奇异
+     显式报错）；`validateBeamReleases3D()` 拒绝非 BEAM 与越界/重复自由度。
+     `assembleModel3D()` 对带释放 BEAM 同步凝聚刚度、分布荷载/自重、温度/
+     无应力曲率一致节点荷载与收缩初应变；释放造成节点转动零刚度时，仅在模型
+     含释放时启用自动补零约束（节点仍承受弯矩则显式报错，无释放模型既有零
+     刚度诊断逐位不变）。`beam3DLocalEndForces()` 恢复释放端位移并强制释放
+     杆端力为 0；线性阶段回算收缩初应变时按同一凝聚局部荷载扣除（释放 N 时
+     收缩不产生轴力）。`readModel3D()` 解析 `*RELEASE`（`<单元/区间> I|J
+     <N/VY/VZ/T/MY/MZ...>`，兼容 `1/2` 与 `FX/FY/FZ/MX`；拒绝 BEAM7、非法
+     端部/分量、不存在单元与奇异组合）。`fem_3d_nl.hpp` 非线性静力/非线性阶段、
+     `assembleStiffness3D()` 模态/屈曲等共用入口显式拒绝释放。
+
+     BridgeStudio `model_spec_3d.py`：新增 `Release3D(elem, end, types)` 与
+     `ModelSpec3D.releases`；`to_dat()` 在 `*BOUNDARY` 后输出 `*RELEASE`，
+     默认空逐位不变；Pydantic `_check_refs()` 与 `validate_model_3d()` 拒绝
+     不存在单元、非 BEAM/BEAM7、重复分量与非法分量。`workbench_config.py`
+     修复新增字段带来的集成回归：工作台释放表是 2D N/V/M 口径，对 3D 不再
+     下发 `ReleaseDef`（避免把 `M` 当成 `MY/MZ` 或污染 `.dat`），而是明确提示
+     改用 `ModelSpec3D.releases`/`Release3D` 或 `.dat`。
+
+     验证：FEM-Eigen `test_3d` 198→**204/204**（无释放/内铰闭式位移、正交
+     平面释放不影响竖向弯曲、阶段与静力一致、分布荷载凝聚、收缩初应变与 N/M
+     释放端力、无释放零扭转诊断不变、BEAM7 拒绝、`.dat` 解析与非法端部/分量/
+     单元/自由度）、`test_3d_nl` **124/124**（非线性静力/阶段拒绝）；
+     BridgeStudio `cases/verify_beam_release.py` 7→本机 **18/18** / 无内核 exe
+     CI **13/13**（2D/3D 导出与负例、真实 3D 跨中内铰闭式挠度、释放端 My=0、
+     MZ 不影响 Z 向弯曲）；`verify_capability_matrix.py` **427/427**（§2 梁端
+     释放行 3D 记 P）、`verify_model_doc.py` 56/56、`cases/verify_workbench_ui.py`
+     83/83、`verify_stage_prestress.py` 132/132、`verify_stage_tension_3d.py`
+     177/177、`verify_stage_tension_2d.py` 80/80、`verify_solver_3d.py` 72/72、
+     `cases/verify_midas_feature_gap.py` 60/60、`cases/verify_midas_links.py`
+     8/8、`cases/verify_temperature_gradient.py` 54/54、
+     `cases/verify_staged_action_combinations.py` 32/32、
+     `cases/verify_beam7_results.py` 34/34、`cases/verify_optin_reachability.py`
+     155/155 保持通过。
+
+     边界：3D 释放仅支持线性 BEAM 静力与线性阶段；BEAM7、非线性静力/阶段、
+     模态/屈曲显式拒绝。当前入口为 Python API 与 `.dat`，`ModelSpec3D` 暂无
+     Streamlit 释放控件。3D 释放已用闭式解与独立静力对拍，但尚未做 Midas
+     `*FRAME-RLS` 本体逐值对拍，不宣称与 Midas 等价；不自动判定承载力或裂缝，
+     报告仍只消费已算结果。

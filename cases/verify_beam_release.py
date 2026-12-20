@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""2D 梁端释放守卫（opt-in；有内核时追加真跑锚点）。
+"""2D/3D 梁端释放守卫（opt-in；有内核时追加真跑锚点）。
 
 检查：
 1. 默认无 `*RELEASE` 段；
 2. `ReleaseDef` 写出 FEM-Eigen 格式 `<elem> I|J N/V/M`；
 3. 非 BEAM / 不存在单元的释放被明确拒绝；
-4. 有内核时真跑“固支—铰—滚支”两跨梁，释放端弯矩必须为 0。
+4. 有内核时真跑“固支—铰—滚支”两跨梁，释放端弯矩必须为 0；
+5. 三维 `Release3D` 写出 `<elem> I|J N/VY/VZ/T/MY/MZ`，拒绝不存在/非 BEAM/
+   BEAM7 单元与重复分量；有 3D 内核时真跑跨中双 MY 铰，核对闭式挠度与释放端弯矩 0。
 """
 from __future__ import annotations
 
@@ -46,6 +48,39 @@ def beam_spec(*, with_release: bool = True) -> BridgeSpec:
     )
 
 
+def beam3d_spec(*, with_release: bool = True,
+                release_types: tuple[str, ...] = ("MY",)):
+    from model_spec_3d import (
+        Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
+        Node3D, NodalLoad3D, RealConst3D, Release3D, Stage3D,
+    )
+
+    E3 = 2.0e11
+    nodes = [Node3D(id=1, x=0.0, y=0.0, z=0.0),
+             Node3D(id=2, x=5.0, y=0.0, z=0.0),
+             Node3D(id=3, x=10.0, y=0.0, z=0.0)]
+    elems = [Element3D(id=1, etype=1, n1=1, n2=2),
+             Element3D(id=2, etype=1, n1=2, n2=3)]
+    releases = []
+    if with_release:
+        releases = [Release3D(elem=1, end="J", types=list(release_types)),
+                    Release3D(elem=2, end="I", types=list(release_types))]
+    return ModelSpec3D(
+        title="beam_release_3d_guard",
+        nodes=nodes,
+        materials=[Material3D(id=1, E=E3, dens=0.0)],
+        reals=[RealConst3D(id=1, A=0.01, IY=1.0e-4, IZ=1.0e-4,
+                           J=1.0e-4, G=8.0e10)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=elems,
+        boundaries=[Boundary3D(node=1, dofs=(1, 6)),
+                    Boundary3D(node=3, dofs=(1, 6))],
+        releases=releases,
+        stages=[Stage3D(id=1, activate=[1, 2],
+                        loads=[NodalLoad3D(node=2, dof=3, value=-10000.0)])],
+    )
+
+
 def main() -> int:
     checks: list[tuple[str, bool]] = []
 
@@ -66,6 +101,40 @@ def main() -> int:
     checks.append(("拒绝非 BEAM 释放",
                    any("仅适用于 BEAM" in e for e in bad_type.validate_model())))
 
+    # ---- 3D Release3D 契约/导出/负例 + 可选真实内核对拍 ----
+    from model_spec_3d import Release3D, validate_model_3d
+
+    m3_clean = beam3d_spec(with_release=False)
+    checks.append(("3D 默认无 RELEASE", "*RELEASE" not in m3_clean.to_dat()))
+    m3 = beam3d_spec(with_release=True)
+    dat3 = m3.to_dat()
+    checks.append(("3D RELEASE 写段且保持 BEAM 单元",
+                   "*RELEASE\n1 J MY\n2 I MY\n" in dat3
+                   and "*EN,1,1,2" in dat3 and "*EN,2,2,3" in dat3))
+    checks.append(("3D 释放模型校验通过", validate_model_3d(m3)[0] == []))
+    m3_bad_elem = beam3d_spec(with_release=False)
+    m3_bad_elem.releases = [Release3D(elem=99, end="J", types=["MY"])]
+    checks.append(("3D 拒绝不存在单元释放",
+                   any("不存在的单元 99" in e
+                       for e in validate_model_3d(m3_bad_elem)[0])))
+    m3_bad_kind = beam3d_spec(with_release=False)
+    m3_bad_kind.etypes[0].kind = "TRUSS"
+    m3_bad_kind.releases = [Release3D(elem=1, end="J", types=["MY"])]
+    checks.append(("3D 拒绝非 BEAM/BEAM7 释放",
+                   any("仅适用于 BEAM" in e
+                       for e in validate_model_3d(m3_bad_kind)[0])))
+    try:
+        Release3D(elem=1, end="J", types=["MY", "MY"])
+        checks.append(("3D 重复释放分量被 Pydantic 拒绝", False))
+    except ValueError:
+        checks.append(("3D 重复释放分量被 Pydantic 拒绝", True))
+    m3_bad_types = beam3d_spec(with_release=False)
+    m3_bad_types.releases = [Release3D(elem=1, end="J", types=["MY"])]
+    m3_bad_types.releases[0].types = ["M"]  # 模拟旧 2D 分量被误挂到 3D 模型
+    checks.append(("3D validate 拒绝 2D 旧分量 M",
+                   any("不支持的分量" in e
+                       for e in validate_model_3d(m3_bad_types)[0])))
+
     try:
         out = ROOT / "out" / "beam_release_guard"
         res = solve_2d(beam_spec(), out_dir=out,
@@ -78,12 +147,53 @@ def main() -> int:
     except Exception as exc:
         checks.append((f"FEM 真跑跳过（{type(exc).__name__}）", True))
 
-    bad = [name for name, ok in checks if not ok]
+    try:
+        from fem_eigen_3d import fem_eigen_3d_available, solve_3d
+    except Exception:
+        fem_eigen_3d_available = lambda: False  # type: ignore[assignment]
+        solve_3d = None  # type: ignore[assignment]
+    if solve_3d is not None and fem_eigen_3d_available():
+        out3 = ROOT / "out" / "beam_release_3d_guard"
+        try:
+            raw_h = solve_3d(m3, out_dir=out3, dat_name="hinge.dat")
+            raw_f = solve_3d(beam3d_spec(with_release=False),
+                             out_dir=out3, dat_name="fixed.dat")
+            raw_mz = solve_3d(beam3d_spec(release_types=("MZ",)),
+                              out_dir=out3, dat_name="rel_mz.dat")
+            uz_h = raw_h.get("final_disp", {}).get((2, 3), math.nan)
+            uz_f = raw_f.get("final_disp", {}).get((2, 3), math.nan)
+            uz_mz = raw_mz.get("final_disp", {}).get((2, 3), math.nan)
+            E3, I3, P3, L3 = 2.0e11, 1.0e-4, 10000.0, 5.0
+            want_h = -P3 * L3 ** 3 / (6.0 * E3 * I3)
+            want_f = -P3 * (2.0 * L3) ** 3 / (192.0 * E3 * I3)
+            # example_3d_grillage 的 summary 以默认 6 位有效数字输出，
+            # 因此对拍容差与打印精度匹配（相对 1e-5）。
+            checks.append(("3D 真跑跨中铰挠度闭式解",
+                           math.isclose(uz_h, want_h, rel_tol=1e-5, abs_tol=1e-9),
+                           f"got={uz_h:.8g} want={want_h:.8g}"))
+            checks.append(("3D 真跑无释放固结梁闭式解",
+                           math.isclose(uz_f, want_f, rel_tol=1e-5, abs_tol=1e-9),
+                           f"got={uz_f:.8g} want={want_f:.8g}"))
+            checks.append(("3D 真跑释放 MZ 不影响 Z 向弯曲",
+                           abs(uz_mz - uz_f) < 1e-9))
+            my1 = raw_h.get("final_beam", {}).get((1, "j"), {}).get("My", math.nan)
+            my2 = raw_h.get("final_beam", {}).get((2, "i"), {}).get("My", math.nan)
+            checks.append(("3D 真跑释放端梁端 My 为零",
+                           abs(my1) < 1e-4 and abs(my2) < 1e-4,
+                           f"My1J={my1:.3e} My2I={my2:.3e}"))
+        except Exception as exc:  # noqa: BLE001
+            checks.append((f"3D 真跑失败（{type(exc).__name__}: {str(exc)[:80]}）", False))
+    else:
+        print("  SKIP 3D 真跑（未找到 example_3d_grillage.exe）")
+
+    bad = [c for c in checks if not c[1]]
     if bad:
-        print("FAIL verify_beam_release:", ", ".join(bad))
+        for c in bad:
+            print("  FAIL", " | ".join(str(x) for x in c))
+        print("FAIL verify_beam_release:", ", ".join(c[0] for c in bad))
         return 1
     print(f"PASS verify_beam_release: {len(checks)}/{len(checks)} "
-          "梁端释放 opt-in 导出、负例与可选真跑均通过")
+          "2D/3D 梁端释放 opt-in 导出、负例与可选真跑均通过")
     return 0
 
 
