@@ -389,6 +389,9 @@ class StagePrestressDef(BaseModel):
     梁组轴向缩短、端部偏心弯矩与曲线束横向均布荷载。它不是 TENDON 的
     筋-混凝土协同，也不含摩阻/锚固/松弛/收缩徐变分项损失——`loss` 是
     一个总损失系数。单位：P 为 N，F/E1/E2 为 m（向下为正）。
+
+    ``profile`` 为 opt-in 逐节点偏心（m，与内核 E1/E2/F 同号、向下为正）；
+    非空时完全覆盖 E1/E2/F，长度必须等于 ``len(elems)+1``。
     """
 
     elems: list[int] = Field(default_factory=list)
@@ -401,20 +404,40 @@ class StagePrestressDef(BaseModel):
     # 内核要求 LOSS / LOSSREF 二选一；>0 时写 LOSSREF、忽略上面的 loss，
     # =0（默认）时写 LOSS，历史 .dat 逐位不变。
     loss_ref: int = 0
+    # 逐节点偏心（m，向下为正；与 E1/E2/F 互斥，非空时覆盖它们）：
+    profile: list[float] = Field(default_factory=list)
     # 信息性 PSC 参数（Python-only，不写 .dat；阶段 EQUIV 力学不用）：
     # Ap 为单束面积 m²、Ep 为筋弹模 Pa、fpk 为抗拉强度标准值 Pa。
     Ap: float = Field(default=0.0, ge=0.0)
     Ep: float = Field(default=1.95e11, gt=0.0)
     fpk: float = Field(default=0.0, ge=0.0)
 
+    @model_validator(mode="after")
+    def _check_profile(self) -> "StagePrestressDef":
+        if self.profile:
+            if any(not math.isfinite(float(v)) for v in self.profile):
+                raise ValueError("阶段预应力 profile 含非有限偏心距")
+            if self.E1 != 0.0 or self.E2 != 0.0 or self.F != 0.0:
+                raise ValueError(
+                    "阶段预应力 profile 与 E1/E2/F 互斥（逐节点线形已完整定义偏心）")
+            if len(self.profile) != len(self.elems) + 1:
+                raise ValueError(
+                    f"阶段预应力 profile 点数必须等于 ELEM 链节点数"
+                    f"（{len(self.elems) + 1}），当前 {len(self.profile)}")
+        return self
+
     def to_dat(self, stage_id: int) -> str:
         """输出一行 `*STAGE_PRESTRESS`；默认 loss_ref=0 时与历史逐位一致。"""
         loss_part = (f"LOSSREF={self.loss_ref}" if self.loss_ref > 0
                      else f"LOSS={self.loss:.6g}")
-        return (
+        line = (
             f"{stage_id} ELEM={_int_ranges(self.elems)} "
             f"P={self.P:.6g} F={self.F:.6g} "
             f"E1={self.E1:.6g} E2={self.E2:.6g} {loss_part}")
+        if self.profile:
+            line += " PROFILE=" + ",".join(
+                f"{float(v):.10g}" for v in self.profile)
+        return line
 
 
 class PrestressLoss2D(BaseModel):
@@ -1287,6 +1310,17 @@ class BridgeSpec(BaseModel):
                     if eid not in elem_ids:
                         errs.append(
                             f"施工阶段 {st.id} 预应力引用了不存在的单元 {eid}")
+                if ps.profile:
+                    if any(not math.isfinite(float(v)) for v in ps.profile):
+                        errs.append(
+                            f"施工阶段 {st.id} 预应力 profile 含非有限偏心距")
+                    if len(ps.profile) != len(ps.elems) + 1:
+                        errs.append(
+                            f"施工阶段 {st.id} 预应力 profile 点数必须等于 "
+                            f"ELEM 链节点数（{len(ps.elems) + 1}）")
+                    if ps.E1 != 0.0 or ps.E2 != 0.0 or ps.F != 0.0:
+                        errs.append(
+                            f"施工阶段 {st.id} 预应力 profile 与 E1/E2/F 互斥")
                 # 第二十五次：阶段束 LOSSREF 必须指向已定义的损失表；
                 # 默认 0 走总损失系数 LOSS，零命中、既有模型逐位不变。
                 if ps.loss_ref and ps.loss_ref not in self.prestress_losses:
@@ -1518,6 +1552,10 @@ class BridgeSpec(BaseModel):
                             f"施工阶段 {_st.id} 的 {_kw} 引用了不存在的阶段束 {_ts}:{_tid}")
                         continue
                     _ps = _prev.prestresses[_tid - 1]
+                    if _ps.profile:
+                        errs.append(
+                            f"施工阶段 {_st.id} 的 {_kw} 暂不支持 PROFILE 阶段束")
+                        continue
                     _missing_elems = sorted(
                         int(eid) for eid in _ps.elems
                         if int(eid) not in _active_at_stage.get(int(_st.id), set()))
@@ -2327,6 +2365,8 @@ def build_beam_bridge(
     creep_t_end: float = 0.0,
     shrinkage_ts: float = 0.0,
     stage_tension_F: float = 0.0,
+    # opt-in 逐跨归一化曲线线形（与 3D 同名参数同格式；e/sag 相对形心向上为正）
+    stage_tension_profile: Any = None,
     stage_lifecycle: Any = None,
 ) -> BridgeSpec:
     """简支 / 连续梁桥。用于与拱桥、桁架桥在同一内核上做对比。
@@ -2340,6 +2380,11 @@ def build_beam_bridge(
     `stage_tension_loss` 是**总**损失系数（Pe = P·loss，默认 1.0 不扣损失）。
     `stage_tension_F` 是曲线束跨中下垂量（m，向下为正，写入内核
     `*STAGE_PRESTRESS F=`；0=直线筋）。
+    ``stage_tension_profile`` 为 opt-in 归一化线形 JSON/对象（格式同 3D：
+    PARABOLIC 的 e0/e1/sag 或 POLYLINE 的 points[{s,e}]，e/sag **向上为正**，
+    s 为 0..1 跨内归一化里程）。建造器按每跨梁节点采样后换算成内核
+    `*STAGE_PRESTRESS PROFILE=` 的向下为正口径；与标量 e/F 互斥，默认空不写
+    PROFILE、既有 `.dat` 逐位不变。
     默认 0 时完全不写该段，既有 `.dat` 逐位不变。
     `stage_tension_Ap_mm2` / `stage_tension_Ep_GPa` / `stage_tension_fpk_MPa`
     只写入 Python 侧 `StagePrestressDef` 供阶段 PSC 辅助表使用，不写 `.dat`。
@@ -2359,6 +2404,24 @@ def build_beam_bridge(
         raise ValueError("stage_tension_fpk_MPa 必须为正有限数")
     if not math.isfinite(stage_tension_F):
         raise ValueError("stage_tension_F 必须为有限数")
+    from tendon_geometry import parse_local_tendon_profile
+
+    profile_spec = parse_local_tendon_profile(stage_tension_profile)
+    if profile_spec is not None:
+        if not staged or n_spans < 2:
+            raise ValueError("2D 阶段曲线钢束线形要求 staged=True 且 n_spans>=2")
+        if stage_tension_kN <= 0.0:
+            raise ValueError(
+                "2D 阶段曲线钢束线形需要 stage_tension_kN > 0"
+                "（没有阶段束时不会应用）")
+        if abs(stage_tension_e) > 1e-15 or abs(stage_tension_F) > 1e-15:
+            raise ValueError(
+                "stage_tension_profile 与标量 stage_tension_e / "
+                "stage_tension_F 互斥；给出逐节点线形时标量应留 0")
+        max_abs = profile_spec.max_abs_eccentricity()
+        if max_abs > h / 2 + 1e-12 * max(1.0, h):
+            raise ValueError(
+                f"钢束线形最大偏心 |e|={max_abs:g} m 超出截面半高 {h/2:g} m")
     if stage_tension_kN > 0.0:
         if not staged or n_spans < 2:
             raise ValueError("逐跨张拉要求 staged=True 且 n_spans>=2")
@@ -2409,6 +2472,12 @@ def build_beam_bridge(
     stages: list[Stage2D] = []
     if staged and n_spans > 1:
         per = n_elem // n_spans
+        profile_kernel: list[float] = []
+        if profile_spec is not None:
+            s_nodes = [float(j) / per for j in range(per + 1)]
+            # 用户 JSON/对象按全程序统一的相对形心向上为正；内核 *STAGE_PRESTRESS
+            # PROFILE 与 E1/E2/F 同号，向下为正，故此处集中换号一次。
+            profile_kernel = [-float(v) for v in profile_spec.sample(s_nodes)]
         for k in range(n_spans):
             seg = list(range(k * per + 1, (k + 1) * per + 1))
             s = Stage2D(id=k + 1, activate=seg)
@@ -2418,14 +2487,23 @@ def build_beam_bridge(
             if stage_tension_kN > 0.0:
                 # 中间跨两端都不锁 dof1，内核 EQUIV 走自平衡轴力对分支：
                 # 只有本跨受压，外围阶段不承担附加轴力。
-                s.prestresses.append(StagePrestressDef(
-                    elems=seg, P=abs(stage_tension_kN) * 1000.0,
-                    F=stage_tension_F,
-                    E1=stage_tension_e, E2=stage_tension_e,
-                    loss=stage_tension_loss,
-                    Ap=stage_tension_Ap_mm2 * 1e-6,
-                    Ep=stage_tension_Ep_GPa * 1e9,
-                    fpk=stage_tension_fpk_MPa * 1e6))
+                if profile_spec is None:
+                    s.prestresses.append(StagePrestressDef(
+                        elems=seg, P=abs(stage_tension_kN) * 1000.0,
+                        F=stage_tension_F,
+                        E1=stage_tension_e, E2=stage_tension_e,
+                        loss=stage_tension_loss,
+                        Ap=stage_tension_Ap_mm2 * 1e-6,
+                        Ep=stage_tension_Ep_GPa * 1e9,
+                        fpk=stage_tension_fpk_MPa * 1e6))
+                else:
+                    s.prestresses.append(StagePrestressDef(
+                        elems=seg, P=abs(stage_tension_kN) * 1000.0,
+                        profile=list(profile_kernel),
+                        loss=stage_tension_loss,
+                        Ap=stage_tension_Ap_mm2 * 1e-6,
+                        Ep=stage_tension_Ep_GPa * 1e9,
+                        fpk=stage_tension_fpk_MPa * 1e6))
             stages.append(s)
         if q2_kN:
             stages.append(Stage2D(
@@ -2462,6 +2540,10 @@ def build_beam_bridge(
     # 已开启逐跨施工并生成阶段束，必要时按连续阶段号追加空阶段承载动作。
     _lifecycle_entries = parse_stage_lifecycle(stage_lifecycle)
     if _lifecycle_entries:
+        if profile_spec is not None:
+            raise ValueError(
+                "阶段束放张/重新激活暂不支持 PROFILE；请改用旧 E1/E2/F 线形"
+                "或暂不启用生命周期")
         if not (staged and n_spans >= 2):
             raise ValueError("阶段预应力生命周期需要开启逐跨施工且跨数 ≥ 2")
         if stage_tension_kN <= 0.0:

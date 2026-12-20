@@ -13,6 +13,10 @@
 3. live：`example_stage.exe` 能解带阶段预应力的 `.dat`；无外荷载时三跨
    成桥态轴力 = −P·loss（每跨一束张拉，等效荷载法的自平衡力对），
    端部偏心束产生非零弯矩。中间跨两端都不锁 dof1，内核若仍抛错会在这里挂掉。
+4. 曲线线形（第 74 批）：归一化 PARABOLIC/POLYLINE JSON 经
+   `stage_tension_profile` 按梁节点采样为内核向下为正的 `*STAGE_PRESTRESS
+   PROFILE=`；常量偏心与 E1/E2 对拍、曲线与独立手算节点荷载对拍，PSC 束长/伸长量
+   与 ModelDoc/工作台控件同源。
 
 理论口径：等效荷载法把 Pe=P·loss 换成梁组轴向缩短与端部偏心弯矩，
 不是 TENDON 的筋-混凝土协同，也不含 JTG 3362 分项损失。
@@ -26,6 +30,7 @@ setup_console()
 
 import sys
 import math
+import json
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -43,6 +48,14 @@ RESULTS: list[tuple[bool, str, str]] = []
 # 无外荷载：让成桥态内力只由预应力产生，oracle 才能写成干净闭式解。
 BASE = dict(span=90.0, n_spans=3, udl_kN=0.0, gravity=0.0)
 PE = 1000.0e3           # 1000 kN/跨
+PARABOLIC_PROFILE = {
+    "profile": "PARABOLIC", "e0": -0.3, "e1": -0.1, "sag": -0.4,
+}
+POLYLINE_PROFILE = {
+    "profile": "POLYLINE",
+    "points": [{"s": 0.0, "e": 0.1}, {"s": 0.3, "e": -0.6},
+               {"s": 0.7, "e": 0.5}, {"s": 1.0, "e": -0.2}],
+}
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:
@@ -61,7 +74,7 @@ def _prestress_block(dat: str) -> list[str]:
 
 
 def _tendon_curve_length(spec, ps) -> float:
-    """独立按节点坐标与 E1/E2/F 重建 2D 离散束线折线长度（m）。"""
+    """独立按节点坐标与 E1/E2/F 或 PROFILE 重建 2D 束线折线长度（m）。"""
     nodes = {n.id: (n.x, n.y) for n in spec.nodes}
     elems = {e.id: e for e in spec.elements}
     chain: list[int] = []
@@ -77,12 +90,104 @@ def _tendon_curve_length(spec, ps) -> float:
         bx, by = nodes[nid]
         s = max(0.0, min(span, (bx - p0[0]) * tx + (by - p0[1]) * ty))
         xi = s / span
-        ev = ((1.0 - xi) * ps.E1 + xi * ps.E2
-              + 4.0 * ps.F * xi * (1.0 - xi))
+        profile = list(getattr(ps, "profile", None) or [])
+        if profile:
+            if len(profile) != len(chain):
+                raise ValueError("PROFILE 点数与链节点数不一致")
+            ev = float(profile[len(pts)])
+        else:
+            ev = ((1.0 - xi) * ps.E1 + xi * ps.E2
+                  + 4.0 * ps.F * xi * (1.0 - xi))
         pts.append((bx - ev * nx, by - ev * ny))
     return sum(math.hypot(pts[k + 1][0] - pts[k][0],
                           pts[k + 1][1] - pts[k][1])
                for k in range(len(pts) - 1))
+
+
+def _expected_local_profile(spec: dict, s_values: list[float]) -> list[float]:
+    """用户口径（向上为正）归一化线形的独立手算 oracle。"""
+    out: list[float] = []
+    if spec["profile"] == "PARABOLIC":
+        e0, e1, sag = float(spec["e0"]), float(spec["e1"]), float(spec["sag"])
+        for s in s_values:
+            out.append(e0 + (e1 - e0) * s + 4.0 * sag * s * (1.0 - s))
+        return out
+    pts = spec["points"]
+    for s in s_values:
+        k = 0
+        while k < len(pts) - 2 and s > pts[k + 1]["s"] + 1e-12:
+            k += 1
+        a, b = pts[k], pts[k + 1]
+        t = (s - a["s"]) / (b["s"] - a["s"])
+        out.append(a["e"] + (b["e"] - a["e"]) * t)
+    return out
+
+
+def _manual_profile_spec(spec):
+    """把阶段 PROFILE 束替换为独立手算的全局节点荷载，保留其余阶段数据。"""
+    from bridge_spec import StageLoadDef
+
+    m = spec.model_copy(deep=True)
+    nodes = {n.id: n for n in m.nodes}
+    elems = {e.id: e for e in m.elements}
+    for st in m.stages:
+        acc: dict[tuple[int, int], float] = {}
+        for ld in st.loads:
+            acc[(ld.node, ld.dof)] = acc.get((ld.node, ld.dof), 0.0) + ld.value
+        for ps in st.prestresses:
+            if not ps.profile:
+                continue
+            edges = [elems[eid] for eid in ps.elems]
+            chain = [edges[0].n1] + [e.n2 for e in edges]
+            p0, p1 = nodes[chain[0]], nodes[chain[-1]]
+            dx, dy = p1.x - p0.x, p1.y - p0.y
+            span = math.hypot(dx, dy)
+            tx, ty = dx / span, dy / span
+            nx, ny = -ty, tx
+            acc3: dict[int, list[float]] = {nid: [0.0, 0.0, 0.0]
+                                            for nid in chain}
+            pe = ps.P * ps.loss
+            for k in range(len(chain) - 1):
+                b0, b1 = nodes[chain[k]], nodes[chain[k + 1]]
+                q0 = (b0.x - ps.profile[k] * nx, b0.y - ps.profile[k] * ny)
+                q1 = (b1.x - ps.profile[k + 1] * nx,
+                      b1.y - ps.profile[k + 1] * ny)
+                ddx, ddy = q1[0] - q0[0], q1[1] - q0[1]
+                seg = math.hypot(ddx, ddy)
+                fx, fy = pe * ddx / seg, pe * ddy / seg
+                r0 = (q0[0] - b0.x, q0[1] - b0.y)
+                r1 = (q1[0] - b1.x, q1[1] - b1.y)
+                acc3[chain[k]][0] += fx
+                acc3[chain[k]][1] += fy
+                acc3[chain[k]][2] += r0[0] * fy - r0[1] * fx
+                acc3[chain[k + 1]][0] -= fx
+                acc3[chain[k + 1]][1] -= fy
+                acc3[chain[k + 1]][2] += r1[0] * (-fy) - r1[1] * (-fx)
+            for nid, vals in acc3.items():
+                for dof, val in enumerate(vals, 1):
+                    if abs(val) > 1e-12:
+                        key = (nid, dof)
+                        acc[key] = acc.get(key, 0.0) + val
+        st.prestresses = []
+        st.loads = [StageLoadDef(node=nd, dof=dof, value=val)
+                    for (nd, dof), val in sorted(acc.items())
+                    if abs(val) > 1e-12]
+    return m
+
+
+def _max_response_diff(a, b) -> tuple[float, float, float, float]:
+    da, db = a.final_disp, b.final_disp
+    keys = set(da) | set(db)
+    du = max((abs(da.get(k, 0.0) - db.get(k, 0.0)) for k in keys), default=0.0)
+    us = max((abs(da.get(k, 0.0)) for k in keys), default=0.0)
+    fa, fb = a.final_beam, b.final_beam
+    comps = ("N", "My", "Vz")
+    fk = set(fa) | set(fb)
+    df = max((abs(fa.get(k, {}).get(c, 0.0) - fb.get(k, {}).get(c, 0.0))
+              for k in fk for c in comps), default=0.0)
+    fs = max((abs(fa.get(k, {}).get(c, 0.0)) for k in fk for c in comps),
+             default=0.0)
+    return du, us, df, fs
 
 
 def offline() -> None:
@@ -140,6 +245,76 @@ def offline() -> None:
           and abs(float(frow[6]) - l_curve) < 1e-3
           and abs(float(frow[7]) - elong_f) < 0.05,
           f"L={frow[6]} vs {l_curve:.4f}, dl={frow[7]} vs {elong_f:.2f}")
+
+    # 第 74 批：归一化曲线 JSON → 每跨 *STAGE_PRESTRESS PROFILE=（向上→向下换号）。
+    spec_p = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_profile=PARABOLIC_PROFILE,
+        stage_tension_loss=0.85, stage_tension_Ap_mm2=1400.0,
+        stage_tension_Ep_GPa=195.0, stage_tension_fpk_MPa=1860.0)
+    per = 90 // 3
+    s_nodes = [j / per for j in range(per + 1)]
+    want_kernel = [-v for v in _expected_local_profile(PARABOLIC_PROFILE, s_nodes)]
+    check("2D PARABOLIC JSON 逐跨按梁节点采样并换算内核向下为正",
+          len(spec_p.stages) == 3
+          and all(len(s.prestresses[0].profile) == per + 1
+                  and all(abs(a - b) < 1e-12
+                          for a, b in zip(s.prestresses[0].profile, want_kernel))
+                  and s.prestresses[0].E1 == 0.0
+                  and s.prestresses[0].E2 == 0.0
+                  and s.prestresses[0].F == 0.0
+                  for s in spec_p.stages),
+          f"首跨 {len(spec_p.stages[0].prestresses[0].profile)} 点")
+    prows = _prestress_block(spec_p.to_dat())
+    check("2D 阶段 .dat 每跨写 PROFILE=",
+          len(prows) == 3 and all("PROFILE=" in r for r in prows)
+          and all("ELEM=" in r and "P=1e+06" in r and "LOSS=0.85" in r
+                  for r in prows), prows[0][:100] if prows else "—")
+    l_prof = _tendon_curve_length(spec_p, spec_p.stages[0].prestresses[0])
+    psc_p = psc_stage_2d.evaluate(spec_p, {"status": "force_ok", "rows": [
+        {"stage": k + 1, "id": 1, "P": 1.0e6, "PE": 0.85e6}
+        for k in range(3)]})
+    prow = (psc_p.get("rows") or [[""]])[0]
+    elong_p = 0.5 * (PE + 0.85 * PE) * l_prof / (0.0014 * 1.95e11) * 1000.0
+    check("2D 阶段 PROFILE 的 PSC 束长与伸长量按逐节点线形",
+          l_prof > 30.0 and psc_p.get("status") == "ok"
+          and abs(float(prow[6]) - l_prof) < 1e-3
+          and abs(float(prow[7]) - elong_p) < 0.05,
+          f"L={prow[6]} vs {l_prof:.4f}, dl={prow[7]} vs {elong_p:.2f}")
+    spec_poly = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_profile=POLYLINE_PROFILE)
+    want_poly = [-v for v in _expected_local_profile(POLYLINE_PROFILE, s_nodes)]
+    check("2D POLYLINE JSON 逐节点采样与 .dat 写出",
+          all(all(abs(a - b) < 1e-12
+                  for a, b in zip(s.prestresses[0].profile, want_poly))
+              for s in spec_poly.stages)
+          and all("PROFILE=" in r for r in _prestress_block(spec_poly.to_dat())))
+
+    prof_base = {**BASE, "staged": True, "stage_tension_kN": 1000.0}
+    prof_bad = [
+        (dict(stage_tension_profile="{bad"), "JSON 解析失败"),
+        (dict(stage_tension_profile={"profile": "PARABOLIC", "oops": 1}),
+         "存在未知键"),
+        (dict(stage_tension_profile=PARABOLIC_PROFILE,
+              stage_tension_e=0.1), "互斥"),
+        (dict(stage_tension_profile=PARABOLIC_PROFILE,
+              stage_tension_F=-0.1), "互斥"),
+        (dict(stage_tension_profile={"profile": "PARABOLIC",
+                                     "e0": 1.0, "sag": 1.0}),
+         "超出截面半高"),
+        (dict(stage_tension_profile=PARABOLIC_PROFILE,
+              stage_tension_kN=0.0), "stage_tension_kN > 0"),
+        (dict(stage_tension_profile=PARABOLIC_PROFILE,
+              staged=False), "staged=True"),
+    ]
+    for extra, needle in prof_bad:
+        try:
+            build_beam_bridge(**{**prof_base, **extra})
+            check(f"2D 曲线钢束线形非法参数硬报错：{needle}", False, "静默通过了")
+        except ValueError as exc:
+            check(f"2D 曲线钢束线形非法参数硬报错：{needle}",
+                  needle in str(exc), str(exc)[:60])
     check("每阶段恰好挂一条 prestress",
           len(spec.stages) == 3 and all(len(s.prestresses) == 1 for s in spec.stages))
     check("有效系数进数据类",
@@ -206,6 +381,7 @@ def doc_chain() -> None:
           d.get("stage_tension_kN") == 0.0
           and d.get("stage_tension_e") == 0.0
           and d.get("stage_tension_F") == 0.0
+          and d.get("stage_tension_profile_json") == ""
           and d.get("stage_tension_loss") == 1.0
           and d.get("stage_tension_Ap_mm2") == 0.0
           and d.get("stage_tension_Ep_GPa") == 195.0
@@ -220,6 +396,7 @@ def doc_chain() -> None:
     check("开了逐跨施工后三个控件齐全",
           all(k in keys(doc) for k in ("stage_tension_kN", "stage_tension_e",
                                        "stage_tension_F",
+                                       "stage_tension_profile_json",
                                        "stage_tension_loss",
                                        "stage_tension_Ap_mm2",
                                        "stage_tension_Ep_GPa",
@@ -230,6 +407,57 @@ def doc_chain() -> None:
     check("validate 通过", not doc.validate(), str(doc.validate())[:60])
     check("ModelDoc.to_dat 写出同一段",
           len(_prestress_block(doc.to_dat())) == 3)
+    doc_prof = ModelDoc("beam_bridge", dict(DEFAULTS["beam_bridge"]),
+                        dimension="2d")
+    doc_prof.params.update(
+        span=90.0, n_spans=3, udl=0.0, self_weight=False,
+        staged=True, stage_tension_kN=1000.0,
+        stage_tension_loss=0.85, stage_tension_e=0.0,
+        stage_tension_F=0.0,
+        stage_tension_profile_json=json.dumps(PARABOLIC_PROFILE),
+        stage_tension_Ap_mm2=1400.0)
+    check("ModelDoc 曲线线形 JSON validate 通过且写出 PROFILE",
+          doc_prof.validate() == []
+          and len(_prestress_block(doc_prof.to_dat())) == 3
+          and all("PROFILE=" in r for r in _prestress_block(doc_prof.to_dat()))
+          and doc_prof.to_dat() == build_beam_bridge(
+              **BASE, staged=True, stage_tension_kN=1000.0,
+              stage_tension_profile=PARABOLIC_PROFILE,
+              stage_tension_loss=0.85, stage_tension_Ap_mm2=1400.0).to_dat(),
+          "；".join(doc_prof.validate())[:70])
+    for raw, needle, label in [
+        ("{bad", "JSON 解析失败", "语法错误"),
+        (json.dumps({"profile": "PARABOLIC", "oops": 1}),
+         "存在未知键", "未知键"),
+        (json.dumps({"profile": "PARABOLIC", "e0": 1.0, "sag": 1.0}),
+         "超出截面半高", "超截面"),
+    ]:
+        d_bad = ModelDoc("beam_bridge", dict(DEFAULTS["beam_bridge"]),
+                         dimension="2d")
+        d_bad.params.update(
+            staged=True, n_spans=3, stage_tension_kN=1000.0,
+            stage_tension_e=0.0, stage_tension_F=0.0,
+            stage_tension_profile_json=raw)
+        errs = d_bad.validate()
+        check(f"ModelDoc 2D 曲线线形中文校验：{label}",
+              any(needle in e for e in errs), "；".join(errs)[:80])
+    d_conf_profile = ModelDoc("beam_bridge", dict(DEFAULTS["beam_bridge"]),
+                              dimension="2d")
+    d_conf_profile.params.update(
+        staged=True, n_spans=3, stage_tension_kN=1000.0,
+        stage_tension_e=0.4,
+        stage_tension_profile_json=json.dumps(PARABOLIC_PROFILE))
+    check("ModelDoc 2D 曲线线形与标量 e/F 互斥校验",
+          any("互斥" in e for e in d_conf_profile.validate()),
+          "；".join(d_conf_profile.validate())[:80])
+    d_zero_prof = ModelDoc("beam_bridge", dict(DEFAULTS["beam_bridge"]),
+                           dimension="2d")
+    d_zero_prof.params.update(
+        staged=True, n_spans=3, stage_tension_kN=0.0,
+        stage_tension_profile_json=json.dumps(PARABOLIC_PROFILE))
+    check("ModelDoc 2D 曲线线形无张拉力被中文拦下",
+          any("逐跨张拉力" in e for e in d_zero_prof.validate()),
+          "；".join(d_zero_prof.validate())[:80])
     doc.params["stage_tension_F"] = 0.5
     check("ModelDoc F=0.5 validate 通过且写 F=0.5",
           not doc.validate()
@@ -399,6 +627,38 @@ def live() -> None:
           and abs(float(frow[6]) - l_want) < 1e-3
           and abs(float(frow[7]) - dl_want) < 0.05,
           f"L={frow[6]} vs {l_want:.4f}, dl={frow[7]} vs {dl_want:.2f}")
+    # 阶段 PROFILE：真实内核求解 vs 独立手算节点荷载，并回读 PSC 束长。
+    spec_p = build_beam_bridge(
+        **BASE, staged=True, stage_tension_kN=1000.0,
+        stage_tension_profile=PARABOLIC_PROFILE,
+        stage_tension_loss=0.85, stage_tension_Ap_mm2=1400.0,
+        stage_tension_Ep_GPa=195.0, stage_tension_fpk_MPa=1860.0)
+    spec_p_man = _manual_profile_spec(spec_p)
+    r_p = solve_2d(spec_p, out_dir=OUT / "profile", dat_name="profile.dat",
+                   stage_force_detail=True)
+    r_p_man = solve_2d(spec_p_man, out_dir=OUT / "profile_manual",
+                       dat_name="profile_manual.dat")
+    du, us, df, fs = _max_response_diff(r_p, r_p_man)
+    check("真实 2D 阶段 PROFILE 位移与独立手算节点荷载一致",
+          us > 1e-9 and fs > 1e3
+          and du <= max(1e-9, 1e-6 * us)
+          and df <= max(1e-3, 1e-6 * fs),
+          f"Δu={du:.3e} (u0={us:.3e}) ΔF={df:.3e} (F0={fs:.3e})")
+    check("真实 2D 阶段 PROFILE 写出 .dat 且内核解出 3 阶段",
+          Path(r_p.dat_path).is_file()
+          and "PROFILE=" in Path(r_p.dat_path).read_text(encoding="utf-8")
+          and r_p.stats.get("stages_solved") == 3
+          and r_p.prestress_stage_force.get("status") == "force_ok",
+          str(r_p.stats.get("stages_solved")))
+    tb_p = r_p.prestress_stage_psc_tables().get("prestress_stage_psc_table")
+    prow = (tb_p or {}).get("rows", [[""]])[0]
+    l_p = _tendon_curve_length(spec_p, spec_p.stages[0].prestresses[0])
+    dl_p = 0.5 * (PE + 0.85 * PE) * l_p / (0.0014 * 1.95e11) * 1000.0
+    check("真实 2D 阶段 PROFILE 的 PSC 表 L/伸长量同源",
+          tb_p is not None and len(tb_p.get("rows") or []) == 3
+          and abs(float(prow[6]) - l_p) < 1e-3
+          and abs(float(prow[7]) - dl_p) < 0.05,
+          f"L={prow[6]} vs {l_p:.4f}, dl={prow[7]} vs {dl_p:.2f}")
     rep_psc = report_2d.build_2d_document(r_psc, spec_psc)
     check("2D 报告自动消费阶段 PSC 信息表",
           "prestress_stage_psc_table" in rep_psc.tables

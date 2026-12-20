@@ -6062,3 +6062,47 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      局部偏心；不提供独立横桥向偏位、真实钢束单元或钢束—混凝土逐阶段协同，
      不自动判定承载力或裂缝。报告仍只消费已算结果，不重新求解、不自动给出
      承载力或裂缝合格判定，也不宣称与 Midas 逐值对拍。
+
+152. **【阶段 2 第七十四批：2D 梁桥阶段预应力逐节点 PROFILE 与归一化曲线输入（2026-12-20）】**
+
+     第七十三批已给 3D 梁格接入归一化曲线 JSON，但 2D 梁桥逐跨施工的阶段束
+     `*STAGE_PRESTRESS` 仍只有统一 E1/E2 与单一抛物线 F，不能表达多点折线/
+     自定义曲线；且内核非阶段 `*PRESTRESS PROFILE=` 只允许 `METHOD=TENDON`，
+     阶段 EQUIV 没有对应的逐节点线形。本批补齐 2D 阶段等效荷载 PROFILE 主链。
+
+     FEM-Eigen `fem_2d.cpp`：`*STAGE_PRESTRESS` 新增 `PROFILE=e0,e1,...`
+     解析（向下为正，与 E1/E2/F 同号；点数=单元数+1，空值/非有限/混用拒绝）；
+     `applyEquivPrestressLoads2D()` 新增 PROFILE 分支，以锚固弦方向/法向构造
+     筋点，对相邻节点直线筋段施加端点力 `±Pe·u` 与节点力矩 `r×F`，中间节点
+     累加；固定端按旧 EQUIV 同口径去掉弦向轴力分量，使常量 PROFILE 与旧
+     `E1=E2` 逐值一致。两端 dof1 仍固定时显式拒绝，生命周期 `PRESTRESS_OFF/ON`
+     仍拒绝 PROFILE；`STAGEEVOL=1` 的 ΔPe 走同一 PROFILE 分支。非阶段
+     `*PRESTRESS METHOD=EQUIV PROFILE` 仍按原边界拒绝，`test_tendon_profile_2d`
+     保持通过。`Model2D::Prestress.profile` 注释同步更新。
+
+     BridgeStudio `bridge_spec.py`：`StagePrestressDef` 新增 `profile` 与
+     Pydantic/`validate_model()` 校验（长度、非有限、E1/E2/F 互斥），`to_dat()`
+     追加 `PROFILE=` 且默认空时逐位不变；`build_beam_bridge()` 新增
+     `stage_tension_profile`，复用与 3D 相同的归一化 `PARABOLIC/POLYLINE` JSON
+     （`s∈[0,1]`、e/sag 相对形心向上为正），按每跨梁节点采样并集中换算为内核
+     向下为正口径；校验全跨最大偏心不超截面半高、与旧标量 e/F 互斥，生命周期+
+     PROFILE 显式拒绝。`ModelDoc.DEFAULTS/FIELDS["beam_bridge"]` 新增
+     `stage_tension_profile_json`（默认空，逐跨施工显示），`_bridge_param_checks()`
+     给中文语法/未知键/互斥/超截面/无张拉力错误；Streamlit 参数面板与工程 JSON/
+     `content_sha256` 自动接入。`psc_stage_2d` 消费 `profile` 重建 PSC 束长与
+     平均力伸长量。
+
+     验证：FEM-Eigen `test_2d` 由 196 扩至 **211/211**（常量 PROFILE=旧 E1/E2
+     位移与内力、曲线 PROFILE=独立手算节点荷载、STAGEEVOL 末阶段=最终 Pe 单次
+     施加、点数/E 混用/非有限/两端固定/生命周期负例、`.dat` 解析往返）；
+     `test_tendon_profile_2d` 保持通过；BridgeStudio `verify_stage_tension_2d.py`
+     由 60 扩至 **80/80**（归一化 PARABOLIC/POLYLINE 采样、.dat PROFILE、
+     ModelDoc 控件与中文校验、PSC 束长/伸长量、真实 2D 阶段 PROFILE 与独立手算
+     节点荷载位移/内力对拍）；`verify_capability_matrix.py` **427/427**（§3
+     `beam_bridge` 更新为 `21/21/0`）；`verify_model_doc.py` 56/56、
+     `cases/verify_workbench_ui.py` 83/83、`verify_prestress_loss_2d.py` 358/358
+     保持通过。
+
+     边界：仍为等效荷载法，不建立真实钢束单元或钢束—混凝土逐阶段协同；
+     PROFILE 仅表达竖向局部偏心，生命周期与 PROFILE 暂不共存，也不自动判定
+     承载力或裂缝；报告只消费已算结果，不重新求解。

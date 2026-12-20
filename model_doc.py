@@ -283,6 +283,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         "stage_tension_kN": 0.0,
         "stage_tension_e": 0.0,
         "stage_tension_F": 0.0,
+        # opt-in 归一化曲线线形 JSON（与 3D 同格式，e/sag 向上为正）；默认空零污染。
+        "stage_tension_profile_json": "",
         "stage_tension_loss": 1.0,
         # 信息性 PSC 参数（不写 .dat）：单束面积 mm² / 弹模 GPa / fpk MPa。
         "stage_tension_Ap_mm2": 0.0,
@@ -657,6 +659,14 @@ FIELDS: dict[str, list[list[Field]]] = {
              "when": lambda p: p.get("staged"),
              "help": "0=直线筋；非 0 时写入 *STAGE_PRESTRESS F=，"
                      "按内核等效荷载法产生曲线束竖向作用，不改变默认 .dat。"},
+            {"key": "stage_tension_profile_json",
+             "label": "曲线钢束线形 JSON（留空 = 用 e/F 标量）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "与 3D 同格式：归一化 s∈[0,1] 的 PARABOLIC(e0/e1/sag) "
+                     "或 POLYLINE(points:[{s,e}])；e/sag 相对梁形心向上为正。"
+                     "每跨按梁节点采样为 *STAGE_PRESTRESS PROFILE=（内核向下为正，"
+                     "程序统一换算符号）；与标量 e/F 互斥，留空不写 PROFILE=。"},
             {"key": "stage_tension_loss", "label": "总损失系数 loss", "type": "float",
              "min": 0.1, "max": 1.0, "step": 0.05,
              "when": lambda p: p.get("staged")},
@@ -1965,6 +1975,7 @@ class ModelDoc:
         p = self.params
         lifecycle = parse_stage_lifecycle(
             str(p.get("stage_lifecycle_json") or ""))
+        raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
         return build_beam_bridge(
             span=float(p["span"]), n_spans=int(p["n_spans"]),
             shape=p.get("shape", "box"), h=float(p["h"]), b=float(p["b"]),
@@ -1977,6 +1988,7 @@ class ModelDoc:
             stage_tension_kN=float(p.get("stage_tension_kN", 0.0) or 0.0),
             stage_tension_e=float(p.get("stage_tension_e", 0.0) or 0.0),
             stage_tension_F=float(p.get("stage_tension_F") or 0.0),
+            stage_tension_profile=(raw_profile or None),
             stage_tension_loss=float(p.get("stage_tension_loss", 1.0) or 1.0),
             stage_tension_Ap_mm2=float(p.get("stage_tension_Ap_mm2") or 0.0),
             stage_tension_Ep_GPa=(
@@ -2856,6 +2868,11 @@ class ModelDoc:
         if self.builder_key == "beam_bridge":
             pt = float(p.get("stage_tension_kN") or 0.0)
             raw_life = str(p.get("stage_lifecycle_json") or "").strip()
+            raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
+            if raw_profile and pt <= 0:
+                errs.append(
+                    "填写 2D 梁桥曲线钢束线形需要同时设置逐跨张拉力 > 0"
+                    "（否则没有可应用的阶段束）")
             if raw_life:
                 if not p.get("staged") or int(p.get("n_spans") or 1) < 2:
                     errs.append(
@@ -2900,6 +2917,25 @@ class ModelDoc:
                         errs.append(
                             f"钢束跨中偏心 |e+F|={abs(e + sf):g} m "
                             f"超出截面半高 {h / 2:g} m")
+                if raw_profile:
+                    from tendon_geometry import parse_local_tendon_profile
+
+                    try:
+                        profile_obj = parse_local_tendon_profile(raw_profile)
+                    except ValueError as exc:
+                        errs.append(str(exc))
+                    else:
+                        if profile_obj is not None:
+                            if abs(e) > 1e-15 or abs(sf) > 1e-15:
+                                errs.append(
+                                    "曲线钢束线形 JSON 与标量钢束偏心/矢高 F 互斥，"
+                                    "请将 stage_tension_e 与 stage_tension_F 留 0")
+                            if h > 0:
+                                max_e = profile_obj.max_abs_eccentricity()
+                                if max_e > h / 2 + 1e-12 * max(1.0, h):
+                                    errs.append(
+                                        f"曲线钢束线形最大偏心 |e|={max_e:g} m "
+                                        f"超出截面半高 {h / 2:g} m")
         return errs
 
     # ------------------------------------------------------------ 契约
