@@ -229,6 +229,34 @@ def main() -> int:
           and "组合侧不重演阶段荷载" in load_note
           and "阶段节点荷载" in load_html)
 
+    grav_data = copy.deepcopy(data)
+    grav_data["base_stage_gravity"] = {
+        "enabled": True, "stage_count": 1, "stage_ids": [1],
+        "changes": [{"stage": 1, "gravity": [0.0, 0.0, -9.81],
+                     "magnitude": 9.81}],
+        "auto_weight_element_count": 2, "auto_weight_elements": [1, 2],
+    }
+    grav_data["base_stage_self_weights"] = {
+        "enabled": True, "stage_count": 1, "stage_ids": [2],
+        "changes": [{"stage": 2, "weights": [
+            {"elems": None, "rule": "MASS", "value": 12000.0},
+            {"elems": [1, 2], "rule": "RHO", "value": 2500.0}]}],
+        "rule_count": 2, "all_rule_count": 1, "element_rule_count": 1,
+        "explicit_element_count": 2, "targeted_element_count": 2,
+        "targeted_elements": [1, 2],
+    }
+    grav_tables = ACR.action_combination_tables(grav_data)
+    grav_html = render_html(ACR.build_action_combination_document(grav_data))
+    grav_note = grav_tables["action_states_table"]["note"]
+    check("阶段重力/自重在表注与报告边界写明 G 已含且组合侧不重演",
+          "施工阶段重力/自重（最终累计 G 已反映）" in grav_note
+          and "阶段 1 G=(0,0,-9.81)" in grav_note
+          and "自动计重单元 2 个" in grav_note
+          and "施工阶段显式自重（最终累计 G 已反映）" in grav_note
+          and "阶段 2 叠加 单元 ALL MASS 12000、单元 1,2 RHO 2500" in grav_note
+          and "组合侧不重演阶段重力/自重" in grav_note
+          and "阶段重力/自重" in grav_html)
+
     trunc = ACR.action_combination_tables(data, max_control_rows=2)
     check("控制表可限行且明确标注截断",
           len(trunc["combination_control_table"]["rows"]) == 2

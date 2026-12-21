@@ -53,10 +53,14 @@ from model_spec_3d import (
     RebarSpec3D,
     Stage3D,
     StageElemLoad3D,
+    StageGravity3D,
+    StageSelfWeight3D,
     StageUnload3D,
     TempSectionPoint3D,
     parse_release_3d_spec,
     parse_stage_elem_loads_3d,
+    parse_stage_gravities_3d,
+    parse_stage_self_weights_3d,
     parse_stage_unloads_3d,
 )
 
@@ -272,6 +276,8 @@ def build_box_grillage_3d(
     age_creep: Any = None,               # 阶段龄期徐变/收缩 JSON/对象（PHI0/JTG）
     stage_unloads: Any = None,           # 阶段卸荷 JSON/列表（opt-in）：NODE/DOF
     stage_elem_loads: Any = None,        # 阶段单元分布荷载 JSON/列表（opt-in，线性阶段）
+    stage_gravity: Any = None,           # 阶段重力 JSON/列表（opt-in，线性阶段）
+    stage_self_weights: Any = None,      # 阶段增量显式自重 JSON/列表（opt-in，线性阶段）
 ) -> ModelSpec3D:
     """生成三跨连续箱梁空间梁格模型。
 
@@ -323,6 +329,17 @@ def build_box_grillage_3d(
       每项 ``{"stage": 1, "elems": [1, 2], "dir": "GZ", "q1": -5000, "q2": -5000}``；
       要求 ``staged=True`` 且至少两个施工阶段，仅支持梁格普通 BEAM 单元且必须
       在该阶段已激活；默认 None 不写 ``*STAGE_ELEMENT_LOAD``，既有 ``.dat`` 逐位不变。
+    * ``stage_gravity`` 为 opt-in 阶段重力配置（JSON 字符串/列表），每项
+      ``{"stage": 1, "gx": 0, "gy": 0, "gz": -9.81}``；要求 ``staged=True``
+      且至少两个施工阶段。自声明阶段起生效并延续到后续阶段，密度/附加质量
+      自动自重按单元在首次处于有重力阶段时只计一次。注意既有 ``q_deck``
+      桥面恒载默认包含自重，启用阶段重力时请在 ``q_deck`` 中扣除该部分重量，
+      避免自动自重与桥面恒载重复计入；本文不猜 q 的自重占比。
+    * ``stage_self_weights`` 为 opt-in 阶段增量显式自重配置，每项
+      ``{"stage": 1, "elems": "ALL" 或 [1,2], "rule": "RHO"|"MASS", "value": ...}``；
+      要求已有本阶段或更早阶段的非零阶段重力，单元必须在本阶段已激活；显式
+      规则每次声明增量叠加（可用于二期铺装等），默认 None 不写
+      ``*STAGE_GRAVITY``/``*STAGE_SELF_WEIGHT``，既有 ``.dat`` 逐位不变。
     * ``releases`` 为 opt-in 三维梁端释放（``Release3D`` 数组/dict/JSON）；
       默认 None 不写 ``*RELEASE``，既有 ``.dat`` 逐位不变。仅 BEAM 线性静力/
       线性阶段；模态/屈曲通过 ``CᵀFC`` 释放凝聚支持。释放模型可使用
@@ -773,6 +790,55 @@ def build_box_grillage_3d(
                     raise ValueError(
                         f"阶段 {sid} 单元分布荷载引用了本阶段未激活的单元 {eid}")
             target.elem_loads.append(load)
+
+    # 阶段重力/自重（opt-in，3D 线性阶段）：重力自声明阶段起延续；显式自重
+    # 为本阶段增量规则。默认空输入不写 *STAGE_GRAVITY/*STAGE_SELF_WEIGHT。
+    gravity_entries = parse_stage_gravities_3d(stage_gravity)
+    self_weight_entries = parse_stage_self_weights_3d(stage_self_weights)
+    if gravity_entries or self_weight_entries:
+        if not staged or len(stages) < 2:
+            raise ValueError(
+                "3D 梁格阶段重力/自重需要至少两个施工阶段（请开启逐跨施工三阶段序列）")
+        gravity_by_stage: dict[int, StageGravity3D] = {}
+        for sid, gval in gravity_entries:
+            target = stage_by_id.get(sid)
+            if target is None:
+                raise ValueError(
+                    f"阶段重力引用了不存在的施工阶段 {sid}"
+                    f"（当前阶段号：{sorted(stage_by_id)}）")
+            if target.gravity is not None:
+                raise ValueError(f"阶段 {sid} 重复定义重力")
+            target.gravity = gval
+            gravity_by_stage[sid] = gval
+        sw_by_stage: dict[int, list[StageSelfWeight3D]] = {}
+        for sid, sw in self_weight_entries:
+            if sid not in stage_by_id:
+                raise ValueError(
+                    f"阶段自重引用了不存在的施工阶段 {sid}"
+                    f"（当前阶段号：{sorted(stage_by_id)}）")
+            sw_by_stage.setdefault(sid, []).append(sw)
+        cur_g = (0.0, 0.0, 0.0)
+        for st in stages:
+            sid = int(st.id)
+            if sid in gravity_by_stage:
+                gval = gravity_by_stage[sid]
+                cur_g = (float(gval.gx), float(gval.gy), float(gval.gz))
+            for sw in sw_by_stage.get(sid, ()):
+                if sw.elems is not None:
+                    if not sw.elems:
+                        raise ValueError(f"阶段 {sid} 的自重 elems 不能为空")
+                    tidx = stage_index[sid]
+                    for eid in sw.elems:
+                        if eid not in element_ids_all:
+                            raise ValueError(
+                                f"阶段 {sid} 的自重引用了不存在的单元 {eid}")
+                        if eid not in active_after[tidx]:
+                            raise ValueError(
+                                f"阶段 {sid} 的自重引用了本阶段未激活的单元 {eid}")
+                if sum(x * x for x in cur_g) <= 0.0:
+                    raise ValueError(
+                        f"阶段 {sid} 的自重需要在本阶段或更早阶段给出非零阶段重力")
+                st.self_weights.append(sw)
 
     # 三维梁端释放（opt-in）：空输入不写 *RELEASE，既有 .dat 逐位不变。
     # 释放模型支持线性静力/阶段、模态/屈曲与车道活载；未给 IMPACT 时由

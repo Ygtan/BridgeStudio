@@ -923,6 +923,23 @@ FIELDS: dict[str, list[list[Field]]] = {
                      "为本阶段已激活的梁格普通 BEAM 单元，dir 取 GX/GY/GZ/LX/LY/LZ，"
                      "q1/q2 为单元 i/j 端线荷载 N/m。线性阶段内核转一致节点荷载，"
                      "非线性阶段显式拒绝；留空不写 *STAGE_ELEMENT_LOAD，既有 .dat 逐位不变。"},
+            {"key": "stage_gravity_json",
+             "label": "阶段重力 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "严格 JSON 数组，例 [{\"stage\":1,\"gx\":0,\"gy\":0,\"gz\":-9.81}]；"
+                     "单位 m/s^2，自声明阶段起生效并延续到后续阶段，密度/附加质量自动自重"
+                     "按单元首次处于有重力阶段时只计一次。线性阶段内核原生消费，非线性拒绝；"
+                     "既有 q 桥面恒载默认含自重，启用阶段重力时请从 q 中扣除自重避免重复；"
+                     "留空不写 *STAGE_GRAVITY，既有 .dat 逐位不变。"},
+            {"key": "stage_self_weights_json",
+             "label": "阶段增量自重 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "严格 JSON 数组，例 [{\"stage\":2,\"elems\":\"ALL\",\"rule\":\"MASS\","
+                     "\"value\":12000}]；elems 为 'ALL' 或本阶段已激活单元数组，rule 取 "
+                     "RHO(kg/m^3) 或 MASS(kg/m)，本阶段增量叠加（可做二期铺装），需有本阶段"
+                     "或更早阶段的非零 *STAGE_GRAVITY；留空不写 *STAGE_SELF_WEIGHT。"},
         ],
     ],
     "cable_stayed": [
@@ -2157,6 +2174,8 @@ class ModelDoc:
         raw_age_creep = str(p.get("age_creep_json") or "").strip()
         raw_unloads = str(p.get("stage_unloads_json") or "").strip()
         raw_elem_loads = str(p.get("stage_elem_loads_json") or "").strip()
+        raw_gravity = str(p.get("stage_gravity_json") or "").strip()
+        raw_self_weights = str(p.get("stage_self_weights_json") or "").strip()
         creep_chi_raw = p.get("creep_chi")
         creep_chi = 0.8 if creep_chi_raw is None else float(creep_chi_raw)
         return build_box_grillage_3d(
@@ -2193,6 +2212,8 @@ class ModelDoc:
             age_creep=(raw_age_creep or None),
             stage_unloads=(raw_unloads or None),
             stage_elem_loads=(raw_elem_loads or None),
+            stage_gravity=(raw_gravity or None),
+            stage_self_weights=(raw_self_weights or None),
         )
 
     def _build_cable_stayed(self):
@@ -2543,6 +2564,9 @@ class ModelDoc:
             if early:
                 return early
             early = self._grillage3d_elem_load_checks()
+            if early:
+                return early
+            early = self._grillage3d_gravity_checks()
             if early:
                 return early
         # 分项损失 JSON 先给中文诊断：等建造器抛出来，界面只会看到一句
@@ -3169,6 +3193,57 @@ class ModelDoc:
             errs.append(
                 f"3D 阶段单元分布荷载引用了不存在的施工阶段 {bad_stage}"
                 f"（当前可用阶段 1~{max_stage}）")
+        return errs
+
+    def _grillage3d_gravity_checks(self) -> list[str]:
+        """3D 梁格阶段重力/自重 JSON 的界面先验校验（建造器再复核）。"""
+        p = self.params
+        raw_g = str(p.get("stage_gravity_json") or "").strip()
+        raw_sw = str(p.get("stage_self_weights_json") or "").strip()
+        if not raw_g and not raw_sw:
+            return []
+        from model_spec_3d import (parse_stage_gravities_3d,
+                                   parse_stage_self_weights_3d)
+
+        try:
+            g_entries = parse_stage_gravities_3d(raw_g) if raw_g else []
+        except ValueError as exc:
+            return [str(exc)]
+        try:
+            sw_entries = parse_stage_self_weights_3d(raw_sw) if raw_sw else []
+        except ValueError as exc:
+            return [str(exc)]
+        if not p.get("staged"):
+            return ["填写 3D 梁格阶段重力/自重 JSON 需要开启「逐跨施工（3 阶段）」"]
+        max_stage = 3
+        raw_life = str(p.get("stage_lifecycle_json") or "").strip()
+        if raw_life:
+            try:
+                life = parse_stage_lifecycle(raw_life)
+            except StageLifecycleError:
+                life = []
+            if life:
+                max_stage = max(max_stage, max(int(e["stage"]) for e in life))
+        errs: list[str] = []
+        bad_stage = sorted({sid for sid, _ in list(g_entries) + list(sw_entries)
+                            if sid > max_stage})
+        if bad_stage:
+            errs.append(
+                f"3D 阶段重力/自重引用了不存在的施工阶段 {bad_stage}"
+                f"（当前可用阶段 1~{max_stage}）")
+        grav_by_stage = {sid: gval for sid, gval in g_entries}
+        sw_by_stage: dict[int, list] = {}
+        for sid, sw in sw_entries:
+            sw_by_stage.setdefault(sid, []).append(sw)
+        cur_g: tuple[float, float, float] | None = None
+        for sid in range(1, max_stage + 1):
+            if sid in grav_by_stage:
+                gval = grav_by_stage[sid]
+                cur_g = (float(gval.gx), float(gval.gy), float(gval.gz))
+            if sid in sw_by_stage and (
+                    cur_g is None or sum(x * x for x in cur_g) <= 0.0):
+                errs.append(
+                    f"阶段 {sid} 的自重需要在本阶段或更早阶段给出非零阶段重力")
         return errs
 
     def _bridge_param_checks(self) -> list[str]:

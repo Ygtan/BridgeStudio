@@ -1011,6 +1011,85 @@ class StageElemLoad3D(BaseModel):
         return x
 
 
+class StageGravity3D(BaseModel):
+    """3D ``*STAGE_GRAVITY`` 阶段重力场（线性阶段内核，opt-in）。
+
+    等价于 ``*STAGE_GRAVITY <阶段> GX=<gx> GY=<gy> GZ=<gz>``，单位 m/s^2。
+    自声明阶段起生效并延续到后续阶段；自动密度自重按单元在首次处于有重力
+    阶段时只计一次，显式 :class:`StageSelfWeight3D` 才是本阶段增量。
+    """
+
+    gx: float = 0.0
+    gy: float = 0.0
+    gz: float = 0.0
+
+    @field_validator("gx", "gy", "gz")
+    @classmethod
+    def _finite_g(cls, v: float) -> float:
+        if isinstance(v, bool):
+            raise ValueError("阶段重力分量不能是布尔值")
+        x = float(v)
+        if not math.isfinite(x):
+            raise ValueError("阶段重力分量必须为有限数")
+        return x
+
+
+class StageSelfWeight3D(BaseModel):
+    """3D ``*STAGE_SELF_WEIGHT`` 阶段增量显式自重（线性阶段内核，opt-in）。
+
+    ``elems`` 为 ``None`` 表示 ``ALL``（本阶段全部已激活单元），否则为非空
+    单元号列表；``rule`` 取 ``RHO``（密度 kg/m³，乘 g·A）或 ``MASS``
+    （线质量 kg/m，乘 g）；``value`` 为对应数值。规则在本阶段增量叠加，
+    与自动密度自重可叠加；必须有本阶段或更早阶段的非零 ``*STAGE_GRAVITY``。
+    """
+
+    elems: list[int] | None = None
+    rule: str = "RHO"
+    value: float = 0.0
+
+    @field_validator("elems")
+    @classmethod
+    def _valid_elems(cls, v: list[int] | None) -> list[int] | None:
+        if v is None:
+            return None
+        if not isinstance(v, (list, tuple)):
+            raise ValueError("阶段自重 elems 必须是单元号数组或 None(ALL)")
+        clean: list[int] = []
+        for raw in v:
+            if isinstance(raw, bool):
+                raise ValueError("阶段自重 elems 不能是布尔值")
+            try:
+                eid = int(raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"阶段自重 elems 含非法单元号：{raw!r}") from exc
+            if eid <= 0:
+                raise ValueError(f"阶段自重 elems 只允许正整数：{raw!r}")
+            clean.append(eid)
+        if not clean:
+            raise ValueError("阶段自重 elems 不能为空列表（ALL 请用 null 或 'ALL'）")
+        if len(set(clean)) != len(clean):
+            raise ValueError("阶段自重 elems 不能重复")
+        return clean
+
+    @field_validator("rule")
+    @classmethod
+    def _valid_rule(cls, v: str) -> str:
+        r = str(v or "").strip().upper()
+        if r not in ("RHO", "MASS"):
+            raise ValueError("阶段自重规则仅支持 RHO/MASS")
+        return r
+
+    @field_validator("value")
+    @classmethod
+    def _finite_value(cls, v: float) -> float:
+        if isinstance(v, bool):
+            raise ValueError("阶段自重 VALUE 不能是布尔值")
+        x = float(v)
+        if not math.isfinite(x):
+            raise ValueError("阶段自重 VALUE 必须为有限数")
+        return x
+
+
 def _parse_unload_dofs_3d(raw: Any, label: str) -> tuple[int, int]:
     """严格解析 3D 阶段卸荷自由度：整数、``a-b`` 或二元数组，限制 1~7。"""
     if isinstance(raw, bool):
@@ -1174,6 +1253,111 @@ def parse_stage_elem_loads_3d(raw: Any) -> list[tuple[int, StageElemLoad3D]]:
     return out
 
 
+def parse_stage_gravities_3d(raw: Any) -> list[tuple[int, StageGravity3D]]:
+    """解析 3D 阶段重力配置，返回 ``[(stage, StageGravity3D)]``。
+
+    每项严格为 ``{"stage": 1, "gx": 0, "gy": 0, "gz": -9.81}``（m/s²）；
+    未知键、坏阶段、同阶段重复重力、缺分量或非有限值给中文错误。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            raw = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"阶段重力 JSON 解析失败：{exc}") from exc
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(
+            "3D 阶段重力配置必须是 JSON 数组，每项形如 "
+            "{\"stage\":1,\"gx\":0,\"gy\":0,\"gz\":-9.81}")
+    out: list[tuple[int, StageGravity3D]] = []
+    seen: set[int] = set()
+    for i, item in enumerate(raw, start=1):
+        label = f"3D 阶段重力第 {i} 项"
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} 必须是 JSON 对象")
+        unknown = sorted(set(item) - {"stage", "gx", "gy", "gz"})
+        if unknown:
+            raise ValueError(f"{label} 含未知键：{'、'.join(unknown)}")
+        for key in ("stage", "gx", "gy", "gz"):
+            if key not in item:
+                raise ValueError(f"{label} 缺少 {key}")
+        sid = item["stage"]
+        if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
+            raise ValueError(f"{label} 的 stage 必须为正整数")
+        if sid in seen:
+            raise ValueError(f"{label} 重复定义阶段 {sid} 的重力")
+        seen.add(sid)
+        try:
+            gravity = StageGravity3D(
+                gx=item["gx"], gy=item["gy"], gz=item["gz"])
+        except ValidationError as exc:
+            msg = exc.errors()[0].get("msg", str(exc)) if exc.errors() else str(exc)
+            raise ValueError(f"{label} 非法：{msg}") from exc
+        out.append((sid, gravity))
+    return out
+
+
+def parse_stage_self_weights_3d(raw: Any) -> list[tuple[int, StageSelfWeight3D]]:
+    """解析 3D 阶段显式自重配置，返回 ``[(stage, StageSelfWeight3D)]``。
+
+    每项严格为 ``{"stage": 1, "elems": "ALL" 或 [1,2], "rule": "RHO",
+    "value": 2500}``；``elems`` 支持 ``"ALL"``、正整数数组或单个正整数；
+    未知键/缺字段/坏阶段/空或重复 elems/非法 RULE/非有限 VALUE 给中文错误。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            raw = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"阶段自重 JSON 解析失败：{exc}") from exc
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(
+            "3D 阶段自重配置必须是 JSON 数组，每项形如 "
+            "{\"stage\":1,\"elems\":\"ALL\",\"rule\":\"RHO\",\"value\":2500}")
+    out: list[tuple[int, StageSelfWeight3D]] = []
+    for i, item in enumerate(raw, start=1):
+        label = f"3D 阶段自重第 {i} 项"
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} 必须是 JSON 对象")
+        unknown = sorted(set(item) - {"stage", "elems", "rule", "value"})
+        if unknown:
+            raise ValueError(f"{label} 含未知键：{'、'.join(unknown)}")
+        for key in ("stage", "elems", "rule", "value"):
+            if key not in item:
+                raise ValueError(f"{label} 缺少 {key}")
+        sid = item["stage"]
+        if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
+            raise ValueError(f"{label} 的 stage 必须为正整数")
+        elems_raw = item["elems"]
+        if isinstance(elems_raw, str):
+            if elems_raw.strip().upper() != "ALL":
+                raise ValueError(f"{label} 的 elems 只支持 'ALL' 或正整数数组")
+            elems_val: list[int] | None = None
+        elif isinstance(elems_raw, (list, tuple)):
+            elems_val = list(elems_raw)
+        elif (isinstance(elems_raw, int) and not isinstance(elems_raw, bool)
+              and elems_raw > 0):
+            elems_val = [elems_raw]
+        else:
+            raise ValueError(f"{label} 的 elems 只支持 'ALL' 或正整数数组")
+        try:
+            weight = StageSelfWeight3D(
+                elems=elems_val, rule=item["rule"], value=item["value"])
+        except ValidationError as exc:
+            msg = exc.errors()[0].get("msg", str(exc)) if exc.errors() else str(exc)
+            raise ValueError(f"{label} 非法：{msg}") from exc
+        out.append((sid, weight))
+    return out
+
+
 class Stage3D(BaseModel):
     """施工阶段（*STAGE + *STAGE_LOAD + *STAGE 行内的 TENSION= / L0= / PRESTRESS=）。
 
@@ -1197,6 +1381,9 @@ class Stage3D(BaseModel):
     loads: list[NodalLoad3D] = Field(default_factory=list)
     # 阶段内单元分布荷载（*STAGE_ELEMENT_LOAD，opt-in，3D 线性阶段）。
     elem_loads: list[StageElemLoad3D] = Field(default_factory=list)
+    # 阶段重力/自重（*STAGE_GRAVITY / *STAGE_SELF_WEIGHT，opt-in，3D 线性阶段）。
+    gravity: StageGravity3D | None = None
+    self_weights: list[StageSelfWeight3D] = Field(default_factory=list)
     # 阶段内卸除此前的累计 *STAGE_LOAD（*STAGE_UNLOAD，opt-in）。
     unloads: list[StageUnload3D] = Field(default_factory=list)
     tensions: dict[int, float] = Field(default_factory=dict)    # 单元号 → 目标索力 N
@@ -1777,6 +1964,7 @@ class ModelSpec3D(BaseModel):
             for d in range(b.dofs[0], b.dofs[1] + 1)
         }
         active_elems: set[int] = set()
+        cur_gravity: tuple[float, float, float] | None = None
         for s in self.stages:
             for eid in s.activate + s.deactivate:
                 if eid not in elem_ids:
@@ -1796,6 +1984,46 @@ class ModelSpec3D(BaseModel):
                     if eid not in active_elems:
                         raise ValueError(
                             f"阶段 {s.id} 的单元分布荷载引用了本阶段未激活的单元 {eid}")
+            if s.gravity is not None:
+                try:
+                    gvals = (float(s.gravity.gx), float(s.gravity.gy), float(s.gravity.gz))
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"阶段 {s.id} 的重力分量必须为有限数") from exc
+                if not all(math.isfinite(x) for x in gvals):
+                    raise ValueError(f"阶段 {s.id} 的重力分量必须为有限数")
+                cur_gravity = gvals
+            for sw in s.self_weights:
+                try:
+                    sw_value = float(sw.value)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"阶段 {s.id} 的自重 VALUE 必须为有限数") from exc
+                if not math.isfinite(sw_value):
+                    raise ValueError(f"阶段 {s.id} 的自重 VALUE 必须为有限数")
+                if str(sw.rule).upper() not in ("RHO", "MASS"):
+                    raise ValueError(f"阶段 {s.id} 的自重 RULE 仅支持 RHO/MASS")
+                if sw.elems is not None:
+                    if not sw.elems:
+                        raise ValueError(f"阶段 {s.id} 的自重 elems 不能为空")
+                    for eid in sw.elems:
+                        if eid not in elem_ids:
+                            raise ValueError(
+                                f"阶段 {s.id} 的自重引用了不存在的单元 {eid}")
+                        kind = kind_of[elem_by_id[eid].etype]
+                        if kind not in ("BEAM", "TRUSS", "CABLE"):
+                            raise ValueError(
+                                f"阶段 {s.id} 的自重仅支持 BEAM/TRUSS/CABLE；"
+                                f"单元 {eid} 是 {kind}")
+                        if eid not in active_elems:
+                            raise ValueError(
+                                f"阶段 {s.id} 的自重引用了本阶段未激活的单元 {eid}")
+            if s.self_weights and (
+                    cur_gravity is None
+                    or sum(x * x for x in cur_gravity) <= 0.0):
+                raise ValueError(
+                    f"阶段 {s.id} 的自重 *STAGE_SELF_WEIGHT 需要本阶段或更早阶段"
+                    "给出非零 *STAGE_GRAVITY")
             for ld in s.loads:
                 if ld.node not in node_ids:
                     raise ValueError(f"阶段 {s.id} 荷载引用了不存在的节点 {ld.node}")
@@ -2631,6 +2859,25 @@ class ModelSpec3D(BaseModel):
                         f"{s.id} ELEM={elems_txt} DIR={el.dir} "
                         f"Q1={fmt(el.q1)} Q2={fmt(el.q2)}")
 
+        # 阶段重力/自重（opt-in，3D 线性阶段）：默认 None/空表不写，既有 .dat 逐位不变。
+        if any(s.gravity is not None for s in self.stages):
+            L.append("*STAGE_GRAVITY")
+            for s in self.stages:
+                g = s.gravity
+                if g is None:
+                    continue
+                L.append(
+                    f"{s.id} GX={fmt(g.gx)} GY={fmt(g.gy)} GZ={fmt(g.gz)}")
+        if any(s.self_weights for s in self.stages):
+            L.append("*STAGE_SELF_WEIGHT")
+            for s in self.stages:
+                for sw in s.self_weights:
+                    elems_txt = ("ALL" if sw.elems is None
+                                 else _int_list_ranges(sorted(sw.elems)))
+                    L.append(
+                        f"{s.id} ELEM={elems_txt} RULE={sw.rule} "
+                        f"VALUE={fmt(sw.value)}")
+
         # 阶段内支座增减（opt-in）：默认空表不写，既有 .dat 逐位不变。
         if any(s.added_boundaries for s in self.stages):
             L.append("*STAGE_BOUNDARY")
@@ -3085,6 +3332,7 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
         for d in range(b.dofs[0], b.dofs[1] + 1)
     }
     _active_elems: set[int] = set()
+    _cur_gravity: tuple[float, float, float] | None = None
     for s in model.stages:
         for eid in list(s.activate) + list(s.deactivate):
             if eid not in {e.id for e in model.elements}:
@@ -3106,6 +3354,50 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                 if eid not in _active_elems:
                     errors.append(
                         f"阶段 {s.id} 的单元分布荷载引用了本阶段未激活的单元 {eid}")
+        if s.gravity is not None:
+            try:
+                _gvals = (float(s.gravity.gx), float(s.gravity.gy),
+                          float(s.gravity.gz))
+            except (TypeError, ValueError):
+                errors.append(f"阶段 {s.id} 的重力分量必须为有限数")
+            else:
+                if all(math.isfinite(x) for x in _gvals):
+                    _cur_gravity = _gvals
+                else:
+                    errors.append(f"阶段 {s.id} 的重力分量必须为有限数")
+        for sw in s.self_weights:
+            try:
+                _sw_value = float(sw.value)
+            except (TypeError, ValueError):
+                errors.append(f"阶段 {s.id} 的自重 VALUE 必须为有限数")
+            else:
+                if not math.isfinite(_sw_value):
+                    errors.append(f"阶段 {s.id} 的自重 VALUE 必须为有限数")
+            if str(sw.rule).upper() not in ("RHO", "MASS"):
+                errors.append(f"阶段 {s.id} 的自重 RULE 仅支持 RHO/MASS")
+            if sw.elems is not None:
+                if not sw.elems:
+                    errors.append(f"阶段 {s.id} 的自重 elems 不能为空")
+                for eid in sw.elems:
+                    _e = elem_by_id_3d.get(eid)
+                    if _e is None:
+                        errors.append(
+                            f"阶段 {s.id} 的自重引用了不存在的单元 {eid}")
+                        continue
+                    _kind = et_by_id[_e.etype].kind if _e.etype in et_by_id else "?"
+                    if _kind not in ("BEAM", "TRUSS", "CABLE"):
+                        errors.append(
+                            f"阶段 {s.id} 的自重仅支持 BEAM/TRUSS/CABLE；"
+                            f"单元 {eid} 是 {_kind}")
+                    if eid not in _active_elems:
+                        errors.append(
+                            f"阶段 {s.id} 的自重引用了本阶段未激活的单元 {eid}")
+        if s.self_weights and (
+                _cur_gravity is None
+                or sum(x * x for x in _cur_gravity) <= 0.0):
+            errors.append(
+                f"阶段 {s.id} 的自重 *STAGE_SELF_WEIGHT 需要本阶段或更早阶段"
+                "给出非零 *STAGE_GRAVITY")
         # 分级顶推 CE 覆盖：引用的 CE 编号必须在模型中声明，否则内核会
         # 显式拒绝（防静默丢弃）。这里提前在前端给出同样的报错。
         for cid in s.ce_constants:

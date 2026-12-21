@@ -6965,3 +6965,63 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      2D/3D 阶段求解或既有 `.dat`/数值；2D 阶段分布荷载方向仅 GX/GY/LX/LY；不含
      非线性命名组合、索承/板壳、承载力/裂缝自动判定或 Midas 逐值对拍，报告只消费
      已算结果。
+
+172. **【阶段 2 第九十四批：3D 线性施工阶段重力/自重原生化、倒拆/屈曲同步与杆端内力修复（2026-12-21）】**
+
+     G17 差距表登记的“阶段自重/顶层荷载另立”中，3D 线性阶段自重/重力本批闭环到
+     前处理—求解—倒拆/屈曲—命名组合审计—报告/UI；同时修复第 91 批引入的阶段
+     单元分布荷载成桥/阶段杆端内力漏扣固端力缺陷。
+
+     FEM-Eigen `fem_3d.hpp`：`Model3D::Stage3D` 新增 `hasGravity`/`gravity`/`selfWeights`，
+     `Model3D` 新增内部 `GravityLoad3D` 与 `gravityLoads`；`readModel3D()` 解析
+     `*STAGE_GRAVITY <阶段号> GX= GY= GZ=`（三列必填、有限、同阶段不重复）与
+     `*STAGE_SELF_WEIGHT <阶段号> ELEM=<ALL|单元/区间/列表> RULE=<RHO|MASS> VALUE=`，
+     校验阶段/单元存在、类型 BEAM/TRUSS/CABLE、本阶段已激活、规则与有限值、显式自重
+     必须有本阶段或更早阶段非零重力。重力自声明阶段起延续；自动密度自重
+     `(DENS·A+ADDMASS)·|g|` 按单元首次处于有重力阶段只计一次（重复同重力不重复计重），
+     显式自重每次声明按阶段增量叠加（可用于二期铺装）。`advanceStageGravity3D()` 统一
+     驱动 `solveModel3DStages()`、`buildStageCumulative3D()`/`stageModelAt3D()` 线性倒拆
+     与 `finalStageBucklingModel3D()` 屈曲参考荷载；任意方向重力按单位向量进入既有
+     `elementEquivalentLoad3D`（含 BEAM 端部释放凝聚）。`StageResult3D` 新增本阶段净增量
+     `elemLoads`（含 ELEM= 卸荷反号）与 `gravityLoads`，`compute3DFinalStageBeamForces()`、
+     `compute3DStageEnvelope()`、`compute3DBeamEnvelope()` 回算杆端力时用同一批等效荷载
+     扣除固端力——修复前阶段分布荷载位移正确但杆端内力多出固端项。非线性
+     `solveModel3DStagesNonlinear()` 与 `solveModel3DStagesBackwardNonlinear()` 对两段
+     显式拒绝；顶层 `*GRAVITY`/`*SELF_WEIGHT` 在含阶段模型仍拒绝。默认不写两段时既有
+     `.dat` 与数值路径逐位不变。FEM `test_3d` **270/270**（新增 13 项：阶段分布荷载成桥
+     杆端内力与静力对拍、阶段重力/自重解析、闭式/静力、任意方向重力、分阶段只计新激活、
+     重复重力幂等、显式自重增量、倒拆快照、屈曲参考荷载、无重力/BEAM7 与非法输入拒绝）、
+     `test_3d_nl` **138/138**（新增 2 项：非线性正装/倒拆显式拒绝）。
+
+     BridgeStudio：`model_spec_3d.py` 新增 `StageGravity3D`、`StageSelfWeight3D`、
+     `parse_stage_gravities_3d()`、`parse_stage_self_weights_3d()`，`Stage3D` 新增
+     `gravity`/`self_weights`，`_check_refs` 与 `validate_model_3d()` 双通道校验，`to_dat()`
+     输出 `*STAGE_GRAVITY` 与 `*STAGE_SELF_WEIGHT`（默认空不写）。`grillage_3d.py` 的
+     `build_box_grillage_3d()` 新增 `stage_gravity`/`stage_self_weights`（要求至少两个阶段，
+     校验阶段/单元存在与激活、显式自重重力依赖，支持生命周期追加阶段）；`model_doc.py`
+     的 `grillage3d` 新增 `stage_gravity_json`/`stage_self_weights_json` 控件与
+     `_grillage3d_gravity_checks()`，工程 JSON 往返保留并重建逐位一致 `.dat`。
+     `action_combinations_3d.py` 单阶段继续拒绝阶段重力/自重；多阶段校验重力/显式自重并写
+     `base_stage_gravity`（stage_ids、changes[gravity/magnitude]、auto_weight_element_count、
+     auto_weight_elements）与 `base_stage_self_weights`（stage_ids、changes[weights]、
+     rule_count、all_rule_count、element_rule_count、explicit_element_count、
+     targeted_element_count、targeted_elements）审计，结果 JSON/CLI/3D 车辆响应透传，
+     `_completion_base_3d()` 成桥增量清空阶段重力/自重；`action_combination_report.py` 表注/
+     边界与 `ui_action_combinations.py` 同步。验证：新增 `cases/verify_stage_gravity.py` 本机
+     **16/16** / 无内核 CI **14/14**（解析正负例、ModelSpec 双通道、建造器/生命周期/ModelDoc/
+     工程 JSON 往返、真实 3D 内核自动密度自重与逐阶段显式 RHO 自重位移/内力完全一致
+     `beam_diff=0/disp_diff=0`、后阶段显式自重叠加生效）；`cases/verify_staged_action_combinations.py`
+     本机 **68/68** / 无内核 **46/46**（新增 3D 阶段重力/自重离线审计与真实 G/报告对拍
+     `g_diff=4.29e5`）；`cases/verify_action_combination_report.py` **20/20**（新增重力/自重
+     表注与边界检查）；`cases/verify_3d_key_parity.py` **45/45**（新增 6 键位）；
+     `verify_stage_elem_load.py` **10/10**、`verify_stage_unload.py` **20/20**、
+     `verify_action_combinations_2d.py` **32/32**、`verify_action_combinations_3d.py` **37/37**、
+     `verify_action_combination_report_3d.py` **16/16**、`verify_action_combination_ui.py` **22/22**、
+     `verify_model_doc.py` **56/56**、`verify_workbench_ui.py` **83/83**、
+     `verify_optin_reachability.py` **155/155**、`verify_capability_matrix.py` **431/431**
+     （`grillage3d` §3 覆盖 26/33/0）、`verify_midas_feature_gap.py` **60/60** 保持通过。
+
+     边界：阶段重力/自重仅 3D 线性阶段支持（非线性正装/倒拆显式拒绝）；自动密度自重按
+     单元首次计重一次，显式自重须有非零重力；BEAM7（非零自重）与离散单元不参与静力自重；
+     顶层 `*GRAVITY`/`*SELF_WEIGHT` 在含阶段模型仍拒绝；不含非线性命名组合、索承/板壳、
+     承载力/裂缝自动判定或 Midas 逐阶段自重逐值对拍，报告只消费已算结果。

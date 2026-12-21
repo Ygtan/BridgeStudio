@@ -350,6 +350,44 @@ def action_combination_tables(
             action_table["note"] += (
                 " 施工阶段节点荷载（最终累计 G 已反映）：" + "；".join(bits)
                 + "。组合侧不重演阶段荷载。")
+    gravity_eff = data.get("base_stage_gravity")
+    if isinstance(gravity_eff, Mapping) and gravity_eff.get("enabled"):
+        gbits = []
+        for row in gravity_eff.get("changes") or []:
+            if not isinstance(row, Mapping):
+                continue
+            vec = row.get("gravity") or []
+            if isinstance(vec, (list, tuple)) and len(vec) == 3:
+                gtxt = ",".join(_num(v) for v in vec)
+                gbits.append(f"阶段 {row.get('stage')} G=({gtxt})")
+        if gbits:
+            auto_n = int(gravity_eff.get("auto_weight_element_count", 0) or 0)
+            action_table["note"] += (
+                " 施工阶段重力/自重（最终累计 G 已反映）："
+                + "；".join(gbits)
+                + f"（自动计重单元 {auto_n} 个）；自动密度自重在单元首次处于"
+                "有重力阶段时只计一次；组合侧不重演阶段重力/自重。")
+    sw_eff = data.get("base_stage_self_weights")
+    if isinstance(sw_eff, Mapping) and sw_eff.get("enabled"):
+        sbits = []
+        for row in sw_eff.get("changes") or []:
+            if not isinstance(row, Mapping):
+                continue
+            wlist = []
+            for item in row.get("weights") or []:
+                if not isinstance(item, Mapping):
+                    continue
+                elems = item.get("elems")
+                etxt = ("ALL" if elems is None
+                        else ",".join(str(x) for x in elems))
+                wlist.append(
+                    f"单元 {etxt} {item.get('rule')} {_num(item.get('value'))}")
+            if wlist:
+                sbits.append(f"阶段 {row.get('stage')} 叠加 " + "、".join(wlist))
+        if sbits:
+            action_table["note"] += (
+                " 施工阶段显式自重（最终累计 G 已反映）：" + "；".join(sbits)
+                + "。显式自重按阶段增量叠加，组合侧不重演阶段重力/自重。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
@@ -499,6 +537,13 @@ def build_action_combination_document(
         boundaries.append(
             "永久基准 G 已含施工阶段节点荷载；可变作用与追加永久分量在成桥弹性结构上"
             "增量求解，组合侧不重演阶段荷载。")
+    gravity_eff = data.get("base_stage_gravity")
+    if (isinstance(gravity_eff, Mapping) and gravity_eff.get("enabled")
+            and not any("阶段重力/自重" in str(b) for b in boundaries)):
+        boundaries.append(
+            "永久基准 G 已含施工阶段重力/自重（*STAGE_GRAVITY / *STAGE_SELF_WEIGHT；"
+            "自动密度自重按单元首次计重一次，显式自重按阶段增量叠加）；"
+            "可变作用与追加永久分量在成桥弹性结构上增量求解，组合侧不重演阶段重力/自重。")
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)

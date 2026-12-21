@@ -195,6 +195,13 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("STAGE_ELEMENT_LOAD", "DIR"): ("StageElemLoad3D", "dir"),
     ("STAGE_ELEMENT_LOAD", "Q1"): ("StageElemLoad3D", "q1"),
     ("STAGE_ELEMENT_LOAD", "Q2"): ("StageElemLoad3D", "q2"),
+    # ---- *STAGE_GRAVITY / *STAGE_SELF_WEIGHT（3D 线性阶段内核与前处理）----
+    ("STAGE_GRAVITY", "GX"): ("StageGravity3D", "gx"),
+    ("STAGE_GRAVITY", "GY"): ("StageGravity3D", "gy"),
+    ("STAGE_GRAVITY", "GZ"): ("StageGravity3D", "gz"),
+    ("STAGE_SELF_WEIGHT", "ELEM"): ("StageSelfWeight3D", "elems"),
+    ("STAGE_SELF_WEIGHT", "RULE"): ("StageSelfWeight3D", "rule"),
+    ("STAGE_SELF_WEIGHT", "VALUE"): ("StageSelfWeight3D", "value"),
     # ---- *LANE_3D ----
     ("LANE_3D", "NODES"): ("Lane3D", "nodes"),
     ("LANE_3D", "Q"): ("Lane3D", "q"),
@@ -324,7 +331,7 @@ def main() -> int:
     for name in sorted(cfg):
         if name in ("CABLE_BRIDGE", "SUSP_BRIDGE*", "ERECTION"):
             print(f"     readCfg     *{name:<20} {len(cfg[name])} 键")
-    check("C0 扫到 3D 读入器 18 个段", len(rdr) >= 15, f"{sorted(rdr)}")
+    check(f"C0 扫到 3D 读入器 {len(rdr)} 个段", len(rdr) >= 15, f"{sorted(rdr)}")
     check("C0 *CABLE_BRIDGE 39 键", len(cfg.get("CABLE_BRIDGE", ())) == 39,
           str(len(cfg.get("CABLE_BRIDGE", ()))))
     check("C0 *R 27 键", len(rdr.get("R", ())) == 27, str(len(rdr.get("R", ()))))

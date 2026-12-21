@@ -239,6 +239,9 @@ jobs:
       - name: 8dg5/9 3D 线性阶段单元分布荷载与 ELEM 卸荷建造器/ModelDoc/命名组合守卫（默认零污染；无内核时 SKIP 真跑）
         run: python cases/verify_stage_elem_load.py
 
+      - name: 8dg6/9 3D 线性阶段重力/自重建造器/ModelDoc/命名组合审计守卫（默认零污染；无内核时 SKIP 真跑）
+        run: python cases/verify_stage_gravity.py
+
       - name: 8dh/9 阶段预应力 PROFILE/生命周期/STAGEEVOL 联动、ACTIVE=0 审计与非线性守卫（2D/3D；无内核时 SKIP 真跑）
         run: python cases/verify_stage_prestress_lifecycle.py
 

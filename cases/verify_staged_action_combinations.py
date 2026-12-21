@@ -39,7 +39,8 @@ from load_combination import (CombinationRule, EffectState,  # noqa: E402
 from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D,  # noqa: E402
                            Material3D, ModelSpec3D, NodalLoad3D, Node3D,
                            PrestressLoss3D, RealConst3D, Release3D, Stage3D,
-                           StageBoundary3D, StageElemLoad3D, StageUnload3D,
+                           StageBoundary3D, StageElemLoad3D, StageGravity3D,
+                           StageSelfWeight3D, StageUnload3D,
                            TempProfile3D,
                            validate_model_3d)
 from temperature_gradient import (apply_profile_to_bridge_spec,  # noqa: E402
@@ -162,6 +163,29 @@ def _staged_3d_elem_load_model():
             Stage3D(id=2, activate=[2], elem_loads=[
                 StageElemLoad3D(elems=[2], dir="GZ", q1=-500.0, q2=-500.0)],
                 unloads=[StageUnload3D(elems=[1])]),
+        ],
+    )
+
+
+def _staged_3d_gravity_model():
+    """两阶段三节点悬臂：阶段 1 重力+自动密度自重，阶段 2 增量显式自重。"""
+    return ModelSpec3D(
+        title="3D阶段重力与显式自重",
+        nodes=[Node3D(id=1, x=0.0, y=0.0, z=0.0),
+               Node3D(id=2, x=5.0, y=0.0, z=0.0),
+               Node3D(id=3, x=10.0, y=0.0, z=0.0)],
+        materials=[Material3D(id=1, E=3.0e10, dens=2500.0)],
+        reals=[RealConst3D(id=1, A=0.25, IY=1.0, IZ=1.0, J=0.1,
+                           G=1.25e10, WT=1.0, WB=1.0, AW=0.2)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                  Element3D(id=2, etype=1, n1=2, n2=3)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6))],
+        stages=[
+            Stage3D(id=1, activate=[1], gravity=StageGravity3D(
+                gx=0.0, gy=0.0, gz=-9.81)),
+            Stage3D(id=2, activate=[2], self_weights=[
+                StageSelfWeight3D(elems=[1], rule="MASS", value=1000.0)]),
         ],
     )
 
@@ -861,6 +885,73 @@ def group_validation() -> None:
           and raises(lambda: A3._validate_base_spec(bad_el_single),
                      A3.ActionCombination3DError, "单阶段"),
           f"elem={me3_elem_audit} unload={me3_unload_audit}")
+
+    mg3 = _staged_3d_gravity_model()
+    info_mg3 = A3._validate_base_spec(mg3)
+    comp_mg3 = A3._completion_base_3d(mg3)
+    mg3_grav = info_mg3.get("base_stage_gravity") or {}
+    mg3_sw = info_mg3.get("base_stage_self_weights") or {}
+    mg3_dat = mg3.to_dat()
+    bad_sw_nograv = copy.deepcopy(mg3)
+    bad_sw_nograv.stages[0].gravity = None
+    bad_sw_inactive = copy.deepcopy(mg3)
+    bad_sw_inactive.stages[0].self_weights = [
+        StageSelfWeight3D(elems=[2], rule="RHO", value=2500.0)]
+    bad_sw_missing = copy.deepcopy(mg3)
+    bad_sw_missing.stages[1].self_weights = [
+        StageSelfWeight3D(elems=[999], rule="MASS", value=1.0)]
+    bad_sw_rule = copy.deepcopy(mg3)
+    bad_sw_rule.stages[1].self_weights[0].rule = "WEIGHT"
+    bad_sw_nan = copy.deepcopy(mg3)
+    bad_sw_nan.stages[1].self_weights[0].value = float("nan")
+    bad_g_nan = copy.deepcopy(mg3)
+    bad_g_nan.stages[0].gravity.gz = float("nan")
+    bad_g_single = copy.deepcopy(mg3)
+    bad_g_single.stages = [Stage3D(
+        id=1, activate=[1, 2], gravity=StageGravity3D(gz=-9.81))]
+    errs_mg3, _ = validate_model_3d(bad_sw_inactive)
+    check("3D 阶段重力/自重进入审计，成桥增量清空，单阶段/非法输入拒绝",
+          mg3_grav.get("enabled") is True
+          and mg3_grav.get("stage_ids") == [1]
+          and mg3_grav.get("changes") == [{
+              "stage": 1, "gravity": [0.0, 0.0, -9.81],
+              "magnitude": 9.81}]
+          and mg3_grav.get("auto_weight_element_count") == 2
+          and mg3_grav.get("auto_weight_elements") == [1, 2]
+          and mg3_sw.get("enabled") is True
+          and mg3_sw.get("stage_ids") == [2]
+          and mg3_sw.get("changes") == [{
+              "stage": 2, "weights": [
+                  {"elems": [1], "rule": "MASS", "value": 1000.0}]}]
+          and mg3_sw.get("rule_count") == 1
+          and mg3_sw.get("all_rule_count") == 0
+          and mg3_sw.get("element_rule_count") == 1
+          and mg3_sw.get("explicit_element_count") == 1
+          and mg3_sw.get("targeted_element_count") == 1
+          and mg3_sw.get("targeted_elements") == [1]
+          and len(comp_mg3.stages) == 1
+          and comp_mg3.stages[0].gravity is None
+          and comp_mg3.stages[0].self_weights == []
+          and mg3_dat.count("*STAGE_GRAVITY") == 1
+          and mg3_dat.count("*STAGE_SELF_WEIGHT") == 1
+          and "1 GX=0 GY=0 GZ=-9.81" in mg3_dat
+          and "2 ELEM=1 RULE=MASS VALUE=1000" in mg3_dat
+          and raises(lambda: A3._validate_base_spec(bad_sw_nograv),
+                     A3.ActionCombination3DError, "阶段重力")
+          and raises(lambda: A3._validate_base_spec(bad_sw_inactive),
+                     A3.ActionCombination3DError, "未激活")
+          and raises(lambda: A3._validate_base_spec(bad_sw_missing),
+                     A3.ActionCombination3DError, "不存在")
+          and raises(lambda: A3._validate_base_spec(bad_sw_rule),
+                     A3.ActionCombination3DError, "RULE")
+          and raises(lambda: A3._validate_base_spec(bad_sw_nan),
+                     A3.ActionCombination3DError, "有限")
+          and raises(lambda: A3._validate_base_spec(bad_g_nan),
+                     A3.ActionCombination3DError, "有限")
+          and raises(lambda: A3._validate_base_spec(bad_g_single),
+                     A3.ActionCombination3DError, "单阶段")
+          and any("未激活" in e for e in errs_mg3),
+          f"grav={mg3_grav} sw={mg3_sw}")
 
     bad_3_time_plain = copy.deepcopy(model3)
     bad_3_time_plain.stages[1].time = 28.0
@@ -2149,6 +2240,42 @@ def group_real_kernels() -> None:
                   and "组合侧不重演阶段荷载" in el_note
                   and "阶段 2 卸除 单元 1" in el_note,
                   f"el_diff={el_diff:.3g} elem={el_audit} unload={un_el_audit}")
+
+            # 3D 阶段重力/自重进入永久 G、审计与报告。
+            m3_g = _staged_3d_gravity_model()
+            r3_g = fem_eigen_3d.solve_3d(
+                m3_g, tmp / "t3grav", "t3grav.dat")
+            g_diff = max(
+                abs(r3_g["final_beam"][s][c])
+                for s in r3_g["final_beam"] for c in comps3)
+            act_g = A3.LoadDeltaAction3D("P", (
+                A3.NodalLoadCase3D("P1", (
+                    NodalLoad3D(node=3, dof=3, value=-1000.0),)),))
+            rule_g = CombinationRule(
+                "ULS", "3D阶段重力自重", 1.2, 1.0, {"P": 1.4}, "阶段重力真跑")
+            res_g = A3.solve_action_combinations_3d(
+                m3_g, [act_g], [rule_g], tmp / "combo_g")
+            g_audit3 = res_g.data.get("base_stage_gravity") or {}
+            sw_audit3 = res_g.data.get("base_stage_self_weights") or {}
+            g_note3 = ACR.action_combination_tables(res_g)[
+                "action_states_table"]["note"]
+            g3_grav_ok = all(
+                close(res_g.permanent_states[s][0].components[c],
+                      r3_g["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_g.permanent_states for c in comps3)
+            check("真实 3D 多阶段重力/自重进入永久 G 并写审计/报告",
+                  g_audit3.get("enabled") is True
+                  and g_audit3.get("stage_ids") == [1]
+                  and g_audit3.get("auto_weight_element_count") == 2
+                  and sw_audit3.get("enabled") is True
+                  and sw_audit3.get("stage_ids") == [2]
+                  and sw_audit3.get("rule_count") == 1
+                  and sw_audit3.get("targeted_elements") == [1]
+                  and g_diff > 1.0 and g3_grav_ok
+                  and "施工阶段重力/自重" in g_note3
+                  and "施工阶段显式自重" in g_note3
+                  and "组合侧不重演阶段重力/自重" in g_note3,
+                  f"g_diff={g_diff:.3g} grav={g_audit3} sw={sw_audit3}")
 
             # 3D 模型龄期徐变曲线（PHI0 + TIME）真实核：与逐阶段手写 DPHI 对拍。
             m3_age = build_box_grillage_3d(

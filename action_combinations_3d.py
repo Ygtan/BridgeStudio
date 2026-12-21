@@ -13,12 +13,15 @@ BETA_H/POWER`` 或 JTG ``creep_rh/creep_h/creep_fcm/shrinkage_ts`` + 阶段 ``TI
 与阶段 ``creep_dphi``；模型龄期曲线要求全部阶段 ``TIME>0``、不倒退，且同阶段
 ``TIME`` 与 ``DPHI`` 互斥；最终阶段须激活
 全部单元，其最终累计成桥内力作为永久 G（已含阶段时变、阶段温度梯度、
-阶段支座增减与阶段卸荷），可变温度作用与追加永久分量在清除阶段温度与时变参数后的
+阶段支座增减、阶段卸荷、阶段节点/单元分布荷载与 3D 阶段重力/自重），
+可变温度作用与追加永久分量在清除阶段温度与时变参数后的
 成桥线性结构上瞬时增量求解；阶段支座增减后的成桥增量沿用最终阶段约束且
-约束值归零，组合侧不重演时变、阶段温度、阶段支座变换或阶段卸荷。
-K0 耦合、3D 单阶段阶段温度/支座增减/卸荷、索张拉、阶段 CE 覆盖、
-CABLE/STRUT 或非线性路径仍显式拒绝。3D 阶段求解不消费 *ELEMENT_LOAD /
-*GRAVITY / *SELF_WEIGHT，附加荷载仅接受已折算的 ``NodalLoad3D``。
+约束值归零，组合侧不重演时变、阶段温度、阶段支座变换、阶段卸荷、阶段荷载
+或阶段重力/自重。K0 耦合、3D 单阶段阶段温度/支座增减/卸荷/单元分布荷载/
+阶段重力自重、索张拉、阶段 CE 覆盖、CABLE/STRUT 或非线性路径仍显式拒绝。
+3D 阶段求解不消费顶层 *ELEMENT_LOAD / *GRAVITY / *SELF_WEIGHT，附加荷载仅
+接受已折算的 ``NodalLoad3D``；阶段重力/自重写入 ``Stage3D.gravity`` /
+``Stage3D.self_weights``。
 组合系数仍由调用方显式给出并填写 basis。
 支持带 ``ModelSpec3D.releases`` 的梁端释放模型：永久基准、各可变作用与
 追加永久分量沿用同一释放凝聚，释放端对应六分量内力在状态与组合包络中保持 0；
@@ -808,6 +811,10 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         int(e.id): kinds.get(int(getattr(e, "etype", 0) or 0), "?")
         for e in getattr(spec, "elements", []) or []
     }
+    elem_by_id_3d = {int(e.id): e for e in getattr(spec, "elements", []) or []}
+    etype_by_id_3d = {int(t.id): t for t in getattr(spec, "etypes", []) or []}
+    mat_by_id_3d = {int(m.id): m for m in getattr(spec, "materials", []) or []}
+    real_by_id_3d = {int(r.id): r for r in getattr(spec, "reals", []) or []}
     if not stages:
         raise ActionCombination3DError(
             "3D 命名作用编排需要至少 1 个施工阶段（一次成桥单阶段或施工阶段序列）")
@@ -845,6 +852,11 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             raise ActionCombination3DError(
                 "3D 单阶段一次成桥基准不支持阶段单元分布荷载；"
                 "请使用多阶段施工序列，或折算为节点荷载")
+        if (getattr(st, "gravity", None) is not None
+                or getattr(st, "self_weights", None)):
+            raise ActionCombination3DError(
+                "3D 单阶段一次成桥基准不支持阶段重力/自重；"
+                "请使用多阶段施工序列，或折算为节点荷载")
         base_info = {
             "staged": False, "stage_count": 1,
             "stage_ids": [int(st.id)],
@@ -869,6 +881,15 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         stage_cum_loads: dict[tuple[int, int], float] = {}
         stage_elem_load_rows: list[dict[str, Any]] = []
         stage_cum_elem_loads: dict[int, list[tuple[str, float, float]]] = {}
+        gravity_rows: list[dict[str, Any]] = []
+        self_weight_rows: list[dict[str, Any]] = []
+        cur_stage_g: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        auto_weighted_elems: set[int] = set()
+        auto_weight_elements: list[int] = []
+        explicit_sw_targets: set[int] = set()
+        explicit_sw_rule_count = 0
+        explicit_sw_all_count = 0
+        explicit_sw_elem_entries = 0
         has_boundary_changes = any(
             getattr(st, "added_boundaries", None)
             or getattr(st, "removed_boundaries", None)
@@ -903,6 +924,139 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                     raise ActionCombination3DError(
                         f"施工阶段 {sid} 钝化了不存在的单元 {eid}")
                 active.discard(eid)
+            # 阶段重力/自重（3D 线性阶段）：重力自声明阶段起延续，自动密度
+            # 自重按单元首次处于有重力阶段时只计一次；显式自重为本阶段增量。
+            raw_g = getattr(st, "gravity", None)
+            if raw_g is not None:
+                if not (hasattr(raw_g, "gx") and hasattr(raw_g, "gy")
+                        and hasattr(raw_g, "gz")):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 的重力格式非法（需 gx/gy/gz）")
+                try:
+                    gx = float(getattr(raw_g, "gx", 0.0))
+                    gy = float(getattr(raw_g, "gy", 0.0))
+                    gz = float(getattr(raw_g, "gz", 0.0))
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 的重力分量必须为有限数值") from exc
+                if not (math.isfinite(gx) and math.isfinite(gy) and math.isfinite(gz)):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 的重力分量必须为有限数值")
+                cur_stage_g = (gx, gy, gz)
+                gravity_rows.append({
+                    "stage": sid,
+                    "gravity": [gx, gy, gz],
+                    "magnitude": math.sqrt(gx * gx + gy * gy + gz * gz),
+                })
+            gmag = math.sqrt(sum(x * x for x in cur_stage_g))
+            if gmag > 0.0:
+                for eid in sorted(active):
+                    if eid in auto_weighted_elems:
+                        continue
+                    auto_weighted_elems.add(eid)
+                    kind = elem_kind_by_id.get(eid, "?")
+                    if kind not in ("BEAM", "TRUSS", "CABLE"):
+                        continue
+                    e = elem_by_id_3d.get(eid)
+                    if e is None:
+                        continue
+                    try:
+                        et = etype_by_id_3d.get(int(getattr(e, "etype", 0) or 0))
+                        mat = (mat_by_id_3d.get(int(getattr(et, "mat", 0) or 0))
+                               if et is not None else None)
+                        real = (real_by_id_3d.get(int(getattr(et, "real", 0) or 0))
+                                if et is not None else None)
+                        dens = float(getattr(mat, "dens", 0.0) or 0.0) if mat else 0.0
+                        area = float(getattr(real, "A", 0.0) or 0.0) if real else 0.0
+                        addmass = (float(getattr(real, "ADDMASS", 0.0) or 0.0)
+                                   if real else 0.0)
+                    except (TypeError, ValueError):
+                        dens = area = addmass = 0.0
+                    w_auto = (dens * area + addmass) * gmag
+                    if kind == "BEAM7" and w_auto != 0.0:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 的重力/自重暂不支持 BEAM7 单元 {eid}；"
+                            "请改用 BEAM 或显式节点荷载")
+                    if w_auto != 0.0:
+                        auto_weight_elements.append(eid)
+            sw_entries: list[dict[str, Any]] = []
+            for wi, sw in enumerate(
+                    list(getattr(st, "self_weights", []) or []), start=1):
+                if not (hasattr(sw, "value") and hasattr(sw, "rule")
+                        and hasattr(sw, "elems")):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {wi} 条自重格式非法（需 elems/rule/value）")
+                try:
+                    sw_value = float(getattr(sw, "value", 0.0))
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {wi} 条自重 VALUE 必须为有限数值") from exc
+                if not math.isfinite(sw_value):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {wi} 条自重 VALUE 必须为有限数值")
+                sw_rule = str(getattr(sw, "rule", "RHO") or "RHO").strip().upper()
+                if sw_rule not in ("RHO", "MASS"):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {wi} 条自重 RULE 仅支持 RHO/MASS")
+                sw_elems_raw = getattr(sw, "elems", None)
+                if sw_elems_raw is None:
+                    sw_targets = sorted(active)
+                    sw_norm_elems: list[int] | None = None
+                    explicit_sw_all_count += 1
+                else:
+                    try:
+                        clean_sw: list[int] = []
+                        for raw_e in sw_elems_raw:
+                            if isinstance(raw_e, bool):
+                                raise ValueError
+                            eid = int(raw_e)
+                            if eid <= 0:
+                                raise ValueError
+                            clean_sw.append(eid)
+                    except (TypeError, ValueError) as exc:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {wi} 条自重 elems 非法") from exc
+                    if not clean_sw:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {wi} 条自重 elems 不能为空")
+                    if len(set(clean_sw)) != len(clean_sw):
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {wi} 条自重 elems 不能重复")
+                    for eid in clean_sw:
+                        if eid not in all_ids:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 第 {wi} 条自重引用了不存在的单元 {eid}")
+                        kind = elem_kind_by_id.get(eid, "?")
+                        if kind not in ("BEAM", "TRUSS", "CABLE"):
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 第 {wi} 条自重仅支持 BEAM/TRUSS/CABLE；"
+                                f"单元 {eid} 是 {kind}")
+                        if eid not in active:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 第 {wi} 条自重引用了本阶段未激活的单元 {eid}")
+                    sw_norm_elems = sorted(clean_sw)
+                    sw_targets = sw_norm_elems
+                    explicit_sw_elem_entries += len(clean_sw)
+                if gmag <= 0.0:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {wi} 条自重需要先在本阶段或更早阶段"
+                        "给出非零阶段重力")
+                for eid in sw_targets:
+                    if elem_kind_by_id.get(eid, "?") == "BEAM7" and sw_value != 0.0:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {wi} 条自重暂不支持 BEAM7 单元 {eid}")
+                    explicit_sw_targets.add(eid)
+                explicit_sw_rule_count += 1
+                sw_entries.append({
+                    "elems": sw_norm_elems,
+                    "rule": sw_rule,
+                    "value": sw_value,
+                })
+            if sw_entries:
+                self_weight_rows.append({
+                    "stage": sid,
+                    "weights": copy.deepcopy(sw_entries),
+                })
             if getattr(st, "tensions", None) or getattr(st, "unstrained", None):
                 raise ActionCombination3DError(
                     "施工阶段基准不支持索张拉/下料长度（tensions/unstrained）")
@@ -1315,6 +1469,29 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                 "final_element_load_count": sum(
                     len(v) for v in stage_cum_elem_loads.values()),
             }
+        if gravity_rows:
+            base_info["base_stage_gravity"] = {
+                "enabled": True,
+                "stage_count": len(gravity_rows),
+                "stage_ids": [int(r["stage"]) for r in gravity_rows],
+                "changes": copy.deepcopy(gravity_rows),
+                "auto_weight_element_count": len(auto_weight_elements),
+                "auto_weight_elements": sorted(set(auto_weight_elements)),
+            }
+        if self_weight_rows:
+            base_info["base_stage_self_weights"] = {
+                "enabled": True,
+                "stage_count": len(self_weight_rows),
+                "stage_ids": [int(r["stage"]) for r in self_weight_rows],
+                "changes": copy.deepcopy(self_weight_rows),
+                "rule_count": int(explicit_sw_rule_count),
+                "all_rule_count": int(explicit_sw_all_count),
+                "element_rule_count": int(
+                    explicit_sw_rule_count - explicit_sw_all_count),
+                "explicit_element_count": int(explicit_sw_elem_entries),
+                "targeted_element_count": len(explicit_sw_targets),
+                "targeted_elements": sorted(explicit_sw_targets),
+            }
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
     if getattr(spec, "tendons", None) and not staged:
@@ -1365,8 +1542,9 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
     if getattr(spec, "elem_loads", None) or getattr(spec, "self_weights", None) \
             or any(float(v or 0.0) != 0.0 for v in getattr(spec, "gravity", ()) or ()):
         raise ActionCombination3DError(
-            "3D 阶段求解不消费 *ELEMENT_LOAD / *GRAVITY / *SELF_WEIGHT；"
-            "请先把分布荷载折算成阶段 NodalLoad3D 再进入命名作用组合")
+            "3D 阶段求解不消费顶层 *ELEMENT_LOAD / *GRAVITY / *SELF_WEIGHT；"
+            "请把分布荷载折算成阶段 NodalLoad3D，阶段重力/自重写入 "
+            "Stage3D.gravity / Stage3D.self_weights 后再进入命名作用组合")
 
     if (getattr(spec, "uniform_temperature", None) not in (None, 0.0)
             or getattr(spec, "element_temperatures", None)
@@ -2431,6 +2609,12 @@ def combine_vehicle_response_actions_3d(
     if base_info.get("base_stage_elem_loads"):
         data["base_stage_elem_loads"] = copy.deepcopy(
             base_info["base_stage_elem_loads"])
+    if base_info.get("base_stage_gravity"):
+        data["base_stage_gravity"] = copy.deepcopy(
+            base_info["base_stage_gravity"])
+    if base_info.get("base_stage_self_weights"):
+        data["base_stage_self_weights"] = copy.deepcopy(
+            base_info["base_stage_self_weights"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
@@ -2776,6 +2960,12 @@ def solve_action_combinations_3d(
     if base_info.get("base_stage_elem_loads"):
         data["base_stage_elem_loads"] = copy.deepcopy(
             base_info["base_stage_elem_loads"])
+    if base_info.get("base_stage_gravity"):
+        data["base_stage_gravity"] = copy.deepcopy(
+            base_info["base_stage_gravity"])
+    if base_info.get("base_stage_self_weights"):
+        data["base_stage_self_weights"] = copy.deepcopy(
+            base_info["base_stage_self_weights"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
