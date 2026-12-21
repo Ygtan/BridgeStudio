@@ -6830,3 +6830,45 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      荷载或支座约束；2D/3D 单阶段阶段卸荷拒绝；3D 阶段仅支持 NODE/DOF 且不支持
      `*ELEMENT_LOAD`；不含非线性命名组合、索承/板壳、承载力/裂缝自动判定或
      Midas 逐值对拍，报告只消费已算结果。
+
+169. **【阶段 2 第九十一批：FEM-Eigen 3D 线性阶段单元分布荷载与按单元卸荷内核（2026-12-21）】**
+
+     G17 差距表长期登记「3D 阶段求解器硬拒顶层 *ELEMENT_LOAD，当前由 mct_load_transfer
+     前处理折算为节点荷载」。本批在 FEM-Eigen 内核原生补齐 **3D 线性施工阶段单元
+     分布荷载** `*STAGE_ELEMENT_LOAD` 与按单元卸荷 `*STAGE_UNLOAD ELEM=`，不改变
+     顶层 `*ELEMENT_LOAD`/`*GRAVITY`/`*SELF_WEIGHT` 含阶段仍拒绝的边界，也不改
+     非阶段静力摘要输出。
+
+     `fem_3d.hpp`：`Model3D::Stage3D` 新增 `elemLoads`（复用 `Model3D::ElemLoad3D`，
+     解析期展开为逐单元 `e1=e2`）与 `unloadElems`；`readModel3D()` 解析
+     `*STAGE_ELEMENT_LOAD <阶段号> ELEM=<单元/区间/列表> DIR=<GX/GY/GZ/LX/LY/LZ> Q1= Q2=`
+     （阶段存在、字段齐全、Q1/Q2 有限、方向合法），并扩展 `*STAGE_UNLOAD` 支持
+     `ELEM=`（与 `NODE=/DOF=` 互斥、非空）。读入后校验单元存在、同阶段不重复卸荷、
+     分布荷载仅允许 BEAM/TRUSS/CABLE（BEAM7 与离散单元拒绝）。
+
+     求解语义：线性 `solveModel3DStages()` 维护每单元累计阶段分布荷载，每阶段先按
+     `unloadElems` 追加被卸除累计荷载的相反数，再加入本阶段 `elemLoads`（同阶段先卸
+     后加），并要求引用单元在本阶段已激活；随后将这些增量 `ElemLoad3D` 交给既有静态
+     装配 `elementEquivalentLoad3D` / `distributedLoadEquivalent3D` 转一致节点荷载
+     （BEAM 端部释放沿用 `condenseBeamRelease3D`）。`StageCumulative3D` 新增
+     `elemLoadsAfter` 快照，`buildStageCumulative3D()` / `stageModelAt3D()` 使线性倒拆
+     按各阶段末累计分布荷载复现；`finalStageBucklingModel3D()` 的参考荷载同步累计并
+     扣除卸荷。非线性 `solveModel3DStagesNonlinear()` 与
+     `solveModel3DStagesBackwardNonlinear()` 对 `*STAGE_ELEMENT_LOAD` /
+     `*STAGE_UNLOAD ELEM=` 显式拒绝（提示改线性阶段或折算为阶段节点荷载），不静默
+     少算。
+
+     验证：FEM-Eigen `test_3d` **257/257**（新增 8 项：解析、阶段分布荷载与直接静力/
+     悬臂闭式解 `-qL⁴/(8EI)`、按单元卸荷末态位移/成桥内力回零、线性倒拆快照、屈曲
+     参考荷载、同阶段先卸后加、`STAGE_ELEMENT_LOAD` 坏阶段/坏单元/坏方向/缺字段/
+     非有限值拒绝、`STAGE_UNLOAD ELEM=` 混写/重复/不存在单元拒绝）；`test_3d_nl`
+     **136/136**（新增 2 项：非线性正装与非线性倒拆显式拒绝阶段分布荷载）。
+     BridgeStudio `cases/verify_3d_key_parity.py` 已登记 `STAGE_ELEMENT_LOAD` 的
+     `ELEM/DIR/Q1/Q2` 与 `STAGE_UNLOAD.ELEM` 新语义，**45/45** 通过；
+     `cases/midas_feature_gap.md` G17 与 `README.md` 同步记录内核原生状态与后续入口边界。
+
+     边界：BridgeStudio `model_spec_3d.Stage3D` / `grillage_3d` 建造器 / `ModelDoc`
+     工作台 / 命名作用组合审计尚未接入阶段分布荷载与 ELEM 卸荷，本批保持默认 `.dat`
+     与既有前处理行为不变，下一批再补前处理与组合闭环；顶层 `*ELEMENT_LOAD` /
+     `*GRAVITY` / `*SELF_WEIGHT` 在含阶段模型中仍拒绝；非线性阶段分布荷载不做，报告
+     只消费已算结果，不自动判定承载力或裂缝。

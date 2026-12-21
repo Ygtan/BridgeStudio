@@ -86,8 +86,9 @@ def main() -> int:
          and "1.001603e-02" in text and "7.122510e-02" in text
          and "约定差而非算错" in text),
         ("G17 分布荷载通道", "§7.2 G17" in text
-         and "mct_load_transfer.py" in text and "fem_3d.hpp:4093" in text
-         and "23/23" in text),
+         and "mct_load_transfer.py" in text and "*STAGE_ELEMENT_LOAD" in text
+         and "257/257" in text and "136/136" in text
+         and "内核原生" in text),
         ("§7 不并入 PASS 计数", "不并入" in text and "不升格 `能力边界矩阵.md`" in text),
         ("§7 只有 frame_a 做了逐值对拍",
          "只有 `frame_a.mct` 完成**逐值**对拍" in text

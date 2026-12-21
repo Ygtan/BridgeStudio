@@ -280,7 +280,7 @@ Midas GUI 工作流，不替代 CAD 式前后处理界面。
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 梁单元分布荷载 / 自重（`*BEAMLOAD` / `*SELFWEIGHT`）直接进分析 | P（前处理折算，非内核原生） | 3D 内核两条路都堵死：非阶段静力路径会装配 `*ELEMENT_LOAD`/`*GRAVITY`/`*SELF_WEIGHT`，但摘要唯一出口是 `stage displacement envelope`，**没有 `*STAGE` 就整段为 0 且不报错**；阶段求解器在 `readModel3D` 硬拒这三段（`fem_3d.hpp:4093`）。当前由 `mct_load_transfer.py` 在前处理折算成等效节点力挂进 `Stage3D.loads`，公式与内核 `distributedLoadEquivalent3D` 逐行同式、局部轴同源，闭式解守卫 23/23 | 保持前处理折算；内核若要原生支持，须先让非阶段静力路径输出位移（或让阶段求解器接受这三段），属内核改动 |
+| 梁单元分布荷载 / 自重（`*BEAMLOAD` / `*SELFWEIGHT`）直接进分析 | P（3D 线性阶段内核原生 + 前处理折算） | **第 91 批已补 3D 线性施工阶段原生分布荷载**：FEM-Eigen `fem_3d.hpp` 新增 `*STAGE_ELEMENT_LOAD <阶段号> ELEM=<列表/区间> DIR=<GX/GY/GZ/LX/LY/LZ> Q1= Q2=` 与 `*STAGE_UNLOAD ELEM=`，线性正装经一致节点荷载（含 BEAM 端部释放凝聚）增量求解，`buildStageCumulative3D()` 保存 `elemLoadsAfter` 快照使线性倒拆可复现，`finalStageBucklingModel3D()` 同步累计/扣除；仅 BEAM/TRUSS/CABLE（BEAM7/离散拒绝），每阶段单元须已激活；非线性正装与非线性倒拆显式拒绝。顶层 `*ELEMENT_LOAD`/`*GRAVITY`/`*SELF_WEIGHT` 在含阶段模型仍拒绝，非阶段静力摘要输出未改；BridgeStudio `Stage3D`/建造器/工作台与命名作用组合入口待后续批次接入，`mct_load_transfer.py` 折算仍可用。FEM `test_3d` 257/257、`test_3d_nl` 136/136、键位对拍 45/45 | 下一批接入 BridgeStudio Stage3D/前处理/组合审计；阶段自重/顶层荷载与非阶段静力输出另立 |
 
 ### §7.3 本程序侧已收口的五类真实写法差异（不是功能差距）
 
