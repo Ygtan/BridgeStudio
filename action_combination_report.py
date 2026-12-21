@@ -29,7 +29,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "2D 命名作用完整状态组合计算书",
         "kind": "2d_action_combination",
         "boundaries": [
-            "当前为 2D 线性固定刚度命名作用模型（无阶段或线性施工阶段成桥态）；施工阶段时变与阶段温度梯度由阶段求解器一次算入永久 G，组合侧不重演时变或阶段温度；非线性、含 CABLE/STRUT 活动集不适用。",
+            "当前为 2D 线性固定刚度命名作用模型（无阶段或线性施工阶段成桥态）；施工阶段时变、阶段温度梯度与阶段支座增减由阶段求解器一次算入永久 G，组合侧不重演时变、阶段温度或阶段支座变换；非线性、含 CABLE/STRUT 活动集不适用。",
             "组合系数与规范依据以规则 basis 为准；规则模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ],
@@ -259,6 +259,37 @@ def action_combination_tables(
             f" 永久基准 G 已含施工阶段温度梯度（{count} 条，阶段 {id_txt}）；"
             "命名温度作用在清除阶段温度后的成桥弹性结构上独立增量求解，"
             "组合侧不重算阶段温度。")
+    boundary_eff = data.get("base_stage_boundary_changes")
+    if isinstance(boundary_eff, Mapping) and boundary_eff.get("enabled"):
+        bits: list[str] = []
+        for row in boundary_eff.get("changes") or []:
+            if not isinstance(row, Mapping):
+                continue
+            parts: list[str] = []
+            removed = row.get("removed") or []
+            if removed:
+                rem_txt = []
+                for pair in removed:
+                    if isinstance(pair, (list, tuple)) and len(pair) == 2:
+                        rem_txt.append(f"N{pair[0]}/DOF{pair[1]}")
+                if rem_txt:
+                    parts.append("解除 " + "、".join(rem_txt))
+            added = row.get("added") or []
+            if added:
+                add_txt = []
+                for item in added:
+                    if isinstance(item, Mapping):
+                        add_txt.append(f"N{item.get('node')}/DOF{item.get('dof')}")
+                if add_txt:
+                    parts.append("新增 " + "、".join(add_txt))
+            if parts:
+                bits.append(f"阶段 {row.get('stage')} " + " / ".join(parts))
+        if bits:
+            final_n = int(boundary_eff.get("final_boundary_dof_count", 0) or 0)
+            action_table["note"] += (
+                " 阶段支座增减（最终累计 G 已反映）：" + "；".join(bits)
+                + f"。成桥增量沿用最终阶段约束（约束值归零，共 {final_n} 个约束自由度），"
+                "组合侧不重演阶段支座变换。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
@@ -383,6 +414,13 @@ def build_action_combination_document(
         boundaries.append(
             "永久基准 G 已含施工阶段温度梯度；命名温度作用仍在清除阶段温度后的"
             "成桥弹性结构上独立增量求解，组合侧不重算阶段温度。")
+    boundary_eff = data.get("base_stage_boundary_changes")
+    if (isinstance(boundary_eff, Mapping) and boundary_eff.get("enabled")
+            and not any("阶段支座变换" in str(b) for b in boundaries)):
+        boundaries.append(
+            "永久基准 G 已含施工阶段支座增减/体系转换；可变作用与追加永久分量在"
+            "最终阶段约束（约束值归零）的成桥弹性结构上增量求解，"
+            "组合侧不重演阶段支座变换。")
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)

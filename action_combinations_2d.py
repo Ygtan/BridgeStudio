@@ -14,13 +14,13 @@
 无阶段模型直接以基准永久荷载作 G；施工阶段模型可用固定线性阶段荷载、
 固定有效系数或 ``STAGEEVOL=1`` 龄期演化的等效预张拉（含阶段放张/重新激活
 ``PRESTRESS_OFF/ON``），以及阶段级徐变/收缩或模型龄期曲线驱动的阶段时变，
-以及阶段规范温度梯度，取最终阶段累计 ``final_beam`` 作为 G（已含徐变/收缩/
-阶段龄期与阶段温度梯度效应）。可变温度/沉降/活载/附加荷载/追加永久分量在
-清除阶段温度与时变参数后的成桥线性结构上瞬时增量求解，组合侧不重演时变，
-也不重算阶段温度。阶段 ``TIME`` 用于 ``STAGEEVOL=1`` 或
+阶段规范温度梯度与阶段支座增减（体系转换），取最终阶段累计 ``final_beam``
+作为 G（已含徐变/收缩/阶段龄期、阶段温度梯度与阶段支座变换效应）。可变温度/
+沉降/活载/附加荷载/追加永久分量在清除阶段温度与时变参数后的成桥线性结构上
+瞬时增量求解，其中阶段支座增减后的成桥增量沿用最终阶段约束且约束值归零；
+组合侧不重演时变，也不重算阶段温度或阶段支座变换。阶段 ``TIME`` 用于 ``STAGEEVOL=1`` 或
 模型徐变/收缩龄期曲线（有限、不倒退，且同阶段不得与阶段徐变/收缩混用）；
-模型顶层 ``*CREEP``/``*SHRINKAGE`` 不被阶段求解消费、阶段支座增减、阶段
-顶层温度、索/非线性显式拒绝。规范组合
+模型顶层 ``*CREEP``/``*SHRINKAGE`` 与顶层温度、索/非线性显式拒绝。规范组合
 系数由调用方以 ``CombinationRule`` 显式给出并写 basis，本模块不猜系数。
 支持带 ``BridgeSpec.releases`` 的梁端释放模型：永久基准、各可变作用与
 追加永久分量沿用同一释放凝聚，释放端对应 N/My/Vz 在状态与组合包络中保持 0，
@@ -1235,6 +1235,117 @@ def _temperature_effect_info_2d(
     }
 
 
+def _boundary_dofs_2d(raw: Any, label: str) -> list[int]:
+    """解析 2D 约束自由度 ``1`` / ``1-2`` / ``1,3``，严格限制在 1~3。"""
+    if isinstance(raw, bool):
+        raise ActionCombinationError(f"{label} 的自由度不能是布尔值")
+    if isinstance(raw, int):
+        vals = [raw]
+    else:
+        text = str(raw or "").strip().replace("，", ",")
+        if not text:
+            raise ActionCombinationError(f"{label} 的自由度不能为空")
+        vals = []
+        for part in text.split(","):
+            part = part.strip()
+            if not part:
+                raise ActionCombinationError(f"{label} 的自由度含空项：{raw!r}")
+            if "-" in part:
+                a_s, z_s = part.split("-", 1)
+                try:
+                    a, z = int(a_s), int(z_s)
+                except ValueError as exc:
+                    raise ActionCombinationError(
+                        f"{label} 的自由度区间非法：{part!r}") from exc
+                if a > z:
+                    raise ActionCombinationError(
+                        f"{label} 的自由度区间倒置：{part!r}")
+                vals.extend(range(a, z + 1))
+            else:
+                try:
+                    vals.append(int(part))
+                except ValueError as exc:
+                    raise ActionCombinationError(
+                        f"{label} 的自由度非法：{part!r}") from exc
+    if not vals or any(d not in (1, 2, 3) for d in vals):
+        raise ActionCombinationError(
+            f"{label} 的自由度只允许 1~3：{raw!r}")
+    return sorted(set(vals))
+
+
+def _dofs_to_text_2d(dofs: Sequence[int]) -> str:
+    vals = sorted({int(d) for d in dofs})
+    if not vals:
+        return ""
+    parts: list[str] = []
+    start = prev = vals[0]
+    for d in vals[1:]:
+        if d == prev + 1:
+            prev = d
+            continue
+        parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = d
+    parts.append(str(start) if start == prev else f"{start}-{prev}")
+    return ",".join(parts)
+
+
+def _base_boundary_dofs_2d(spec: Any) -> set[tuple[int, int]]:
+    out: set[tuple[int, int]] = set()
+    for i, b in enumerate(getattr(spec, "boundaries", []) or [], start=1):
+        node = int(getattr(b, "node", 0) or 0)
+        for dof in _boundary_dofs_2d(
+                getattr(b, "dofs", ""), f"基础边界第 {i} 条"):
+            out.add((node, dof))
+    return out
+
+
+def _final_boundaries_2d(spec: Any) -> list[Any]:
+    """按内核语义构造最终阶段约束：基础约束减去最终阶段解除、再加最终阶段新增。
+
+    ``*STAGE_BOUNDARY`` 是阶段局部的；后续阶段不会继承前序新增约束。
+    成桥增量模型把全部约束值归零，使阶段强制位移只计入永久 G，不在可变作用
+    增量中重复施加。
+    """
+    from bridge_spec import BoundaryDef
+
+    stages = list(getattr(spec, "stages", []) or [])
+    final_removed: set[tuple[int, int]] = set()
+    final_added: list[tuple[int, int]] = []
+    if stages:
+        last = max(stages, key=lambda s: int(getattr(s, "id", 0) or 0))
+        for b in getattr(last, "removed_boundaries", []) or []:
+            node = int(getattr(b, "node", 0) or 0)
+            for dof in _boundary_dofs_2d(
+                    getattr(b, "dofs", ""), "最终阶段解除约束"):
+                final_removed.add((node, dof))
+        seen_added: set[tuple[int, int]] = set()
+        for b in getattr(last, "added_boundaries", []) or []:
+            node = int(getattr(b, "node", 0) or 0)
+            for dof in _boundary_dofs_2d(
+                    getattr(b, "dofs", ""), "最终阶段新增约束"):
+                pair = (node, dof)
+                if pair not in seen_added:
+                    seen_added.add(pair)
+                    final_added.append(pair)
+
+    out: list[Any] = []
+    for b in getattr(spec, "boundaries", []) or []:
+        node = int(getattr(b, "node", 0) or 0)
+        dofs = _boundary_dofs_2d(getattr(b, "dofs", ""), "基础边界")
+        kept = [d for d in dofs if (node, d) not in final_removed]
+        if not kept:
+            continue
+        out.append(BoundaryDef(
+            node=node,
+            dofs=_dofs_to_text_2d(kept),
+            value=0.0,
+            k=float(getattr(b, "k", 0.0) or 0.0),
+        ))
+    for node, dof in final_added:
+        out.append(BoundaryDef(node=node, dofs=str(dof), value=0.0, k=0.0))
+    return out
+
+
 def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     """校验施工阶段永久基准；允许固定线性阶段荷载、等效预张拉与龄期演化。
 
@@ -1245,7 +1356,10 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     徐变/收缩（阶段参数或模型龄期曲线）也由阶段求解器一次算入永久 G，
     阶段温度梯度 ``Stage2D.temp_profiles`` 同样由阶段求解器一次算入最终 G；
     组合侧只消费该结果并写 ``base_temperature_effects`` 审计，可变温度作用在
-    清除阶段温度后的成桥弹性结构上独立增量求解。
+    清除阶段温度后的成桥弹性结构上独立增量求解。阶段支座增减
+    ``Stage2D.added_boundaries`` / ``removed_boundaries`` 同样由阶段求解器
+    一次算入最终 G；组合侧记录 ``base_stage_boundary_changes``，成桥增量模型
+    只沿用最终阶段的约束集合并把约束值归零。
     """
     stages = list(getattr(spec, "stages", []) or [])
     if not stages:
@@ -1257,6 +1371,7 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
             "请改用阶段 creep_specs/shrinkage_specs，或模型龄期曲线 + 阶段 TIME")
     model_time_effects = any(_model_age_curve_flags_2d(spec))
     elem_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
+    node_ids = {int(n.id) for n in getattr(spec, "nodes", []) or []}
     kinds_by_type = _elem_kind_map(spec)
     beam_ids = {
         int(e.id) for e in getattr(spec, "elements", []) or []
@@ -1269,6 +1384,14 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     tendon_active: dict[tuple[int, int], bool] = {}
     lifecycle_rows: list[dict[str, Any]] = []
     stage_temp_rows: list[dict[str, Any]] = []
+    boundary_rows: list[dict[str, Any]] = []
+    boundary_by_stage: dict[int, tuple[set[tuple[int, int]], list[dict[str, Any]]]] = {}
+    has_stage_boundary_changes = any(
+        getattr(st, "added_boundaries", None)
+        or getattr(st, "removed_boundaries", None)
+        for st in stages)
+    base_boundary_dofs = (
+        _base_boundary_dofs_2d(spec) if has_stage_boundary_changes else set())
     stage_evolve_used = any(
         int(getattr(ps, "loss_ref", 0) or 0) > 0
         and int(getattr(ps, "loss_ref", 0) or 0) in loss_tables
@@ -1298,10 +1421,65 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
                 raise ActionCombinationError(
                     f"施工阶段 {sid} 钝化了不存在的单元 {eid}")
             active.discard(eid)
-        if getattr(st, "added_boundaries", None) or getattr(st, "removed_boundaries", None):
-            raise ActionCombinationError(
-                "施工阶段基准不支持阶段内增减支座（added/removed boundaries）；"
-                "请使用固定最终支座配置")
+        rem_raw = list(getattr(st, "removed_boundaries", []) or [])
+        add_raw = list(getattr(st, "added_boundaries", []) or [])
+        if rem_raw or add_raw:
+            removed_pairs: set[tuple[int, int]] = set()
+            for bi, b in enumerate(rem_raw, start=1):
+                node = int(getattr(b, "node", 0) or 0)
+                if node not in node_ids:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {bi} 条解除约束引用了不存在的节点 {node}")
+                for dof in _boundary_dofs_2d(
+                        getattr(b, "dofs", ""),
+                        f"施工阶段 {sid} 第 {bi} 条解除约束"):
+                    pair = (node, dof)
+                    if pair in removed_pairs:
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 重复解除约束 N{node}/DOF{dof}")
+                    if pair not in base_boundary_dofs:
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 解除约束 N{node}/DOF{dof} 不存在于基础 "
+                            "*BOUNDARY；阶段新增支座只在本阶段有效，临时支墩应写入"
+                            "基础 boundaries 后再在落架阶段用 removed_boundaries 解除")
+                    removed_pairs.add(pair)
+            added_pairs: set[tuple[int, int]] = set()
+            added_entries: list[dict[str, Any]] = []
+            for bi, b in enumerate(add_raw, start=1):
+                node = int(getattr(b, "node", 0) or 0)
+                if node not in node_ids:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {bi} 条新增约束引用了不存在的节点 {node}")
+                try:
+                    val = float(getattr(b, "value", 0.0) or 0.0)
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {bi} 条新增约束的 VALUE 必须为有限数值"
+                    ) from exc
+                if not math.isfinite(val):
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {bi} 条新增约束的 VALUE 必须为有限数值")
+                for dof in _boundary_dofs_2d(
+                        getattr(b, "dofs", ""),
+                        f"施工阶段 {sid} 第 {bi} 条新增约束"):
+                    pair = (node, dof)
+                    if pair in added_pairs:
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 重复新增约束 N{node}/DOF{dof}")
+                    if pair in base_boundary_dofs and pair not in removed_pairs:
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 新增约束 N{node}/DOF{dof} 已存在于基础 "
+                            "*BOUNDARY；如需替换请在同一阶段用 removed_boundaries 解除")
+                    added_pairs.add(pair)
+                    added_entries.append(
+                        {"node": node, "dof": dof, "value": val})
+            added_entries.sort(key=lambda x: (x["node"], x["dof"]))
+            boundary_by_stage[sid] = (removed_pairs, added_entries)
+            boundary_rows.append({
+                "stage": sid,
+                "removed": [[n, d] for n, d in sorted(removed_pairs)],
+                "added": copy.deepcopy(added_entries),
+            })
         try:
             stage_time = float(getattr(st, "time", 0.0) or 0.0)
         except (TypeError, ValueError) as exc:
@@ -1431,6 +1609,25 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     temp_info = _temperature_effect_info_2d(stage_temp_rows)
     if temp_info.get("enabled"):
         info["base_temperature_effects"] = temp_info
+    if boundary_rows:
+        final_stage = max(stages, key=lambda s: int(getattr(s, "id", 0) or 0))
+        final_sid = int(getattr(final_stage, "id", 0) or 0)
+        final_removed, final_added = boundary_by_stage.get(
+            final_sid, (set(), []))
+        final_added_pairs = {(int(x["node"]), int(x["dof"]))
+                             for x in final_added}
+        final_dofs = (base_boundary_dofs - final_removed) | final_added_pairs
+        info["base_stage_boundary_changes"] = {
+            "enabled": True,
+            "stage_count": len(boundary_rows),
+            "stage_ids": [int(r["stage"]) for r in boundary_rows],
+            "changes": copy.deepcopy(boundary_rows),
+            "final_stage": final_sid,
+            "final_removed": [[n, d] for n, d in sorted(final_removed)],
+            "final_added": copy.deepcopy(final_added),
+            "base_boundary_dof_count": len(base_boundary_dofs),
+            "final_boundary_dof_count": len(final_dofs),
+        }
     return info
 
 
@@ -1462,8 +1659,18 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
 
 
 def _completion_base_2d(spec: Any) -> Any:
-    """为施工阶段基准构造成桥线性增量模型：无阶段/时变/阶段温度、无永久荷载。"""
+    """为施工阶段基准构造成桥线性增量模型：无阶段/时变/阶段温度、无永久荷载。
+
+    若最终阶段有支座增减，基础约束按内核语义替换为最终阶段约束集合并把约束值
+    归零；阶段局部临时支座不会带入成桥增量模型。
+    """
     base = copy.deepcopy(spec)
+    stages = list(getattr(spec, "stages", []) or [])
+    if stages:
+        final_stage = max(stages, key=lambda s: int(getattr(s, "id", 0) or 0))
+        if (getattr(final_stage, "removed_boundaries", None)
+                or getattr(final_stage, "added_boundaries", None)):
+            base.boundaries = _final_boundaries_2d(spec)
     base.stages = []
     base.nodal_loads = []
     base.elem_loads = []
@@ -1705,11 +1912,13 @@ def solve_action_combinations_2d(
     被补零；多个覆盖作用必须给出相同的截面集合。``permanent_components`` 在
     永久基准模型之上追加独立永久作用分量，每个分量单独求差值并按规则中
     ``permanent_coefficients`` 的逐分量系数参与组合。施工阶段基准只在原模型
-    上求一次最终阶段累计永久状态（已含阶段徐变/收缩/龄期与阶段温度梯度效应），
-    后续作用与分量均在清除阶段温度与时变参数后的成桥线性零永久模型上瞬时
-    增量求解，结果记录
-    ``base_permanent_source='staged_final_cumulative'``；配置阶段时变或阶段温度时
-    另写 ``base_time_effects`` / ``base_temperature_effects``。
+    上求一次最终阶段累计永久状态（已含阶段徐变/收缩/龄期、阶段温度梯度与
+    阶段支座增减效应），后续作用与分量均在清除阶段温度与时变参数后的成桥
+    线性零永久模型上瞬时增量求解；阶段支座增减后的成桥增量模型沿用最终阶段
+    约束并归零约束值。结果记录
+    ``base_permanent_source='staged_final_cumulative'``；配置阶段时变、阶段温度
+    或阶段支座增减时另写 ``base_time_effects`` / ``base_temperature_effects`` /
+    ``base_stage_boundary_changes``。
     """
     from solve_2d import solve_2d
     import live_state_concurrent as lsc
@@ -2027,6 +2236,9 @@ def solve_action_combinations_2d(
     if base_info.get("base_temperature_effects"):
         data["base_temperature_effects"] = copy.deepcopy(
             base_info["base_temperature_effects"])
+    if base_info.get("base_stage_boundary_changes"):
+        data["base_stage_boundary_changes"] = copy.deepcopy(
+            base_info["base_stage_boundary_changes"])
     if release_audit is not None:
         data["release_condensation"] = release_audit
     if base_info.get("stage_prestress_evolve"):

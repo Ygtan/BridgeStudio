@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第八十五批：施工阶段成桥态（含徐变/收缩/龄期与阶段温度）
+"""阶段 2 第八十六批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度与阶段支座）
 接入 2D/3D 命名作用组合守卫。
 
 离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
 温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
 本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期、
-阶段时变与阶段温度梯度成桥基准和直接静力对拍；无内核 SKIP。
+阶段时变、阶段温度梯度与 2D 阶段支座增减成桥基准和直接静力对拍；无内核 SKIP。
 """
 from __future__ import annotations
 
@@ -151,19 +151,77 @@ def group_validation() -> None:
           and comp2.prestresses == [] and comp2.lanes == []
           and float(comp2.gravity) == 0.0)
 
-    bad_bound = copy.deepcopy(spec2)
-    bad_bound.stages[0].added_boundaries = [StageBoundaryDef(node=1, dofs="2")]
+    bad_bound_node = copy.deepcopy(spec2)
+    bad_bound_node.stages[0].added_boundaries = [StageBoundaryDef(node=999, dofs="2")]
+    bad_bound_dof = copy.deepcopy(spec2)
+    bad_bound_dof.stages[0].added_boundaries = [StageBoundaryDef(node=2, dofs="9")]
+    bad_remove_missing = copy.deepcopy(spec2)
+    bad_remove_missing.stages[1].removed_boundaries = [
+        StageBoundaryDef(node=2, dofs="2")]
+    bad_add_existing = copy.deepcopy(spec2)
+    bad_add_existing.stages[0].added_boundaries = [StageBoundaryDef(node=1, dofs="2")]
     bad_deact = copy.deepcopy(spec2)
     bad_deact.stages[-1].deactivate = [bad_deact.stages[-1].activate[-1]]
     bad_temp = copy.deepcopy(spec2)
     bad_temp.stages[0].temp_profiles = [object()]
     rej2 = [
-        raises(lambda s=bad_bound: A2._validate_base_spec(s), A2.ActionCombinationError, "支座"),
+        raises(lambda s=bad_bound_node: A2._validate_base_spec(s), A2.ActionCombinationError, "节点"),
+        raises(lambda s=bad_bound_dof: A2._validate_base_spec(s), A2.ActionCombinationError, "1~3"),
+        raises(lambda s=bad_remove_missing: A2._validate_base_spec(s), A2.ActionCombinationError, "不存在于基础"),
+        raises(lambda s=bad_add_existing: A2._validate_base_spec(s), A2.ActionCombinationError, "已存在于基础"),
         raises(lambda s=bad_deact: A2._validate_base_spec(s), A2.ActionCombinationError, "最终阶段必须激活全部单元"),
         raises(lambda s=bad_temp: A2._validate_base_spec(s), A2.ActionCombinationError, "温度"),
     ]
-    check("2D 阶段支座增减/最终未全激活/非法阶段温度对象拒绝",
+    check("2D 阶段非法支座增减/最终未全激活/非法阶段温度对象拒绝",
           all(rej2), str(rej2))
+
+    sup2 = copy.deepcopy(spec2)
+    sup2.stages[0].added_boundaries = [StageBoundaryDef(node=2, dofs="2")]
+    sup2.stages[1].removed_boundaries = [StageBoundaryDef(node=3, dofs="2")]
+    sup2.stages[1].added_boundaries = [
+        StageBoundaryDef(node=4, dofs="2", value=-0.001)]
+    info_sup2 = A2._validate_base_spec(sup2)
+    comp_sup2 = A2._completion_base_2d(sup2)
+    sup_audit = info_sup2.get("base_stage_boundary_changes") or {}
+    comp_sup_bounds = sorted(
+        (int(b.node), str(b.dofs), float(b.value), float(b.k))
+        for b in comp_sup2.boundaries)
+    inter_sup = copy.deepcopy(spec2)
+    inter_sup.stages[0].added_boundaries = [StageBoundaryDef(node=2, dofs="2")]
+    info_inter = A2._validate_base_spec(inter_sup)
+    comp_inter = A2._completion_base_2d(inter_sup)
+    inter_bounds = sorted((int(b.node), str(b.dofs)) for b in comp_inter.boundaries)
+    rep_sup = copy.deepcopy(spec2)
+    rep_sup.stages[1].removed_boundaries = [StageBoundaryDef(node=3, dofs="2")]
+    rep_sup.stages[1].added_boundaries = [
+        StageBoundaryDef(node=3, dofs="2", value=-0.002)]
+    info_rep = A2._validate_base_spec(rep_sup)
+    comp_rep = A2._completion_base_2d(rep_sup)
+    check("2D 阶段支座增减计入 G 审计，成桥增量仅沿用最终约束并归零约束值",
+          sup_audit.get("enabled") is True
+          and sup_audit.get("stage_ids") == [1, 2]
+          and sup_audit.get("changes")[0].get("added") == [
+              {"node": 2, "dof": 2, "value": 0.0}]
+          and sup_audit.get("changes")[1].get("removed") == [[3, 2]]
+          and sup_audit.get("changes")[1].get("added") == [
+              {"node": 4, "dof": 2, "value": -0.001}]
+          and sup_audit.get("final_stage") == int(spec2.stages[-1].id)
+          and sup_audit.get("final_removed") == [[3, 2]]
+          and sup_audit.get("final_added") == [
+              {"node": 4, "dof": 2, "value": -0.001}]
+          and sup_audit.get("base_boundary_dof_count") == 4
+          and sup_audit.get("final_boundary_dof_count") == 4
+          and comp_sup_bounds == [
+              (1, "1-2", 0.0, 0.0), (4, "2", 0.0, 0.0), (5, "2", 0.0, 0.0)]
+          and (info_inter.get("base_stage_boundary_changes") or {}).get(
+              "final_added") == []
+          and inter_bounds == [(1, "1-2"), (3, "2"), (5, "2")]
+          and (info_rep.get("base_stage_boundary_changes") or {}).get(
+              "final_removed") == [[3, 2]]
+          and sorted((int(b.node), str(b.dofs), float(b.value))
+                     for b in comp_rep.boundaries)
+          == [(1, "1-2", 0.0), (3, "2", 0.0), (5, "2", 0.0)],
+          f"{sup_audit} / comp={comp_sup_bounds}")
 
     temp2 = copy.deepcopy(spec2)
     temp2.stages[-1].temp_profiles = [TempProfileDef(
@@ -496,6 +554,11 @@ def group_2d_fake() -> None:
     spec_temp = copy.deepcopy(spec)
     spec_temp.stages[-1].temp_profiles = [TempProfileDef(
         elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.0)]
+    spec_sup = copy.deepcopy(spec)
+    spec_sup.stages[0].added_boundaries = [StageBoundaryDef(node=2, dofs="2")]
+    spec_sup.stages[1].removed_boundaries = [StageBoundaryDef(node=3, dofs="2")]
+    spec_sup.stages[1].added_boundaries = [
+        StageBoundaryDef(node=4, dofs="2", value=-0.001)]
     secs = _beam_sections_2d(spec)
     node = _free_node_2d(spec)
     comp = A2.PermanentLoadComponent2D(
@@ -509,6 +572,7 @@ def group_2d_fake() -> None:
         permanent_coefficients={"G": (1.2, 1.0), "G_pav": (1.4, 1.0)})
     seen: list[tuple[int, int, int, float]] = []
     seen_temp: list[int] = []
+    seen_bounds: list[list[tuple[int, str, float]]] = []
 
     def fake_solve(sp, out_dir, stem, timeout):
         del out_dir, stem, timeout
@@ -517,6 +581,9 @@ def group_2d_fake() -> None:
         seen_temp.append(sum(
             len(getattr(st, "temp_profiles", []) or [])
             for st in (getattr(sp, "stages", []) or [])))
+        seen_bounds.append(sorted(
+            (int(b.node), str(b.dofs), float(getattr(b, "value", 0.0) or 0.0))
+            for b in (getattr(sp, "boundaries", []) or [])))
         if len(sp.stages) > 1:
             return SimpleNamespace(final_beam={
                 sec: {"N": 10.0, "My": 100.0, "Vz": 50.0} for sec in secs})
@@ -566,6 +633,16 @@ def group_2d_fake() -> None:
             bundle_temp = A2.load_action_project_2d_bundle(proj_temp)
             run_temp = A2.run_action_project_2d(
                 proj_temp, Path(td) / "run_temp")
+            bound_start = len(seen_bounds)
+            res_sup = A2.solve_action_combinations_2d(
+                spec_sup, [act], [rule], Path(td) / "sup",
+                permanent_components=[comp])
+            sup_calls = seen_bounds[bound_start:]
+            proj_sup = A2.action_project_to_dict(
+                spec_sup, [act], [rule], permanent_components=[comp])
+            bundle_sup = A2.load_action_project_2d_bundle(proj_sup)
+            run_sup = A2.run_action_project_2d(
+                proj_sup, Path(td) / "run_sup")
     finally:
         A2._solve_variant = orig
 
@@ -628,6 +705,29 @@ def group_2d_fake() -> None:
           and "阶段温度梯度" in temp_note
           and "组合侧不重算阶段温度" in temp_note,
           f"temp_calls={temp_calls}")
+    sup_note = ACR.action_combination_tables(res_sup)[
+        "action_states_table"]["note"]
+    sup_audit = res_sup.data.get("base_stage_boundary_changes") or {}
+    base_b = [(1, "1-2", 0.0), (3, "2", 0.0), (5, "2", 0.0)]
+    final_b = [(1, "1-2", 0.0), (4, "2", 0.0), (5, "2", 0.0)]
+    check("2D 阶段支座增减替身：永久模型保留原约束，变体用最终约束且值归零",
+          len(sup_calls) == 3 and sup_calls[0] == base_b
+          and all(x == final_b for x in sup_calls[1:])
+          and sup_audit.get("enabled") is True
+          and sup_audit.get("final_removed") == [[3, 2]]
+          and sup_audit.get("final_added") == [
+              {"node": 4, "dof": 2, "value": -0.001}]
+          and len(bundle_sup.spec.stages[0].added_boundaries) == 1
+          and bundle_sup.spec.stages[0].added_boundaries[0].node == 2
+          and bundle_sup.spec.stages[1].removed_boundaries[0].node == 3
+          and bundle_sup.spec.stages[1].added_boundaries[0].node == 4
+          and run_sup.data.get("base_stage_boundary_changes") == sup_audit
+          and "阶段支座增减" in sup_note
+          and "解除 N3/DOF2" in sup_note
+          and "新增 N4/DOF2" in sup_note
+          and "约束值归零" in sup_note
+          and "组合侧不重演阶段支座变换" in sup_note,
+          f"sup_calls={sup_calls}")
 
 
 def group_3d_fake() -> None:
@@ -1087,6 +1187,84 @@ def group_real_kernels() -> None:
                   and "阶段温度梯度" in ACR.action_combination_tables(res_tg)[
                       "action_states_table"]["note"],
                   f"temp_diff={temp_diff2:.3g} sec={sec_tg}")
+
+        # 2D 阶段支座增减进入永久 G；成桥增量只沿用最终阶段约束且约束值归零。
+        spec_sb = _staged_2d_model()
+        spec_sb.stages[0].added_boundaries = [StageBoundaryDef(node=2, dofs="2")]
+        spec_sb.stages[1].removed_boundaries = [StageBoundaryDef(node=3, dofs="2")]
+        spec_sb.stages[1].added_boundaries = [
+            StageBoundaryDef(node=4, dofs="2", value=-0.001)]
+        spec_sb_plain = copy.deepcopy(spec_sb)
+        for st in spec_sb_plain.stages:
+            st.added_boundaries = []
+            st.removed_boundaries = []
+        with tempfile.TemporaryDirectory(prefix="bs_staged_bound2d_") as td_sb:
+            tmp_sb = Path(td_sb)
+            r_sb_plain = solve_2d(
+                spec_sb_plain, out_dir=tmp_sb / "plain", dat_name="plain.dat")
+            r_sb = solve_2d(
+                spec_sb, out_dir=tmp_sb / "base", dat_name="base.dat")
+            sup_diff = max(
+                abs(r_sb.final_beam[s][c] - r_sb_plain.final_beam[s][c])
+                for s in r_sb.final_beam for c in ("N", "My", "Vz"))
+            act_sb = A2.LoadDeltaAction2D("P", (
+                A2.LoadDeltaCase2D("P1", nodal_loads=(
+                    NodalLoadDef(node=2, dof=2, value=-2000.0),)),))
+            rule_sb = CombinationRule(
+                "ULS", "2D阶段支座", 1.2, 1.0, {"P": 1.4}, "阶段支座真跑")
+            res_sb = A2.solve_action_combinations_2d(
+                spec_sb, [act_sb], [rule_sb], tmp_sb / "combo")
+            comp_sb = A2._completion_base_2d(spec_sb)
+            comp_sb.nodal_loads.extend(act_sb.cases[0].nodal_loads)
+            r_sb_inc = solve_2d(
+                comp_sb, out_dir=tmp_sb / "inc", dat_name="inc.dat")
+            comp_old = copy.deepcopy(comp_sb)
+            comp_old.boundaries = copy.deepcopy(spec_sb_plain.boundaries)
+            r_old = solve_2d(
+                comp_old, out_dir=tmp_sb / "old", dat_name="old.dat")
+            ghost_diff = max(
+                abs(r_old.final_beam[s][c] - r_sb_inc.final_beam[s][c])
+                for s in r_sb_inc.final_beam for c in ("N", "My", "Vz"))
+            g2_sb_ok = all(
+                close(res_sb.permanent_states[s][0].components[c],
+                      r_sb.final_beam[s][c], 1e-5, 1e-2)
+                for s in res_sb.permanent_states for c in ("N", "My", "Vz"))
+            p2_sb_ok = all(
+                close(res_sb.action_states["P"][s][0].components[c],
+                      r_sb_inc.final_beam[s][c], 1e-5, 1e-2)
+                for s in res_sb.permanent_states for c in ("N", "My", "Vz"))
+            env2_sb_ok = all(
+                close(env.max_values[c],
+                      max(1.2 * r_sb.final_beam[s][c],
+                          1.0 * r_sb.final_beam[s][c])
+                      + 1.4 * r_sb_inc.final_beam[s][c], 1e-5, 5e-2)
+                and close(env.min_values[c],
+                          min(1.2 * r_sb.final_beam[s][c],
+                              1.0 * r_sb.final_beam[s][c])
+                          + 1.4 * r_sb_inc.final_beam[s][c], 1e-5, 5e-2)
+                for s in res_sb.envelopes for c in ("N", "My", "Vz")
+                for env in [res_sb.envelopes[s]["ULS"]])
+            sb_audit = res_sb.data.get("base_stage_boundary_changes") or {}
+            comp_sb_bounds = sorted(
+                (int(b.node), str(b.dofs), float(b.value))
+                for b in comp_sb.boundaries)
+            check("真实 2D 阶段支座增减进入永久 G，成桥增量用最终约束且约束值归零",
+                  sb_audit.get("enabled") is True
+                  and sb_audit.get("stage_ids") == [1, 2]
+                  and sb_audit.get("final_removed") == [[3, 2]]
+                  and sb_audit.get("final_added") == [
+                      {"node": 4, "dof": 2, "value": -0.001}]
+                  and sb_audit.get("final_boundary_dof_count") == 4
+                  and sup_diff > 1.0 and ghost_diff > 1.0
+                  and g2_sb_ok and p2_sb_ok and env2_sb_ok
+                  and comp_sb_bounds == [
+                      (1, "1-2", 0.0), (4, "2", 0.0), (5, "2", 0.0)]
+                  and "阶段支座增减" in ACR.action_combination_tables(res_sb)[
+                      "action_states_table"]["note"]
+                  and "约束值归零" in ACR.action_combination_tables(res_sb)[
+                      "action_states_table"]["note"],
+                  f"sup_diff={sup_diff:.3g} ghost_diff={ghost_diff:.3g} "
+                  f"bounds={comp_sb_bounds}")
 
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():

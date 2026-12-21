@@ -6590,3 +6590,47 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      TemperatureAction。本批不改变阶段温度力学公式，不含 Midas 双折线逐值对拍、
      板壳温度场、纤维级温度自应力、钢束—混凝土协同、承载力/裂缝验算或自动合格判定，
      报告只消费已算结果。
+
+164. **【阶段 2 第八十六批：2D 阶段支座增减进入命名作用组合永久基准 G（2026-12-21）】**
+
+     第 85 批已让阶段温度进入命名组合永久 G，但 2D 阶段支座增减
+     （`Stage2D.added_boundaries` / `removed_boundaries`，对应
+     `*STAGE_BOUNDARY` / `*STAGE_UNBOUNDARY`）仍在组合校验阶段被
+     一律拒绝，无法在命名作用组合中表达支架、临时支墩、落架和体系转换。FEM-Eigen
+     2D 内核本已支持这两类阶段约束，本批复用内核口径，不改力学公式。
+
+     `action_combinations_2d.py` 新增 `_boundary_dofs_2d()` /
+     `_dofs_to_text_2d()` / `_base_boundary_dofs_2d()` /
+     `_final_boundaries_2d()`；`_validate_staged_base_2d()` 接纳阶段增减约束，
+     逐阶段校核：节点存在、DOF 为 1~3、同阶段无重复、解除项必须存在于基础
+     `*BOUNDARY`、新增项不得与未解除的基础约束重复、基础同 node/dof 可在同阶段先
+     解除再新增。按内核“每阶段从基础边界重新开始，只应用本阶段
+     removed/added”的阶段局部语义，结果写 `base_stage_boundary_changes` 审计
+     （stage_ids、changes、final_stage、final_removed、final_added、
+     base_boundary_dof_count、final_boundary_dof_count）。
+
+     阶段模型仍只解一次，最终累计 `final_beam` 作为永久 G，已含全部阶段支座
+     变换与新增约束 VALUE（包括施工阶段强制位移）。`_completion_base_2d()` 在
+     最终阶段有增减约束时只把最终阶段的增减应用到基础约束（前序阶段新增的
+     临时支座是阶段局部，不累计带入），并将最终约束值归零；可变作用与追加永久
+     分量在最终约束构型的成桥弹性结构上增量求解，运营沉降仍由
+     `SettlementAction2D` 叠加。结果 JSON/CLI/计算书透传
+     `base_stage_boundary_changes`，`action_combination_report.py` 作用表注与
+     报告边界、`ui_action_combinations.py` 面板说明同步写明“G 已含阶段支座
+     增减、成桥增量沿用最终约束且约束值归零、组合侧不重演阶段支座变换”。
+     3D `Stage3D` 无阶段支座变换字段，本批不改 3D 内核或组合边界。
+
+     验证：`cases/verify_staged_action_combinations.py` 本机 **55/55** / 无内核 CI
+     **38/38**（新增 2D 非法支座增减负例、审计与最终约束替身检查、真实 2D 阶段支座
+     增减：G 与无变换模型最大分量差 `1.36e7`，成桥增量误用原基础约束与最终
+     约束解最大差 `1.49e3`，G/增量/包络逐分量对拍）；
+     `cases/verify_action_combinations_2d.py` **32/32**、
+     `cases/verify_action_combination_report.py` **16/16**、
+     `cases/verify_action_combination_ui.py` **22/22**、
+     `verify_capability_matrix.py` **431/431** 保持通过。
+
+     边界：2D 阶段新增支座仅本阶段有效；落架阶段解除临时支墩应把临时支墩写入
+     基础 boundaries，再在落架阶段用 removed_boundaries 解除；最终阶段新增约束
+     VALUE 只计入永久 G，成桥增量中约束值归零；不含 3D 阶段支座增减、非线性、
+     钢束—混凝土协同、承载力/裂缝验算或 Midas 逐值对拍，报告只消费已算结果、
+     不自动给出合格判定。

@@ -149,6 +149,30 @@ def main() -> int:
           and "组合侧不重算阶段温度" in temp_note
           and "阶段温度梯度" in temp_html)
 
+    bound_data = copy.deepcopy(data)
+    bound_data["base_stage_boundary_changes"] = {
+        "enabled": True, "stage_count": 2, "stage_ids": [1, 2],
+        "changes": [
+            {"stage": 1, "removed": [],
+             "added": [{"node": 2, "dof": 2, "value": 0.0}]},
+            {"stage": 2, "removed": [[3, 2]],
+             "added": [{"node": 4, "dof": 2, "value": -0.001}]},
+        ],
+        "final_stage": 2, "final_removed": [[3, 2]],
+        "final_added": [{"node": 4, "dof": 2, "value": -0.001}],
+        "base_boundary_dof_count": 4, "final_boundary_dof_count": 4,
+    }
+    bound_tables = ACR.action_combination_tables(bound_data)
+    bound_html = render_html(ACR.build_action_combination_document(bound_data))
+    bound_note = bound_tables["action_states_table"]["note"]
+    check("阶段支座增减在表注与报告边界写明 G 已含体系转换、增量用最终约束",
+          "阶段支座增减（最终累计 G 已反映）" in bound_note
+          and "阶段 1 新增 N2/DOF2" in bound_note
+          and "阶段 2 解除 N3/DOF2 / 新增 N4/DOF2" in bound_note
+          and "约束值归零，共 4 个约束自由度" in bound_note
+          and "组合侧不重演阶段支座变换" in bound_note
+          and "阶段支座变换" in bound_html)
+
     trunc = ACR.action_combination_tables(data, max_control_rows=2)
     check("控制表可限行且明确标注截断",
           len(trunc["combination_control_table"]["rows"]) == 2
