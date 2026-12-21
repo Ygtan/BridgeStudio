@@ -6548,3 +6548,45 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：2D 本批不自动生成阶段级 `StageShrinkageDef`，JTG 收缩按模型龄期
      曲线由内核计算；不含 K0 耦合、非线性 3D 组合、真实钢束协同、规范承载力/
      裂缝验算或 Midas 逐值对拍，报告只消费已算结果、不自动给出合格判定。
+
+163. **【阶段 2 第八十五批：施工阶段温度梯度纳入命名作用组合永久基准 G（2026-12-21）】**
+
+     FEM-Eigen 2D/3D 阶段求解器已能消费 `*STAGE_TEMP_PROFILE`（2D 累计平衡保留
+     已施加温度，3D 线性阶段按阶段增量累加并固化到当时已激活的梁），但 BridgeStudio
+     命名作用组合仍把阶段 `temp_profiles` 一律拒绝，导致阶段温度无法作为施工阶段
+     最终累计 G 的组成部分。本批复用既有阶段求解器，不在组合层重算温度力学。
+
+     `action_combinations_2d.py` 的 `_validate_staged_base_2d()` 接纳任意含阶段模型的
+     `Stage2D.temp_profiles`，顶层温度仍拒绝；`action_combinations_3d.py` 的
+     `_validate_base_spec()` 接纳 3D 多阶段 `Stage3D.temp_profiles`，3D 单阶段阶段温度
+     与 2D/3D 顶层温度仍显式拒绝。2D/3D 分别新增
+     `_stage_temp_profile_row_2d()`/`_temperature_effect_info_2d()` 与
+     `_stage_temp_profile_row_3d()`/`_temperature_effect_info_3d()`：逐条检查
+     T1/T2/A/B/H 有限、A>0、B=0 或不小于 A、选择符合法，且必须至少命中本阶段
+     一个已激活 BEAM，不命中不静默跳过。结果写 `base_temperature_effects`
+     （`profile_count`、`stage_count`、`stage_ids` 与每条 `profiles` 的 `stage`、
+     `elements`、`resolved_element_count`、T1/T2/A/B/H）；无阶段温度时不写该字段。
+
+     `_completion_base_2d()` 与 `_completion_base_3d()` 构造的成桥增量模型同时清除
+     顶层与阶段温度；阶段模型仍只解一次，最终累计 G 已含阶段温度。命名温度作用
+     `TemperatureAction2D/3D` 以及其他可变作用在清除阶段温度与时变参数后的成桥
+     弹性结构上独立增量求解，组合侧不重算阶段温度。`action_combination_report.py`
+     作用表注与报告边界、`ui_action_combinations.py` 面板说明同步；
+     `solve_action_combinations_2d/3d()` 与 `combine_vehicle_response_actions_3d()`
+     均透传 `base_temperature_effects`，工程 JSON/CLI/UI/计算书同源。
+
+     验证：`cases/verify_staged_action_combinations.py` 本机 **52/52** / 无内核 CI
+     **36/36**（2D 阶段温度真实核与无温度模型最大分量差 `9.64e6`、3D 多阶段最大差
+     `3.09e6`，G/增量/闭式包络逐分量对拍；3D 释放模型释放端 My 归零、固定端非零）；
+     `cases/verify_action_combinations_3d.py` **37/37**、`cases/verify_action_combinations_2d.py`
+     **32/32**、`cases/verify_action_combination_report.py` **15/15**、
+     `cases/verify_action_combination_report_3d.py` **16/16**、
+     `cases/verify_action_combination_ui.py` **22/22**、
+     `cases/verify_temperature_gradient.py` **54/54**、`verify_capability_matrix.py`
+     **431/431** 保持通过。
+
+     边界：2D 内核按累计平衡保留阶段温度、3D 线性内核按阶段增量累加，中间阶段的
+     延续口径不同；若希望温度梯度作用于成桥全结构，建议挂最终全单元激活阶段或使用
+     TemperatureAction。本批不改变阶段温度力学公式，不含 Midas 双折线逐值对拍、
+     板壳温度场、纤维级温度自应力、钢束—混凝土协同、承载力/裂缝验算或自动合格判定，
+     报告只消费已算结果。

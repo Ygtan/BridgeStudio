@@ -25,7 +25,8 @@ import live_state_concurrent as LSC  # noqa: E402
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from load_combination import (CombinationRule, EffectState,  # noqa: E402
                               verify_controlling_state)
-from model_spec_3d import ElemLoad3D, NodalLoad3D, Release3D  # noqa: E402
+from model_spec_3d import (ElemLoad3D, NodalLoad3D, Release3D,  # noqa: E402
+                           TempProfile3D)
 from temperature_gradient import (apply_profile_to_model3d,  # noqa: E402
                                   default_3d_element_selector)
 
@@ -181,6 +182,20 @@ def offline_checks() -> None:
           and raises(lambda: A3._validate_base_spec(curve_bad), "TIME>0")
           and raises(lambda: A3._validate_base_spec(k0_bad), "K0"),
           str(bad_stage_specs))
+
+    stage_temp = copy.deepcopy(staged)
+    stage_temp.stages[-1].temp_profiles = [TempProfile3D(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
+    stage_temp_info = A3._validate_base_spec(stage_temp)
+    one_stage_temp = copy.deepcopy(base)
+    one_stage_temp.stages[0].temp_profiles = [TempProfile3D(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
+    check("3D 多阶段接纳阶段温度梯度并写审计，单阶段阶段温度仍显式拒绝",
+          stage_temp_info.get("base_temperature_effects", {}).get("enabled") is True
+          and stage_temp_info["base_temperature_effects"].get("stage_ids")
+          == [int(stage_temp.stages[-1].id)]
+          and raises(lambda: A3._validate_base_spec(one_stage_temp), "单阶段"),
+          str(stage_temp_info.get("base_temperature_effects")))
 
     rule = CombinationRule("R", "测试", 1.2, 1.0, {"Q": 1.4}, "显式测试")
     act = A3.LiveLoadAction3D("Q")

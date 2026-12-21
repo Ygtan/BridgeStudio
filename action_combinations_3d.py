@@ -12,9 +12,10 @@
 BETA_H/POWER`` 或 JTG ``creep_rh/creep_h/creep_fcm/shrinkage_ts`` + 阶段 ``TIME``）
 与阶段 ``creep_dphi``；模型龄期曲线要求全部阶段 ``TIME>0``、不倒退，且同阶段
 ``TIME`` 与 ``DPHI`` 互斥；最终阶段须激活
-全部单元，其最终累计成桥内力作为永久 G（已含阶段时变），可变作用与追加
-永久分量在清除时变参数后的成桥线性结构上瞬时增量求解，组合侧不重演时变。
-K0 耦合、阶段温差、索张拉、阶段 CE 覆盖、
+全部单元，其最终累计成桥内力作为永久 G（已含阶段时变与阶段温度梯度），
+可变温度作用与追加永久分量在清除阶段温度与时变参数后的成桥线性结构上瞬时
+增量求解，组合侧不重演时变或阶段温度。
+K0 耦合、3D 单阶段阶段温度、索张拉、阶段 CE 覆盖、
 CABLE/STRUT 或非线性路径仍显式拒绝。3D 阶段求解不消费 *ELEMENT_LOAD /
 *GRAVITY / *SELF_WEIGHT，附加荷载仅接受已折算的 ``NodalLoad3D``。
 组合系数仍由调用方显式给出并填写 basis。
@@ -511,6 +512,114 @@ def _time_effect_info_3d(spec: Any, stages: Sequence[Any]) -> dict[str, Any]:
     }
 
 
+def _parse_stage_temp_selector_3d(selector: str) -> list[int]:
+    out: list[int] = []
+    nonempty = 0
+    for part in selector.replace("，", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        nonempty += 1
+        if "-" in part:
+            a_s, z_s = part.split("-", 1)
+            try:
+                a_i, z_i = int(a_s), int(z_s)
+            except ValueError as exc:
+                raise ValueError(f"单元区间非法：{part}") from exc
+            if a_i <= 0 or z_i < a_i:
+                raise ValueError(f"单元区间非法：{part}")
+            out.extend(range(a_i, z_i + 1))
+        else:
+            try:
+                v = int(part)
+            except ValueError as exc:
+                raise ValueError(f"单元号非法：{part}") from exc
+            if v <= 0:
+                raise ValueError(f"单元号必须为正：{part}")
+            out.append(v)
+    if nonempty == 0 or not out:
+        raise ValueError("单元选择符为空")
+    return sorted(set(out))
+
+
+def _stage_temp_profile_row_3d(
+    stage_id: int,
+    index: int,
+    tp: Any,
+    active_beam_ids: set[int],
+) -> dict[str, Any]:
+    """校验单条 3D 阶段温度梯度并返回不调用求解器的审计行。"""
+    def _num(name: str) -> float:
+        if not hasattr(tp, name):
+            raise ActionCombination3DError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度缺少 {name}")
+        raw = getattr(tp, name)
+        try:
+            val = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombination3DError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度的 {name} 必须为有限数值"
+            ) from exc
+        if not math.isfinite(val):
+            raise ActionCombination3DError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度的 {name} 必须为有限数值")
+        return val
+
+    t1 = _num("T1")
+    t2 = _num("T2")
+    a_t2 = _num("A")
+    b_zero = _num("B")
+    height = _num("H")
+    if a_t2 <= 0.0:
+        raise ActionCombination3DError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度的 A 必须大于 0")
+    if b_zero < 0.0 or height < 0.0:
+        raise ActionCombination3DError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度的 B/H 不能为负")
+    if b_zero > 0.0 and b_zero < a_t2:
+        raise ActionCombination3DError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度的 B={b_zero:g} "
+            f"不能小于 A={a_t2:g}")
+    raw_sel = getattr(tp, "elements", None)
+    if not isinstance(raw_sel, str) or not raw_sel.strip():
+        raise ActionCombination3DError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度缺少单元选择符")
+    sel = raw_sel.strip()
+    if sel.upper() == "ALL":
+        selected = set(active_beam_ids)
+    else:
+        try:
+            ids = _parse_stage_temp_selector_3d(sel)
+        except ValueError as exc:
+            raise ActionCombination3DError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度单元选择符非法：{exc}"
+            ) from exc
+        selected = set(ids) & active_beam_ids
+    if not selected:
+        raise ActionCombination3DError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度未选中本阶段已激活的 "
+            "BEAM 单元；请核对阶段激活顺序与 elements 选择符")
+    return {
+        "stage": int(stage_id),
+        "elements": sel,
+        "resolved_element_count": len(selected),
+        "T1": t1, "T2": t2, "A": a_t2, "B": b_zero, "H": height,
+    }
+
+
+def _temperature_effect_info_3d(
+    rows: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    stage_ids = list(dict.fromkeys(int(r["stage"]) for r in rows))
+    return {
+        "enabled": bool(rows),
+        "profile_count": len(rows),
+        "stage_count": len(stage_ids),
+        "stage_ids": stage_ids,
+        "profiles": [copy.deepcopy(dict(r)) for r in rows],
+    }
+
+
 def _section_for_elem(spec: Any, elem_id: int) -> Any:
     et_by_id = {int(t.id): t for t in getattr(spec, "etypes", []) or []}
     real_by_id = {int(r.id): r for r in getattr(spec, "reals", []) or []}
@@ -600,6 +709,11 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
     stages = list(getattr(spec, "stages", []) or [])
     all_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
     staged = len(stages) > 1
+    kinds = _elem_kind_map(spec)
+    beam_ids = {
+        int(e.id) for e in getattr(spec, "elements", []) or []
+        if kinds.get(int(getattr(e, "etype", 0) or 0)) == "BEAM"
+    }
     if not stages:
         raise ActionCombination3DError(
             "3D 命名作用编排需要至少 1 个施工阶段（一次成桥单阶段或施工阶段序列）")
@@ -620,6 +734,10 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         if st.creep_dphi or st.time:
             raise ActionCombination3DError(
                 "3D 命名作用编排不支持阶段徐变/龄期时变；请使用非时变固定线性模型")
+        if getattr(st, "temp_profiles", None):
+            raise ActionCombination3DError(
+                "3D 单阶段一次成桥基准不支持阶段温度梯度；"
+                "请将温度放入 TemperatureAction3D，或使用多阶段施工序列")
         base_info = {
             "staged": False, "stage_count": 1,
             "stage_ids": [int(st.id)],
@@ -635,6 +753,7 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         stage_by_id: dict[int, Any] = {}
         tendon_active: dict[tuple[int, int], bool] = {}
         lifecycle_rows: list[dict[str, Any]] = []
+        stage_temp_rows: list[dict[str, Any]] = []
         loss_tables = getattr(spec, "prestress_losses", {}) or {}
         stage_evolve_used = any(
             int(getattr(ps, "loss_ref", 0) or 0) > 0
@@ -715,10 +834,15 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                     "3D 非 STAGEEVOL 阶段不消费 TIME；"
                     "请配置模型龄期曲线（creep_phi0 或 JTG creep_rh/creep_fcm "
                     "加理论厚度），或改用阶段 DPHI / 启用 STAGEEVOL")
-            if getattr(st, "temp_profiles", None):
-                raise ActionCombination3DError(
-                    "施工阶段基准含阶段温度梯度；请把温度放入 TemperatureAction3D，"
-                    "避免与阶段永久基准重复计入")
+            raw_temp = getattr(st, "temp_profiles", None)
+            if raw_temp:
+                if not isinstance(raw_temp, (list, tuple)):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 的 temp_profiles 必须是列表")
+                active_beams = active & beam_ids
+                for ti, tp in enumerate(raw_temp, start=1):
+                    stage_temp_rows.append(
+                        _stage_temp_profile_row_3d(sid, ti, tp, active_beams))
 
             # 阶段束生命周期：与 ModelSpec3D 校验同口径；允许进入阶段最终
             # 累计 G，但必须引用更早阶段且状态转换合法。
@@ -796,6 +920,9 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         time_info = _time_effect_info_3d(spec, stages)
         if time_info.get("enabled"):
             base_info["base_time_effects"] = time_info
+        temp_info = _temperature_effect_info_3d(stage_temp_rows)
+        if temp_info.get("enabled"):
+            base_info["base_temperature_effects"] = temp_info
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
     if getattr(spec, "tendons", None) and not staged:
@@ -829,7 +956,6 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                     if key != "shrinkage_ecs" else
                     "3D 施工阶段基准的 shrinkage_ecs 必须为有限数值")
 
-    kinds = _elem_kind_map(spec)
     bad = sorted({kind for e in getattr(spec, "elements", []) or []
                   for kind in [kinds.get(int(e.etype), "?")]
                   if kind != "BEAM"})
@@ -852,11 +978,10 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
 
     if (getattr(spec, "uniform_temperature", None) not in (None, 0.0)
             or getattr(spec, "element_temperatures", None)
-            or getattr(spec, "temp_profiles", None)
-            or any(getattr(s, "temp_profiles", None) for s in stages)):
+            or getattr(spec, "temp_profiles", None)):
         raise ActionCombination3DError(
-            "基准模型含温度荷载；请把温度放入 TemperatureAction3D，"
-            "避免与永久基准重复计入")
+            "3D 基准模型顶层含温度荷载；阶段温度梯度请写入 Stage3D.temp_profiles，"
+            "运营温度作用请放入 TemperatureAction3D，避免与永久基准重复计入")
     for b in getattr(spec, "boundaries", []) or []:
         if float(getattr(b, "value", 0.0) or 0.0) != 0.0:
             raise ActionCombination3DError(
@@ -867,7 +992,7 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
 
 
 def _completion_base_3d(spec: Any) -> Any:
-    """为施工阶段基准构造成桥线性增量模型：单阶段全激活、零永久荷载。"""
+    """为施工阶段基准构造成桥线性增量模型：单阶段全激活、零永久/时变/阶段温度。"""
     from model_spec_3d import Stage3D
 
     all_ids = sorted(int(e.id) for e in getattr(spec, "elements", []) or [])
@@ -1832,7 +1957,8 @@ def combine_vehicle_response_actions_3d(
     response_boundaries = [
         "只消费 3D 固定横向多目标并发 state_scan；横向扫描、独立纵向车道组、目标不齐或失败项不进入并发状态，未覆盖目标不补零。",
         ("永久基准 G 取自施工阶段分析的最终阶段累计响应（未使用阶段包络）；"
-         "温度、沉降、附加荷载与追加永久分量在成桥线性结构上增量求差值。"
+         "可变温度、沉降、附加荷载与追加永久分量在清除阶段温度与时变参数后的"
+         "成桥线性结构上增量求差值。"
          if staged else
          "永久/温度/沉降/附加荷载按同一目标节点/DOF 的静力响应差值生成；"
          "同一控制状态保存 G 与全部可变作用的状态 ID，禁止拼边际角点。"),
@@ -1842,11 +1968,12 @@ def combine_vehicle_response_actions_3d(
             "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 "
             "龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 "
             "creep_phi/creep_chi/shrinkage_ecs 与阶段 creep_dphi；时变效应由阶段"
-            "求解器一次算入最终累计 G，可变作用与追加永久分量在清除时变参数后的"
-            "成桥弹性结构上瞬时增量求解，组合侧不重演时变；模型龄期曲线要求全阶段 "
-            "TIME>0、不倒退且同阶段与 DPHI 互斥；K0 耦合、阶段温差、索张拉/"
-            "下料长度、阶段 CE 覆盖、"
-            "非 BEAM、K0 或非线性显式拒绝；最终阶段须激活全部单元。")
+            "求解器一次算入最终累计 G，阶段温度梯度也按阶段求解器口径计入 G；"
+            "可变温度作用与追加永久分量在清除阶段温度与时变参数后的"
+            "成桥弹性结构上瞬时增量求解，组合侧不重演时变或阶段温度；"
+            "模型龄期曲线要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥；"
+            "K0 耦合、3D 单阶段阶段温度、索张拉/下料长度、阶段 CE 覆盖、"
+            "非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。")
     response_boundaries.extend([
         "预计算车辆状态按已给轴载口径，不自动叠加冲击；组合规则系数由调用方"
         "显式给出并写 basis。",
@@ -1886,6 +2013,9 @@ def combine_vehicle_response_actions_3d(
         data["release_condensation"] = release_info
     if base_info.get("base_time_effects"):
         data["base_time_effects"] = copy.deepcopy(base_info["base_time_effects"])
+    if base_info.get("base_temperature_effects"):
+        data["base_temperature_effects"] = copy.deepcopy(
+            base_info["base_temperature_effects"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
@@ -2170,8 +2300,8 @@ def solve_action_combinations_3d(
 
     if staged:
         boundaries = [
-            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络，已含阶段徐变/收缩/阶段 DPHI 效应）；温度、沉降、附加荷载、活载与追加永久分量在清除时变参数后的成桥弹性结构上瞬时增量求解，组合侧不重演时变。",
-            "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 creep_phi/creep_chi/shrinkage_ecs、解析/JTG 模型龄期曲线 + 阶段 TIME（要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥）或阶段 creep_dphi；时变由阶段求解器一次算入最终累计 G，可变作用与追加永久分量在清除时变参数后的成桥弹性结构上瞬时增量求解，组合侧不重演时变；K0 耦合、阶段温差、索张拉/下料长度、阶段 CE 覆盖、非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。",
+            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络，已含阶段徐变/收缩/阶段 DPHI 与阶段温度梯度效应）；可变温度、沉降、附加荷载、活载与追加永久分量在清除阶段温度与时变参数后的成桥弹性结构上瞬时增量求解，组合侧不重演时变或阶段温度。",
+            "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 creep_phi/creep_chi/shrinkage_ecs、解析/JTG 模型龄期曲线 + 阶段 TIME（要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥）或阶段 creep_dphi；阶段温度梯度由阶段求解器按既有口径一次计入最终累计 G（2D 累计平衡、3D 阶段增量累加）；可变温度作用由 TemperatureAction 在清除阶段温度后的成桥弹性结构上独立增量求解，组合侧不重算阶段温度；K0 耦合、3D 单阶段阶段温度、索张拉/下料长度、阶段 CE 覆盖、非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -2216,6 +2346,9 @@ def solve_action_combinations_3d(
         data["release_condensation"] = release_audit
     if base_info.get("base_time_effects"):
         data["base_time_effects"] = copy.deepcopy(base_info["base_time_effects"])
+    if base_info.get("base_temperature_effects"):
+        data["base_temperature_effects"] = copy.deepcopy(
+            base_info["base_temperature_effects"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])

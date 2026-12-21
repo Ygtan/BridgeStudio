@@ -197,8 +197,10 @@ def render_panel(doc: Any, dimension: str, *, state_prefix: str) -> None:
             "重新激活、STAGEEVOL 龄期演化、2D 阶段徐变/收缩或模型龄期曲线，"
             "以及 3D creep_phi/creep_chi/shrinkage_ecs、模型龄期曲线（creep_phi0 "
             "或 JTG RH/FCM + 理论厚度，全阶段 TIME>0）与阶段 creep_dphi；"
-            "可变作用在清除时变参数后的成桥弹性结构上增量求解，组合侧不重演时变）；"
-            "阶段温差、阶段支座增减、索张拉、CE 覆盖、K0 等不满足时中文拒绝，"
+            "2D 阶段模型与 3D 多阶段的阶段温度梯度也计入 G；可变温度作用与其余"
+            "可变作用在清除阶段温度与时变参数后的成桥弹性结构上增量求解，"
+            "组合侧不重演时变或阶段温度）；"
+            "阶段支座增减、3D 单阶段阶段温度、索张拉、CE 覆盖、K0 等不满足时中文拒绝，"
             "不静默改用恒载组合。")
         if k_payload not in st.session_state:
             st.session_state[k_payload] = default_payload_text(doc.model, dim)

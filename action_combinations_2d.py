@@ -14,12 +14,13 @@
 无阶段模型直接以基准永久荷载作 G；施工阶段模型可用固定线性阶段荷载、
 固定有效系数或 ``STAGEEVOL=1`` 龄期演化的等效预张拉（含阶段放张/重新激活
 ``PRESTRESS_OFF/ON``），以及阶段级徐变/收缩或模型龄期曲线驱动的阶段时变，
-取最终阶段累计 ``final_beam`` 作为 G（已含徐变/收缩/阶段龄期效应）。
-温度/沉降/活载/附加荷载/追加永久分量在清除时变参数后的成桥线性结构上
-瞬时增量求解，组合侧不重演时变。阶段 ``TIME`` 用于 ``STAGEEVOL=1`` 或
+以及阶段规范温度梯度，取最终阶段累计 ``final_beam`` 作为 G（已含徐变/收缩/
+阶段龄期与阶段温度梯度效应）。可变温度/沉降/活载/附加荷载/追加永久分量在
+清除阶段温度与时变参数后的成桥线性结构上瞬时增量求解，组合侧不重演时变，
+也不重算阶段温度。阶段 ``TIME`` 用于 ``STAGEEVOL=1`` 或
 模型徐变/收缩龄期曲线（有限、不倒退，且同阶段不得与阶段徐变/收缩混用）；
 模型顶层 ``*CREEP``/``*SHRINKAGE`` 不被阶段求解消费、阶段支座增减、阶段
-温差、索/非线性显式拒绝。规范组合
+顶层温度、索/非线性显式拒绝。规范组合
 系数由调用方以 ``CombinationRule`` 显式给出并写 basis，本模块不猜系数。
 支持带 ``BridgeSpec.releases`` 的梁端释放模型：永久基准、各可变作用与
 追加永久分量沿用同一释放凝聚，释放端对应 N/My/Vz 在状态与组合包络中保持 0，
@@ -1152,6 +1153,88 @@ def _time_effect_info_2d(spec: Any, stages: Sequence[Any]) -> dict[str, Any]:
     }
 
 
+def _stage_temp_profile_row_2d(
+    stage_id: int,
+    index: int,
+    tp: Any,
+    active_beam_ids: set[int],
+) -> dict[str, Any]:
+    """校验单条 2D 阶段温度梯度并返回不调用求解器的审计行。"""
+    def _num(name: str) -> float:
+        if not hasattr(tp, name):
+            raise ActionCombinationError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度缺少 {name}")
+        raw = getattr(tp, name)
+        try:
+            val = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise ActionCombinationError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度的 {name} 必须为有限数值"
+            ) from exc
+        if not math.isfinite(val):
+            raise ActionCombinationError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度的 {name} 必须为有限数值")
+        return val
+
+    t1 = _num("T1")
+    t2 = _num("T2")
+    a_t2 = _num("A")
+    b_zero = _num("B")
+    height = _num("H")
+    if a_t2 <= 0.0:
+        raise ActionCombinationError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度的 A 必须大于 0")
+    if b_zero < 0.0 or height < 0.0:
+        raise ActionCombinationError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度的 B/H 不能为负")
+    if b_zero > 0.0 and b_zero < a_t2:
+        raise ActionCombinationError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度的 B={b_zero:g} "
+            f"不能小于 A={a_t2:g}")
+    raw_sel = getattr(tp, "elements", None)
+    if not isinstance(raw_sel, str) or not raw_sel.strip():
+        raise ActionCombinationError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度缺少单元选择符")
+    sel = raw_sel.strip()
+    if sel.upper() == "ALL":
+        selected = set(active_beam_ids)
+    else:
+        from temperature_gradient import parse_2d_selector
+        try:
+            ids = parse_2d_selector(sel)
+        except ValueError as exc:
+            raise ActionCombinationError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度单元选择符非法：{exc}"
+            ) from exc
+        if not ids:
+            raise ActionCombinationError(
+                f"施工阶段 {stage_id} 第 {index} 条温度梯度单元选择符不能为空")
+        selected = set(ids) & active_beam_ids
+    if not selected:
+        raise ActionCombinationError(
+            f"施工阶段 {stage_id} 第 {index} 条温度梯度未选中本阶段已激活的 "
+            "BEAM 单元；请核对阶段激活顺序与 elements 选择符")
+    return {
+        "stage": int(stage_id),
+        "elements": sel,
+        "resolved_element_count": len(selected),
+        "T1": t1, "T2": t2, "A": a_t2, "B": b_zero, "H": height,
+    }
+
+
+def _temperature_effect_info_2d(
+    rows: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    stage_ids = list(dict.fromkeys(int(r["stage"]) for r in rows))
+    return {
+        "enabled": bool(rows),
+        "profile_count": len(rows),
+        "stage_count": len(stage_ids),
+        "stage_ids": stage_ids,
+        "profiles": [copy.deepcopy(dict(r)) for r in rows],
+    }
+
+
 def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     """校验施工阶段永久基准；允许固定线性阶段荷载、等效预张拉与龄期演化。
 
@@ -1160,7 +1243,9 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     该最终结果，不再重算预张拉。``STAGEEVOL=1`` 龄期演化同样由阶段求解器
     一次算出最终 ``Pe(t)``；组合侧只要求阶段 ``TIME>0``、不倒退。施工阶段
     徐变/收缩（阶段参数或模型龄期曲线）也由阶段求解器一次算入永久 G，
-    可变作用在清除时变参数后的成桥弹性结构上增量求解。
+    阶段温度梯度 ``Stage2D.temp_profiles`` 同样由阶段求解器一次算入最终 G；
+    组合侧只消费该结果并写 ``base_temperature_effects`` 审计，可变温度作用在
+    清除阶段温度后的成桥弹性结构上独立增量求解。
     """
     stages = list(getattr(spec, "stages", []) or [])
     if not stages:
@@ -1172,12 +1257,18 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
             "请改用阶段 creep_specs/shrinkage_specs，或模型龄期曲线 + 阶段 TIME")
     model_time_effects = any(_model_age_curve_flags_2d(spec))
     elem_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
+    kinds_by_type = _elem_kind_map(spec)
+    beam_ids = {
+        int(e.id) for e in getattr(spec, "elements", []) or []
+        if kinds_by_type.get(int(getattr(e, "type_id", 0) or 0)) == "BEAM"
+    }
     loss_tables = getattr(spec, "prestress_losses", {}) or {}
     active: set[int] = set()
     seen_ids: set[int] = set()
     stage_by_id: dict[int, Any] = {}
     tendon_active: dict[tuple[int, int], bool] = {}
     lifecycle_rows: list[dict[str, Any]] = []
+    stage_temp_rows: list[dict[str, Any]] = []
     stage_evolve_used = any(
         int(getattr(ps, "loss_ref", 0) or 0) > 0
         and int(getattr(ps, "loss_ref", 0) or 0) in loss_tables
@@ -1247,10 +1338,15 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
             raise ActionCombinationError(
                 f"施工阶段 {sid} 设置了 TIME={stage_time:g}，但模型未配置"
                 "徐变/收缩龄期曲线且未启用 STAGEEVOL=1；阶段 TIME 不会生效")
-        if getattr(st, "temp_profiles", None):
-            raise ActionCombinationError(
-                "施工阶段基准含阶段温度梯度；请把温度放入 TemperatureAction2D，"
-                "避免与阶段永久基准重复计入")
+        raw_temp = getattr(st, "temp_profiles", None)
+        if raw_temp:
+            if not isinstance(raw_temp, (list, tuple)):
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 的 temp_profiles 必须是列表")
+            active_beams = active & beam_ids
+            for ti, tp in enumerate(raw_temp, start=1):
+                stage_temp_rows.append(
+                    _stage_temp_profile_row_2d(sid, ti, tp, active_beams))
         # 与 BridgeSpec.validate_model 同口径校核阶段束生命周期；这里再查一遍
         # 是因为调用方可能在 Pydantic 构造后直接修改阶段对象。
         off_raw = list(getattr(st, "prestress_release", []) or [])
@@ -1332,6 +1428,9 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     time_info = _time_effect_info_2d(spec, stages)
     if time_info.get("enabled"):
         info["base_time_effects"] = time_info
+    temp_info = _temperature_effect_info_2d(stage_temp_rows)
+    if temp_info.get("enabled"):
+        info["base_temperature_effects"] = temp_info
     return info
 
 
@@ -1349,7 +1448,9 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             getattr(spec, "uniform_temperature", None) is not None or \
             getattr(spec, "element_temperatures", None):
         raise ActionCombinationError(
-            "基准模型含温度荷载；请把温度放入 TemperatureAction2D，避免与永久基准重复计入")
+            "基准模型含顶层温度荷载；无阶段模型请把温度放入 TemperatureAction2D，"
+            "阶段模型请把阶段温度写入 Stage2D.temp_profiles，"
+            "避免与永久基准重复计入")
     for b in getattr(spec, "boundaries", []) or []:
         if float(getattr(b, "value", 0.0) or 0.0) != 0.0:
             raise ActionCombinationError(
@@ -1361,7 +1462,7 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
 
 
 def _completion_base_2d(spec: Any) -> Any:
-    """为施工阶段基准构造成桥线性增量模型：无阶段、无永久荷载、无预张拉。"""
+    """为施工阶段基准构造成桥线性增量模型：无阶段/时变/阶段温度、无永久荷载。"""
     base = copy.deepcopy(spec)
     base.stages = []
     base.nodal_loads = []
@@ -1604,9 +1705,11 @@ def solve_action_combinations_2d(
     被补零；多个覆盖作用必须给出相同的截面集合。``permanent_components`` 在
     永久基准模型之上追加独立永久作用分量，每个分量单独求差值并按规则中
     ``permanent_coefficients`` 的逐分量系数参与组合。施工阶段基准只在原模型
-    上求一次最终阶段累计永久状态（已含阶段徐变/收缩/龄期效应），后续作用与
-    分量均在清除时变参数后的成桥线性零永久模型上瞬时增量求解，结果记录
-    ``base_permanent_source='staged_final_cumulative'`` 与 ``base_time_effects``。
+    上求一次最终阶段累计永久状态（已含阶段徐变/收缩/龄期与阶段温度梯度效应），
+    后续作用与分量均在清除阶段温度与时变参数后的成桥线性零永久模型上瞬时
+    增量求解，结果记录
+    ``base_permanent_source='staged_final_cumulative'``；配置阶段时变或阶段温度时
+    另写 ``base_time_effects`` / ``base_temperature_effects``。
     """
     from solve_2d import solve_2d
     import live_state_concurrent as lsc
@@ -1921,6 +2024,9 @@ def solve_action_combinations_2d(
     }
     if base_info.get("base_time_effects"):
         data["base_time_effects"] = copy.deepcopy(base_info["base_time_effects"])
+    if base_info.get("base_temperature_effects"):
+        data["base_temperature_effects"] = copy.deepcopy(
+            base_info["base_temperature_effects"])
     if release_audit is not None:
         data["release_condensation"] = release_audit
     if base_info.get("stage_prestress_evolve"):

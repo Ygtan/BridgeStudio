@@ -29,7 +29,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "2D 命名作用完整状态组合计算书",
         "kind": "2d_action_combination",
         "boundaries": [
-            "当前为 2D 线性固定刚度命名作用模型（无阶段或线性施工阶段成桥态）；施工阶段时变由阶段求解器一次算入永久 G，组合侧不重演时变；非线性、含 CABLE/STRUT 活动集不适用。",
+            "当前为 2D 线性固定刚度命名作用模型（无阶段或线性施工阶段成桥态）；施工阶段时变与阶段温度梯度由阶段求解器一次算入永久 G，组合侧不重演时变或阶段温度；非线性、含 CABLE/STRUT 活动集不适用。",
             "组合系数与规范依据以规则 basis 为准；规则模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ],
@@ -38,7 +38,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "3D 命名作用完整状态组合计算书",
         "kind": "3d_action_combination",
         "boundaries": [
-            "当前为 3D 固定线性 BEAM 命名作用模型（单阶段一次成桥或线性施工阶段成桥态）；施工阶段徐变/收缩/模型龄期曲线/阶段 DPHI 由阶段求解器一次算入永久 G，可变作用在清除时变参数后的成桥弹性结构上增量求解；索承体系/非线性不适用。",
+            "当前为 3D 固定线性 BEAM 命名作用模型（单阶段一次成桥或线性施工阶段成桥态）；施工阶段徐变/收缩/模型龄期曲线/阶段 DPHI 与多阶段温度梯度由阶段求解器一次算入永久 G，可变作用在清除阶段温度与时变参数后的成桥弹性结构上增量求解；索承体系/非线性不适用。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -186,7 +186,7 @@ def action_combination_tables(
         action_table["note"] += (
             f" 永久基准 G 取自施工阶段最终阶段累计成桥内力"
             f"（{data.get('base_stages')} 个阶段，阶段 {data.get('stage_ids')}；"
-            "未使用施工阶段包络）；温度/沉降/附加荷载/活载与追加永久分量在"
+            "未使用施工阶段包络）；可变温度/沉降/附加荷载/活载与追加永久分量在"
             "成桥线性结构上增量求解。")
         life = data.get("stage_prestress_lifecycle") or []
         if life:
@@ -248,8 +248,17 @@ def action_combination_tables(
             bits.append("阶段龄期 " + "、".join(f"{float(t):g}" for t in times))
         action_table["note"] += (
             " 永久基准 G 取自施工阶段最终累计成桥响应，含" + "、".join(bits)
-            + "效应；温度/沉降/附加荷载/活载与追加永久分量在清除时变参数后的"
+            + "效应；可变温度/沉降/附加荷载/活载与追加永久分量在清除时变参数后的"
             "成桥弹性结构上瞬时增量求解，组合侧不重演时变。")
+    temp_eff = data.get("base_temperature_effects")
+    if isinstance(temp_eff, Mapping) and temp_eff.get("enabled"):
+        count = int(temp_eff.get("profile_count", 0) or 0)
+        ids = [str(x) for x in (temp_eff.get("stage_ids") or [])]
+        id_txt = "、".join(ids) if ids else "未记录"
+        action_table["note"] += (
+            f" 永久基准 G 已含施工阶段温度梯度（{count} 条，阶段 {id_txt}）；"
+            "命名温度作用在清除阶段温度后的成桥弹性结构上独立增量求解，"
+            "组合侧不重算阶段温度。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
@@ -368,6 +377,12 @@ def build_action_combination_document(
             "永久基准 G 为施工阶段最终累计成桥响应，已含徐变/收缩/阶段龄期效应；"
             "可变作用与追加永久分量在清除时变参数后的成桥弹性结构上增量求解，"
             "组合侧不重演时变。")
+    temp_eff = data.get("base_temperature_effects")
+    if (isinstance(temp_eff, Mapping) and temp_eff.get("enabled")
+            and not any("阶段温度梯度" in str(b) for b in boundaries)):
+        boundaries.append(
+            "永久基准 G 已含施工阶段温度梯度；命名温度作用仍在清除阶段温度后的"
+            "成桥弹性结构上独立增量求解，组合侧不重算阶段温度。")
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)

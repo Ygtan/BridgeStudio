@@ -58,7 +58,7 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | 节点荷载、梁分布荷载、自重 | Y | 已对拍 | 保持 |
-| 温度荷载 / 非线性温度梯度 | 2D Y / 3D Y（杆系梁单元） | **P0-1 + §30 + 规范折线完成**：2D/3D 均匀/线性梯度导出与解析锚点已通；新增 JTG D60-2015 §4.3.12 双折线 `*TEMP_PROFILE` / `*STAGE_TEMP_PROFILE`，2D/3D 共转与阶段梁单元均消费，`*TEMP_SECTION` 按真实箱形/工形宽度剖面精确积分（矩形回退 A_sec/H），`cases/verify_temperature_gradient.py` 54/54 + 内核 CTest 解析锚点。**边界**：Midas `/db/GTMP` 现有 11/11 只验证线性梯度，双折线逐值对拍尚未补齐；不含板壳温度场、纤维级自应力与 BEAM7 | 保持线性/折线均可用；补 Midas/ANSYS 双折线对拍和纤维级温度应力 |
+| 温度荷载 / 非线性温度梯度 | 2D Y / 3D Y（杆系梁单元） | **P0-1 + §30 + 规范折线完成**：2D/3D 均匀/线性梯度导出与解析锚点已通；新增 JTG D60-2015 §4.3.12 双折线 `*TEMP_PROFILE` / `*STAGE_TEMP_PROFILE`，2D/3D 共转与阶段梁单元均消费，`*TEMP_SECTION` 按真实箱形/工形宽度剖面精确积分（矩形回退 A_sec/H），`cases/verify_temperature_gradient.py` 54/54 + 内核 CTest 解析锚点；阶段 2 第八十五批已将阶段温度梯度纳入 2D/3D 命名作用组合永久 G（`base_temperature_effects` 审计，可变温度仍在清阶段温度后的成桥弹性结构独立增量）。**边界**：Midas `/db/GTMP` 现有 11/11 只验证线性梯度，双折线逐值对拍尚未补齐；不含板壳温度场、纤维级自应力与 BEAM7 | 保持线性/折线均可用；补 Midas/ANSYS 双折线对拍和纤维级温度应力 |
 | 压力荷载、平面荷载、楼面荷载 | N | 主要服务板/实体模型 | 与板单元一起评估 |
 | 流体荷载、波浪荷载、疲劳荷载 | N | 无对应对象 | P2/场景驱动 |
 | 强制位移、支座沉降组 | 2D/3D Y（单工况）+ 组合链 Y（叠加层） | **单工况已完成**：`BoundaryDef.value` / `Boundary3D.value` → FEM `*BOUNDARY` 第三列 ↔ Midas `/db/SDSP` 真跑，两端固结梁单端沉降各 15/15 PASS、worst_rel=3e-9（§26/§27）。**组合链已补**：opt-in `settlement_combo.py` 按 `U_comb=Σc_i·U_i` 叠加多沉降工况，23/23 PASS、worst_rel=0（§28）；只在线弹性静力成立，Midas 组合真跑为可选证据未取得，施工阶段时变沉降仍 N | 保持直梁边界；Midas 组合真跑通道与时变沉降另立 |
@@ -89,7 +89,7 @@
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 施工阶段激活/钝化、阶段荷载组 | Y | FEM `*STAGE` 已接通；**§44 补最小模型 Midas 本体 LIVE 对拍**：`/db/STAG`+`/db/STCT`+`/db/GRUP`/`/db/BNGR`/`/db/LDGR` 真跑，线性施工阶段工况表 FEM≡Midas 16/16 PASS、worst_rel=8e-7；该 Midas 对照仅取线弹性子集；FEM 自身已支持线性/非线性阶段与 3D 线性龄期徐变/JTG 收缩（2D 梁桥与 3D 梁格/ModelDoc 均已接龄期参数入口），但 Midas 时变阶段结果逐值对拍未取得，阶段累计位移表与正装倒拆亦未逐值对拍，不宣称累计逐值 PASS | 保持对拍边界；时变阶段与 Midas 逐值对拍、几何非线性/索力调整另立 |
+| 施工阶段激活/钝化、阶段荷载组 | Y | FEM `*STAGE` 已接通；**§44 补最小模型 Midas 本体 LIVE 对拍**：`/db/STAG`+`/db/STCT`+`/db/GRUP`/`/db/BNGR`/`/db/LDGR` 真跑，线性施工阶段工况表 FEM≡Midas 16/16 PASS、worst_rel=8e-7；该 Midas 对照仅取线弹性子集；FEM 自身已支持线性/非线性阶段与 3D 线性龄期徐变/JTG 收缩（2D 梁桥与 3D 梁格/ModelDoc 均已接龄期参数入口），阶段温度梯度在 2D 阶段模型/3D 多阶段已进入命名作用组合永久 G（2D 累计平衡、3D 阶段增量，3D 单阶段仍拒绝）；但 Midas 时变阶段结果逐值对拍未取得，阶段累计位移表与正装倒拆亦未逐值对拍，不宣称累计逐值 PASS | 保持对拍边界；时变阶段与 Midas 逐值对拍、几何非线性/索力调整另立 |
 | 斜拉/悬索/悬臂浇筑等施工工法向导 | Y（既有阶段序列 opt-in）/ Y | **P1-4 已完成**：`construction_wizard.py` 把 2D 逐跨、2D/3D 斜拉悬臂、3D 拱肋吊装、3D 梁格逐跨的既有建造器参数化成阶段计划表；不等于 Midas ILM/FCM/MSS/FSM，也不自动推断组合截面 | 保持边界；显式 CSCS 转换见 §48 |
 | 组合截面分阶段激活、钢管混凝土阶段 | P（opt-in CSCS 转换） | **§48**：新增 `midas_composite_stage.py`，把 Midas `/db/CSCS`+`/db/STAG` 的 TYPE=USER 部件刚度/参与阶段转成 FEM separate-element 阶段切换；DB 本体回读 15/15 PASS、FEM 换算截面真跑；Midas 组合截面结果表为空，结果表 SKIP，不宣称 FEM≡Midas | 保持 P；GENERAL 自动截面库、tapered、时变/徐变/收缩与板梁耦合仍边界 |
 | 索力调整 / 未知荷载系数约束 | P（opt-in PTNS+ULFC 目标传递 + 多目标闭环 + 自重/解析锚点） | **§49** 新增 `midas_cable_tuning.py`：PTNS 基线 + ULFC 的 TRUSS 等式力约束转 FEM `Stage3D.tensions`，DB 本体 14/14 LIVE + FEM 真跑命中；**§51** 新增 `midas_cable_tuning_closure.py`：3 条 ULFC 目标一次写入、真跑、逐索残差表，DB 本体 8/8 LIVE + FEM 三索残差 0/1.39e-6/5.67e-7；**§53~§55** FEM 自身补强：`cable_self_weight.py`（W→等效节点荷载走 *STAGE_LOAD，16/16）、`cable_l0_anchor.py`（闭式 T→L0 独立真值，9/9）、`cable_stage_audit.py`（三源统一审计表，14/14）；Midas 优化结果表不可读、未知荷载系数组无 API 回读，不反算因子 | 保持 P；BEAM/DISP/REAC、不等式、目标函数/加权/符号、Midas 迭代调谐结果仍边界；等效自重不产生垂度、三种自重口径不互相代替 |

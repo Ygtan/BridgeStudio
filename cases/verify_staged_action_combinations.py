@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第七十一批：施工阶段成桥态（含 STAGEEVOL=1 与生命周期）
+"""阶段 2 第八十五批：施工阶段成桥态（含徐变/收缩/龄期与阶段温度）
 接入 2D/3D 命名作用组合守卫。
 
 离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
 温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
-本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期成桥
-基准与直接静力对拍；无内核 SKIP。
+本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期、
+阶段时变与阶段温度梯度成桥基准和直接静力对拍；无内核 SKIP。
 """
 from __future__ import annotations
 
@@ -29,12 +29,16 @@ import action_combinations_3d as A3  # noqa: E402
 import ui_action_combinations as UI  # noqa: E402
 from bridge_spec import (NodalLoadDef, PrestressLoss2D, Stage2D,  # noqa: E402
                          StageBoundaryDef, StageCreepDef, StageLoadDef,
-                         StagePrestressDef, StageShrinkageDef, TopCreepDef,
-                         _dof_set, build_beam_bridge)
+                         StagePrestressDef, StageShrinkageDef, TempProfileDef,
+                         TopCreepDef, _dof_set, build_beam_bridge)
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from load_combination import (CombinationRule, EffectState,  # noqa: E402
                               verify_controlling_state)
-from model_spec_3d import NodalLoad3D, PrestressLoss3D, Release3D  # noqa: E402
+from model_spec_3d import (NodalLoad3D, PrestressLoss3D, Release3D,  # noqa: E402
+                           Stage3D, TempProfile3D)
+from temperature_gradient import (apply_profile_to_bridge_spec,  # noqa: E402
+                                  apply_profile_to_model3d,
+                                  jtg_d60_profile_values)
 
 CHECKS: list[tuple[str, bool, str]] = []
 
@@ -158,8 +162,43 @@ def group_validation() -> None:
         raises(lambda s=bad_deact: A2._validate_base_spec(s), A2.ActionCombinationError, "最终阶段必须激活全部单元"),
         raises(lambda s=bad_temp: A2._validate_base_spec(s), A2.ActionCombinationError, "温度"),
     ]
-    check("2D 阶段支座增减/最终未全激活/阶段温差全部拒绝",
+    check("2D 阶段支座增减/最终未全激活/非法阶段温度对象拒绝",
           all(rej2), str(rej2))
+
+    temp2 = copy.deepcopy(spec2)
+    temp2.stages[-1].temp_profiles = [TempProfileDef(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.0)]
+    info_temp2 = A2._validate_base_spec(temp2)
+    comp_temp2 = A2._completion_base_2d(temp2)
+    bad_sel2 = copy.deepcopy(spec2)
+    bad_sel2.stages[0].temp_profiles = [TempProfileDef(
+        elements="4", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.0)]
+    bad_val2 = copy.deepcopy(temp2)
+    bad_val2.stages[-1].temp_profiles[0].B = 0.05
+    nan_temp2 = copy.deepcopy(temp2)
+    nan_temp2.stages[-1].temp_profiles[0].T1 = float("nan")
+    top_temp2 = copy.deepcopy(temp2)
+    top_temp2.temp_profiles = [TempProfileDef(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.0)]
+    check("2D 阶段温度梯度计入 G 并写审计，成桥增量清空；非法选择/参数/顶层温度拒绝",
+          info_temp2.get("base_temperature_effects", {}).get("enabled") is True
+          and info_temp2["base_temperature_effects"].get("profile_count") == 1
+          and info_temp2["base_temperature_effects"].get("stage_ids")
+          == [int(temp2.stages[-1].id)]
+          and info_temp2["base_temperature_effects"]["profiles"][0].get(
+              "resolved_element_count") == len(spec2.elements)
+          and comp_temp2.stages == [] and comp_temp2.temp_profiles == []
+          and getattr(comp_temp2, "uniform_temperature", None) is None
+          and not comp_temp2.element_temperatures
+          and raises(lambda: A2._validate_base_spec(bad_sel2),
+                     A2.ActionCombinationError, "未选中")
+          and raises(lambda: A2._validate_base_spec(bad_val2),
+                     A2.ActionCombinationError, "不能小于 A")
+          and raises(lambda: A2._validate_base_spec(nan_temp2),
+                     A2.ActionCombinationError, "有限")
+          and raises(lambda: A2._validate_base_spec(top_temp2),
+                     A2.ActionCombinationError, "顶层"),
+          str(info_temp2.get("base_temperature_effects")))
 
     time2 = copy.deepcopy(spec2)
     time2.creep_model = "USER"
@@ -368,8 +407,58 @@ def group_validation() -> None:
         mutate(badm)
         bads.append(raises(lambda b=badm: A3._validate_base_spec(b),
                            A3.ActionCombination3DError, needle))
-    check("3D 阶段 CE 覆盖/索张拉/阶段温差/最终未全激活全部拒绝",
+    check("3D 阶段 CE 覆盖/索张拉/非法阶段温差/最终未全激活全部拒绝",
           all(bads), str(bads))
+
+    temp3 = copy.deepcopy(model3)
+    temp3.stages[-1].temp_profiles = [TempProfile3D(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
+    info_temp3 = A3._validate_base_spec(temp3)
+    comp_temp3 = A3._completion_base_3d(temp3)
+    bad_sel3 = copy.deepcopy(model3)
+    bad_sel3.stages[0].temp_profiles = [TempProfile3D(
+        elements="999", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
+    bad_val3 = copy.deepcopy(temp3)
+    bad_val3.stages[-1].temp_profiles[0].B = 0.05
+    nan_temp3 = copy.deepcopy(temp3)
+    nan_temp3.stages[-1].temp_profiles[0].T1 = float("nan")
+    top_temp3 = copy.deepcopy(temp3)
+    top_temp3.temp_profiles = [TempProfile3D(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
+    one_stage_temp3 = copy.deepcopy(model3)
+    one_stage_temp3.stages = [Stage3D(
+        id=1, activate=[int(e.id) for e in model3.elements],
+        temp_profiles=[TempProfile3D(
+            elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)])]
+    both3 = copy.deepcopy(time3)
+    both3.stages[-1].temp_profiles = [TempProfile3D(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
+    info_both3 = A3._validate_base_spec(both3)
+    check("3D 多阶段温度梯度计入 G 审计并清空增量；单阶段/顶层/非法选择参数拒绝",
+          info_temp3.get("base_temperature_effects", {}).get("enabled") is True
+          and info_temp3["base_temperature_effects"].get("profile_count") == 1
+          and info_temp3["base_temperature_effects"].get("stage_ids")
+          == [int(temp3.stages[-1].id)]
+          and info_temp3["base_temperature_effects"]["profiles"][0].get(
+              "resolved_element_count") == len(model3.elements)
+          and comp_temp3.temp_profiles == []
+          and comp_temp3.uniform_temperature is None
+          and comp_temp3.element_temperatures == []
+          and len(comp_temp3.stages) == 1
+          and comp_temp3.stages[0].temp_profiles == []
+          and info_both3.get("base_time_effects", {}).get("creep") is True
+          and info_both3.get("base_temperature_effects", {}).get("enabled") is True
+          and raises(lambda: A3._validate_base_spec(bad_sel3),
+                     A3.ActionCombination3DError, "未选中")
+          and raises(lambda: A3._validate_base_spec(bad_val3),
+                     A3.ActionCombination3DError, "不能小于 A")
+          and raises(lambda: A3._validate_base_spec(nan_temp3),
+                     A3.ActionCombination3DError, "有限")
+          and raises(lambda: A3._validate_base_spec(top_temp3),
+                     A3.ActionCombination3DError, "顶层")
+          and raises(lambda: A3._validate_base_spec(one_stage_temp3),
+                     A3.ActionCombination3DError, "单阶段"),
+          str(info_temp3.get("base_temperature_effects")))
 
     bad_3_time_plain = copy.deepcopy(model3)
     bad_3_time_plain.stages[1].time = 28.0
@@ -404,6 +493,9 @@ def group_2d_fake() -> None:
     print("\n[2] 2D 阶段成桥基准：G=最终阶段累计，动作在成桥零模型增量（替身）")
     spec = _staged_2d_model()
     spec_evo = _evolved_2d_model()
+    spec_temp = copy.deepcopy(spec)
+    spec_temp.stages[-1].temp_profiles = [TempProfileDef(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.0)]
     secs = _beam_sections_2d(spec)
     node = _free_node_2d(spec)
     comp = A2.PermanentLoadComponent2D(
@@ -416,11 +508,15 @@ def group_2d_fake() -> None:
         "ULS", "阶段基准组合", 1.2, 1.0, {"P": 1.4}, "阶段基准测试",
         permanent_coefficients={"G": (1.2, 1.0), "G_pav": (1.4, 1.0)})
     seen: list[tuple[int, int, int, float]] = []
+    seen_temp: list[int] = []
 
     def fake_solve(sp, out_dir, stem, timeout):
         del out_dir, stem, timeout
         seen.append((len(sp.stages), len(sp.nodal_loads), len(sp.elem_loads),
                      float(sp.gravity)))
+        seen_temp.append(sum(
+            len(getattr(st, "temp_profiles", []) or [])
+            for st in (getattr(sp, "stages", []) or [])))
         if len(sp.stages) > 1:
             return SimpleNamespace(final_beam={
                 sec: {"N": 10.0, "My": 100.0, "Vz": 50.0} for sec in secs})
@@ -459,6 +555,17 @@ def group_2d_fake() -> None:
             proj_evo = A2.action_project_to_dict(
                 spec_evo, [act], [rule], permanent_components=[comp])
             bundle_evo = A2.load_action_project_2d_bundle(proj_evo)
+            evo_calls = seen[evo_start:]
+            temp_start = len(seen_temp)
+            res_temp = A2.solve_action_combinations_2d(
+                spec_temp, [act], [rule], Path(td) / "temp",
+                permanent_components=[comp])
+            temp_calls = seen_temp[temp_start:]
+            proj_temp = A2.action_project_to_dict(
+                spec_temp, [act], [rule], permanent_components=[comp])
+            bundle_temp = A2.load_action_project_2d_bundle(proj_temp)
+            run_temp = A2.run_action_project_2d(
+                proj_temp, Path(td) / "run_temp")
     finally:
         A2._solve_variant = orig
 
@@ -493,7 +600,6 @@ def group_2d_fake() -> None:
           and run_res.data.get("base_permanent_source") == "staged_final_cumulative"
           and ui_res.data.get("base_permanent_source") == "staged_final_cumulative"
           and ui_res.data.get("base_stages") == len(spec.stages))
-    evo_calls = seen[evo_start:]
     check("2D STAGEEVOL 阶段组合记录阶段时间、只解一次并进入计算书",
           res_evo.data.get("stage_prestress_evolve") is True
           and res_evo.data.get("stage_times") == [7.0, 30.0]
@@ -507,12 +613,30 @@ def group_2d_fake() -> None:
           and bundle_evo.spec.stages[1].prestress_release == [(1, 1)]
           and bundle_evo.spec.prestress_losses[1].stage_evolve is True
           and bundle_evo.spec.stages[0].prestresses[0].loss_ref == 1)
+    temp_note = ACR.action_combination_tables(res_temp)[
+        "action_states_table"]["note"]
+    check("2D 阶段温度梯度替身：仅原阶段模型带温度，成桥增量清除并贯通工程/计算书",
+          len(temp_calls) == 3 and temp_calls[0] == 1
+          and all(x == 0 for x in temp_calls[1:])
+          and res_temp.data.get("base_temperature_effects", {}).get(
+              "profile_count") == 1
+          and res_temp.data["base_temperature_effects"].get("stage_ids")
+          == [int(spec_temp.stages[-1].id)]
+          and len(bundle_temp.spec.stages[-1].temp_profiles) == 1
+          and run_temp.data.get("base_temperature_effects")
+          == res_temp.data.get("base_temperature_effects")
+          and "阶段温度梯度" in temp_note
+          and "组合侧不重算阶段温度" in temp_note,
+          f"temp_calls={temp_calls}")
 
 
 def group_3d_fake() -> None:
     print("\n[3] 3D 阶段成桥基准：六分量 G、增量动作与车辆目标响应（替身）")
     model = _staged_3d_model()
     model_evo = _evolved_3d_model()
+    model_temp = copy.deepcopy(model)
+    model_temp.stages[-1].temp_profiles = [TempProfile3D(
+        elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
     secs = _beam_sections_3d(model)
     node = min(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
     comp = A3.PermanentLoadComponent3D(
@@ -523,11 +647,15 @@ def group_3d_fake() -> None:
         "ULS", "阶段基准组合", 1.2, 1.0, {"P": 1.4}, "阶段基准测试",
         permanent_coefficients={"G": (1.2, 1.0), "G_pav": (1.4, 1.0)})
     seen: list[tuple[int, int, int]] = []
+    seen_temp: list[int] = []
 
     def fake_solve(sp, out_dir, stem, timeout):
         del out_dir, stem, timeout
         seen.append((len(sp.stages), len(sp.stages[0].loads),
                      len(sp.stages[0].prestress)))
+        seen_temp.append(sum(
+            len(getattr(st, "temp_profiles", []) or [])
+            for st in (getattr(sp, "stages", []) or [])))
         if len(sp.stages) > 1:
             return {"final_beam": {
                 sec: {"N": 10.0, "Vy": 5.0, "Vz": 20.0, "T": 3.0,
@@ -571,6 +699,17 @@ def group_3d_fake() -> None:
             proj_evo = A3.action_project_to_dict(
                 model_evo, [act], [rule], permanent_components=[comp])
             bundle_evo = A3.load_action_project_3d_bundle(proj_evo)
+            evo_calls = seen[evo_start:]
+            temp_start = len(seen_temp)
+            res_temp = A3.solve_action_combinations_3d(
+                model_temp, [act], [rule], Path(td) / "temp",
+                permanent_components=[comp])
+            temp_calls = seen_temp[temp_start:]
+            proj_temp = A3.action_project_to_dict(
+                model_temp, [act], [rule], permanent_components=[comp])
+            bundle_temp = A3.load_action_project_3d_bundle(proj_temp)
+            run_temp = A3.run_action_project_3d(
+                proj_temp, Path(td) / "run_temp")
     finally:
         A3._solve_variant = orig
 
@@ -608,7 +747,6 @@ def group_3d_fake() -> None:
           and run_res.data.get("base_permanent_source") == "staged_final_cumulative"
           and ui_res.data.get("base_permanent_source") == "staged_final_cumulative"
           and ui_res.data.get("base_stages") == len(model.stages))
-    evo_calls = seen[evo_start:]
     check("3D STAGEEVOL 阶段组合记录阶段时间、只解一次并进入计算书",
           res_evo.data.get("stage_prestress_evolve") is True
           and res_evo.data.get("stage_times") == [7.0, 30.0, 100.0, 150.0, 200.0]
@@ -625,6 +763,21 @@ def group_3d_fake() -> None:
           and bundle_evo.spec.stages[4].prestress_reactivate == [(1, 1)]
           and bundle_evo.spec.prestress_losses[1].stage_evolve is True
           and bundle_evo.spec.stages[0].prestress[0].loss_ref == 1)
+    temp_note = ACR.action_combination_tables(res_temp)[
+        "action_states_table"]["note"]
+    check("3D 阶段温度梯度替身：原阶段模型带温，成桥增量清阶段温并贯通工程/计算书",
+          len(temp_calls) == 3 and temp_calls[0] == 1
+          and all(x == 0 for x in temp_calls[1:])
+          and res_temp.data.get("base_temperature_effects", {}).get(
+              "profile_count") == 1
+          and res_temp.data["base_temperature_effects"].get("stage_ids")
+          == [int(model_temp.stages[-1].id)]
+          and len(bundle_temp.spec.stages[-1].temp_profiles) == 1
+          and run_temp.data.get("base_temperature_effects")
+          == res_temp.data.get("base_temperature_effects")
+          and "阶段温度梯度" in temp_note
+          and "组合侧不重算阶段温度" in temp_note,
+          f"temp_calls={temp_calls}")
 
     # 3D 车辆目标响应组合同口径：G 取阶段最终位移，车辆/静态增量在成桥零模型上求差。
     near = sorted(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)[:2]
@@ -670,6 +823,8 @@ def group_3d_fake() -> None:
                 model, [vehicle, act_p], [rule_r], Path(td) / "work")
             combo_evo = A3.combine_vehicle_response_actions_3d(
                 model_evo, [vehicle, act_p], [rule_r], Path(td) / "work_evo")
+            combo_temp = A3.combine_vehicle_response_actions_3d(
+                model_temp, [vehicle, act_p], [rule_r], Path(td) / "work_temp")
     finally:
         A3._solve_variant = orig
 
@@ -690,6 +845,12 @@ def group_3d_fake() -> None:
           and combo_evo.data.get("stage_times") == [7.0, 30.0, 100.0, 150.0, 200.0]
           and "STAGEEVOL=1" in ACR.action_combination_tables(combo_evo)[
               "action_states_table"]["note"])
+    check("3D 车辆目标响应阶段组合透传阶段温度审计并写报告",
+          combo_temp.data.get("base_temperature_effects", {}).get("enabled") is True
+          and "阶段温度梯度" in ACR.action_combination_tables(combo_temp)[
+              "action_states_table"]["note"]
+          and "组合侧不重算阶段温度" in ACR.action_combination_tables(
+              combo_temp)["action_states_table"]["note"])
 
 
 def group_real_kernels() -> None:
@@ -848,6 +1009,85 @@ def group_real_kernels() -> None:
                   f"plain={r_t2_plain.final_beam[sec_t2]['My']:.3f} "
                   f"creep_diff={creep_diff:.3g}")
 
+        # 2D 阶段温度梯度进入永久 G；可变温度作用在清阶段温度后的成桥弹性模型独立增量。
+        spec_tg = _staged_2d_model()
+        vals2_tg = jtg_d60_profile_values(2.0, paving="asphalt_100")
+        apply_profile_to_bridge_spec(
+            spec_tg, vals2_tg, elements="ALL", target="final")
+        spec_tg_plain = copy.deepcopy(spec_tg)
+        for st in spec_tg_plain.stages:
+            st.temp_profiles = []
+        with tempfile.TemporaryDirectory(prefix="bs_staged_temp2d_") as td_tg:
+            tmp_tg = Path(td_tg)
+            r_tg_plain = solve_2d(
+                spec_tg_plain, out_dir=tmp_tg / "plain", dat_name="plain.dat")
+            r_tg = solve_2d(
+                spec_tg, out_dir=tmp_tg / "base", dat_name="base.dat")
+            spec_tg_sections = sorted(r_tg.final_beam)
+            sec_tg = max(
+                spec_tg_sections,
+                key=lambda s: max(
+                    abs(r_tg.final_beam[s][c] - r_tg_plain.final_beam[s][c])
+                    for c in ("N", "My", "Vz")))
+            temp_diff2 = max(
+                abs(r_tg.final_beam[sec_tg][c]
+                    - r_tg_plain.final_beam[sec_tg][c])
+                for c in ("N", "My", "Vz"))
+            act_tg = A2.TemperatureAction2D("T", (
+                A2.TemperatureProfileCase2D("T_pos", vals2_tg, "ALL"),))
+            rule_tg = CombinationRule(
+                "ULS", "2D阶段温度", 1.2, 1.0, {"T": 1.4}, "阶段温度真跑")
+            res_tg = A2.solve_action_combinations_2d(
+                spec_tg, [act_tg], [rule_tg], tmp_tg / "combo")
+            comp_tg = A2._completion_base_2d(spec_tg)
+            r_tg_zero = solve_2d(
+                comp_tg, out_dir=tmp_tg / "zero", dat_name="zero.dat")
+            comp_tg_var = copy.deepcopy(comp_tg)
+            apply_profile_to_bridge_spec(
+                comp_tg_var, vals2_tg, elements="ALL", target="final")
+            r_tg_inc = solve_2d(
+                comp_tg_var, out_dir=tmp_tg / "inc", dat_name="inc.dat")
+            g2_tg_ok = all(
+                close(res_tg.permanent_states[s][0].components[c],
+                      r_tg.final_beam[s][c], 1e-5, 1e-2)
+                for s in res_tg.permanent_states for c in ("N", "My", "Vz"))
+            t2_tg_ok = all(
+                close(res_tg.action_states["T"][s][0].components[c],
+                      r_tg_inc.final_beam[s][c] - r_tg_zero.final_beam[s][c],
+                      1e-5, 1e-2)
+                for s in res_tg.permanent_states for c in ("N", "My", "Vz"))
+            env2_tg_ok = all(
+                close(env.max_values[c],
+                      max(1.2 * r_tg.final_beam[s][c],
+                          1.0 * r_tg.final_beam[s][c])
+                      + 1.4 * (r_tg_inc.final_beam[s][c]
+                               - r_tg_zero.final_beam[s][c]), 1e-5, 5e-2)
+                and close(env.min_values[c],
+                          min(1.2 * r_tg.final_beam[s][c],
+                              1.0 * r_tg.final_beam[s][c])
+                          + 1.4 * (r_tg_inc.final_beam[s][c]
+                                   - r_tg_zero.final_beam[s][c]), 1e-5, 5e-2)
+                for s in res_tg.envelopes
+                for c in ("N", "My", "Vz")
+                for env in [res_tg.envelopes[s]["ULS"]])
+            proj_tg = A2.action_project_to_dict(
+                spec_tg, [act_tg], [rule_tg])
+            bundle_tg = A2.load_action_project_2d_bundle(proj_tg)
+            tg_eff = res_tg.data.get("base_temperature_effects") or {}
+            check("真实 2D 阶段温度梯度进入最终累计 G，可变温度按成桥弹性增量并写审计",
+                  tg_eff.get("enabled") is True
+                  and tg_eff.get("profile_count") == 1
+                  and tg_eff.get("stage_ids") == [int(spec_tg.stages[-1].id)]
+                  and temp_diff2 > 1.0 and g2_tg_ok and t2_tg_ok and env2_tg_ok
+                  and comp_tg.stages == [] and comp_tg.temp_profiles == []
+                  and getattr(comp_tg, "uniform_temperature", None) is None
+                  and comp_tg.element_temperatures == []
+                  and len(bundle_tg.spec.stages[-1].temp_profiles) == 1
+                  and bundle_tg.spec.stages[-1].temp_profiles[0].T1 == 14.0
+                  and "阶段温度梯度" in ACR.action_combination_tables(res_tg)[
+                      "action_states_table"]["note"],
+                  f"temp_diff={temp_diff2:.3g} sec={sec_tg}")
+
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():
         print("  SKIP 真实 3D 阶段组合（缺 example_3d_grillage.exe）")
@@ -976,6 +1216,115 @@ def group_real_kernels() -> None:
                   and comp_t3.creep_phi == 0.0
                   and comp_t3.shrinkage_ecs == 0.0,
                   f"creep_diff={creep_diff3:.3g}")
+
+            # 3D 多阶段温度梯度进入最终累计 G；可变温度在清阶段温度后的成桥弹性模型增量。
+            m3_tg = build_box_grillage_3d(
+                spans=(10.0, 10.0, 10.0), B=12.0, n_lines=3, panel=5.0,
+                q_deck=10e3, staged=True, lane_code="")
+            vals3_tg = jtg_d60_profile_values(2.5, paving="asphalt_100")
+            apply_profile_to_model3d(
+                m3_tg, vals3_tg, elements=None, target="final")
+            m3_tg_plain = copy.deepcopy(m3_tg)
+            for st in m3_tg_plain.stages:
+                st.temp_profiles = []
+            r3_tg_plain = fem_eigen_3d.solve_3d(
+                m3_tg_plain, tmp / "t3tgplain", "t3tgplain.dat")
+            r3_tg = fem_eigen_3d.solve_3d(
+                m3_tg, tmp / "t3tg", "t3tg.dat")
+            temp_diff3 = max(
+                abs(r3_tg["final_beam"][s][c]
+                    - r3_tg_plain["final_beam"][s][c])
+                for s in r3_tg["final_beam"] for c in comps3)
+            vals3_tg_profile = {k: vals3_tg[k]
+                                for k in ("T1", "T2", "A", "B", "H")}
+            act3_tg = A3.TemperatureAction3D("T", (
+                A3.TemperatureProfileCase3D(
+                    "T_pos", vals3_tg_profile, None),))
+            rule3_tg = CombinationRule(
+                "ULS", "3D阶段温度", 1.2, 1.0, {"T": 1.4}, "阶段温度真跑")
+            res3_tg = A3.solve_action_combinations_3d(
+                m3_tg, [act3_tg], [rule3_tg], tmp / "combo_tg",
+                max_states=200_000)
+            comp3_tg = A3._completion_base_3d(m3_tg)
+            r3_tg_zero = fem_eigen_3d.solve_3d(
+                comp3_tg, tmp / "t3tgzero", "t3tgzero.dat")
+            comp3_tg_var = copy.deepcopy(comp3_tg)
+            apply_profile_to_model3d(
+                comp3_tg_var, vals3_tg, elements=None, target="final")
+            r3_tg_inc = fem_eigen_3d.solve_3d(
+                comp3_tg_var, tmp / "t3tginc", "t3tginc.dat")
+            g3_tg_ok = all(
+                close(res3_tg.permanent_states[s][0].components[c],
+                      r3_tg["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res3_tg.permanent_states for c in comps3)
+            t3_tg_ok = all(
+                close(res3_tg.action_states["T"][s][0].components[c],
+                      r3_tg_inc["final_beam"][s][c]
+                      - r3_tg_zero["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res3_tg.permanent_states for c in comps3)
+            env3_tg_ok = all(
+                close(env.max_values[c],
+                      max(1.2 * r3_tg["final_beam"][s][c],
+                          1.0 * r3_tg["final_beam"][s][c])
+                      + 1.4 * (r3_tg_inc["final_beam"][s][c]
+                               - r3_tg_zero["final_beam"][s][c]), 1e-5, 5e-2)
+                and close(env.min_values[c],
+                          min(1.2 * r3_tg["final_beam"][s][c],
+                              1.0 * r3_tg["final_beam"][s][c])
+                          + 1.4 * (r3_tg_inc["final_beam"][s][c]
+                                   - r3_tg_zero["final_beam"][s][c]), 1e-5, 5e-2)
+                for s in res3_tg.envelopes
+                for c in comps3
+                for env in [res3_tg.envelopes[s]["ULS"]])
+            proj3_tg = A3.action_project_to_dict(
+                m3_tg, [act3_tg], [rule3_tg])
+            bundle3_tg = A3.load_action_project_3d_bundle(proj3_tg)
+            tg3_eff = res3_tg.data.get("base_temperature_effects") or {}
+            check("真实 3D 多阶段温度梯度进入最终累计 G，可变温度按成桥弹性增量并写审计",
+                  tg3_eff.get("enabled") is True
+                  and tg3_eff.get("profile_count") == 1
+                  and tg3_eff.get("stage_ids") == [int(m3_tg.stages[-1].id)]
+                  and tg3_eff.get("profiles", [{}])[0].get(
+                      "resolved_element_count", 0) > 0
+                  and temp_diff3 > 1.0 and g3_tg_ok and t3_tg_ok and env3_tg_ok
+                  and comp3_tg.temp_profiles == []
+                  and comp3_tg.uniform_temperature is None
+                  and comp3_tg.element_temperatures == []
+                  and len(comp3_tg.stages) == 1
+                  and comp3_tg.stages[0].temp_profiles == []
+                  and len(bundle3_tg.spec.stages[-1].temp_profiles) == 1
+                  and bundle3_tg.spec.stages[-1].temp_profiles[0].T1 == 14.0
+                  and "阶段温度梯度" in ACR.action_combination_tables(res3_tg)[
+                      "action_states_table"]["note"],
+                  f"temp_diff={temp_diff3:.3g}")
+
+            # 同口径释放模型：阶段温度下释放端归零审计仍通过。
+            rel_tg = copy.deepcopy(m3_tg)
+            node_by_id_tg = {n.id: n for n in rel_tg.nodes}
+            mid_tg = next(
+                e for e in rel_tg.elements
+                if abs(node_by_id_tg[e.n1].y) < 1e-9
+                and abs(node_by_id_tg[e.n2].y) < 1e-9
+                and abs(node_by_id_tg[e.n1].x - 10.0) < 1e-9
+                and abs(node_by_id_tg[e.n2].x - 15.0) < 1e-9)
+            rel_tg.releases = [Release3D(elem=mid_tg.id, end="I", types=["MY"])]
+            res3_tg_rel = A3.solve_action_combinations_3d(
+                rel_tg, [act3_tg], [rule3_tg], tmp / "combo_tg_rel",
+                max_states=200_000)
+            rc3_tg = res3_tg_rel.data.get("release_condensation") or {}
+            zc3_tg = rc3_tg.get("zero_check") or {}
+            rel_sec3 = (mid_tg.id, "i")
+            fixed_sec3 = (mid_tg.id, "j")
+            check("真实 3D 阶段温度梯度释放模型：释放端归零、固定端仍有温度内力",
+                  rc3_tg.get("enabled") is True and zc3_tg.get("ok") is True
+                  and abs(res3_tg_rel.permanent_states[rel_sec3][0].components["My"])
+                  <= 1e-6
+                  and all(abs(st.components["My"]) <= 1e-6
+                          for by_sec in res3_tg_rel.action_states.values()
+                          for st in by_sec.get(rel_sec3, []))
+                  and abs(res3_tg_rel.permanent_states[fixed_sec3][0].components["My"])
+                  > 1.0,
+                  f"rc={rc3_tg.get('release_count')} zc={zc3_tg.get('ok')}")
 
             # 3D 模型龄期徐变曲线（PHI0 + TIME）真实核：与逐阶段手写 DPHI 对拍。
             m3_age = build_box_grillage_3d(
