@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第八十八批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度、阶段支座与 3D 阶段卸荷）
+"""阶段 2 第九十批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度、阶段支座与 2D/3D 阶段卸荷）
 接入 2D/3D 命名作用组合守卫。
 
 离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
 温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
 本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期、
-阶段时变、阶段温度梯度、2D/3D 阶段支座增减与 3D 阶段卸荷成桥基准和直接静力对拍；
+阶段时变、阶段温度梯度、2D/3D 阶段支座增减与 2D/3D 阶段卸荷成桥基准和直接静力对拍；
 无内核 SKIP。
 """
 from __future__ import annotations
@@ -30,8 +30,9 @@ import action_combinations_3d as A3  # noqa: E402
 import ui_action_combinations as UI  # noqa: E402
 from bridge_spec import (NodalLoadDef, PrestressLoss2D, Stage2D,  # noqa: E402
                          StageBoundaryDef, StageCreepDef, StageLoadDef,
-                         StagePrestressDef, StageShrinkageDef, TempProfileDef,
-                         TopCreepDef, _dof_set, build_beam_bridge)
+                         StagePrestressDef, StageShrinkageDef, StageUnloadDef,
+                         TempProfileDef, TopCreepDef, _dof_set,
+                         build_beam_bridge)
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from load_combination import (CombinationRule, EffectState,  # noqa: E402
                               verify_controlling_state)
@@ -275,6 +276,64 @@ def group_validation() -> None:
                      for b in comp_rep.boundaries)
           == [(1, "1-2", 0.0), (3, "2", 0.0), (5, "2", 0.0)],
           f"{sup_audit} / comp={comp_sup_bounds}")
+
+    un2 = copy.deepcopy(spec2)
+    un2.stages[0].loads.append(StageLoadDef(node=3, dof=2, value=-1000.0))
+    un2.stages[1].unloads = [
+        StageUnloadDef(elems=[1, 2]),
+        StageUnloadDef(node=3, dofs="2"),
+    ]
+    info_un2 = A2._validate_base_spec(un2)
+    comp_un2 = A2._completion_base_2d(un2)
+    un2_audit = info_un2.get("base_stage_unloads") or {}
+    un2_dat = un2.to_dat()
+    bad_un_node2 = copy.deepcopy(un2)
+    bad_un_node2.stages[1].unloads = [StageUnloadDef(node=999, dofs="2")]
+    bad_un_elem2 = copy.deepcopy(un2)
+    bad_un_elem2.stages[1].unloads = [StageUnloadDef(elems=[999])]
+    bad_un_mix2 = copy.deepcopy(un2)
+    bad_un_mix2.stages[1].unloads = [
+        StageUnloadDef(elems=[1], node=3, dofs="2")]
+    bad_un_dup_elem2 = copy.deepcopy(un2)
+    bad_un_dup_elem2.stages[1].unloads = [
+        StageUnloadDef(elems=[1]), StageUnloadDef(elems=[1])]
+    bad_un_dup_dof2 = copy.deepcopy(un2)
+    bad_un_dup_dof2.stages[1].unloads = [
+        StageUnloadDef(node=3, dofs="1-2"),
+        StageUnloadDef(node=3, dofs="2")]
+    bad_un_single2 = copy.deepcopy(un2)
+    bad_un_single2.stages = [copy.deepcopy(un2.stages[0])]
+    bad_un_single2.stages[0].unloads = [StageUnloadDef(elems=[1])]
+    check("2D 阶段卸荷计入 G 审计（elems/node-dofs 清载荷）/默认零污染与非法输入拒绝",
+          un2_audit.get("enabled") is True
+          and un2_audit.get("stage_ids") == [2]
+          and un2_audit.get("changes") == [{
+              "stage": 2,
+              "unloads": [{"elems": [1, 2]}, {"node": 3, "dof": 2}],
+              "cleared": [{"elems": [1, 2], "load_count": 2},
+                          {"node": 3, "dof": 2, "value": -1000.0}]}]
+          and un2_audit.get("total_unloaded_dofs") == 1
+          and un2_audit.get("total_unloaded_elems") == 2
+          and un2_audit.get("total_cleared_nodal_loads") == 1
+          and un2_audit.get("total_cleared_elem_loads") == 2
+          and un2_audit.get("final_nodal_load_dof_count") == 0
+          and un2_audit.get("final_elem_load_count") == 2
+          and comp_un2.stages == []
+          and un2_dat.count("*STAGE_UNLOAD") == 1
+          and "2 ELEM=1-2" in un2_dat and "2 NODE=3 DOF=2" in un2_dat
+          and raises(lambda: A2._validate_base_spec(bad_un_node2),
+                     A2.ActionCombinationError, "节点")
+          and raises(lambda: A2._validate_base_spec(bad_un_elem2),
+                     A2.ActionCombinationError, "单元")
+          and raises(lambda: A2._validate_base_spec(bad_un_mix2),
+                     A2.ActionCombinationError, "只能取一")
+          and raises(lambda: A2._validate_base_spec(bad_un_dup_elem2),
+                     A2.ActionCombinationError, "重复卸荷单元")
+          and raises(lambda: A2._validate_base_spec(bad_un_dup_dof2),
+                     A2.ActionCombinationError, "重复卸荷")
+          and raises(lambda: A2._validate_base_spec(bad_un_single2),
+                     A2.ActionCombinationError, "单阶段"),
+          f"{un2_audit}")
 
     temp2 = copy.deepcopy(spec2)
     temp2.stages[-1].temp_profiles = [TempProfileDef(
@@ -1506,6 +1565,55 @@ def group_real_kernels() -> None:
                       "action_states_table"]["note"],
                   f"sup_diff={sup_diff:.3g} ghost_diff={ghost_diff:.3g} "
                   f"bounds={comp_sb_bounds}")
+
+        # 2D 阶段卸荷（*STAGE_UNLOAD）：阶段 1 卸除边跨 1 号单元累计均布荷载。
+        spec_un2 = build_beam_bridge(
+            span=10.0, n_spans=2, n_elem=2, udl_kN=10.0, gravity=0.0,
+            staged=True, lane=False,
+            stage_unloads=[{"stage": 2, "elems": [1, 2]}])
+        spec_un2_keep = _staged_2d_model()
+        with tempfile.TemporaryDirectory(prefix="bs_staged_unload2d_") as td_un:
+            tmp_un = Path(td_un)
+            act_un2 = A2.LoadDeltaAction2D("P", (
+                A2.LoadDeltaCase2D("P1", nodal_loads=(
+                    NodalLoadDef(node=_free_node_2d(spec_un2), dof=2,
+                                 value=-2000.0),)),))
+            rule_un2 = CombinationRule(
+                "ULS", "2D阶段卸荷", 1.2, 1.0, {"P": 1.4}, "阶段卸荷真跑")
+            res_un2 = A2.solve_action_combinations_2d(
+                spec_un2, [act_un2], [rule_un2], tmp_un / "combo")
+            res_keep2 = A2.solve_action_combinations_2d(
+                spec_un2_keep, [act_un2], [rule_un2], tmp_un / "keep")
+            diff_un2 = max(
+                abs(res_keep2.permanent_states[s][0].components[c]
+                    - res_un2.permanent_states[s][0].components[c])
+                for s in res_un2.permanent_states for c in ("N", "My", "Vz"))
+            spec_ref2 = copy.deepcopy(spec_un2)
+            spec_ref2.stages[0].elem_loads = []
+            spec_ref2.stages[1].unloads = []
+            r_ref2 = solve_2d(spec_ref2, out_dir=tmp_un / "ref", dat_name="ref.dat")
+            g2_un_ok = all(
+                close(res_un2.permanent_states[s][0].components[c],
+                      r_ref2.final_beam[s][c], 1e-5, 1e-2)
+                for s in res_un2.permanent_states for c in ("N", "My", "Vz"))
+            un2_res_audit = res_un2.data.get("base_stage_unloads") or {}
+            un2_note = ACR.action_combination_tables(res_un2)[
+                "action_states_table"]["note"]
+            check("真实 2D 阶段卸荷进入永久 G，与直接删载模型对拍并写审计/报告",
+                  un2_res_audit.get("enabled") is True
+                  and un2_res_audit.get("stage_ids") == [2]
+                  and un2_res_audit.get("changes") == [{
+                      "stage": 2,
+                      "unloads": [{"elems": [1, 2]}],
+                      "cleared": [{"elems": [1, 2], "load_count": 2}]}]
+                  and un2_res_audit.get("total_unloaded_elems") == 2
+                  and un2_res_audit.get("total_cleared_elem_loads") == 2
+                  and un2_res_audit.get("final_elem_load_count") == 2
+                  and diff_un2 > 1.0 and g2_un_ok
+                  and "施工阶段卸荷" in un2_note
+                  and "卸除 单元 1,2" in un2_note
+                  and "组合侧不重演阶段卸荷" in un2_note,
+                  f"diff={diff_un2:.3g} audit={un2_res_audit}")
 
     import fem_eigen_3d
     if not fem_eigen_3d.fem_eigen_3d_available():

@@ -14,11 +14,12 @@
 无阶段模型直接以基准永久荷载作 G；施工阶段模型可用固定线性阶段荷载、
 固定有效系数或 ``STAGEEVOL=1`` 龄期演化的等效预张拉（含阶段放张/重新激活
 ``PRESTRESS_OFF/ON``），以及阶段级徐变/收缩或模型龄期曲线驱动的阶段时变，
-阶段规范温度梯度与阶段支座增减（体系转换），取最终阶段累计 ``final_beam``
-作为 G（已含徐变/收缩/阶段龄期、阶段温度梯度与阶段支座变换效应）。可变温度/
+阶段规范温度梯度、阶段支座增减（体系转换）与阶段卸荷（``*STAGE_UNLOAD``），
+取最终阶段累计 ``final_beam`` 作为 G（已含徐变/收缩/阶段龄期、阶段温度梯度、
+阶段支座变换与卸荷效应）。可变温度/
 沉降/活载/附加荷载/追加永久分量在清除阶段温度与时变参数后的成桥线性结构上
 瞬时增量求解，其中阶段支座增减后的成桥增量沿用最终阶段约束且约束值归零；
-组合侧不重演时变，也不重算阶段温度或阶段支座变换。阶段 ``TIME`` 用于 ``STAGEEVOL=1`` 或
+组合侧不重演时变，也不重算阶段温度、阶段支座变换或阶段卸荷。阶段 ``TIME`` 用于 ``STAGEEVOL=1`` 或
 模型徐变/收缩龄期曲线（有限、不倒退，且同阶段不得与阶段徐变/收缩混用）；
 模型顶层 ``*CREEP``/``*SHRINKAGE`` 与顶层温度、索/非线性显式拒绝。规范组合
 系数由调用方以 ``CombinationRule`` 显式给出并写 basis，本模块不猜系数。
@@ -1359,12 +1360,20 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     清除阶段温度后的成桥弹性结构上独立增量求解。阶段支座增减
     ``Stage2D.added_boundaries`` / ``removed_boundaries`` 同样由阶段求解器
     一次算入最终 G；组合侧记录 ``base_stage_boundary_changes``，成桥增量模型
-    只沿用最终阶段的约束集合并把约束值归零。
+    只沿用最终阶段的约束集合并把约束值归零。阶段卸荷 ``Stage2D.unloads``
+    （``*STAGE_UNLOAD``，按节点自由度或单元）同样由阶段求解器一次算入最终 G；
+    组合侧按阶段累计节点/单元荷载记录 ``base_stage_unloads`` 审计，成桥增量
+    模型清空阶段序列与阶段荷载。
     """
     stages = list(getattr(spec, "stages", []) or [])
     if not stages:
         return {"staged": False, "stage_count": 0, "stage_ids": [],
                 "stage_prestress_lifecycle": []}
+    if len(stages) == 1 and any(
+            getattr(st, "unloads", None) for st in stages):
+        raise ActionCombinationError(
+            "2D 单阶段基准不支持阶段卸荷（没有可卸除的更早阶段荷载）；"
+            "请删除阶段卸荷，或提供至少两个施工阶段")
     if getattr(spec, "creep_specs", None) or getattr(spec, "shrinkage_specs", None):
         raise ActionCombinationError(
             "2D 施工阶段基准不消费模型顶层 *CREEP/*SHRINKAGE（阶段求解会按阶段覆盖）；"
@@ -1386,6 +1395,9 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     stage_temp_rows: list[dict[str, Any]] = []
     boundary_rows: list[dict[str, Any]] = []
     boundary_by_stage: dict[int, tuple[set[tuple[int, int]], list[dict[str, Any]]]] = {}
+    stage_unload_rows: list[dict[str, Any]] = []
+    stage_cum_nodal: dict[tuple[int, int], float] = {}
+    stage_cum_elem: dict[int, list[tuple[str, float, float]]] = {}
     has_stage_boundary_changes = any(
         getattr(st, "added_boundaries", None)
         or getattr(st, "removed_boundaries", None)
@@ -1480,6 +1492,117 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
                 "removed": [[n, d] for n, d in sorted(removed_pairs)],
                 "added": copy.deepcopy(added_entries),
             })
+        # 阶段卸荷（*STAGE_UNLOAD）：2D 内核每阶段先按 node/dof 移除累计节点
+        # 荷载、按 elems 移除累计单元均布荷载，再加入本阶段荷载；这里按同一
+        # 顺序模拟累计状态并写审计，记录实际被清掉的累计值/荷载条数。
+        raw_unloads = list(getattr(st, "unloads", []) or [])
+        unload_entries: list[dict[str, Any]] = []
+        cleared_entries: list[dict[str, Any]] = []
+        unload_node_pairs: set[tuple[int, int]] = set()
+        unload_elems_seen: set[int] = set()
+        for ui, u in enumerate(raw_unloads, start=1):
+            elems_raw = list(getattr(u, "elems", []) or [])
+            node_raw = getattr(u, "node", None)
+            dofs_raw = str(getattr(u, "dofs", "") or "").strip()
+            if elems_raw and (node_raw is not None or dofs_raw):
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 第 {ui} 条卸荷的 elems 与 node/dofs 只能取一")
+            if elems_raw:
+                clean_elems: list[int] = []
+                for raw_e in elems_raw:
+                    if isinstance(raw_e, bool):
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 第 {ui} 条卸荷的单元号不能是布尔值")
+                    try:
+                        eid = int(raw_e)
+                    except (TypeError, ValueError) as exc:
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 第 {ui} 条卸荷的单元号非法：{raw_e!r}") from exc
+                    if eid <= 0 or eid not in elem_ids:
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 第 {ui} 条卸荷引用了不存在的单元 {eid}")
+                    if eid in unload_elems_seen:
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 重复卸荷单元 {eid}")
+                    unload_elems_seen.add(eid)
+                    clean_elems.append(eid)
+                clean_elems.sort()
+                unload_entries.append({"elems": clean_elems})
+                had = [eid for eid in clean_elems if stage_cum_elem.get(eid)]
+                if had:
+                    load_count = sum(len(stage_cum_elem[eid]) for eid in had)
+                    for eid in had:
+                        stage_cum_elem.pop(eid, None)
+                    cleared_entries.append({
+                        "elems": had, "load_count": load_count})
+            else:
+                if node_raw is None:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {ui} 条卸荷需要 elems 或 node+dofs")
+                if isinstance(node_raw, bool):
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {ui} 条卸荷的节点号不能是布尔值")
+                try:
+                    node = int(node_raw)
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {ui} 条卸荷的节点号非法：{node_raw!r}") from exc
+                if node not in node_ids:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {ui} 条卸荷引用了不存在的节点 {node}")
+                if not dofs_raw:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {ui} 条卸荷的 node={node} 需要非空 dofs")
+                dofs = _boundary_dofs_2d(
+                    dofs_raw, f"施工阶段 {sid} 第 {ui} 条卸荷")
+                for dof in dofs:
+                    pair = (node, dof)
+                    if pair in unload_node_pairs:
+                        raise ActionCombinationError(
+                            f"施工阶段 {sid} 重复卸荷 N{node}/DOF{dof}")
+                    unload_node_pairs.add(pair)
+                    unload_entries.append({"node": node, "dof": dof})
+                    val = stage_cum_nodal.pop(pair, 0.0)
+                    if val != 0.0:
+                        cleared_entries.append({
+                            "node": node, "dof": dof, "value": val})
+        if unload_entries:
+            stage_unload_rows.append({
+                "stage": sid,
+                "unloads": copy.deepcopy(unload_entries),
+                "cleared": copy.deepcopy(cleared_entries),
+            })
+        # 累计本阶段新增阶段荷载（与 2D 内核“先卸后加、累计求解”同口径）。
+        for ld in getattr(st, "loads", []) or []:
+            try:
+                key = (int(getattr(ld, "node", 0) or 0),
+                       int(getattr(ld, "dof", 0) or 0))
+                val = float(getattr(ld, "value", 0.0) or 0.0)
+            except (TypeError, ValueError) as exc:
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 节点荷载格式非法") from exc
+            if not math.isfinite(val):
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 节点荷载 VALUE 必须为有限数值")
+            stage_cum_nodal[key] = stage_cum_nodal.get(key, 0.0) + val
+        for el in getattr(st, "elem_loads", []) or []:
+            try:
+                q1 = float(getattr(el, "q1", 0.0) or 0.0)
+                q2 = float(getattr(el, "q2", 0.0) or 0.0)
+            except (TypeError, ValueError) as exc:
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 单元荷载数值非法") from exc
+            if not math.isfinite(q1) or not math.isfinite(q2):
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 单元荷载必须为有限数值")
+            el_dir = str(getattr(el, "dir", "GY") or "GY")
+            for raw_e in getattr(el, "elems", []) or []:
+                try:
+                    eid = int(raw_e)
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 单元荷载引用了非法单元号 {raw_e!r}") from exc
+                stage_cum_elem.setdefault(eid, []).append((el_dir, q1, q2))
         try:
             stage_time = float(getattr(st, "time", 0.0) or 0.0)
         except (TypeError, ValueError) as exc:
@@ -1627,6 +1750,29 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
             "final_added": copy.deepcopy(final_added),
             "base_boundary_dof_count": len(base_boundary_dofs),
             "final_boundary_dof_count": len(final_dofs),
+        }
+    if stage_unload_rows:
+        info["base_stage_unloads"] = {
+            "enabled": True,
+            "stage_count": len(stage_unload_rows),
+            "stage_ids": [int(r["stage"]) for r in stage_unload_rows],
+            "changes": copy.deepcopy(stage_unload_rows),
+            "total_unloaded_dofs": sum(
+                1 for r in stage_unload_rows for item in r["unloads"]
+                if "dof" in item),
+            "total_unloaded_elems": sum(
+                len(item.get("elems") or []) for r in stage_unload_rows
+                for item in r["unloads"] if "elems" in item),
+            "total_cleared_nodal_loads": sum(
+                1 for r in stage_unload_rows for c in r["cleared"]
+                if "value" in c),
+            "total_cleared_elem_loads": sum(
+                int(c.get("load_count", 0)) for r in stage_unload_rows
+                for c in r["cleared"] if "load_count" in c),
+            "final_nodal_load_dof_count": sum(
+                1 for v in stage_cum_nodal.values() if v != 0.0),
+            "final_elem_load_count": sum(
+                len(v) for v in stage_cum_elem.values()),
         }
     return info
 
@@ -1912,13 +2058,13 @@ def solve_action_combinations_2d(
     被补零；多个覆盖作用必须给出相同的截面集合。``permanent_components`` 在
     永久基准模型之上追加独立永久作用分量，每个分量单独求差值并按规则中
     ``permanent_coefficients`` 的逐分量系数参与组合。施工阶段基准只在原模型
-    上求一次最终阶段累计永久状态（已含阶段徐变/收缩/龄期、阶段温度梯度与
-    阶段支座增减效应），后续作用与分量均在清除阶段温度与时变参数后的成桥
+    上求一次最终阶段累计永久状态（已含阶段徐变/收缩/龄期、阶段温度梯度、
+    阶段支座增减与阶段卸荷效应），后续作用与分量均在清除阶段温度与时变参数后的成桥
     线性零永久模型上瞬时增量求解；阶段支座增减后的成桥增量模型沿用最终阶段
-    约束并归零约束值。结果记录
-    ``base_permanent_source='staged_final_cumulative'``；配置阶段时变、阶段温度
-    或阶段支座增减时另写 ``base_time_effects`` / ``base_temperature_effects`` /
-    ``base_stage_boundary_changes``。
+    约束并归零约束值；阶段卸荷已计入最终累计 G，成桥增量模型无阶段荷载。结果记录
+    ``base_permanent_source='staged_final_cumulative'``；配置阶段时变、阶段温度、
+    阶段支座增减或阶段卸荷时另写 ``base_time_effects`` / ``base_temperature_effects`` /
+    ``base_stage_boundary_changes`` / ``base_stage_unloads``。
     """
     from solve_2d import solve_2d
     import live_state_concurrent as lsc
@@ -2239,6 +2385,9 @@ def solve_action_combinations_2d(
     if base_info.get("base_stage_boundary_changes"):
         data["base_stage_boundary_changes"] = copy.deepcopy(
             base_info["base_stage_boundary_changes"])
+    if base_info.get("base_stage_unloads"):
+        data["base_stage_unloads"] = copy.deepcopy(
+            base_info["base_stage_unloads"])
     if release_audit is not None:
         data["release_condensation"] = release_audit
     if base_info.get("stage_prestress_evolve"):

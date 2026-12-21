@@ -173,6 +173,28 @@ def main() -> int:
           and "组合侧不重演阶段支座变换" in bound_note
           and "阶段支座变换" in bound_html)
 
+    unload_data = copy.deepcopy(data)
+    unload_data["base_stage_unloads"] = {
+        "enabled": True, "stage_count": 1, "stage_ids": [2],
+        "changes": [{
+            "stage": 2,
+            "unloads": [{"elems": [1, 2]}, {"node": 5, "dof": 2}],
+            "cleared": [{"elems": [1], "load_count": 1},
+                        {"node": 5, "dof": 2, "value": -1000.0}],
+        }],
+        "total_unloaded_dofs": 1, "total_unloaded_elems": 2,
+        "total_cleared_nodal_loads": 1, "total_cleared_elem_loads": 1,
+        "final_nodal_load_dof_count": 0, "final_elem_load_count": 1,
+    }
+    unload_tables = ACR.action_combination_tables(unload_data)
+    unload_html = render_html(ACR.build_action_combination_document(unload_data))
+    unload_note = unload_tables["action_states_table"]["note"]
+    check("阶段卸荷在表注与报告边界写明 G 已含卸荷并支持单元/节点写法",
+          "施工阶段卸荷（最终累计 G 已反映）" in unload_note
+          and "阶段 2 卸除 单元 1,2、N5/DOF2" in unload_note
+          and "组合侧不重演阶段卸荷" in unload_note
+          and "阶段卸荷" in unload_html)
+
     trunc = ACR.action_combination_tables(data, max_control_rows=2)
     check("控制表可限行且明确标注截断",
           len(trunc["combination_control_table"]["rows"]) == 2

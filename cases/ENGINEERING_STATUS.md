@@ -6787,3 +6787,46 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      累计阶段节点荷载，不卸除阶段预应力等效荷载或支座约束；3D 阶段求解仍不支持
      `*ELEMENT_LOAD`，`elems` 显式拒绝；3D 单阶段组合仍拒绝阶段卸荷；不含非线性
      命名组合、索承/板壳、承载力/裂缝自动判定或 Midas 逐值对拍，报告只消费已算结果。
+
+168. **【阶段 2 第九十批：2D 阶段卸荷纳入命名作用组合校验、审计与计算书（2026-12-21）】**
+
+     第 89 批已把 2D `Stage2D.unloads` 接入建造器与 ModelDoc/工作台，但命名作用
+     组合层只对 3D 阶段卸荷写 `base_stage_unloads` 审计，2D 阶段卸荷没有逐阶段
+     校验/清载荷审计，报告表注也只识别 3D 的 NODE/DOF 格式。本批补齐 2D 阶段
+     卸荷在命名组合中的校验、审计、报告与 UI 同源，使 2D/3D 口径一致。
+
+     `action_combinations_2d.py`：`_validate_staged_base_2d()` 对 2D 单阶段基准
+     含 `unloads` 显式拒绝；多阶段逐条校验 `StageUnloadDef`：只允许 `elems` 或
+     `node+dofs` 二选一，节点/单元必须存在、DOF 1~3、同阶段不得重复卸荷单元或
+     节点自由度。按 2D 内核“每阶段先按 node/dof 移除累计节点荷载、按 elems 移除
+     累计单元均布荷载，再加入本阶段 loads/elem_loads”的累计口径模拟，写
+     `base_stage_unloads` 审计（enabled、stage_count、stage_ids、changes[
+     stage/unloads/cleared]、total_unloaded_dofs、total_unloaded_elems、
+     total_cleared_nodal_loads、total_cleared_elem_loads、
+     final_nodal_load_dof_count、final_elem_load_count），其中 cleared 记录实际
+     清掉的累计节点荷载值与单元荷载条数。阶段模型仍只解一次，最终累计 G 已含
+     卸荷效应；`_completion_base_2d()` 成桥增量模型无阶段、无阶段荷载，组合侧
+     不重演阶段卸荷。`solve_action_combinations_2d()` 结果 JSON 透传该审计。
+
+     `action_combination_report.py` / `ui_action_combinations.py`：作用表注的
+     阶段卸荷块同时识别 `{"elems":[...]}` 与 `{"node":...,"dof":...}`，输出
+     `单元 1,2` 与 `N5/DOF2` 标签；2D/3D schema 边界与 UI 说明同步写明 2D/3D
+     多阶段阶段卸荷计入 G、2D/3D 单阶段阶段卸荷拒绝、组合侧不重演阶段卸荷。
+
+     验证：`cases/verify_staged_action_combinations.py` 本机 **63/63** / 无内核
+     CI **43/43**（新增 2D 卸荷离线和非法输入检查：elems/node-dofs 清载荷审计、
+     `*STAGE_UNLOAD` 输出、单阶段/坏节点/坏单元/混写/重复拒绝；真实 2D 阶段卸荷
+     与直接删载模型成桥 G 逐分量对拍 `diff=2.81e4`，最终单元荷载条数 2、节点
+     累计归零，表注含施工阶段卸荷/卸除 单元 1,2/组合侧不重演阶段卸荷；3D 卸荷
+     回归保持）；`cases/verify_action_combination_report.py` **17/17**（新增 2D
+     单元/节点卸荷表注与报告边界检查）、`cases/verify_action_combinations_2d.py`
+     **32/32**、`cases/verify_action_combinations_3d.py` **37/37**、
+     `cases/verify_action_combination_report_3d.py` **16/16**、
+     `cases/verify_action_combination_ui.py` **22/22**、
+     `verify_capability_matrix.py` **431/431**、
+     `cases/verify_midas_feature_gap.py` **60/60** 保持通过。
+
+     边界：2D 卸荷只作用于累计阶段节点荷载/单元均布荷载，不卸除阶段预应力等效
+     荷载或支座约束；2D/3D 单阶段阶段卸荷拒绝；3D 阶段仅支持 NODE/DOF 且不支持
+     `*ELEMENT_LOAD`；不含非线性命名组合、索承/板壳、承载力/裂缝自动判定或
+     Midas 逐值对拍，报告只消费已算结果。

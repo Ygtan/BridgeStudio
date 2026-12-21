@@ -29,7 +29,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "2D 命名作用完整状态组合计算书",
         "kind": "2d_action_combination",
         "boundaries": [
-            "当前为 2D 线性固定刚度命名作用模型（无阶段或线性施工阶段成桥态）；施工阶段时变、阶段温度梯度与阶段支座增减由阶段求解器一次算入永久 G，组合侧不重演时变、阶段温度或阶段支座变换；非线性、含 CABLE/STRUT 活动集不适用。",
+            "当前为 2D 线性固定刚度命名作用模型（无阶段或线性施工阶段成桥态）；施工阶段时变、阶段温度梯度、阶段支座增减与阶段卸荷由阶段求解器一次算入永久 G，组合侧不重演时变、阶段温度、阶段支座变换或阶段卸荷；非线性、含 CABLE/STRUT 活动集不适用。",
             "组合系数与规范依据以规则 basis 为准；规则模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
         ],
@@ -299,13 +299,18 @@ def action_combination_tables(
             ulist = []
             for item in row.get("unloads") or []:
                 if isinstance(item, Mapping):
-                    ulist.append(f"N{item.get('node')}/DOF{item.get('dof')}")
+                    if "elems" in item:
+                        vals = [str(x) for x in (item.get("elems") or [])]
+                        if vals:
+                            ulist.append("单元 " + ",".join(vals))
+                    else:
+                        ulist.append(f"N{item.get('node')}/DOF{item.get('dof')}")
             if ulist:
                 bits.append(f"阶段 {row.get('stage')} 卸除 " + "、".join(ulist))
         if bits:
             action_table["note"] += (
                 " 施工阶段卸荷（最终累计 G 已反映）：" + "；".join(bits)
-                + "。被卸除的累计节点荷载从后续阶段消除，组合侧不重演阶段卸荷。")
+                + "。被卸除的累计阶段节点/单元荷载从后续阶段消除，组合侧不重演阶段卸荷。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
