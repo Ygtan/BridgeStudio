@@ -882,6 +882,34 @@ class TempProfile3D(BaseModel):
         return float(v)
 
 
+class StageBoundary3D(BaseModel):
+    """3D ``*STAGE_BOUNDARY`` / ``*STAGE_UNBOUNDARY`` 阶段内增/删约束。
+
+    ``dofs`` 为闭区间 ``(a, b)``（1~6；BEAM7 节点允许 7）。与 2D 同口径，
+    每阶段从基础 ``boundaries`` 重新开始，只应用本阶段的解除与新增约束；
+    ``value`` 只在新增约束（``*STAGE_BOUNDARY``）时有意义，表示施工阶段强制位移。
+    """
+
+    node: int
+    dofs: tuple[int, int] = (3, 3)
+    value: float = 0.0
+
+    @field_validator("dofs")
+    @classmethod
+    def _valid_dofs(cls, v: tuple[int, int]) -> tuple[int, int]:
+        a, b = int(v[0]), int(v[1])
+        if not (1 <= a <= b <= 7):
+            raise ValueError("阶段约束自由度区间必须满足 1 <= a <= b <= 7")
+        return (a, b)
+
+    @field_validator("value")
+    @classmethod
+    def _finite_value(cls, v: float) -> float:
+        if not math.isfinite(float(v)):
+            raise ValueError("阶段支座 VALUE 必须为有限数")
+        return float(v)
+
+
 class Stage3D(BaseModel):
     """施工阶段（*STAGE + *STAGE_LOAD + *STAGE 行内的 TENSION= / L0= / PRESTRESS=）。
 
@@ -916,6 +944,9 @@ class Stage3D(BaseModel):
     ce_constants: dict[int, float] = Field(default_factory=dict)
     # 本阶段的规范竖向温度梯度（*STAGE_TEMP_PROFILE，opt-in）。
     temp_profiles: list[TempProfile3D] = Field(default_factory=list)
+    # 阶段内支座增减（*STAGE_BOUNDARY / *STAGE_UNBOUNDARY，opt-in）。
+    added_boundaries: list[StageBoundary3D] = Field(default_factory=list)
+    removed_boundaries: list[StageBoundary3D] = Field(default_factory=list)
     # 阶段预应力生命周期：(张拉阶段, 阶段内束号)。固定束按 ±Pe 放张/重新激活；
     # STAGEEVOL=1 束按当前龄期有效力 ±Pe 操作，放张期间不追加龄期增量。
     prestress_release: list[tuple[int, int]] = Field(default_factory=list)
@@ -1472,6 +1503,11 @@ class ModelSpec3D(BaseModel):
         if self.stages:
             if sorted(stage_ids) != list(range(1, len(self.stages) + 1)):
                 raise ValueError("阶段编号必须为从 1 开始的连续整数")
+        base_boundary_dofs = {
+            (b.node, d)
+            for b in self.boundaries
+            for d in range(b.dofs[0], b.dofs[1] + 1)
+        }
         for s in self.stages:
             for eid in s.activate + s.deactivate:
                 if eid not in elem_ids:
@@ -1479,6 +1515,44 @@ class ModelSpec3D(BaseModel):
             for ld in s.loads:
                 if ld.node not in node_ids:
                     raise ValueError(f"阶段 {s.id} 荷载引用了不存在的节点 {ld.node}")
+            removed_pairs: set[tuple[int, int]] = set()
+            for b in s.removed_boundaries:
+                if b.node not in node_ids:
+                    raise ValueError(
+                        f"阶段 {s.id} 解除约束引用了不存在的节点 {b.node}")
+                max_dof = 7 if b.node in beam7_nodes else 6
+                for d in range(b.dofs[0], b.dofs[1] + 1):
+                    if d > max_dof:
+                        raise ValueError(
+                            f"阶段 {s.id} 解除约束自由度超出节点 {b.node} 上限 {max_dof}")
+                    pair = (b.node, d)
+                    if pair in removed_pairs:
+                        raise ValueError(
+                            f"阶段 {s.id} 重复解除约束 N{b.node}/DOF{d}")
+                    if pair not in base_boundary_dofs:
+                        raise ValueError(
+                            f"阶段 {s.id} 解除约束 N{b.node}/DOF{d} 不存在于基础 *BOUNDARY；"
+                            "阶段新增支座只在本阶段有效，落架请把临时支墩写入基础 boundaries")
+                    removed_pairs.add(pair)
+            added_pairs: set[tuple[int, int]] = set()
+            for b in s.added_boundaries:
+                if b.node not in node_ids:
+                    raise ValueError(
+                        f"阶段 {s.id} 新增约束引用了不存在的节点 {b.node}")
+                max_dof = 7 if b.node in beam7_nodes else 6
+                for d in range(b.dofs[0], b.dofs[1] + 1):
+                    if d > max_dof:
+                        raise ValueError(
+                            f"阶段 {s.id} 新增约束自由度超出节点 {b.node} 上限 {max_dof}")
+                    pair = (b.node, d)
+                    if pair in added_pairs:
+                        raise ValueError(
+                            f"阶段 {s.id} 重复新增约束 N{b.node}/DOF{d}")
+                    if pair in base_boundary_dofs and pair not in removed_pairs:
+                        raise ValueError(
+                            f"阶段 {s.id} 新增约束 N{b.node}/DOF{d} 已存在于基础 *BOUNDARY；"
+                            "如需替换请在同一阶段先加入 removed_boundaries")
+                    added_pairs.add(pair)
         # 阶段预应力放张/重新激活：引用必须指向更早阶段束；按阶段顺序模拟
         # 活动状态，拒绝同一阶段冲突、重复放张或未放张就重新激活。
         _lifecycle_errs = _prestress_lifecycle_errors(
@@ -2235,6 +2309,25 @@ class ModelSpec3D(BaseModel):
                 L.append("*STAGE_TEMP_PROFILE")
                 L.append(f"{s.id} {str(tp.elements).strip() or 'ALL'} " + " ".join(bits))
 
+        # 阶段内支座增减（opt-in）：默认空表不写，既有 .dat 逐位不变。
+        if any(s.added_boundaries for s in self.stages):
+            L.append("*STAGE_BOUNDARY")
+            for s in self.stages:
+                for b in s.added_boundaries:
+                    ds = (str(b.dofs[0]) if b.dofs[0] == b.dofs[1]
+                          else f"{b.dofs[0]}-{b.dofs[1]}")
+                    row = f"{s.id} NODE={b.node} DOF={ds}"
+                    if float(b.value) != 0.0:
+                        row += f" VALUE={fmt(b.value)}"
+                    L.append(row)
+        if any(s.removed_boundaries for s in self.stages):
+            L.append("*STAGE_UNBOUNDARY")
+            for s in self.stages:
+                for b in s.removed_boundaries:
+                    ds = (str(b.dofs[0]) if b.dofs[0] == b.dofs[1]
+                          else f"{b.dofs[0]}-{b.dofs[1]}")
+                    L.append(f"{s.id} NODE={b.node} DOF={ds}")
+
         for inf in self.influences:
             L.append("*INFLUENCE_3D")
             L.append(f"{inf.node} {inf.dof}")
@@ -2651,6 +2744,11 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
             errors.append("约束方程罚系数 ce_penalty 必须大于 0")
 
     _declared_ce_ids = {ce.id for ce in model.ces}
+    _base_boundary_dofs = {
+        (b.node, d)
+        for b in model.boundaries
+        for d in range(b.dofs[0], b.dofs[1] + 1)
+    }
     for s in model.stages:
         for eid in list(s.activate) + list(s.deactivate):
             if eid not in {e.id for e in model.elements}:
@@ -2666,6 +2764,43 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                 warnings.append(
                     f"阶段 {s.id} 的 CE {cid} 覆盖值为 0：等价于本阶段不额外顶推，"
                     f"请确认是否有意")
+        _rem_pairs: set[tuple[int, int]] = set()
+        for b in s.removed_boundaries:
+            if b.node not in node_ids:
+                errors.append(f"阶段 {s.id} 解除约束引用了不存在的节点 {b.node}")
+                continue
+            _max = 7 if b.node in beam7_nodes else 6
+            for d in range(b.dofs[0], b.dofs[1] + 1):
+                if d > _max:
+                    errors.append(
+                        f"阶段 {s.id} 解除约束自由度超出节点 {b.node} 上限 {_max}")
+                pair = (b.node, d)
+                if pair in _rem_pairs:
+                    errors.append(f"阶段 {s.id} 重复解除约束 N{b.node}/DOF{d}")
+                if pair not in _base_boundary_dofs:
+                    errors.append(
+                        f"阶段 {s.id} 解除约束 N{b.node}/DOF{d} 不存在于基础 *BOUNDARY")
+                _rem_pairs.add(pair)
+        _add_pairs: set[tuple[int, int]] = set()
+        for b in s.added_boundaries:
+            if b.node not in node_ids:
+                errors.append(f"阶段 {s.id} 新增约束引用了不存在的节点 {b.node}")
+                continue
+            if not math.isfinite(float(b.value)):
+                errors.append(f"阶段 {s.id} 新增约束 VALUE 必须为有限数")
+            _max = 7 if b.node in beam7_nodes else 6
+            for d in range(b.dofs[0], b.dofs[1] + 1):
+                if d > _max:
+                    errors.append(
+                        f"阶段 {s.id} 新增约束自由度超出节点 {b.node} 上限 {_max}")
+                pair = (b.node, d)
+                if pair in _add_pairs:
+                    errors.append(f"阶段 {s.id} 重复新增约束 N{b.node}/DOF{d}")
+                if pair in _base_boundary_dofs and pair not in _rem_pairs:
+                    errors.append(
+                        f"阶段 {s.id} 新增约束 N{b.node}/DOF{d} 已存在于基础 *BOUNDARY，"
+                        "如需替换请在同一阶段先加入 removed_boundaries")
+                _add_pairs.add(pair)
 
     # 分项损失表 / STAGEEVOL 在已有对象被界面改字段后不会重跑 Pydantic，
     # 这里补同一套中文边界检查。默认无分项表时零命中。

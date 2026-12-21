@@ -180,6 +180,12 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("STAGE_LOAD", "NODE"): ("NodalLoad3D", "node"),
     ("STAGE_LOAD", "DOF"): ("NodalLoad3D", "dof"),
     ("STAGE_LOAD", "VALUE"): ("NodalLoad3D", "value"),
+    # ---- *STAGE_BOUNDARY / *STAGE_UNBOUNDARY ----
+    ("STAGE_BOUNDARY", "NODE"): ("StageBoundary3D", "node"),
+    ("STAGE_BOUNDARY", "DOF"): ("StageBoundary3D", "dofs"),
+    ("STAGE_BOUNDARY", "VALUE"): ("StageBoundary3D", "value"),
+    ("STAGE_UNBOUNDARY", "NODE"): ("StageBoundary3D", "node"),
+    ("STAGE_UNBOUNDARY", "DOF"): ("StageBoundary3D", "dofs"),
     # ---- *LANE_3D ----
     ("LANE_3D", "NODES"): ("Lane3D", "nodes"),
     ("LANE_3D", "Q"): ("Lane3D", "q"),

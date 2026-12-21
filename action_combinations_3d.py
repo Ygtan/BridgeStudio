@@ -12,10 +12,11 @@
 BETA_H/POWER`` 或 JTG ``creep_rh/creep_h/creep_fcm/shrinkage_ts`` + 阶段 ``TIME``）
 与阶段 ``creep_dphi``；模型龄期曲线要求全部阶段 ``TIME>0``、不倒退，且同阶段
 ``TIME`` 与 ``DPHI`` 互斥；最终阶段须激活
-全部单元，其最终累计成桥内力作为永久 G（已含阶段时变与阶段温度梯度），
-可变温度作用与追加永久分量在清除阶段温度与时变参数后的成桥线性结构上瞬时
-增量求解，组合侧不重演时变或阶段温度。
-K0 耦合、3D 单阶段阶段温度、索张拉、阶段 CE 覆盖、
+全部单元，其最终累计成桥内力作为永久 G（已含阶段时变、阶段温度梯度与
+阶段支座增减），可变温度作用与追加永久分量在清除阶段温度与时变参数后的
+成桥线性结构上瞬时增量求解；阶段支座增减后的成桥增量沿用最终阶段约束且
+约束值归零，组合侧不重演时变、阶段温度或阶段支座变换。
+K0 耦合、3D 单阶段阶段温度/支座增减、索张拉、阶段 CE 覆盖、
 CABLE/STRUT 或非线性路径仍显式拒绝。3D 阶段求解不消费 *ELEMENT_LOAD /
 *GRAVITY / *SELF_WEIGHT，附加荷载仅接受已折算的 ``NodalLoad3D``。
 组合系数仍由调用方显式给出并填写 basis。
@@ -620,6 +621,89 @@ def _temperature_effect_info_3d(
     }
 
 
+def _boundary_dofs_3d(raw: Any, label: str) -> list[int]:
+    """解析 3D 约束 DOF 区间（tuple/list ``(a,b)``、整数或 ``a-b``）。"""
+    try:
+        if isinstance(raw, bool):
+            raise ValueError("不能是布尔值")
+        if isinstance(raw, int):
+            a = z = raw
+        elif isinstance(raw, (tuple, list)) and len(raw) == 2:
+            a, z = int(raw[0]), int(raw[1])
+        else:
+            text = str(raw or "").strip().replace("，", ",")
+            if not text:
+                raise ValueError("不能为空")
+            if "-" in text:
+                a_s, z_s = text.split("-", 1)
+                a, z = int(a_s), int(z_s)
+            else:
+                a = z = int(text)
+    except (TypeError, ValueError) as exc:
+        raise ActionCombination3DError(
+            f"{label} 的自由度区间非法：{raw!r}") from exc
+    if not (1 <= a <= z <= 7):
+        raise ActionCombination3DError(
+            f"{label} 的自由度区间必须满足 1<=a<=b<=7：{raw!r}")
+    return list(range(a, z + 1))
+
+
+def _base_boundary_dofs_3d(spec: Any) -> set[tuple[int, int]]:
+    out: set[tuple[int, int]] = set()
+    for i, b in enumerate(getattr(spec, "boundaries", []) or [], start=1):
+        node = int(getattr(b, "node", 0) or 0)
+        for dof in _boundary_dofs_3d(
+                getattr(b, "dofs", (0, 0)), f"基础边界第 {i} 条"):
+            out.add((node, dof))
+    return out
+
+
+def _final_boundaries_3d(spec: Any) -> list[Any]:
+    """按 3D 内核阶段局部语义构造最终阶段约束，并把约束值归零。"""
+    from model_spec_3d import Boundary3D
+
+    stages = list(getattr(spec, "stages", []) or [])
+    final_removed: set[tuple[int, int]] = set()
+    final_added: list[tuple[int, int]] = []
+    if stages:
+        last = stages[-1]
+        for b in getattr(last, "removed_boundaries", []) or []:
+            node = int(getattr(b, "node", 0) or 0)
+            for dof in _boundary_dofs_3d(
+                    getattr(b, "dofs", (0, 0)), "最终阶段解除约束"):
+                final_removed.add((node, dof))
+        seen_added: set[tuple[int, int]] = set()
+        for b in getattr(last, "added_boundaries", []) or []:
+            node = int(getattr(b, "node", 0) or 0)
+            for dof in _boundary_dofs_3d(
+                    getattr(b, "dofs", (0, 0)), "最终阶段新增约束"):
+                pair = (node, dof)
+                if pair not in seen_added:
+                    seen_added.add(pair)
+                    final_added.append(pair)
+
+    out: list[Any] = []
+    for b in getattr(spec, "boundaries", []) or []:
+        node = int(getattr(b, "node", 0) or 0)
+        dofs = _boundary_dofs_3d(getattr(b, "dofs", (0, 0)), "基础边界")
+        kept = [d for d in dofs if (node, d) not in final_removed]
+        if not kept:
+            continue
+        start = prev = kept[0]
+        for d in kept[1:]:
+            if d == prev + 1:
+                prev = d
+                continue
+            out.append(Boundary3D(node=node, dofs=(start, prev), value=0.0,
+                                  k=float(getattr(b, "k", 0.0) or 0.0)))
+            start = prev = d
+        out.append(Boundary3D(node=node, dofs=(start, prev), value=0.0,
+                              k=float(getattr(b, "k", 0.0) or 0.0)))
+    for node, dof in final_added:
+        out.append(Boundary3D(node=node, dofs=(dof, dof), value=0.0, k=0.0))
+    return out
+
+
 def _section_for_elem(spec: Any, elem_id: int) -> Any:
     et_by_id = {int(t.id): t for t in getattr(spec, "etypes", []) or []}
     real_by_id = {int(r.id): r for r in getattr(spec, "reals", []) or []}
@@ -708,6 +792,7 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         raise ActionCombination3DError("permanent_spec 必须是 ModelSpec3D")
     stages = list(getattr(spec, "stages", []) or [])
     all_ids = {int(e.id) for e in getattr(spec, "elements", []) or []}
+    node_ids = {int(n.id) for n in getattr(spec, "nodes", []) or []}
     staged = len(stages) > 1
     kinds = _elem_kind_map(spec)
     beam_ids = {
@@ -738,6 +823,11 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             raise ActionCombination3DError(
                 "3D 单阶段一次成桥基准不支持阶段温度梯度；"
                 "请将温度放入 TemperatureAction3D，或使用多阶段施工序列")
+        if (getattr(st, "added_boundaries", None)
+                or getattr(st, "removed_boundaries", None)):
+            raise ActionCombination3DError(
+                "3D 单阶段一次成桥基准不支持阶段支座增减；"
+                "请直接修改最终 boundaries，或使用多阶段施工序列")
         base_info = {
             "staged": False, "stage_count": 1,
             "stage_ids": [int(st.id)],
@@ -754,6 +844,15 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         tendon_active: dict[tuple[int, int], bool] = {}
         lifecycle_rows: list[dict[str, Any]] = []
         stage_temp_rows: list[dict[str, Any]] = []
+        boundary_rows: list[dict[str, Any]] = []
+        boundary_by_stage: dict[
+            int, tuple[set[tuple[int, int]], list[dict[str, Any]]]] = {}
+        has_boundary_changes = any(
+            getattr(st, "added_boundaries", None)
+            or getattr(st, "removed_boundaries", None)
+            for st in stages)
+        base_boundary_dofs = (
+            _base_boundary_dofs_3d(spec) if has_boundary_changes else set())
         loss_tables = getattr(spec, "prestress_losses", {}) or {}
         stage_evolve_used = any(
             int(getattr(ps, "loss_ref", 0) or 0) > 0
@@ -788,6 +887,65 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             if getattr(st, "ce_constants", None):
                 raise ActionCombination3DError(
                     "施工阶段基准不支持阶段 CE 常量覆盖（ce_constants）")
+            rem_raw = list(getattr(st, "removed_boundaries", []) or [])
+            add_raw = list(getattr(st, "added_boundaries", []) or [])
+            if rem_raw or add_raw:
+                removed_pairs: set[tuple[int, int]] = set()
+                for bi, b in enumerate(rem_raw, start=1):
+                    node = int(getattr(b, "node", 0) or 0)
+                    if node not in node_ids:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {bi} 条解除约束引用了不存在的节点 {node}")
+                    for dof in _boundary_dofs_3d(
+                            getattr(b, "dofs", (0, 0)),
+                            f"施工阶段 {sid} 第 {bi} 条解除约束"):
+                        pair = (node, dof)
+                        if pair in removed_pairs:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 重复解除约束 N{node}/DOF{dof}")
+                        if pair not in base_boundary_dofs:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 解除约束 N{node}/DOF{dof} 不存在于基础 "
+                                "*BOUNDARY；阶段新增支座只在本阶段有效，临时支墩应写入"
+                                "基础 boundaries 后再在落架阶段用 removed_boundaries 解除")
+                        removed_pairs.add(pair)
+                added_pairs: set[tuple[int, int]] = set()
+                added_entries: list[dict[str, Any]] = []
+                for bi, b in enumerate(add_raw, start=1):
+                    node = int(getattr(b, "node", 0) or 0)
+                    if node not in node_ids:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {bi} 条新增约束引用了不存在的节点 {node}")
+                    try:
+                        val = float(getattr(b, "value", 0.0) or 0.0)
+                    except (TypeError, ValueError) as exc:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {bi} 条新增约束的 VALUE 必须为有限数值"
+                        ) from exc
+                    if not math.isfinite(val):
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {bi} 条新增约束的 VALUE 必须为有限数值")
+                    for dof in _boundary_dofs_3d(
+                            getattr(b, "dofs", (0, 0)),
+                            f"施工阶段 {sid} 第 {bi} 条新增约束"):
+                        pair = (node, dof)
+                        if pair in added_pairs:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 重复新增约束 N{node}/DOF{dof}")
+                        if pair in base_boundary_dofs and pair not in removed_pairs:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 新增约束 N{node}/DOF{dof} 已存在于基础 "
+                                "*BOUNDARY；如需替换请在同一阶段用 removed_boundaries 解除")
+                        added_pairs.add(pair)
+                        added_entries.append(
+                            {"node": node, "dof": dof, "value": val})
+                added_entries.sort(key=lambda x: (x["node"], x["dof"]))
+                boundary_by_stage[sid] = (removed_pairs, added_entries)
+                boundary_rows.append({
+                    "stage": sid,
+                    "removed": [[n, d] for n, d in sorted(removed_pairs)],
+                    "added": copy.deepcopy(added_entries),
+                })
             try:
                 stage_dphi = float(getattr(st, "creep_dphi", 0.0) or 0.0)
             except (TypeError, ValueError) as exc:
@@ -923,6 +1081,25 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         temp_info = _temperature_effect_info_3d(stage_temp_rows)
         if temp_info.get("enabled"):
             base_info["base_temperature_effects"] = temp_info
+        if boundary_rows:
+            final_stage = stages[-1]
+            final_sid = int(getattr(final_stage, "id", 0) or 0)
+            final_removed, final_added = boundary_by_stage.get(
+                final_sid, (set(), []))
+            final_added_pairs = {(int(x["node"]), int(x["dof"]))
+                                 for x in final_added}
+            final_dofs = (base_boundary_dofs - final_removed) | final_added_pairs
+            base_info["base_stage_boundary_changes"] = {
+                "enabled": True,
+                "stage_count": len(boundary_rows),
+                "stage_ids": [int(r["stage"]) for r in boundary_rows],
+                "changes": copy.deepcopy(boundary_rows),
+                "final_stage": final_sid,
+                "final_removed": [[n, d] for n, d in sorted(final_removed)],
+                "final_added": copy.deepcopy(final_added),
+                "base_boundary_dof_count": len(base_boundary_dofs),
+                "final_boundary_dof_count": len(final_dofs),
+            }
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
     if getattr(spec, "tendons", None) and not staged:
@@ -992,11 +1169,21 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
 
 
 def _completion_base_3d(spec: Any) -> Any:
-    """为施工阶段基准构造成桥线性增量模型：单阶段全激活、零永久/时变/阶段温度。"""
+    """为施工阶段基准构造成桥线性增量模型：单阶段全激活、零永久/时变/阶段温度。
+
+    若最终阶段有支座增减，基础约束按 3D 内核阶段局部语义替换为最终阶段约束
+    集合并将约束值归零；前序阶段临时支座不会带入成桥增量模型。
+    """
     from model_spec_3d import Stage3D
 
     all_ids = sorted(int(e.id) for e in getattr(spec, "elements", []) or [])
     base = copy.deepcopy(spec)
+    stages = list(getattr(spec, "stages", []) or [])
+    if stages:
+        last = stages[-1]
+        if (getattr(last, "removed_boundaries", None)
+                or getattr(last, "added_boundaries", None)):
+            base.boundaries = _final_boundaries_3d(spec)
     base.stages = [Stage3D(id=1, activate=all_ids)]
     base.loads = []
     base.elem_loads = []
@@ -1968,11 +2155,12 @@ def combine_vehicle_response_actions_3d(
             "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 "
             "龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 "
             "creep_phi/creep_chi/shrinkage_ecs 与阶段 creep_dphi；时变效应由阶段"
-            "求解器一次算入最终累计 G，阶段温度梯度也按阶段求解器口径计入 G；"
-            "可变温度作用与追加永久分量在清除阶段温度与时变参数后的"
-            "成桥弹性结构上瞬时增量求解，组合侧不重演时变或阶段温度；"
+            "求解器一次算入最终累计 G，阶段温度梯度与阶段支座增减也按阶段求解器"
+            "口径计入 G；可变温度作用与追加永久分量在清除阶段温度与时变参数后的"
+            "成桥弹性结构上瞬时增量求解；阶段支座增减后的成桥增量沿用最终阶段"
+            "约束且约束值归零，组合侧不重演时变、阶段温度或阶段支座变换；"
             "模型龄期曲线要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥；"
-            "K0 耦合、3D 单阶段阶段温度、索张拉/下料长度、阶段 CE 覆盖、"
+            "K0 耦合、3D 单阶段阶段温度/支座增减、索张拉/下料长度、阶段 CE 覆盖、"
             "非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。")
     response_boundaries.extend([
         "预计算车辆状态按已给轴载口径，不自动叠加冲击；组合规则系数由调用方"
@@ -2016,6 +2204,9 @@ def combine_vehicle_response_actions_3d(
     if base_info.get("base_temperature_effects"):
         data["base_temperature_effects"] = copy.deepcopy(
             base_info["base_temperature_effects"])
+    if base_info.get("base_stage_boundary_changes"):
+        data["base_stage_boundary_changes"] = copy.deepcopy(
+            base_info["base_stage_boundary_changes"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
@@ -2300,8 +2491,8 @@ def solve_action_combinations_3d(
 
     if staged:
         boundaries = [
-            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络，已含阶段徐变/收缩/阶段 DPHI 与阶段温度梯度效应）；可变温度、沉降、附加荷载、活载与追加永久分量在清除阶段温度与时变参数后的成桥弹性结构上瞬时增量求解，组合侧不重演时变或阶段温度。",
-            "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 creep_phi/creep_chi/shrinkage_ecs、解析/JTG 模型龄期曲线 + 阶段 TIME（要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥）或阶段 creep_dphi；阶段温度梯度由阶段求解器按既有口径一次计入最终累计 G（2D 累计平衡、3D 阶段增量累加）；可变温度作用由 TemperatureAction 在清除阶段温度后的成桥弹性结构上独立增量求解，组合侧不重算阶段温度；K0 耦合、3D 单阶段阶段温度、索张拉/下料长度、阶段 CE 覆盖、非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。",
+            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络，已含阶段徐变/收缩/阶段 DPHI、阶段温度梯度与阶段支座增减效应）；可变温度、沉降、附加荷载、活载与追加永久分量在清除阶段温度与时变参数后的成桥弹性结构上瞬时增量求解；阶段支座增减后的成桥增量沿用最终阶段约束且约束值归零，组合侧不重演时变、阶段温度或阶段支座变换。",
+            "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 creep_phi/creep_chi/shrinkage_ecs、解析/JTG 模型龄期曲线 + 阶段 TIME（要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥）或阶段 creep_dphi；阶段温度梯度与阶段支座增减由阶段求解器按既有口径一次计入最终累计 G（2D 累计平衡、3D 阶段增量累加）；可变温度作用由 TemperatureAction 在清除阶段温度后的成桥弹性结构上独立增量求解，组合侧不重算阶段温度或阶段支座变换；K0 耦合、3D 单阶段阶段温度/支座增减、索张拉/下料长度、阶段 CE 覆盖、非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -2349,6 +2540,9 @@ def solve_action_combinations_3d(
     if base_info.get("base_temperature_effects"):
         data["base_temperature_effects"] = copy.deepcopy(
             base_info["base_temperature_effects"])
+    if base_info.get("base_stage_boundary_changes"):
+        data["base_stage_boundary_changes"] = copy.deepcopy(
+            base_info["base_stage_boundary_changes"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])

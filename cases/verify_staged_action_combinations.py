@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第八十六批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度与阶段支座）
+"""阶段 2 第八十七批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度与 2D/3D 阶段支座）
 接入 2D/3D 命名作用组合守卫。
 
 离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
 温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
 本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期、
-阶段时变、阶段温度梯度与 2D 阶段支座增减成桥基准和直接静力对拍；无内核 SKIP。
+阶段时变、阶段温度梯度与 2D/3D 阶段支座增减成桥基准和直接静力对拍；无内核 SKIP。
 """
 from __future__ import annotations
 
@@ -34,8 +34,10 @@ from bridge_spec import (NodalLoadDef, PrestressLoss2D, Stage2D,  # noqa: E402
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from load_combination import (CombinationRule, EffectState,  # noqa: E402
                               verify_controlling_state)
-from model_spec_3d import (NodalLoad3D, PrestressLoss3D, Release3D,  # noqa: E402
-                           Stage3D, TempProfile3D)
+from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D,  # noqa: E402
+                           Material3D, ModelSpec3D, NodalLoad3D, Node3D,
+                           PrestressLoss3D, RealConst3D, Release3D, Stage3D,
+                           StageBoundary3D, TempProfile3D, validate_model_3d)
 from temperature_gradient import (apply_profile_to_bridge_spec,  # noqa: E402
                                   apply_profile_to_model3d,
                                   jtg_d60_profile_values)
@@ -85,6 +87,33 @@ def _staged_3d_model():
         spans=(10.0, 10.0, 10.0), B=12.0, n_lines=5, panel=5.0,
         q_deck=10e3, staged=True, lane_code="JTG_D60",
         lane_ys=(-3.0, 3.0), lane_impacts=(1.25, 1.25))
+
+
+def _staged_3d_boundary_model():
+    """两阶段三节点悬臂：阶段 2 解除基础临时支座并新增带 VALUE 的中间支座。"""
+    return ModelSpec3D(
+        title="3D阶段支座增减",
+        nodes=[Node3D(id=1, x=0.0, y=0.0, z=0.0),
+               Node3D(id=2, x=5.0, y=0.0, z=0.0),
+               Node3D(id=3, x=10.0, y=0.0, z=0.0)],
+        materials=[Material3D(id=1, E=3.0e10, dens=0.0)],
+        reals=[RealConst3D(id=1, A=0.25, IY=1.0, IZ=1.0, J=0.1,
+                           G=1.25e10, WT=1.0, WB=1.0, AW=0.2)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                  Element3D(id=2, etype=1, n1=2, n2=3)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6)),
+                    Boundary3D(node=3, dofs=(3, 3))],
+        stages=[
+            Stage3D(id=1, activate=[1], loads=[
+                NodalLoad3D(node=2, dof=3, value=-10e3)]),
+            Stage3D(id=2, activate=[2], loads=[
+                NodalLoad3D(node=3, dof=3, value=-20e3)],
+                removed_boundaries=[StageBoundary3D(node=3, dofs=(3, 3))],
+                added_boundaries=[StageBoundary3D(
+                    node=2, dofs=(3, 3), value=-0.001)]),
+        ],
+    )
 
 
 def _evolved_2d_model():
@@ -518,6 +547,66 @@ def group_validation() -> None:
                      A3.ActionCombination3DError, "单阶段"),
           str(info_temp3.get("base_temperature_effects")))
 
+    mb3 = _staged_3d_boundary_model()
+    info_mb3 = A3._validate_base_spec(mb3)
+    comp_mb3 = A3._completion_base_3d(mb3)
+    mb3_audit = info_mb3.get("base_stage_boundary_changes") or {}
+    comp_mb3_bounds = sorted(
+        (int(b.node), tuple(b.dofs), float(b.value), float(b.k))
+        for b in comp_mb3.boundaries)
+    bad_sb_rem = copy.deepcopy(mb3)
+    bad_sb_rem.stages[1].removed_boundaries = [StageBoundary3D(node=2, dofs=(3, 3))]
+    bad_sb_add = copy.deepcopy(mb3)
+    bad_sb_add.stages[1].added_boundaries = [StageBoundary3D(node=1, dofs=(3, 3))]
+    bad_sb_dup = copy.deepcopy(mb3)
+    bad_sb_dup.stages[1].added_boundaries = [
+        StageBoundary3D(node=2, dofs=(3, 3)),
+        StageBoundary3D(node=2, dofs=(3, 3))]
+    bad_sb_node = copy.deepcopy(mb3)
+    bad_sb_node.stages[1].added_boundaries = [StageBoundary3D(node=999, dofs=(3, 3))]
+    bad_sb_single = copy.deepcopy(mb3)
+    bad_sb_single.stages = [Stage3D(
+        id=1, activate=[1, 2],
+        added_boundaries=[StageBoundary3D(node=2, dofs=(3, 3))])]
+    mut_mb3 = copy.deepcopy(mb3)
+    mut_mb3.stages[1].removed_boundaries = [StageBoundary3D(node=2, dofs=(3, 3))]
+    errs_mb3, _ = validate_model_3d(mut_mb3)
+    mb3_dat = mb3.to_dat()
+    check("3D 多阶段支座增减计入 G 审计，成桥增量用最终约束且值归零，非法输入拒绝",
+          mb3_audit.get("enabled") is True
+          and mb3_audit.get("stage_ids") == [2]
+          and mb3_audit.get("changes") == [{
+              "stage": 2, "removed": [[3, 3]],
+              "added": [{"node": 2, "dof": 3, "value": -0.001}]}]
+          and mb3_audit.get("final_stage") == 2
+          and mb3_audit.get("final_removed") == [[3, 3]]
+          and mb3_audit.get("final_added") == [
+              {"node": 2, "dof": 3, "value": -0.001}]
+          and mb3_audit.get("base_boundary_dof_count") == 7
+          and mb3_audit.get("final_boundary_dof_count") == 7
+          and comp_mb3_bounds == [
+              (1, (1, 6), 0.0, 0.0), (2, (3, 3), 0.0, 0.0)]
+          and len(comp_mb3.stages) == 1
+          and comp_mb3.stages[0].activate == [1, 2]
+          and comp_mb3.stages[0].added_boundaries == []
+          and comp_mb3.stages[0].removed_boundaries == []
+          and mb3_dat.count("*STAGE_BOUNDARY") == 1
+          and mb3_dat.count("*STAGE_UNBOUNDARY") == 1
+          and "2 NODE=2 DOF=3 VALUE=-0.001" in mb3_dat
+          and "2 NODE=3 DOF=3" in mb3_dat
+          and raises(lambda: A3._validate_base_spec(bad_sb_rem),
+                     A3.ActionCombination3DError, "不存在于基础")
+          and raises(lambda: A3._validate_base_spec(bad_sb_add),
+                     A3.ActionCombination3DError, "已存在于基础")
+          and raises(lambda: A3._validate_base_spec(bad_sb_dup),
+                     A3.ActionCombination3DError, "重复新增")
+          and raises(lambda: A3._validate_base_spec(bad_sb_node),
+                     A3.ActionCombination3DError, "节点")
+          and raises(lambda: A3._validate_base_spec(bad_sb_single),
+                     A3.ActionCombination3DError, "单阶段")
+          and any("不存在于基础" in e for e in errs_mb3),
+          f"{mb3_audit} / comp={comp_mb3_bounds}")
+
     bad_3_time_plain = copy.deepcopy(model3)
     bad_3_time_plain.stages[1].time = 28.0
     check("3D 未配置龄期曲线时阶段 TIME 仍显式拒绝，配置曲线后同字段可接受",
@@ -737,6 +826,12 @@ def group_3d_fake() -> None:
     model_temp = copy.deepcopy(model)
     model_temp.stages[-1].temp_profiles = [TempProfile3D(
         elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
+    model_bound = _staged_3d_boundary_model()
+    act_bound = A3.LoadDeltaAction3D("P", (
+        A3.NodalLoadCase3D("P1", (
+            NodalLoad3D(node=3, dof=3, value=-500.0),)),))
+    rule_bound = CombinationRule(
+        "ULS", "3D阶段支座", 1.2, 1.0, {"P": 1.4}, "阶段支座测试")
     secs = _beam_sections_3d(model)
     node = min(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
     comp = A3.PermanentLoadComponent3D(
@@ -748,6 +843,7 @@ def group_3d_fake() -> None:
         permanent_coefficients={"G": (1.2, 1.0), "G_pav": (1.4, 1.0)})
     seen: list[tuple[int, int, int]] = []
     seen_temp: list[int] = []
+    seen_bounds: list[list[tuple[int, tuple[int, int], float]]] = []
 
     def fake_solve(sp, out_dir, stem, timeout):
         del out_dir, stem, timeout
@@ -756,6 +852,10 @@ def group_3d_fake() -> None:
         seen_temp.append(sum(
             len(getattr(st, "temp_profiles", []) or [])
             for st in (getattr(sp, "stages", []) or [])))
+        seen_bounds.append(sorted(
+            (int(b.node), tuple(int(x) for x in b.dofs),
+             float(getattr(b, "value", 0.0) or 0.0))
+            for b in (getattr(sp, "boundaries", []) or [])))
         if len(sp.stages) > 1:
             return {"final_beam": {
                 sec: {"N": 10.0, "Vy": 5.0, "Vz": 20.0, "T": 3.0,
@@ -810,6 +910,15 @@ def group_3d_fake() -> None:
             bundle_temp = A3.load_action_project_3d_bundle(proj_temp)
             run_temp = A3.run_action_project_3d(
                 proj_temp, Path(td) / "run_temp")
+            bound_start = len(seen_bounds)
+            res_bound = A3.solve_action_combinations_3d(
+                model_bound, [act_bound], [rule_bound], Path(td) / "bound")
+            bound_calls = seen_bounds[bound_start:]
+            proj_bound = A3.action_project_to_dict(
+                model_bound, [act_bound], [rule_bound])
+            bundle_bound = A3.load_action_project_3d_bundle(proj_bound)
+            run_bound = A3.run_action_project_3d(
+                proj_bound, Path(td) / "run_bound")
     finally:
         A3._solve_variant = orig
 
@@ -878,6 +987,29 @@ def group_3d_fake() -> None:
           and "阶段温度梯度" in temp_note
           and "组合侧不重算阶段温度" in temp_note,
           f"temp_calls={temp_calls}")
+    bound_note = ACR.action_combination_tables(res_bound)[
+        "action_states_table"]["note"]
+    bound_audit = res_bound.data.get("base_stage_boundary_changes") or {}
+    base_b3 = [(1, (1, 6), 0.0), (3, (3, 3), 0.0)]
+    final_b3 = [(1, (1, 6), 0.0), (2, (3, 3), 0.0)]
+    check("3D 阶段支座增减替身：永久模型保留原约束，变体用最终约束且值归零",
+          len(bound_calls) == 2 and bound_calls[0] == base_b3
+          and all(x == final_b3 for x in bound_calls[1:])
+          and bound_audit.get("enabled") is True
+          and bound_audit.get("final_removed") == [[3, 3]]
+          and bound_audit.get("final_added") == [
+              {"node": 2, "dof": 3, "value": -0.001}]
+          and len(bundle_bound.spec.stages[1].removed_boundaries) == 1
+          and len(bundle_bound.spec.stages[1].added_boundaries) == 1
+          and bundle_bound.spec.stages[1].removed_boundaries[0].node == 3
+          and bundle_bound.spec.stages[1].added_boundaries[0].node == 2
+          and run_bound.data.get("base_stage_boundary_changes") == bound_audit
+          and "阶段支座增减" in bound_note
+          and "解除 N3/DOF3" in bound_note
+          and "新增 N2/DOF3" in bound_note
+          and "约束值归零" in bound_note
+          and "组合侧不重演阶段支座变换" in bound_note,
+          f"bound_calls={bound_calls}")
 
     # 3D 车辆目标响应组合同口径：G 取阶段最终位移，车辆/静态增量在成桥零模型上求差。
     near = sorted(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)[:2]
@@ -1503,6 +1635,74 @@ def group_real_kernels() -> None:
                   and abs(res3_tg_rel.permanent_states[fixed_sec3][0].components["My"])
                   > 1.0,
                   f"rc={rc3_tg.get('release_count')} zc={zc3_tg.get('ok')}")
+
+            # 3D 多阶段支座增减进入永久 G；成桥增量沿用最终约束且约束值归零。
+            m3_sb = _staged_3d_boundary_model()
+            m3_sb_plain = copy.deepcopy(m3_sb)
+            for st_sb in m3_sb_plain.stages:
+                st_sb.added_boundaries = []
+                st_sb.removed_boundaries = []
+            r3_sb_plain = fem_eigen_3d.solve_3d(
+                m3_sb_plain, tmp / "t3sbplain", "t3sbplain.dat")
+            r3_sb = fem_eigen_3d.solve_3d(
+                m3_sb, tmp / "t3sb", "t3sb.dat")
+            sup_diff3 = max(
+                abs(r3_sb["final_beam"][s][c]
+                    - r3_sb_plain["final_beam"][s][c])
+                for s in r3_sb["final_beam"] for c in comps3)
+            act_sb3 = A3.LoadDeltaAction3D("P", (
+                A3.NodalLoadCase3D("P1", (
+                    NodalLoad3D(node=3, dof=3, value=-5e3),)),))
+            rule_sb3 = CombinationRule(
+                "ULS", "3D阶段支座", 1.2, 1.0, {"P": 1.4}, "阶段支座真跑")
+            res_sb3 = A3.solve_action_combinations_3d(
+                m3_sb, [act_sb3], [rule_sb3], tmp / "combo_sb3")
+            comp_sb3 = A3._completion_base_3d(m3_sb)
+            r3_sb_zero = fem_eigen_3d.solve_3d(
+                comp_sb3, tmp / "t3sbzero", "t3sbzero.dat")
+            comp_sb3_var = copy.deepcopy(comp_sb3)
+            A3._add_nodal_loads(comp_sb3_var, act_sb3.cases[0].nodal_loads)
+            r3_sb_inc = fem_eigen_3d.solve_3d(
+                comp_sb3_var, tmp / "t3sbinc", "t3sbinc.dat")
+            g3_sb_ok = all(
+                close(res_sb3.permanent_states[s][0].components[c],
+                      r3_sb["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_sb3.permanent_states for c in comps3)
+            p3_sb_ok = all(
+                close(res_sb3.action_states["P"][s][0].components[c],
+                      r3_sb_inc["final_beam"][s][c]
+                      - r3_sb_zero["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_sb3.permanent_states for c in comps3)
+            env3_sb_ok = all(
+                close(env.max_values[c],
+                      max(1.2 * r3_sb["final_beam"][s][c],
+                          1.0 * r3_sb["final_beam"][s][c])
+                      + 1.4 * (r3_sb_inc["final_beam"][s][c]
+                               - r3_sb_zero["final_beam"][s][c]), 1e-5, 5e-2)
+                and close(env.min_values[c],
+                          min(1.2 * r3_sb["final_beam"][s][c],
+                              1.0 * r3_sb["final_beam"][s][c])
+                          + 1.4 * (r3_sb_inc["final_beam"][s][c]
+                                   - r3_sb_zero["final_beam"][s][c]), 1e-5, 5e-2)
+                for s in res_sb3.envelopes for c in comps3
+                for env in [res_sb3.envelopes[s]["ULS"]])
+            sb_audit3 = res_sb3.data.get("base_stage_boundary_changes") or {}
+            comp_sb3_bounds = sorted(
+                (int(b.node), tuple(b.dofs), float(b.value))
+                for b in comp_sb3.boundaries)
+            check("真实 3D 多阶段支座增减进入永久 G，成桥增量用最终约束且值归零",
+                  sb_audit3.get("enabled") is True
+                  and sb_audit3.get("final_removed") == [[3, 3]]
+                  and sb_audit3.get("final_added") == [
+                      {"node": 2, "dof": 3, "value": -0.001}]
+                  and sup_diff3 > 1e-2 and g3_sb_ok and p3_sb_ok and env3_sb_ok
+                  and comp_sb3_bounds == [
+                      (1, (1, 6), 0.0), (2, (3, 3), 0.0)]
+                  and "阶段支座增减" in ACR.action_combination_tables(res_sb3)[
+                      "action_states_table"]["note"]
+                  and "约束值归零" in ACR.action_combination_tables(res_sb3)[
+                      "action_states_table"]["note"],
+                  f"sup_diff={sup_diff3:.3g} bounds={comp_sb3_bounds}")
 
             # 3D 模型龄期徐变曲线（PHI0 + TIME）真实核：与逐阶段手写 DPHI 对拍。
             m3_age = build_box_grillage_3d(

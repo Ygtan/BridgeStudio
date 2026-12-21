@@ -6634,3 +6634,58 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      VALUE 只计入永久 G，成桥增量中约束值归零；不含 3D 阶段支座增减、非线性、
      钢束—混凝土协同、承载力/裂缝验算或 Midas 逐值对拍，报告只消费已算结果、
      不自动给出合格判定。
+
+165. **【阶段 2 第八十七批：3D 阶段支座增减进入正装求解与命名作用组合永久基准 G（2026-12-21）】**
+
+     第 86 批已让 2D 阶段支座增减进入命名作用组合永久 G，但 3D 阶段支座
+     增减（`Stage3D.added_boundaries` / `removed_boundaries`，对应
+     `*STAGE_BOUNDARY` / `*STAGE_UNBOUNDARY`）尚未实现：FEM-Eigen 3D 求解器
+     没有阶段局部约束集合，BridgeStudio `Stage3D`、`.dat` 导出与命名组合
+     校验也均无此入口。本批补齐 3D 阶段支座增减的完整链路，覆盖支架、临时
+     支墩、落架与体系转换。
+
+     FEM-Eigen：`fem_3d.hpp` 的 `Stage3D` 新增 `addedConstraints` /
+     `removedConstraints`，新增 `stageConstraints3D()` 从基础约束移除本阶段
+     解除项并追加本阶段新增项；`solveModel3DStages()` 每阶段使用本阶段局部
+     约束，`finalStageModel3D()` 使用最终阶段约束且约束值归零。`readModel3D()`
+     解析 `*STAGE_BOUNDARY <阶段> NODE=<节点> DOF=<单值或 a-b> [VALUE=<强制位移>]`
+     与 `*STAGE_UNBOUNDARY <阶段> NODE=<节点> DOF=<单值或 a-b>`，读入后校验
+     节点存在、DOF 范围（BEAM7 1~7，其余 1~6）、同阶段无重复、解除项须命中
+     基础 `*BOUNDARY`、新增项不得与未解除的基础约束冲突，同阶段允许先解除
+     再新增。`fem_3d_nl.hpp` 非线性正装同样改用 `stageConstraints3D()`；
+     线性/非线性 3D 倒拆显式拒绝阶段支座增减。`test_3d.cpp` 新增
+     `test3DStageBoundaryChanges()` 9 项，`test_3d_nl.cpp` 新增
+     `testNonlinearStageBoundary()` 2 项。
+
+     BridgeStudio：`model_spec_3d.py` 新增 `StageBoundary3D` 与
+     `Stage3D.added_boundaries/removed_boundaries`，Pydantic 与
+     `validate_model_3d()` 双通道校验；`to_dat()` 输出 `*STAGE_BOUNDARY` /
+     `*STAGE_UNBOUNDARY`（仅非零 VALUE 写 VALUE=），默认空表不输出、既有
+     `.dat` 逐位不变。`action_combinations_3d.py` 新增 `_boundary_dofs_3d()` /
+     `_base_boundary_dofs_3d()` / `_final_boundaries_3d()`；`_validate_base_spec()`
+     对 3D 单阶段继续拒绝阶段支座增减，多阶段接纳并按内核阶段局部语义校验，
+     写 `base_stage_boundary_changes` 审计（stage_ids、changes、final_stage、
+     final_removed、final_added、base_boundary_dof_count、
+     final_boundary_dof_count）；`_completion_base_3d()` 仅把最终阶段增减应用
+     到基础约束并归零约束值，前序阶段临时支座不累计带入成桥增量模型。
+     `action_combination_report.py` 与 `ui_action_combinations.py` 说明同步，
+     `cases/verify_3d_key_parity.py` 映射新段，键位守卫 45/45。
+
+     验证：FEM-Eigen `test_3d` **242/242**、`test_3d_nl` **132/132**；
+     BridgeStudio `cases/verify_staged_action_combinations.py` 本机 **58/58** /
+     无内核 CI **40/40**（新增 3D 非法支座增减负例、审计与最终约束替身检查、
+     真实 3D 阶段支座增减：G 与无变换模型最大分量差约 `3.55e6`，G/增量/包络
+     逐分量对拍）；`cases/verify_action_combinations_3d.py` **37/37**、
+     `cases/verify_action_combination_report_3d.py` **16/16**、
+     `cases/verify_action_combination_report.py` **16/16**、
+     `cases/verify_action_combination_ui.py` **22/22**、
+     `cases/verify_3d_key_parity.py` **45/45**、`verify_grillage_3d.py` **13/13**、
+     `verify_model_doc.py` **56/56**、`cases/verify_3d_contract_gaps.py` **50/50**、
+     `verify_capability_matrix.py` **431/431**、`cases/verify_midas_feature_gap.py`
+     **60/60**。
+
+     边界：3D 阶段新增支座仅本阶段有效；落架阶段解除临时支墩应把临时支墩
+     写入基础 boundaries，再在落架阶段用 removed_boundaries 解除；最终阶段
+     新增约束 VALUE 只计入永久 G，成桥增量中约束值归零；3D 单阶段阶段支座
+     增减/阶段温度与顶层温度仍拒绝；3D 倒拆不含阶段支座变换；不含 Midas 逐值
+     对拍、钢束—混凝土协同、承载力/裂缝验算或自动合格判定，报告只消费已算结果。
