@@ -6510,3 +6510,41 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      时优先于 JTG 阶段收缩增量且只施加一次，`creep_phi` 可与龄期曲线叠加；
      仍不含 K0 耦合、非线性 3D 组合、钢束—混凝土逐阶段协同、规范承载力/裂缝
      验算或 Midas 逐值对拍，报告只消费已算结果、不自动给出合格判定。
+
+162. **【阶段 2 第八十四批：2D 梁桥施工阶段龄期徐变/收缩前处理与工作台入口（2026-12-21）】**
+
+     第 81 批已让 2D 阶段时变进入命名作用组合，但 `build_beam_bridge()` 仍只
+     支持旧 JTG `creep_rh/fcm/t0/t_end` 参数，`ModelDoc` 的 `beam_bridge` 没有
+     徐变/收缩控件，无法从工作台或工程 JSON 直接配置阶段龄期曲线。本批补齐
+     2D 前处理入口，并与 3D 使用同一严格龄期参数解析。
+
+     `bridge_spec.py::build_beam_bridge()` 新增 `age_creep`（复用
+     `parse_age_creep_params_3d()` 的严格 JSON/对象模式：`PHI0` 解析曲线或
+     `JTG RH/H/FCM` 曲线）与 `creep_t_end`；启用时要求 `creep_t_end > t0`、
+     与旧 `creep_rh/creep_h/creep_fcm/shrinkage_ts` 互斥，并与显式非默认
+     `creep_t0` 一致。非逐跨施工自动生成加载/读数两阶段；逐跨施工自动为各
+     阶段写 `TIME=t0+i×7` 并在需要时追加最终读数阶段；生命周期追加阶段须在
+     entry 提供正 `time`，构建器挂接后复核全部阶段 TIME>0 且不倒退。PHI0/JTG
+     参数字段写回 `BridgeSpec`（JTG 未给 `creep_h` 时沿用截面外轮廓理论厚度），
+     默认不写 `*CREEP_MODEL`/`TIME`，既有 `.dat` 逐位不变。
+
+     `ModelDoc.DEFAULTS/FIELDS["beam_bridge"]` 新增 `creep_t_end` 数值控件与
+     `age_creep_json` extra 文本控件（默认空），`_build_beam_bridge()` 透传；
+     `_bridge_param_checks()` 提供坏 JSON、缺读数龄期、旧参数混用、生命周期
+     追加阶段缺 time 等中文错误；工程 JSON 往返保留全部参数并重建逐位一致
+     `.dat`。
+
+     验证：新增 `cases/verify_stage_creep_2d.py` 本机 **11/11** / 无内核 CI
+     **9/9**（默认零污染、PHI0/JTG 自动三阶段、非逐跨两阶段、旧参数混用/缺
+     读数龄期/冲突 t0/生命周期缺 time 拒绝、ModelDoc 控件/校验/工程往返、真实
+     2D PHI0/JTG 位移变化及 PHI0 命名组合 G/增量对拍）；
+     `verify_capability_matrix.py` **431/431**（`beam_bridge` §3 更新为 22/23/0、
+     新增 2D 龄期前处理能力行）、`verify_model_doc.py` 56/56、
+     `cases/verify_workbench_ui.py` 83/83、`cases/verify_optin_reachability.py`
+     155/155、`verify_stage_tension_2d.py` 80/80、
+     `verify_prestress_loss_2d.py` 358/358、`verify_report_2d.py` 151/151、
+     `cases/verify_stage_prestress_lifecycle.py` 111/111 保持通过。
+
+     边界：2D 本批不自动生成阶段级 `StageShrinkageDef`，JTG 收缩按模型龄期
+     曲线由内核计算；不含 K0 耦合、非线性 3D 组合、真实钢束协同、规范承载力/
+     裂缝验算或 Midas 逐值对拍，报告只消费已算结果、不自动给出合格判定。

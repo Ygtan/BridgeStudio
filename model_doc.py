@@ -314,6 +314,8 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # 阶段束放张/重新激活 JSON（默认空=不启用，.dat 零污染）：
         # [{"stage":4,"release":[[1,1]]},{"stage":5,"reactivate":[[1,1]]}]
         "stage_lifecycle_json": "",
+        # 2D 阶段龄期徐变/收缩：最终读数龄期 d；默认 0 零污染。
+        "creep_t_end": 0.0,
         "lane": False,            # JTG D60 车道活载 + 影响线最不利布载包络
     },
     # ---- 三维：参数名沿用建造器（sp1/sp2 而不是 span/n_spans）----
@@ -727,6 +729,22 @@ FIELDS: dict[str, list[list[Field]]] = {
                      "time 可给追加阶段或原 TIME=0 阶段设置龄期。需逐跨施工且张拉力>0；"
                      "留空不写 PRESTRESS_OFF/ON。可与曲线钢束线形、STAGEEVOL=1 同用，"
                      "STAGEEVOL 时全部阶段须 TIME>0 且不倒退。"},
+        ],
+        [
+            {"key": "age_creep_json",
+             "label": "阶段龄期徐变/收缩 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "help": "严格 JSON。解析曲线：{\"mode\":\"PHI0\",\"creep_phi0\":2.0,"
+                     "\"creep_t0\":7,\"creep_beta_h\":700,\"creep_power\":0.3}；"
+                     "JTG 曲线：{\"mode\":\"JTG\",\"creep_rh\":55,\"creep_h\":200,"
+                     "\"creep_fcm\":40,\"creep_t0\":7,\"shrinkage_ts\":7}。"
+                     "启用时必须填最终读数龄期 creep_t_end > t0；非逐跨施工自动生成"
+                     "加载/读数两阶段，逐跨施工自动补齐阶段 TIME 并追加最终读数阶段；"
+                     "留空不写 *CREEP_MODEL，既有 .dat 逐位不变。"},
+            {"key": "creep_t_end",
+             "label": "最终读数龄期 t_end (d，仅龄期曲线需要)",
+             "type": "float", "min": 0.0, "max": 100000.0, "step": 1.0,
+             "help": "填了 age_creep_json 时必须 > JSON 中的 t0；留 0 表示不启用读数阶段。"},
         ],
     ],
     "grillage3d": [
@@ -2044,6 +2062,7 @@ class ModelDoc:
         lifecycle = parse_stage_lifecycle(
             str(p.get("stage_lifecycle_json") or ""))
         raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
+        raw_age_creep = str(p.get("age_creep_json") or "").strip()
         return build_beam_bridge(
             span=float(p["span"]), n_spans=int(p["n_spans"]),
             shape=p.get("shape", "box"), h=float(p["h"]), b=float(p["b"]),
@@ -2072,6 +2091,7 @@ class ModelDoc:
             creep_t0=float(p.get("creep_t0") or 7.0),
             creep_t_end=float(p.get("creep_t_end") or 0.0),
             shrinkage_ts=float(p.get("shrinkage_ts") or 0.0),
+            age_creep=(raw_age_creep or None),
             stage_lifecycle=lifecycle,
         )
 
@@ -3146,6 +3166,54 @@ class ModelDoc:
                                     errs.append(
                                         f"曲线钢束线形最大偏心 |e|={max_e:g} m "
                                         f"超出截面半高 {h / 2:g} m")
+            raw_age = str(p.get("age_creep_json") or "").strip()
+            if raw_age:
+                from grillage_3d import parse_age_creep_params_3d
+
+                try:
+                    age = parse_age_creep_params_3d(raw_age)
+                except ValueError as exc:
+                    errs.append(str(exc))
+                else:
+                    t0 = float(age["creep_t0"])
+                    try:
+                        t_end = float(p.get("creep_t_end") or 0.0)
+                    except (TypeError, ValueError):
+                        t_end = float("nan")
+                        errs.append("最终读数龄期 creep_t_end 必须为有限数值")
+                    if not math.isfinite(t_end) or t_end <= t0:
+                        errs.append(
+                            "启用 2D 龄期徐变曲线必须填写最终读数龄期 "
+                            f"creep_t_end > t0={t0:g} d")
+                    if any(abs(float(p.get(k) or 0.0)) > 0.0
+                           for k in ("creep_rh", "creep_h", "creep_fcm",
+                                     "shrinkage_ts")):
+                        errs.append(
+                            "age_creep_json 与旧 creep_rh/creep_h/creep_fcm/"
+                            "shrinkage_ts 参数只能取一")
+                    if raw_life:
+                        try:
+                            life_entries = parse_stage_lifecycle(raw_life)
+                        except StageLifecycleError:
+                            life_entries = []
+                        ns = int(p.get("n_spans") or 1)
+                        if p.get("staged") and ns > 1:
+                            n_base = ns + (
+                                1 if float(p.get("q2_kN") or 0.0) > 0.0 else 0)
+                            base_times = [t0 + i * 7.0 for i in range(n_base)]
+                            if base_times[-1] + 1e-9 < t_end:
+                                base_times.append(t_end)
+                        else:
+                            base_times = [t0, t_end]
+                        missing_time = any(
+                            int(e["stage"]) > len(base_times)
+                            and ("time" not in e
+                                 or float(e.get("time") or 0.0) <= 0.0)
+                            for e in life_entries)
+                        if missing_time:
+                            errs.append(
+                                "启用 2D 龄期徐变曲线时生命周期追加阶段须在 JSON "
+                                "entry 中给正 time")
         return errs
 
     # ------------------------------------------------------------ 契约

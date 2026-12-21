@@ -2360,6 +2360,7 @@ def build_beam_bridge(
     creep_t0: float = 7.0,
     creep_t_end: float = 0.0,
     shrinkage_ts: float = 0.0,
+    age_creep: Any = None,
     stage_tension_F: float = 0.0,
     # opt-in 逐跨归一化曲线线形（与 3D 同名参数同格式；e/sag 相对形心向上为正）
     stage_tension_profile: Any = None,
@@ -2393,7 +2394,52 @@ def build_beam_bridge(
     与理论龄期状态，但不施加结构预应力，重新激活按当前龄期有效力恢复。
     同样支持与 ``stage_tension_profile`` 同用：放张/重新激活沿用同一组逐节点
     PROFILE 等效荷载（精确反向 / 恢复），不再限于旧 E1/E2/F 线形。
+    ``age_creep`` 为 opt-in 阶段龄期徐变/收缩配置（JSON 或对象，格式与 3D 的
+    ``parse_age_creep_params_3d`` 相同：``PHI0`` 解析曲线或 ``JTG`` 规范曲线）；
+    启用时必须给 ``creep_t_end > creep_t0``，非逐跨施工会自动生成加载/读数
+    两阶段，逐跨施工会自动补齐阶段 ``TIME`` 并追加最终读数阶段；生命周期追加
+    阶段须在 entry 中给正龄期。默认 None 时不改变既有 JTG/弹性输出。
     """
+    from grillage_3d import parse_age_creep_params_3d
+
+    age_params = parse_age_creep_params_3d(age_creep)
+    age_mode = str(age_params.get("mode") or "")
+    try:
+        creep_t_end = float(creep_t_end)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("creep_t_end 必须为有限数值") from exc
+    if not math.isfinite(creep_t_end) or creep_t_end < 0.0:
+        raise ValueError("creep_t_end 必须为非负有限数")
+    eff_rh, eff_h, eff_fcm = creep_rh, creep_h, creep_fcm
+    eff_t0, eff_ts = creep_t0, shrinkage_ts
+    eff_phi0, eff_beta_h, eff_power = 0.0, 0.0, 0.0
+    if age_mode:
+        if any(abs(float(v or 0.0)) > 0.0
+               for v in (creep_rh, creep_h, creep_fcm, shrinkage_ts)):
+            raise ValueError(
+                "age_creep 与 creep_rh/creep_h/creep_fcm/shrinkage_ts "
+                "旧参数只能取一")
+        age_t0 = float(age_params["creep_t0"])
+        if abs(float(creep_t0) - 7.0) > 1e-12 and abs(
+                float(creep_t0) - age_t0) > 1e-12:
+            raise ValueError(
+                f"creep_t0={creep_t0:g} 与 age_creep.creep_t0={age_t0:g} 不一致")
+        if creep_t_end <= age_t0:
+            raise ValueError(
+                "启用 2D 阶段龄期徐变曲线必须给 creep_t_end > t0"
+                f"（当前 t0={age_t0:g} d）")
+        eff_t0 = age_t0
+        if age_mode == "PHI0":
+            eff_phi0 = float(age_params["creep_phi0"])
+            eff_beta_h = float(age_params["creep_beta_h"])
+            eff_power = float(age_params["creep_power"])
+            eff_rh = eff_h = eff_fcm = 0.0
+            eff_ts = 0.0
+        else:
+            eff_rh = float(age_params["creep_rh"])
+            eff_h = float(age_params["creep_h"])
+            eff_fcm = float(age_params["creep_fcm"])
+            eff_ts = float(age_params["shrinkage_ts"])
     if not math.isfinite(stage_tension_Ap_mm2) or stage_tension_Ap_mm2 < 0.0:
         raise ValueError("stage_tension_Ap_mm2 必须为非负有限数")
     if not math.isfinite(stage_tension_Ep_GPa) or stage_tension_Ep_GPa <= 0.0:
@@ -2514,10 +2560,11 @@ def build_beam_bridge(
 
     # 写了湿度和计算龄期才把加载与读数拆成两个阶段。理论厚度可以手写，
     # 没写就用截面外轮廓的 h=2A/u。静定梁位移约放大到 1+χφ（χ=0.8）。
-    if (creep_rh > 0.0 and creep_fcm > 0.0 and creep_t_end > creep_t0):
+    if age_mode or (eff_rh > 0.0 and eff_fcm > 0.0
+                    and creep_t_end > eff_t0):
         if not stages:
             seg = list(range(1, n_elem + 1))
-            first = Stage2D(id=1, activate=seg, time=creep_t0)
+            first = Stage2D(id=1, activate=seg, time=eff_t0)
             if udl_kN:
                 first.elem_loads.append(StageElemLoadDef(
                     elems=seg, q1=-abs(udl_kN) * 1000.0, q2=-abs(udl_kN) * 1000.0))
@@ -2530,7 +2577,7 @@ def build_beam_bridge(
         else:
             for i, s in enumerate(stages):
                 if not s.time:
-                    s.time = creep_t0 + i * 7.0
+                    s.time = eff_t0 + i * 7.0
             if stages[-1].time + 1e-9 < creep_t_end:
                 stages.append(Stage2D(id=stages[-1].id + 1, time=creep_t_end))
 
@@ -2545,13 +2592,22 @@ def build_beam_bridge(
                 "阶段预应力生命周期需要先设置 stage_tension_kN > 0 生成阶段束")
         apply_stage_lifecycle(stages, _lifecycle_entries,
                               lambda sid: Stage2D(id=sid))
+    if age_mode:
+        stage_ts = [float(getattr(s, "time", 0.0) or 0.0) for s in stages]
+        if any(t <= 0.0 for t in stage_ts):
+            raise ValueError(
+                "启用 2D 龄期徐变曲线时每个施工阶段 TIME 必须 >0"
+                "（生命周期追加阶段请在 JSON entry 中用 time 给出）")
+        if any(stage_ts[k] < stage_ts[k - 1] - 1e-12
+               for k in range(1, len(stage_ts))):
+            raise ValueError("启用 2D 龄期徐变曲线时施工阶段 TIME 不能倒退")
 
     lanes: list[Lane2D] = []
     if lane:
         lanes.append(Lane2D(nodes=[n.id for n in nodes]))
 
     beam_type = _elem_type_from_section(1, ElemKind.BEAM, shape, h, b, tw, tf)
-    if creep_rh > 0.0 and creep_fcm > 0.0 and creep_h <= 0.0:
+    if eff_rh > 0.0 and eff_fcm > 0.0 and eff_h <= 0.0:
         from model_doc import closed_contour_perimeter_m, theoretical_thickness_mm
         beam_type.h_th_mm = theoretical_thickness_mm(
             beam_type.A, closed_contour_perimeter_m(b, h))
@@ -2563,8 +2619,9 @@ def build_beam_bridge(
         boundaries=boundaries,
         nodal_loads=nloads, elem_loads=loads,
         stages=stages, lanes=lanes,
-        creep_rh=creep_rh, creep_h=creep_h, creep_fcm=creep_fcm, creep_t0=creep_t0,
-        shrinkage_ts=shrinkage_ts,
+        creep_rh=eff_rh, creep_h=eff_h, creep_fcm=eff_fcm, creep_t0=eff_t0,
+        shrinkage_ts=eff_ts,
+        creep_phi0=eff_phi0, creep_beta_h=eff_beta_h, creep_power=eff_power,
         gravity=gravity,
         note=f"跨度{span}m 跨数{n_spans} {shape} 截面 h={h}m b={b}m UDL={udl_kN}kN/m",
     )
