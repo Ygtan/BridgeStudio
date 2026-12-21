@@ -197,12 +197,12 @@ def render_panel(doc: Any, dimension: str, *, state_prefix: str) -> None:
             "重新激活、STAGEEVOL 龄期演化、2D 阶段徐变/收缩或模型龄期曲线，"
             "以及 3D creep_phi/creep_chi/shrinkage_ecs、模型龄期曲线（creep_phi0 "
             "或 JTG RH/FCM + 理论厚度，全阶段 TIME>0）与阶段 creep_dphi；"
-            "2D 阶段模型与 3D 多阶段的阶段温度梯度、2D/3D 多阶段阶段支座增减、2D/3D 多阶段阶段卸荷、2D/3D 多阶段阶段节点荷载、2D/3D 多阶段阶段单元分布荷载与 3D 多阶段阶段重力/自重也计入 G；"
+            "2D 阶段模型与 3D 多阶段的阶段温度梯度、3D 多阶段的阶段均匀/线性温度（*STAGE_TEMPERATURE/*STAGE_ELEMENT_TEMPERATURE）、2D/3D 多阶段阶段支座增减、2D/3D 多阶段阶段卸荷、2D/3D 多阶段阶段节点荷载、2D/3D 多阶段阶段单元分布荷载与 3D 多阶段阶段重力/自重也计入 G；"
             "可变温度作用与其余"
             "可变作用在清除阶段温度与时变参数后的成桥弹性结构上增量求解，"
             "组合侧不重演时变、阶段温度、阶段卸荷、阶段荷载或阶段重力/自重，2D/3D 阶段支座变换后的成桥增量沿用最终"
             "约束且约束值归零）；"
-            "2D 单阶段阶段卸荷、3D 单阶段阶段温度/阶段支座增减/卸荷/阶段单元分布荷载/阶段重力自重、索张拉、CE 覆盖、K0 等不满足时中文拒绝，"
+            "2D 单阶段阶段卸荷、3D 单阶段阶段温度（含均匀/线性温度）/阶段支座增减/卸荷/阶段单元分布荷载/阶段重力自重、索张拉、CE 覆盖、K0 等不满足时中文拒绝，"
             "不静默改用恒载组合。")
         if k_payload not in st.session_state:
             st.session_state[k_payload] = default_payload_text(doc.model, dim)

@@ -940,6 +940,20 @@ FIELDS: dict[str, list[list[Field]]] = {
                      "\"value\":12000}]；elems 为 'ALL' 或本阶段已激活单元数组，rule 取 "
                      "RHO(kg/m^3) 或 MASS(kg/m)，本阶段增量叠加（可做二期铺装），需有本阶段"
                      "或更早阶段的非零 *STAGE_GRAVITY；留空不写 *STAGE_SELF_WEIGHT。"},
+            {"key": "stage_temperature_json",
+             "label": "阶段均匀温度 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "严格 JSON 数组，例 [{\"stage\":1,\"dt\":15}]（℃）；按本阶段"
+                     "已激活单元增量施加、不跨阶段继承。启用时若梁实常数 ALPHA/H 为 0 "
+                     "自动补 ALPHA=1e-5、H=h；留空不写 *STAGE_TEMPERATURE，.dat 逐位不变。"},
+            {"key": "stage_element_temperatures_json",
+             "label": "阶段逐单元温度 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "严格 JSON 数组，例 [{\"stage\":2,\"elems\":[1,2],\"kind\":\"GRADIENT\","
+                     "\"dt\":10}]（℃）；kind 取 UNIFORM/GRADIENT，GRADIENT 仅 BEAM 且需 H；"
+                     "elems 必须为本阶段已激活梁格 BEAM；留空不写 *STAGE_ELEMENT_TEMPERATURE。"},
         ],
     ],
     "cable_stayed": [
@@ -2176,6 +2190,9 @@ class ModelDoc:
         raw_elem_loads = str(p.get("stage_elem_loads_json") or "").strip()
         raw_gravity = str(p.get("stage_gravity_json") or "").strip()
         raw_self_weights = str(p.get("stage_self_weights_json") or "").strip()
+        raw_temperature = str(p.get("stage_temperature_json") or "").strip()
+        raw_element_temperatures = str(
+            p.get("stage_element_temperatures_json") or "").strip()
         creep_chi_raw = p.get("creep_chi")
         creep_chi = 0.8 if creep_chi_raw is None else float(creep_chi_raw)
         return build_box_grillage_3d(
@@ -2214,6 +2231,8 @@ class ModelDoc:
             stage_elem_loads=(raw_elem_loads or None),
             stage_gravity=(raw_gravity or None),
             stage_self_weights=(raw_self_weights or None),
+            stage_temperature=(raw_temperature or None),
+            stage_element_temperatures=(raw_element_temperatures or None),
         )
 
     def _build_cable_stayed(self):
@@ -2567,6 +2586,9 @@ class ModelDoc:
             if early:
                 return early
             early = self._grillage3d_gravity_checks()
+            if early:
+                return early
+            early = self._grillage3d_temperature_checks()
             if early:
                 return early
         # 分项损失 JSON 先给中文诊断：等建造器抛出来，界面只会看到一句
@@ -3245,6 +3267,43 @@ class ModelDoc:
                 errs.append(
                     f"阶段 {sid} 的自重需要在本阶段或更早阶段给出非零阶段重力")
         return errs
+
+    def _grillage3d_temperature_checks(self) -> list[str]:
+        """3D 梁格阶段均匀/逐单元温度 JSON 的界面先验校验（建造器再复核）。"""
+        p = self.params
+        raw_t = str(p.get("stage_temperature_json") or "").strip()
+        raw_et = str(p.get("stage_element_temperatures_json") or "").strip()
+        if not raw_t and not raw_et:
+            return []
+        from model_spec_3d import (parse_stage_element_temperatures_3d,
+                                   parse_stage_temperatures_3d)
+
+        try:
+            t_entries = parse_stage_temperatures_3d(raw_t) if raw_t else []
+        except ValueError as exc:
+            return [str(exc)]
+        try:
+            et_entries = (parse_stage_element_temperatures_3d(raw_et)
+                          if raw_et else [])
+        except ValueError as exc:
+            return [str(exc)]
+        if not p.get("staged"):
+            return ["填写 3D 梁格阶段温度 JSON 需要开启「逐跨施工（3 阶段）」"]
+        max_stage = 3
+        raw_life = str(p.get("stage_lifecycle_json") or "").strip()
+        if raw_life:
+            try:
+                life = parse_stage_lifecycle(raw_life)
+            except StageLifecycleError:
+                life = []
+            if life:
+                max_stage = max(max_stage, max(int(e["stage"]) for e in life))
+        bad_stage = sorted({sid for sid, _ in list(t_entries) + list(et_entries)
+                            if sid > max_stage})
+        if bad_stage:
+            return [f"3D 阶段温度引用了不存在的施工阶段 {bad_stage}"
+                    f"（当前可用阶段 1~{max_stage}）"]
+        return []
 
     def _bridge_param_checks(self) -> list[str]:
         """桥型的参数量级检查。

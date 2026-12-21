@@ -53,14 +53,17 @@ from model_spec_3d import (
     RebarSpec3D,
     Stage3D,
     StageElemLoad3D,
+    StageElemTemp3D,
     StageGravity3D,
     StageSelfWeight3D,
     StageUnload3D,
     TempSectionPoint3D,
     parse_release_3d_spec,
     parse_stage_elem_loads_3d,
+    parse_stage_element_temperatures_3d,
     parse_stage_gravities_3d,
     parse_stage_self_weights_3d,
+    parse_stage_temperatures_3d,
     parse_stage_unloads_3d,
 )
 
@@ -278,6 +281,8 @@ def build_box_grillage_3d(
     stage_elem_loads: Any = None,        # 阶段单元分布荷载 JSON/列表（opt-in，线性阶段）
     stage_gravity: Any = None,           # 阶段重力 JSON/列表（opt-in，线性阶段）
     stage_self_weights: Any = None,      # 阶段增量显式自重 JSON/列表（opt-in，线性阶段）
+    stage_temperature: Any = None,       # 阶段均匀温度增量 JSON/列表（opt-in，线性阶段）
+    stage_element_temperatures: Any = None,  # 阶段逐单元温度增量 JSON/列表（opt-in，线性阶段）
 ) -> ModelSpec3D:
     """生成三跨连续箱梁空间梁格模型。
 
@@ -340,6 +345,14 @@ def build_box_grillage_3d(
       要求已有本阶段或更早阶段的非零阶段重力，单元必须在本阶段已激活；显式
       规则每次声明增量叠加（可用于二期铺装等），默认 None 不写
       ``*STAGE_GRAVITY``/``*STAGE_SELF_WEIGHT``，既有 ``.dat`` 逐位不变。
+    * ``stage_temperature`` 为 opt-in 阶段均匀温度增量配置，每项
+      ``{"stage": 1, "dt": 15}``（℃），按本阶段已激活单元增量施加、不跨阶段
+      继承；``stage_element_temperatures`` 为逐单元温度增量配置，每项
+      ``{"stage": 2, "elems": [1,2], "kind": "GRADIENT", "dt": 10}``，
+      ``GRADIENT`` 仅 BEAM 且需梁高 H；两者均要求至少两个阶段、引用单元在本阶段
+      已激活。启用时若 BEAM 实常数 ALPHA/H 为 0，自动补写 ALPHA=1e-5、H=h
+      （不覆盖已有非零值），避免温度等效荷载静默为零；默认 None 不写
+      ``*STAGE_TEMPERATURE``/``*STAGE_ELEMENT_TEMPERATURE``，既有 ``.dat`` 逐位不变。
     * ``releases`` 为 opt-in 三维梁端释放（``Release3D`` 数组/dict/JSON）；
       默认 None 不写 ``*RELEASE``，既有 ``.dat`` 逐位不变。仅 BEAM 线性静力/
       线性阶段；模态/屈曲通过 ``CᵀFC`` 释放凝聚支持。释放模型可使用
@@ -839,6 +852,46 @@ def build_box_grillage_3d(
                     raise ValueError(
                         f"阶段 {sid} 的自重需要在本阶段或更早阶段给出非零阶段重力")
                 st.self_weights.append(sw)
+
+    # 阶段均匀/逐单元温度增量（opt-in，3D 线性阶段）：与 *STAGE_TEMP_PROFILE
+    # 同口径，本阶段增量施加到当前已激活单元，不跨阶段继承。默认空不写新段。
+    stage_temp_entries = parse_stage_temperatures_3d(stage_temperature)
+    stage_elem_temp_entries = parse_stage_element_temperatures_3d(
+        stage_element_temperatures)
+    if stage_temp_entries or stage_elem_temp_entries:
+        if not staged or len(stages) < 2:
+            raise ValueError(
+                "3D 梁格阶段温度需要至少两个施工阶段（请开启逐跨施工三阶段序列）")
+        for sid, dt_val in stage_temp_entries:
+            target = stage_by_id.get(sid)
+            if target is None:
+                raise ValueError(
+                    f"阶段均匀温度引用了不存在的施工阶段 {sid}"
+                    f"（当前阶段号：{sorted(stage_by_id)}）")
+            if target.uniform_temperature is not None:
+                raise ValueError(f"阶段 {sid} 重复定义均匀温度")
+            target.uniform_temperature = dt_val
+        for sid, et in stage_elem_temp_entries:
+            target = stage_by_id.get(sid)
+            if target is None:
+                raise ValueError(
+                    f"阶段单元温度引用了不存在的施工阶段 {sid}"
+                    f"（当前阶段号：{sorted(stage_by_id)}）")
+            tidx = stage_index[sid]
+            for eid in et.elems:
+                if eid not in element_ids_all:
+                    raise ValueError(
+                        f"阶段 {sid} 的单元温度引用了不存在的单元 {eid}")
+                if eid not in active_after[tidx]:
+                    raise ValueError(
+                        f"阶段 {sid} 的单元温度引用了本阶段未激活的单元 {eid}")
+            target.element_temperatures.append(et)
+        # 温度等效荷载需要梁实常数带 ALPHA/H；仅在启用阶段温度时补写。
+        for r in reals:
+            if float(getattr(r, "H", 0.0) or 0.0) <= 0.0:
+                r.H = float(h)
+            if float(getattr(r, "ALPHA", 0.0) or 0.0) <= 0.0:
+                r.ALPHA = 1.0e-5
 
     # 三维梁端释放（opt-in）：空输入不写 *RELEASE，既有 .dat 逐位不变。
     # 释放模型支持线性静力/阶段、模态/屈曲与车道活载；未给 IMPACT 时由

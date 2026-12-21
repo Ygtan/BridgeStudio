@@ -257,6 +257,25 @@ def main() -> int:
           and "组合侧不重演阶段重力/自重" in grav_note
           and "阶段重力/自重" in grav_html)
 
+    temp_data = copy.deepcopy(data)
+    temp_data["base_stage_temperatures"] = {
+        "enabled": True, "stage_count": 2, "stage_ids": [1, 2],
+        "uniform_changes": [{"stage": 1, "dt": 15.0}],
+        "element_changes": [{"stage": 2, "loads": [
+            {"elems": [1, 2], "kind": "GRADIENT", "dt": 10.0}]}],
+        "uniform_entry_count": 1, "element_entry_count": 1,
+        "element_reference_count": 2,
+    }
+    temp_tables = ACR.action_combination_tables(temp_data)
+    temp_html = render_html(ACR.build_action_combination_document(temp_data))
+    temp_note = temp_tables["action_states_table"]["note"]
+    check("阶段均匀/线性温度在表注与报告边界写明 G 已含且组合侧不重演",
+          "施工阶段均匀/线性温度（最终累计 G 已反映）" in temp_note
+          and "阶段 1 均匀 DT=15" in temp_note
+          and "阶段 2 单元 1,2 GRADIENT DT=10" in temp_note
+          and "组合侧不重演阶段温度" in temp_note
+          and "阶段均匀/线性温度" in temp_html)
+
     trunc = ACR.action_combination_tables(data, max_control_rows=2)
     check("控制表可限行且明确标注截断",
           len(trunc["combination_control_table"]["rows"]) == 2

@@ -974,9 +974,11 @@ class StageElemLoad3D(BaseModel):
     q2: float
     dir: str = "GZ"
 
-    @field_validator("elems")
+    @field_validator("elems", mode="before")
     @classmethod
     def _valid_elems(cls, v: list[int]) -> list[int]:
+        if not isinstance(v, (list, tuple)):
+            raise ValueError("阶段单元温度 elems 必须是单元号数组")
         clean: list[int] = []
         for raw in v:
             if isinstance(raw, bool):
@@ -1087,6 +1089,57 @@ class StageSelfWeight3D(BaseModel):
         x = float(v)
         if not math.isfinite(x):
             raise ValueError("阶段自重 VALUE 必须为有限数")
+        return x
+
+
+class StageElemTemp3D(BaseModel):
+    """3D ``*STAGE_ELEMENT_TEMPERATURE`` 阶段逐单元温度增量（线性阶段）。
+
+    等价于 ``*STAGE_ELEMENT_TEMPERATURE <阶段> ELEM=<列表/区间> KIND=<UNIFORM|GRADIENT>
+    DT=<dT ℃>``；``elems`` 为非空不重复单元号列表，``kind`` 取 UNIFORM/GRADIENT，
+    ``dt`` 为 ℃。GRADIENT 仅支持 BEAM 且需梁高 H，温度按本阶段增量施加、不跨阶段继承。
+    """
+
+    elems: list[int]
+    kind: str = "UNIFORM"
+    dt: float = 0.0
+
+    @field_validator("elems")
+    @classmethod
+    def _valid_elems(cls, v: list[int]) -> list[int]:
+        clean: list[int] = []
+        for raw in v:
+            if isinstance(raw, bool):
+                raise ValueError("阶段单元温度 elems 不能是布尔值")
+            try:
+                eid = int(raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"阶段单元温度 elems 含非法单元号：{raw!r}") from exc
+            if eid <= 0:
+                raise ValueError(f"阶段单元温度 elems 只允许正整数：{raw!r}")
+            clean.append(eid)
+        if not clean:
+            raise ValueError("阶段单元温度 elems 不能为空")
+        if len(set(clean)) != len(clean):
+            raise ValueError("阶段单元温度 elems 不能重复")
+        return clean
+
+    @field_validator("kind")
+    @classmethod
+    def _valid_kind(cls, v: str) -> str:
+        k = str(v or "").strip().upper()
+        if k not in ("UNIFORM", "GRADIENT"):
+            raise ValueError("阶段单元温度 KIND 仅支持 UNIFORM/GRADIENT")
+        return k
+
+    @field_validator("dt", mode="before")
+    @classmethod
+    def _finite_dt(cls, v: float) -> float:
+        if isinstance(v, bool):
+            raise ValueError("阶段单元温度 DT 不能是布尔值")
+        x = float(v)
+        if not math.isfinite(x):
+            raise ValueError("阶段单元温度 DT 必须为有限数")
         return x
 
 
@@ -1358,6 +1411,110 @@ def parse_stage_self_weights_3d(raw: Any) -> list[tuple[int, StageSelfWeight3D]]
     return out
 
 
+def parse_stage_temperatures_3d(raw: Any) -> list[tuple[int, float]]:
+    """解析 3D 阶段均匀温度增量配置，返回 ``[(stage, dt)]``。
+
+    每项严格为 ``{"stage": 1, "dt": 15}``（℃）；未知键、坏阶段、同阶段重复、
+    缺字段或非有限值给中文错误。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            raw = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"阶段均匀温度 JSON 解析失败：{exc}") from exc
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(
+            "3D 阶段均匀温度配置必须是 JSON 数组，每项形如 "
+            "{\"stage\":1,\"dt\":15}")
+    out: list[tuple[int, float]] = []
+    seen: set[int] = set()
+    for i, item in enumerate(raw, start=1):
+        label = f"3D 阶段均匀温度第 {i} 项"
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} 必须是 JSON 对象")
+        unknown = sorted(set(item) - {"stage", "dt"})
+        if unknown:
+            raise ValueError(f"{label} 含未知键：{'、'.join(unknown)}")
+        for key in ("stage", "dt"):
+            if key not in item:
+                raise ValueError(f"{label} 缺少 {key}")
+        sid = item["stage"]
+        if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
+            raise ValueError(f"{label} 的 stage 必须为正整数")
+        if sid in seen:
+            raise ValueError(f"{label} 重复定义阶段 {sid} 的均匀温度")
+        seen.add(sid)
+        raw_dt = item["dt"]
+        if isinstance(raw_dt, bool):
+            raise ValueError(f"{label} 的 dt 不能是布尔值")
+        try:
+            dt = float(raw_dt)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} 的 dt 必须为有限数") from exc
+        if not math.isfinite(dt):
+            raise ValueError(f"{label} 的 dt 必须为有限数")
+        out.append((sid, dt))
+    return out
+
+
+def parse_stage_element_temperatures_3d(
+        raw: Any) -> list[tuple[int, StageElemTemp3D]]:
+    """解析 3D 阶段逐单元温度增量配置，返回 ``[(stage, StageElemTemp3D)]``。
+
+    每项严格为 ``{"stage": 1, "elems": [1,2], "kind": "GRADIENT", "dt": 10}``；
+    未知键/缺字段/坏阶段/空或重复 elems/坏 KIND/非有限 DT 给中文错误。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            raw = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"阶段单元温度 JSON 解析失败：{exc}") from exc
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(
+            "3D 阶段单元温度配置必须是 JSON 数组，每项形如 "
+            "{\"stage\":1,\"elems\":[1,2],\"kind\":\"GRADIENT\",\"dt\":10}")
+    out: list[tuple[int, StageElemTemp3D]] = []
+    for i, item in enumerate(raw, start=1):
+        label = f"3D 阶段单元温度第 {i} 项"
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} 必须是 JSON 对象")
+        unknown = sorted(set(item) - {"stage", "elems", "kind", "dt"})
+        if unknown:
+            raise ValueError(f"{label} 含未知键：{'、'.join(unknown)}")
+        for key in ("stage", "elems", "kind", "dt"):
+            if key not in item:
+                raise ValueError(f"{label} 缺少 {key}")
+        sid = item["stage"]
+        if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
+            raise ValueError(f"{label} 的 stage 必须为正整数")
+        elems_raw = item["elems"]
+        if isinstance(elems_raw, (list, tuple)):
+            elems_val = list(elems_raw)
+        elif (isinstance(elems_raw, int) and not isinstance(elems_raw, bool)
+              and elems_raw > 0):
+            elems_val = [elems_raw]
+        else:
+            raise ValueError(f"{label} 的 elems 必须是非空正整数数组")
+        try:
+            temp = StageElemTemp3D(
+                elems=elems_val, kind=item["kind"], dt=item["dt"])
+        except ValidationError as exc:
+            msg = exc.errors()[0].get("msg", str(exc)) if exc.errors() else str(exc)
+            raise ValueError(f"{label} 非法：{msg}") from exc
+        out.append((sid, temp))
+    return out
+
+
 class Stage3D(BaseModel):
     """施工阶段（*STAGE + *STAGE_LOAD + *STAGE 行内的 TENSION= / L0= / PRESTRESS=）。
 
@@ -1384,6 +1541,9 @@ class Stage3D(BaseModel):
     # 阶段重力/自重（*STAGE_GRAVITY / *STAGE_SELF_WEIGHT，opt-in，3D 线性阶段）。
     gravity: StageGravity3D | None = None
     self_weights: list[StageSelfWeight3D] = Field(default_factory=list)
+    # 本阶段均匀温度增量（*STAGE_TEMPERATURE）与逐单元温度增量（*STAGE_ELEMENT_TEMPERATURE）。
+    uniform_temperature: float | None = None
+    element_temperatures: list[StageElemTemp3D] = Field(default_factory=list)
     # 阶段内卸除此前的累计 *STAGE_LOAD（*STAGE_UNLOAD，opt-in）。
     unloads: list[StageUnload3D] = Field(default_factory=list)
     tensions: dict[int, float] = Field(default_factory=dict)    # 单元号 → 目标索力 N
@@ -1638,14 +1798,14 @@ class ConstraintEquation3D(BaseModel):
     terms: list[ConstraintEquationTerm3D] = Field(default_factory=list)
 
 
-#: 3D 顶层温度段在**阶段模型**上不可用（内核 `solveModel3DStages` 直接拒绝，实测
-#: exit 3 并抛 `std::runtime_error`），而 `Stage3D` 没有温度增量字段、前处理也
-#: 无法用"阶段增量"表达同一件事——所以这不是写法问题，是当前 3D 温度只支持
-#: **无阶段线性模型**。消息放在模块级：`to_dat()` 与界面预检引用同一份文本。
+#: 3D 顶层温度段在**阶段模型**上仍不可用（内核阶段求解读取阶段增量，顶层段会被
+#: 拒绝以避免「所有阶段自动重复施加」的歧义）；阶段模型改用 Stage3D 的温度字段。
+#: 消息放在模块级：`to_dat()` 与界面预检引用同一份文本。
 TEMP3D_STAGE_REJECT = (
     "3D 阶段模型不支持顶层 *TEMPERATURE / *ELEMENT_TEMPERATURE："
-    "内核阶段求解直接拒绝（exit 3），而 Stage3D 没有温度增量字段，"
-    "前处理无法改用「阶段增量」表达。3D 温度目前只在**无阶段线性模型**上有效。")
+    "请写入 Stage3D.uniform_temperature / Stage3D.element_temperatures，"
+    "内核会写成 *STAGE_TEMPERATURE / *STAGE_ELEMENT_TEMPERATURE 按阶段增量施加；"
+    "规范折线温度梯度请写入 Stage3D.temp_profiles。")
 
 #: 索承非线性内核（cable_solver）**不消费** `*TEMPERATURE`：实测同一悬索模型
 #: 开/关 20 ℃，位移逐位相同（比值 1.0），即段写进去了但没有效应。静默当成
@@ -2024,6 +2184,58 @@ class ModelSpec3D(BaseModel):
                 raise ValueError(
                     f"阶段 {s.id} 的自重 *STAGE_SELF_WEIGHT 需要本阶段或更早阶段"
                     "给出非零 *STAGE_GRAVITY")
+            if s.uniform_temperature is not None:
+                try:
+                    temp_val = float(s.uniform_temperature)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"阶段 {s.id} 的均匀温度 DT 必须为有限数") from exc
+                if not math.isfinite(temp_val):
+                    raise ValueError(f"阶段 {s.id} 的均匀温度 DT 必须为有限数")
+                if temp_val != 0.0:
+                    for eid in active_elems:
+                        if kind_of[elem_by_id[eid].etype] == "BEAM7":
+                            raise ValueError(
+                                f"阶段 {s.id} 的均匀温度 *STAGE_TEMPERATURE "
+                                f"暂不支持 BEAM7 单元 {eid}")
+            for et in s.element_temperatures:
+                try:
+                    dt_val = float(et.dt)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(
+                        f"阶段 {s.id} 的单元温度 DT 必须为有限数") from exc
+                if not math.isfinite(dt_val):
+                    raise ValueError(f"阶段 {s.id} 的单元温度 DT 必须为有限数")
+                et_kind = str(et.kind).upper()
+                if et_kind not in ("UNIFORM", "GRADIENT"):
+                    raise ValueError(
+                        f"阶段 {s.id} 的单元温度 KIND 仅支持 UNIFORM/GRADIENT")
+                if not et.elems:
+                    raise ValueError(f"阶段 {s.id} 的单元温度 elems 不能为空")
+                for eid in et.elems:
+                    if eid not in elem_ids:
+                        raise ValueError(
+                            f"阶段 {s.id} 的单元温度引用了不存在的单元 {eid}")
+                    e = elem_by_id[eid]
+                    e_kind = kind_of[e.etype]
+                    if e_kind not in ("BEAM", "TRUSS", "CABLE"):
+                        raise ValueError(
+                            f"阶段 {s.id} 的单元温度仅支持 BEAM/TRUSS/CABLE；"
+                            f"单元 {eid} 是 {e_kind}")
+                    if et_kind == "GRADIENT" and e_kind != "BEAM":
+                        raise ValueError(
+                            f"阶段 {s.id} 的梯度温度只支持 BEAM 单元；"
+                            f"单元 {eid} 是 {e_kind}")
+                    if eid not in active_elems:
+                        raise ValueError(
+                            f"阶段 {s.id} 的单元温度引用了本阶段未激活的单元 {eid}")
+                    if et_kind == "GRADIENT":
+                        r = real_of[self._etype(e.etype).real]
+                        h_eff = float(e.h) if float(e.h) > 0 else float(r.H)
+                        if h_eff <= 0.0:
+                            raise ValueError(
+                                f"阶段 {s.id} 的梯度温度需要梁高 H（*R H= 或 *EN H=）；"
+                                f"单元 {eid}")
             for ld in s.loads:
                 if ld.node not in node_ids:
                     raise ValueError(f"阶段 {s.id} 荷载引用了不存在的节点 {ld.node}")
@@ -2878,6 +3090,22 @@ class ModelSpec3D(BaseModel):
                         f"{s.id} ELEM={elems_txt} RULE={sw.rule} "
                         f"VALUE={fmt(sw.value)}")
 
+        # 阶段均匀/逐单元温度增量（opt-in，3D 线性阶段）：默认 None/空表不写。
+        if any(s.uniform_temperature is not None for s in self.stages):
+            L.append("*STAGE_TEMPERATURE")
+            for s in self.stages:
+                if s.uniform_temperature is None:
+                    continue
+                L.append(f"{s.id} DT={fmt(s.uniform_temperature)}")
+        if any(s.element_temperatures for s in self.stages):
+            L.append("*STAGE_ELEMENT_TEMPERATURE")
+            for s in self.stages:
+                for et in s.element_temperatures:
+                    elems_txt = _int_list_ranges(sorted(et.elems))
+                    L.append(
+                        f"{s.id} ELEM={elems_txt} KIND={et.kind} "
+                        f"DT={fmt(et.dt)}")
+
         # 阶段内支座增减（opt-in）：默认空表不写，既有 .dat 逐位不变。
         if any(s.added_boundaries for s in self.stages):
             L.append("*STAGE_BOUNDARY")
@@ -3398,6 +3626,63 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
             errors.append(
                 f"阶段 {s.id} 的自重 *STAGE_SELF_WEIGHT 需要本阶段或更早阶段"
                 "给出非零 *STAGE_GRAVITY")
+        if s.uniform_temperature is not None:
+            try:
+                _tval = float(s.uniform_temperature)
+            except (TypeError, ValueError):
+                errors.append(f"阶段 {s.id} 的均匀温度 DT 必须为有限数")
+            else:
+                if not math.isfinite(_tval):
+                    errors.append(f"阶段 {s.id} 的均匀温度 DT 必须为有限数")
+                elif _tval != 0.0:
+                    for eid in _active_elems:
+                        _e = elem_by_id_3d.get(eid)
+                        _et = et_by_id.get(_e.etype) if _e is not None else None
+                        if _et is not None and _et.kind == "BEAM7":
+                            errors.append(
+                                f"阶段 {s.id} 的均匀温度 *STAGE_TEMPERATURE "
+                                f"暂不支持 BEAM7 单元 {eid}")
+        for et in s.element_temperatures:
+            try:
+                _dt = float(et.dt)
+            except (TypeError, ValueError):
+                errors.append(f"阶段 {s.id} 的单元温度 DT 必须为有限数")
+            else:
+                if not math.isfinite(_dt):
+                    errors.append(f"阶段 {s.id} 的单元温度 DT 必须为有限数")
+            _kind = str(et.kind).upper()
+            if _kind not in ("UNIFORM", "GRADIENT"):
+                errors.append(
+                    f"阶段 {s.id} 的单元温度 KIND 仅支持 UNIFORM/GRADIENT")
+            if not et.elems:
+                errors.append(f"阶段 {s.id} 的单元温度 elems 不能为空")
+            for eid in et.elems:
+                _e = elem_by_id_3d.get(eid)
+                if _e is None:
+                    errors.append(
+                        f"阶段 {s.id} 的单元温度引用了不存在的单元 {eid}")
+                    continue
+                _et = et_by_id.get(_e.etype)
+                _ekind = _et.kind if _et is not None else "?"
+                if _ekind not in ("BEAM", "TRUSS", "CABLE"):
+                    errors.append(
+                        f"阶段 {s.id} 的单元温度仅支持 BEAM/TRUSS/CABLE；"
+                        f"单元 {eid} 是 {_ekind}")
+                if _kind == "GRADIENT" and _ekind != "BEAM":
+                    errors.append(
+                        f"阶段 {s.id} 的梯度温度只支持 BEAM 单元；"
+                        f"单元 {eid} 是 {_ekind}")
+                if eid not in _active_elems:
+                    errors.append(
+                        f"阶段 {s.id} 的单元温度引用了本阶段未激活的单元 {eid}")
+                if _kind == "GRADIENT" and _et is not None:
+                    _r = real_by_id.get(_et.real)
+                    _h = float(_e.h) if float(_e.h) > 0 else (
+                        float(_r.H) if _r is not None else 0.0)
+                    if _h <= 0.0:
+                        errors.append(
+                            f"阶段 {s.id} 的梯度温度需要梁高 H（*R H= 或 *EN H=）；"
+                            f"单元 {eid}")
         # 分级顶推 CE 覆盖：引用的 CE 编号必须在模型中声明，否则内核会
         # 显式拒绝（防静默丢弃）。这里提前在前端给出同样的报错。
         for cid in s.ce_constants:

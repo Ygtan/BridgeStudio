@@ -202,6 +202,11 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("STAGE_SELF_WEIGHT", "ELEM"): ("StageSelfWeight3D", "elems"),
     ("STAGE_SELF_WEIGHT", "RULE"): ("StageSelfWeight3D", "rule"),
     ("STAGE_SELF_WEIGHT", "VALUE"): ("StageSelfWeight3D", "value"),
+    # ---- *STAGE_TEMPERATURE / *STAGE_ELEMENT_TEMPERATURE（3D 线性阶段内核与前处理）----
+    ("STAGE_TEMPERATURE", "DT"): ("Stage3D", "uniform_temperature"),
+    ("STAGE_ELEMENT_TEMPERATURE", "ELEM"): ("StageElemTemp3D", "elems"),
+    ("STAGE_ELEMENT_TEMPERATURE", "KIND"): ("StageElemTemp3D", "kind"),
+    ("STAGE_ELEMENT_TEMPERATURE", "DT"): ("StageElemTemp3D", "dt"),
     # ---- *LANE_3D ----
     ("LANE_3D", "NODES"): ("Lane3D", "nodes"),
     ("LANE_3D", "Q"): ("Lane3D", "q"),

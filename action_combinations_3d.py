@@ -839,6 +839,11 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             raise ActionCombination3DError(
                 "3D 单阶段一次成桥基准不支持阶段温度梯度；"
                 "请将温度放入 TemperatureAction3D，或使用多阶段施工序列")
+        if (getattr(st, "uniform_temperature", None) is not None
+                or getattr(st, "element_temperatures", None)):
+            raise ActionCombination3DError(
+                "3D 单阶段一次成桥基准不支持阶段均匀/线性温度；"
+                "请将温度放入 TemperatureAction3D，或使用多阶段施工序列")
         if (getattr(st, "added_boundaries", None)
                 or getattr(st, "removed_boundaries", None)):
             raise ActionCombination3DError(
@@ -890,6 +895,8 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         explicit_sw_rule_count = 0
         explicit_sw_all_count = 0
         explicit_sw_elem_entries = 0
+        stage_uniform_temp_rows: list[dict[str, Any]] = []
+        stage_elem_temp_rows: list[dict[str, Any]] = []
         has_boundary_changes = any(
             getattr(st, "added_boundaries", None)
             or getattr(st, "removed_boundaries", None)
@@ -1056,6 +1063,83 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                 self_weight_rows.append({
                     "stage": sid,
                     "weights": copy.deepcopy(sw_entries),
+                })
+            # 阶段均匀/逐单元温度（3D 线性阶段）：与本阶段已激活单元校核并写审计。
+            raw_ut = getattr(st, "uniform_temperature", None)
+            if raw_ut is not None:
+                try:
+                    ut_val = float(raw_ut)
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 的均匀温度 DT 必须为有限数值") from exc
+                if not math.isfinite(ut_val):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 的均匀温度 DT 必须为有限数值")
+                if ut_val != 0.0:
+                    for eid in sorted(active):
+                        if elem_kind_by_id.get(eid, "?") == "BEAM7":
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 的均匀温度 *STAGE_TEMPERATURE "
+                                f"暂不支持 BEAM7 单元 {eid}")
+                stage_uniform_temp_rows.append({"stage": sid, "dt": ut_val})
+            elem_temp_entries: list[dict[str, Any]] = []
+            for ti, et in enumerate(
+                    list(getattr(st, "element_temperatures", []) or []), start=1):
+                if not all(hasattr(et, a) for a in ("elems", "kind", "dt")):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {ti} 条单元温度格式非法（需 elems/kind/dt）")
+                try:
+                    et_dt = float(getattr(et, "dt", 0.0))
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {ti} 条单元温度 DT 必须为有限数值") from exc
+                if not math.isfinite(et_dt):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {ti} 条单元温度 DT 必须为有限数值")
+                et_kind = str(getattr(et, "kind", "") or "").strip().upper()
+                if et_kind not in ("UNIFORM", "GRADIENT"):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {ti} 条单元温度 KIND 仅支持 UNIFORM/GRADIENT")
+                try:
+                    clean_et: list[int] = []
+                    for raw_e in getattr(et, "elems", []) or []:
+                        if isinstance(raw_e, bool):
+                            raise ValueError
+                        eid = int(raw_e)
+                        if eid <= 0:
+                            raise ValueError
+                        clean_et.append(eid)
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {ti} 条单元温度 elems 非法") from exc
+                if not clean_et:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {ti} 条单元温度 elems 不能为空")
+                if len(set(clean_et)) != len(clean_et):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {ti} 条单元温度 elems 不能重复")
+                for eid in clean_et:
+                    if eid not in all_ids:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {ti} 条单元温度引用了不存在的单元 {eid}")
+                    kind = elem_kind_by_id.get(eid, "?")
+                    if kind not in ("BEAM", "TRUSS", "CABLE"):
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {ti} 条单元温度仅支持 BEAM/TRUSS/CABLE；"
+                            f"单元 {eid} 是 {kind}")
+                    if et_kind == "GRADIENT" and kind != "BEAM":
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {ti} 条单元温度 GRADIENT 只支持 BEAM；"
+                            f"单元 {eid} 是 {kind}")
+                    if eid not in active:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {ti} 条单元温度引用了本阶段未激活的单元 {eid}")
+                elem_temp_entries.append({
+                    "elems": sorted(clean_et), "kind": et_kind, "dt": et_dt})
+            if elem_temp_entries:
+                stage_elem_temp_rows.append({
+                    "stage": sid,
+                    "loads": copy.deepcopy(elem_temp_entries),
                 })
             if getattr(st, "tensions", None) or getattr(st, "unstrained", None):
                 raise ActionCombination3DError(
@@ -1491,6 +1575,23 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                 "explicit_element_count": int(explicit_sw_elem_entries),
                 "targeted_element_count": len(explicit_sw_targets),
                 "targeted_elements": sorted(explicit_sw_targets),
+            }
+        if stage_uniform_temp_rows or stage_elem_temp_rows:
+            temp_stage_ids = sorted(
+                {int(r["stage"]) for r in stage_uniform_temp_rows}
+                | {int(r["stage"]) for r in stage_elem_temp_rows})
+            base_info["base_stage_temperatures"] = {
+                "enabled": True,
+                "stage_count": len(temp_stage_ids),
+                "stage_ids": temp_stage_ids,
+                "uniform_changes": copy.deepcopy(stage_uniform_temp_rows),
+                "element_changes": copy.deepcopy(stage_elem_temp_rows),
+                "uniform_entry_count": len(stage_uniform_temp_rows),
+                "element_entry_count": sum(
+                    len(r["loads"]) for r in stage_elem_temp_rows),
+                "element_reference_count": sum(
+                    len(load.get("elems") or []) for r in stage_elem_temp_rows
+                    for load in r["loads"]),
             }
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
@@ -2615,6 +2716,9 @@ def combine_vehicle_response_actions_3d(
     if base_info.get("base_stage_self_weights"):
         data["base_stage_self_weights"] = copy.deepcopy(
             base_info["base_stage_self_weights"])
+    if base_info.get("base_stage_temperatures"):
+        data["base_stage_temperatures"] = copy.deepcopy(
+            base_info["base_stage_temperatures"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
@@ -2966,6 +3070,9 @@ def solve_action_combinations_3d(
     if base_info.get("base_stage_self_weights"):
         data["base_stage_self_weights"] = copy.deepcopy(
             base_info["base_stage_self_weights"])
+    if base_info.get("base_stage_temperatures"):
+        data["base_stage_temperatures"] = copy.deepcopy(
+            base_info["base_stage_temperatures"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])

@@ -7025,3 +7025,57 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      单元首次计重一次，显式自重须有非零重力；BEAM7（非零自重）与离散单元不参与静力自重；
      顶层 `*GRAVITY`/`*SELF_WEIGHT` 在含阶段模型仍拒绝；不含非线性命名组合、索承/板壳、
      承载力/裂缝自动判定或 Midas 逐阶段自重逐值对拍，报告只消费已算结果。
+
+173. **【阶段 2 第九十五批：3D 线性施工阶段均匀/线性温度原生化与审计（2026-12-22）】**
+
+     前两批补齐 3D 线性阶段单元分布荷载、重力/自重后，本批把温度荷载的剩余
+     阶段通道补齐：均匀温度与逐单元均匀/线性梯度温度可按阶段原生输入并进入
+     命名组合永久 G 审计；规范折线温度梯度 `*STAGE_TEMP_PROFILE` 口径不变。
+
+     FEM-Eigen `fem_3d.hpp`：`Model3D::Stage3D` 新增 `hasUniformTemp`/`uniformTemp`/`elemTemps`，
+     `StageResult3D` 新增 `uniformTemp`/`elemTemps`；`readModel3D()` 解析
+     `*STAGE_TEMPERATURE <阶段号> DT=<dT>`（均匀温度增量，同阶段不重复）与
+     `*STAGE_ELEMENT_TEMPERATURE <阶段号> ELEM=<单元/区间/列表> KIND=UNIFORM/GRADIENT DT=<dT>`
+     （显式 ELEM 不支持 ALL，重复/非正/不存在/非 BEAM/TRUSS/CABLE/未激活/KIND 非法/非有限值拒绝，
+     GRADIENT 仅 BEAM 且需梁高 H，激活 BEAM7 遇非零均匀升温拒绝）。语义与 `*STAGE_TEMP_PROFILE`
+     相同：本阶段增量施加到当前已激活单元、不跨阶段继承，后续阶段可写反向 DT 降温/卸载。
+     线性 `solveModel3DStages()` 将阶段温度写入 `mc.uniformTemp`/`mc.elemTemps`，复用既有
+     `temperatureEquivalent3D` 与 BEAM 端部释放凝聚；`StageResult3D` 保存阶段温度增量，
+     `compute3DFinalStageBeamForces()`、`compute3DStageEnvelope()`、`compute3DBeamEnvelope()`
+     回算杆端力时扣除热固端力；`compute3DStageEnvelope()` 对非 BEAM 轴向单元同步扣 `α·ΔT`
+     热应变（自由 TRUSS 不输出虚假热轴力）。线性倒拆（`buildStageCumulative3D()` /
+     `solveModel3DStagesBackward()`）与非线性正装/倒拆对新增两段显式拒绝；顶层
+     `*TEMPERATURE`/`*ELEMENT_TEMPERATURE` 在含阶段模型仍拒绝。默认不写两段时逐位不变。
+     FEM `test_3d` **280/280**（新增 10 项：解析、固端均匀热轴压闭式、固端梯度热弯矩闭式、
+     悬臂自由膨胀与后阶段增量、悬臂自由梯度弯曲、自由 TRUSS 包络热应变、倒拆拒绝、
+     非 BEAM 梯度/BEAM7 拒绝、两段非法输入拒绝）；`test_3d_nl` **140/140**（新增 2 项：
+     非线性正装/倒拆显式拒绝）。
+
+     BridgeStudio：`model_spec_3d.py` 新增 `StageElemTemp3D`、`Stage3D.uniform_temperature`
+     与 `element_temperatures`、`parse_stage_temperatures_3d()`、`parse_stage_element_temperatures_3d()`，
+     Pydantic 与 `validate_model_3d()` 双通道校验（单元存在/类型/本阶段激活/GRADIENT 仅 BEAM 且需 H/
+     BEAM7 均匀升温拒绝），`to_dat()` 输出 `*STAGE_TEMPERATURE` 与 `*STAGE_ELEMENT_TEMPERATURE`
+     （默认空不写）；更新 `TEMP3D_STAGE_REJECT` 指引顶层温度改用阶段字段。`grillage_3d.py` 的
+     `build_box_grillage_3d()` 新增 `stage_temperature`/`stage_element_temperatures`（要求至少两个阶段，
+     校验阶段/单元存在与激活，生命周期追加阶段可用；启用时对 ALPHA/H 为 0 的梁实常数自动补
+     `ALPHA=1e-5`、`H=h`，不覆盖已有值）；`model_doc.py` 的 `grillage3d` 新增
+     `stage_temperature_json`/`stage_element_temperatures_json` 控件与 `_grillage3d_temperature_checks()`，
+     工程 JSON 往返保留并重建逐位一致 `.dat`。`action_combinations_3d.py` 单阶段继续拒绝阶段温度；
+     多阶段校验均匀/逐单元温度并写 `base_stage_temperatures` 审计（stage_ids、uniform_changes[stage/dt]、
+     element_changes[stage/loads]、uniform_entry_count、element_entry_count、element_reference_count），
+     结果 JSON/CLI/3D 车辆响应透传，`_completion_base_3d()` 成桥增量清空阶段温度；
+     `action_combination_report.py` 表注/边界与 `ui_action_combinations.py` 同步。验证：新增
+     `cases/verify_stage_temperature.py` 本机 **17/17** / 无内核 CI **14/14**（解析/ModelSpec 双通道/
+     建造器/生命周期/ModelDoc/工程 JSON 往返、真实 3D 内核阶段均匀温度与逐单元 UNIFORM 温度位移/内力
+     完全一致 `beam_diff=0/disp_diff=0`、均匀温差 15→30℃ 线性缩放、阶段梯度产生弯曲位移且不同于
+     均匀温度）；`cases/verify_staged_action_combinations.py` 本机 **70/70** / 无内核 **47/47**
+     （新增 3D 温度离线审计与真实 G/报告对拍 `t_diff=1.88e6`）；`cases/verify_action_combination_report.py`
+     **21/21**（新增阶段均匀/线性温度表注与边界检查）；`cases/verify_3d_key_parity.py` **45/45**
+     （新增 4 键位、扫描 32 段）；`verify_capability_matrix.py` **431/431**（`grillage3d` 26/35/0）、
+     `verify_midas_feature_gap.py` **60/60**、`verify_model_doc.py` **56/56**、
+     `verify_workbench_ui.py` **83/83**、`verify_stage_gravity.py` 16/16 保持通过。
+
+     边界：阶段均匀/线性温度仅 3D 线性阶段支持；按阶段增量施加、不跨阶段继承；线性倒拆与
+     非线性正装/倒拆拒绝阶段温度（既有非线性 `*STAGE_TEMP_PROFILE` 边界不变）；屈曲参考荷载不含
+     阶段温度（与既有 `*STAGE_TEMP_PROFILE` 一致）；2D 阶段均匀/线性温度另立；顶层温度在含阶段
+     模型仍拒绝；不含非线性命名组合、索承/板壳、承载力/裂缝自动判定或 Midas 阶段温度逐值对拍。

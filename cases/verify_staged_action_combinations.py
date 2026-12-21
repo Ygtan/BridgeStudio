@@ -39,8 +39,8 @@ from load_combination import (CombinationRule, EffectState,  # noqa: E402
 from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D,  # noqa: E402
                            Material3D, ModelSpec3D, NodalLoad3D, Node3D,
                            PrestressLoss3D, RealConst3D, Release3D, Stage3D,
-                           StageBoundary3D, StageElemLoad3D, StageGravity3D,
-                           StageSelfWeight3D, StageUnload3D,
+                           StageBoundary3D, StageElemLoad3D, StageElemTemp3D,
+                           StageGravity3D, StageSelfWeight3D, StageUnload3D,
                            TempProfile3D,
                            validate_model_3d)
 from temperature_gradient import (apply_profile_to_bridge_spec,  # noqa: E402
@@ -186,6 +186,30 @@ def _staged_3d_gravity_model():
                 gx=0.0, gy=0.0, gz=-9.81)),
             Stage3D(id=2, activate=[2], self_weights=[
                 StageSelfWeight3D(elems=[1], rule="MASS", value=1000.0)]),
+        ],
+    )
+
+
+def _staged_3d_temperature_model():
+    """两阶段两端固结三节点梁：阶段 1 均匀升温，阶段 2 单元 1 梯度升温。"""
+    return ModelSpec3D(
+        title="3D阶段均匀与线性温度",
+        nodes=[Node3D(id=1, x=0.0, y=0.0, z=0.0),
+               Node3D(id=2, x=5.0, y=0.0, z=0.0),
+               Node3D(id=3, x=10.0, y=0.0, z=0.0)],
+        materials=[Material3D(id=1, E=3.0e10, dens=0.0)],
+        reals=[RealConst3D(id=1, A=0.25, IY=1.0, IZ=1.0, J=0.1,
+                           G=1.25e10, WT=1.0, WB=1.0, AW=0.2,
+                           ALPHA=1.0e-5, H=2.0)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                  Element3D(id=2, etype=1, n1=2, n2=3)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6)),
+                    Boundary3D(node=3, dofs=(1, 6))],
+        stages=[
+            Stage3D(id=1, activate=[1], uniform_temperature=15.0),
+            Stage3D(id=2, activate=[2], element_temperatures=[
+                StageElemTemp3D(elems=[1], kind="GRADIENT", dt=10.0)]),
         ],
     )
 
@@ -952,6 +976,55 @@ def group_validation() -> None:
                      A3.ActionCombination3DError, "单阶段")
           and any("未激活" in e for e in errs_mg3),
           f"grav={mg3_grav} sw={mg3_sw}")
+
+    mt3 = _staged_3d_temperature_model()
+    info_mt3 = A3._validate_base_spec(mt3)
+    comp_mt3 = A3._completion_base_3d(mt3)
+    mt3_audit = info_mt3.get("base_stage_temperatures") or {}
+    mt3_dat = mt3.to_dat()
+    bad_t_single = copy.deepcopy(mt3)
+    bad_t_single.stages = [Stage3D(id=1, activate=[1, 2],
+                                   uniform_temperature=15.0)]
+    bad_t_inactive = copy.deepcopy(mt3)
+    bad_t_inactive.stages[0].element_temperatures = [
+        StageElemTemp3D(elems=[2], kind="UNIFORM", dt=5.0)]
+    bad_t_missing = copy.deepcopy(mt3)
+    bad_t_missing.stages[1].element_temperatures[0].elems = [999]
+    bad_t_kind = copy.deepcopy(mt3)
+    bad_t_kind.stages[1].element_temperatures[0].kind = "XX"
+    bad_t_nan = copy.deepcopy(mt3)
+    bad_t_nan.stages[0].uniform_temperature = float("nan")
+    errs_mt3, _ = validate_model_3d(bad_t_inactive)
+    check("3D 阶段均匀/逐单元温度进入审计，成桥增量清空，单阶段/非法输入拒绝",
+          mt3_audit.get("enabled") is True
+          and mt3_audit.get("stage_ids") == [1, 2]
+          and mt3_audit.get("stage_count") == 2
+          and mt3_audit.get("uniform_changes") == [{"stage": 1, "dt": 15.0}]
+          and mt3_audit.get("element_changes") == [{
+              "stage": 2, "loads": [
+                  {"elems": [1], "kind": "GRADIENT", "dt": 10.0}]}]
+          and mt3_audit.get("uniform_entry_count") == 1
+          and mt3_audit.get("element_entry_count") == 1
+          and mt3_audit.get("element_reference_count") == 1
+          and len(comp_mt3.stages) == 1
+          and comp_mt3.stages[0].uniform_temperature is None
+          and comp_mt3.stages[0].element_temperatures == []
+          and mt3_dat.count("*STAGE_TEMPERATURE") == 1
+          and mt3_dat.count("*STAGE_ELEMENT_TEMPERATURE") == 1
+          and "1 DT=15" in mt3_dat
+          and "2 ELEM=1 KIND=GRADIENT DT=10" in mt3_dat
+          and raises(lambda: A3._validate_base_spec(bad_t_single),
+                     A3.ActionCombination3DError, "单阶段")
+          and raises(lambda: A3._validate_base_spec(bad_t_inactive),
+                     A3.ActionCombination3DError, "未激活")
+          and raises(lambda: A3._validate_base_spec(bad_t_missing),
+                     A3.ActionCombination3DError, "不存在")
+          and raises(lambda: A3._validate_base_spec(bad_t_kind),
+                     A3.ActionCombination3DError, "UNIFORM/GRADIENT")
+          and raises(lambda: A3._validate_base_spec(bad_t_nan),
+                     A3.ActionCombination3DError, "有限")
+          and any("未激活" in e for e in errs_mt3),
+          f"temp={mt3_audit}")
 
     bad_3_time_plain = copy.deepcopy(model3)
     bad_3_time_plain.stages[1].time = 28.0
@@ -2276,6 +2349,39 @@ def group_real_kernels() -> None:
                   and "施工阶段显式自重" in g_note3
                   and "组合侧不重演阶段重力/自重" in g_note3,
                   f"g_diff={g_diff:.3g} grav={g_audit3} sw={sw_audit3}")
+
+            # 3D 阶段均匀/逐单元温度进入永久 G、审计与报告。
+            m3_t = _staged_3d_temperature_model()
+            r3_t = fem_eigen_3d.solve_3d(
+                m3_t, tmp / "t3temp", "t3temp.dat")
+            t_diff = max(
+                abs(r3_t["final_beam"][s][c])
+                for s in r3_t["final_beam"] for c in comps3)
+            act_t = A3.LoadDeltaAction3D("P", (
+                A3.NodalLoadCase3D("P1", (
+                    NodalLoad3D(node=3, dof=3, value=-1000.0),)),))
+            rule_t = CombinationRule(
+                "ULS", "3D阶段温度", 1.2, 1.0, {"P": 1.4}, "阶段温度真跑")
+            res_t = A3.solve_action_combinations_3d(
+                m3_t, [act_t], [rule_t], tmp / "combo_t")
+            t_audit3 = res_t.data.get("base_stage_temperatures") or {}
+            t_note3 = ACR.action_combination_tables(res_t)[
+                "action_states_table"]["note"]
+            t3_ok = all(
+                close(res_t.permanent_states[s][0].components[c],
+                      r3_t["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_t.permanent_states for c in comps3)
+            check("真实 3D 多阶段均匀/线性温度进入永久 G 并写审计/报告",
+                  t_audit3.get("enabled") is True
+                  and t_audit3.get("stage_ids") == [1, 2]
+                  and t_audit3.get("uniform_entry_count") == 1
+                  and t_audit3.get("element_entry_count") == 1
+                  and t_diff > 1.0 and t3_ok
+                  and "施工阶段均匀/线性温度" in t_note3
+                  and "阶段 1 均匀 DT=15" in t_note3
+                  and "阶段 2 单元 1 GRADIENT DT=10" in t_note3
+                  and "组合侧不重演阶段温度" in t_note3,
+                  f"t_diff={t_diff:.3g} temp={t_audit3}")
 
             # 3D 模型龄期徐变曲线（PHI0 + TIME）真实核：与逐阶段手写 DPHI 对拍。
             m3_age = build_box_grillage_3d(

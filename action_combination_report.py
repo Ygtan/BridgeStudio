@@ -388,6 +388,32 @@ def action_combination_tables(
             action_table["note"] += (
                 " 施工阶段显式自重（最终累计 G 已反映）：" + "；".join(sbits)
                 + "。显式自重按阶段增量叠加，组合侧不重演阶段重力/自重。")
+    st_temp_eff = data.get("base_stage_temperatures")
+    if isinstance(st_temp_eff, Mapping) and st_temp_eff.get("enabled"):
+        tbits: list[str] = []
+        for row in st_temp_eff.get("uniform_changes") or []:
+            if isinstance(row, Mapping):
+                tbits.append(
+                    f"阶段 {row.get('stage')} 均匀 DT={_num(row.get('dt'))}")
+        for row in st_temp_eff.get("element_changes") or []:
+            if not isinstance(row, Mapping):
+                continue
+            load_txt = []
+            for item in row.get("loads") or []:
+                if not isinstance(item, Mapping):
+                    continue
+                elems = [str(x) for x in (item.get("elems") or [])]
+                if elems:
+                    load_txt.append(
+                        f"单元 {','.join(elems)} {item.get('kind')} "
+                        f"DT={_num(item.get('dt'))}")
+            if load_txt:
+                tbits.append(
+                    f"阶段 {row.get('stage')} " + "、".join(load_txt))
+        if tbits:
+            action_table["note"] += (
+                " 施工阶段均匀/线性温度（最终累计 G 已反映）：" + "；".join(tbits)
+                + "。阶段温度按阶段增量施加，组合侧不重演阶段温度。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
@@ -544,6 +570,13 @@ def build_action_combination_document(
             "永久基准 G 已含施工阶段重力/自重（*STAGE_GRAVITY / *STAGE_SELF_WEIGHT；"
             "自动密度自重按单元首次计重一次，显式自重按阶段增量叠加）；"
             "可变作用与追加永久分量在成桥弹性结构上增量求解，组合侧不重演阶段重力/自重。")
+    st_temp_eff = data.get("base_stage_temperatures")
+    if (isinstance(st_temp_eff, Mapping) and st_temp_eff.get("enabled")
+            and not any("阶段均匀/线性温度" in str(b) for b in boundaries)):
+        boundaries.append(
+            "永久基准 G 已含施工阶段均匀/线性温度荷载（*STAGE_TEMPERATURE / "
+            "*STAGE_ELEMENT_TEMPERATURE，按阶段增量施加）；命名温度作用在清除阶段温度后的"
+            "成桥弹性结构上独立增量求解，组合侧不重算阶段均匀/线性温度。")
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)
