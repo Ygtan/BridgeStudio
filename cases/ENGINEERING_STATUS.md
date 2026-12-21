@@ -6467,3 +6467,46 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      索张拉或阶段 CE 覆盖；可变作用不重新发展徐变/收缩；不含钢束—混凝土
      逐阶段协同、截面形成、规范承载力/裂缝验算或 Midas 逐值对拍，报告只消费
      已算结果、不自动给出合格判定。
+
+161. **【阶段 2 第八十三批：3D 梁格施工阶段龄期徐变/收缩前处理与工作台入口（2026-12-21）】**
+
+     第 81/82 批已让 3D 施工阶段时变进入命名作用组合，但三跨梁格建造器与
+     `ModelDoc` 工作台没有静力徐变/收缩及模型龄期曲线的前处理入口；同时
+     `result_3d.stage_time_effect_note()` 仍写旧口径“线性阶段不读龄期”，与
+     FEM 第 82 批已实现的线性龄期曲线事实不符。本批补齐前处理闭环并修正文案。
+
+     `grillage_3d.py` 新增 `parse_age_creep_params_3d()` 严格解析 `age_creep`
+     JSON/对象：`mode=PHI0` 接受 `creep_phi0/creep_t0/creep_beta_h/creep_power`，
+     `mode=JTG` 接受 `creep_rh/creep_h/creep_fcm/creep_t0/shrinkage_ts`；拒绝
+     未知键、两族混用、缺必填项、布尔/非有限/负值，空值返回全零默认。
+     `build_box_grillage_3d()` 新增 `creep_phi/creep_chi/shrinkage_ecs` 与
+     `age_creep` 参数，写到 `ModelSpec3D` 对应字段；默认全零不写
+     `*CREEP`/`*SHRINKAGE`/`TIME`，既有 `.dat` 逐位不变。启用龄期曲线要求
+     `staged=True`、三阶段 `stage_times_days` 全部 >0 且不倒退，JTG 模式还需
+     `creep_h>0` mm；生命周期追加阶段须在 JSON entry 提供 `time`，构建器在
+     挂接生命周期后统一复核所有阶段 TIME >0、不倒退。
+
+     `ModelDoc` 的 `grillage3d` DEFAULTS/FIELDS 新增 `creep_phi`、`creep_chi`、
+     `shrinkage_ecs` 三个数值控件与 `age_creep_json` extra 文本控件（默认空、
+     `when=staged`），`_build_grillage3d()` 透传建造器；`_grillage3d_creep_checks()`
+     与 `_grillage3d_merge_lifecycle_times()` 提供中文先验校验（坏 JSON、缺
+     厚度、缺/零/倒退 TIME、生命周期 time 冲突等）；工程 JSON 往返保留参数并
+     重建逐位一致 `.dat`。`result_3d.stage_time_effect_note()` 改为线性 3D
+     阶段在 `TIME>0` 时按相邻正龄期 Δφ 施加徐变松弛，`TIME=0` 明确提示不
+     按曲线发展；旧断言同步修正。
+
+     验证：新增 `cases/verify_stage_creep_3d.py` 本机 **14/14** / 无内核 CI
+     **11/11**（默认零污染、PHI0/JTG JSON 正负例、建造器静态/龄期曲线、生命周期
+     缺 time 拒绝、ModelDoc 控件/中文校验/工程往返、阶段说明、真实内核 PHI0
+     与逐阶段手写 DPHI 最大差 `1.48e-11` 且组合 G/增量对拍、JTG 真跑改变六分量
+     `5.47e6`）；`verify_model_doc.py` **56/56**、`cases/verify_workbench_ui.py`
+     83/83、`verify_capability_matrix.py` **429/429**（新增 3D 龄期前处理能力行，
+     `grillage3d` §3 覆盖更新为 26/29/0）、`cases/verify_optin_reachability.py`
+     155/155、`cases/verify_stage_tension_3d.py` 177/177、
+     `cases/verify_staged_action_combinations.py` 本机 44/44 / 无内核 31/31、
+     `cases/verify_action_combinations_3d.py` 本机 36/36 / 离线 23/23 保持通过。
+
+     边界：JTG 梁格需统一理论厚度 `creep_h>0` mm；显式 `shrinkage_ecs` 非 0
+     时优先于 JTG 阶段收缩增量且只施加一次，`creep_phi` 可与龄期曲线叠加；
+     仍不含 K0 耦合、非线性 3D 组合、钢束—混凝土逐阶段协同、规范承载力/裂缝
+     验算或 Midas 逐值对拍，报告只消费已算结果、不自动给出合格判定。

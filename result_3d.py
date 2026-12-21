@@ -275,13 +275,20 @@ def stage_time_effect_note(model: Any, solver: str) -> str:
         note += (f"徐变曲线是 φ0={phi0_in:g}、βH={beta_in:g} 的简化曲线，"
                  "不是按湿度、理论厚度取值。")
     nonlinear = "stage_nl" in (solver or "")
+    has_positive_time = bool(times)
     if nonlinear and (code or phi0_in > 0.0):
         note += ("本次是非线性阶段：徐变取相邻龄期的系数差，作用在已有混凝土应力上；"
                  "收缩只计构件参与受力之后新发展的部分，索不收缩。")
     elif code or phi0_in > 0.0:
-        note += "本次是线性阶段，不读龄期，没有按这条曲线计算徐变和收缩。"
+        if has_positive_time:
+            note += ("本次是线性阶段：按相邻正龄期 Δφ 对已累加梁端应力施加徐变松弛；"
+                     "JTG 收缩只计构件参与受力之后新发展的部分，索不收缩。")
+        else:
+            note += ("本次是线性阶段但所有施工阶段 TIME=0：不按这条龄期曲线发展"
+                     "徐变/收缩；如需时变请填写施工阶段 TIME。")
     else:
-        note += "非线性阶段才按相邻龄期计算徐变。线性阶段不读龄期。"
+        note += ("未配置阶段龄期徐变/收缩曲线：线性阶段使用静态徐变系数/收缩应变"
+                 "与手写 DPHI，不按龄期曲线发展。")
     return note
 
 

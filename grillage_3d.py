@@ -30,8 +30,9 @@
 
 from __future__ import annotations
 
+import json
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from block_numbering import BlockNumbering
@@ -122,6 +123,99 @@ def _rebar_spec(box: dict, B: float, h: float, tf: float, tw: float,
     )
 
 
+_AGE_CREEP_EMPTY: dict[str, Any] = {
+    "mode": "",
+    "creep_phi0": 0.0,
+    "creep_t0": 7.0,
+    "creep_beta_h": 700.0,
+    "creep_power": 0.3,
+    "creep_rh": 0.0,
+    "creep_h": 0.0,
+    "creep_fcm": 0.0,
+    "shrinkage_ts": 0.0,
+}
+
+
+def parse_age_creep_params_3d(raw: Any) -> dict[str, Any]:
+    """严格解析 3D 阶段龄期徐变/收缩 JSON/字典（空值 = 不启用曲线）。
+
+    两种互斥模式：
+    - ``PHI0``：解析曲线 ``creep_phi0/creep_t0/creep_beta_h/creep_power``；
+    - ``JTG``：JTG 3362 曲线 ``creep_rh/creep_h/creep_fcm/creep_t0/shrinkage_ts``。
+
+    返回的字典键与 ``ModelSpec3D`` 字段同名；未启用的另一族字段全部清零。
+    这里只做字段/量级校验；理论厚度是否可用由具体建造器/ModelDoc 按模型拓扑复核。
+    """
+    if raw is None:
+        return dict(_AGE_CREEP_EMPTY)
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return dict(_AGE_CREEP_EMPTY)
+        try:
+            obj = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"3D 阶段龄期徐变 JSON 解析失败：{exc}") from exc
+    elif isinstance(raw, Mapping):
+        obj = dict(raw)
+    else:
+        raise ValueError("age_creep 必须是 JSON 字符串、对象或 None")
+    if not isinstance(obj, dict) or not obj:
+        raise ValueError(
+            "age_creep 必须是非空对象；不启用曲线时请留空或传 None")
+    mode = str(obj.get("mode", "") or "").strip().upper()
+    if mode not in ("PHI0", "JTG"):
+        raise ValueError(
+            "age_creep.mode 只能是 'PHI0'（解析龄期曲线）或 'JTG'（JTG 3362 曲线）")
+    allowed = (
+        {"mode", "creep_phi0", "creep_t0", "creep_beta_h", "creep_power"}
+        if mode == "PHI0" else
+        {"mode", "creep_rh", "creep_h", "creep_fcm", "creep_t0",
+         "shrinkage_ts"}
+    )
+    unknown = sorted(set(obj) - allowed)
+    if unknown:
+        raise ValueError(
+            f"age_creep（{mode}）含不允许的键：{unknown}；可用键：{sorted(allowed)}")
+
+    def num(key: str, default: float | None, *, positive: bool = False,
+            label: str | None = None) -> float:
+        actual = label or key
+        if key not in obj:
+            if default is None:
+                raise ValueError(f"age_creep（{mode}）缺少必填键 {key}")
+            return float(default)
+        raw_v = obj[key]
+        if isinstance(raw_v, bool):
+            raise ValueError(f"age_creep.{actual} 必须是有限数值")
+        try:
+            v = float(raw_v)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"age_creep.{actual} 必须是有限数值") from exc
+        if not math.isfinite(v):
+            raise ValueError(f"age_creep.{actual} 必须是有限数值")
+        if positive and v <= 0.0:
+            raise ValueError(f"age_creep.{actual} 必须大于 0")
+        if not positive and v < 0.0:
+            raise ValueError(f"age_creep.{actual} 不能为负")
+        return v
+
+    out = dict(_AGE_CREEP_EMPTY)
+    out["mode"] = mode
+    if mode == "PHI0":
+        out["creep_phi0"] = num("creep_phi0", None, positive=True)
+        out["creep_t0"] = num("creep_t0", 7.0)
+        out["creep_beta_h"] = num("creep_beta_h", 700.0, positive=True)
+        out["creep_power"] = num("creep_power", 0.3)
+    else:
+        out["creep_rh"] = num("creep_rh", None, positive=True)
+        out["creep_h"] = num("creep_h", 0.0)
+        out["creep_fcm"] = num("creep_fcm", None, positive=True)
+        out["creep_t0"] = num("creep_t0", 7.0)
+        out["shrinkage_ts"] = num("shrinkage_ts", 0.0)
+    return out
+
+
 def build_box_grillage_3d(
     spans: tuple[float, float, float] = (30.0, 50.0, 30.0),
     B: float = 12.0,
@@ -168,6 +262,10 @@ def build_box_grillage_3d(
     title: str = "三跨连续箱梁 3D 梁格",
     stage_lifecycle: Any = None,         # 阶段束放张/重新激活 JSON/列表（opt-in）
     releases: Any = None,                # 三维梁端释放（opt-in）：Release3D 列表/对象/JSON
+    creep_phi: float = 0.0,              # 静态全模型徐变系数 E/(1+χφ)
+    creep_chi: float = 0.8,              # 老化系数 χ
+    shrinkage_ecs: float = 0.0,          # 一次性自由收缩应变（正=缩短）
+    age_creep: Any = None,               # 阶段龄期徐变/收缩 JSON/对象（PHI0/JTG）
 ) -> ModelSpec3D:
     """生成三跨连续箱梁空间梁格模型。
 
@@ -196,6 +294,12 @@ def build_box_grillage_3d(
        既有 ``.dat`` 与哈希逐位不变；损失表启用 ``stage_evolve`` 时必须给，
        且每阶段龄期 >0、不倒退，由 3D 内核按 t0/t 演化 σl6 并增量更新 Pe；
        生命周期追加阶段的龄期由 ``stage_lifecycle`` entry 的 ``time`` 给出；
+    * ``creep_phi`` / ``creep_chi`` / ``shrinkage_ecs`` 为静力徐变、老化系数与
+      一次性自由收缩应变；``age_creep`` 为阶段龄期徐变/收缩 JSON 或对象
+      （``PHI0`` 解析曲线或 ``JTG`` 规范曲线，见 ``parse_age_creep_params_3d``），
+      启用后要求 ``staged=True`` 且所有阶段 ``TIME>0`` 不倒退，JTG 模式还需
+      ``creep_h>0`` mm；全零默认不写 ``*CREEP``/``*SHRINKAGE``，既有 ``.dat``
+      逐位不变；
     * 必须 ``staged=True``；参数非法一律硬报错，不静默忽略，也不拿
       「一次成桥」兜底。默认全 0 时完全不写 ``PRESTRESS=``，既有 ``.dat``
       逐位不变。
@@ -241,6 +345,33 @@ def build_box_grillage_3d(
                 f"stage_times_days 长度必须等于阶段数 {len(spans)}")
         if any((not math.isfinite(v)) or v < 0.0 for v in stage_times):
             raise ValueError("stage_times_days 必须为非负有限数")
+    age_params = parse_age_creep_params_3d(age_creep)
+    age_mode = str(age_params.get("mode") or "")
+    try:
+        creep_phi = float(creep_phi)
+        creep_chi = float(creep_chi)
+        shrinkage_ecs = float(shrinkage_ecs)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("creep_phi / creep_chi / shrinkage_ecs 必须是有限数值") from exc
+    if (not math.isfinite(creep_phi) or creep_phi < 0.0
+            or not math.isfinite(creep_chi) or creep_chi < 0.0
+            or not math.isfinite(shrinkage_ecs) or shrinkage_ecs < 0.0):
+        raise ValueError(
+            "creep_phi、creep_chi、shrinkage_ecs 必须为非负有限数")
+    if age_mode:
+        if not staged:
+            raise ValueError("3D 梁格龄期徐变/收缩曲线要求 staged=True（逐跨施工）")
+        if age_mode == "JTG" and float(age_params.get("creep_h") or 0.0) <= 0.0:
+            raise ValueError(
+                "JTG 龄期徐变/收缩曲线需要 creep_h>0（mm；梁格实常数未填 HTH）")
+        if stage_times is None:
+            raise ValueError(
+                "启用 3D 龄期徐变/收缩曲线时必须给 stage_times_days（3 个施工阶段 TIME）")
+        if any(v <= 0.0 for v in stage_times):
+            raise ValueError("启用 3D 龄期徐变/收缩曲线时每个施工阶段 TIME 必须 >0")
+        if any(stage_times[k] < stage_times[k - 1] - 1e-12
+               for k in range(1, len(stage_times))):
+            raise ValueError("启用 3D 龄期徐变/收缩曲线时阶段 TIME 不能倒退")
     if loss_table is not None and loss_table.stage_evolve:
         if stage_times is None:
             raise ValueError(
@@ -535,6 +666,15 @@ def build_box_grillage_3d(
                 "3D 梁格阶段预应力生命周期需要开启逐跨施工并设置逐跨张拉力 > 0")
         apply_stage_lifecycle(stages, _lifecycle_entries,
                               lambda sid: Stage3D(id=sid))
+    if age_mode or (loss_table is not None and loss_table.stage_evolve):
+        stage_ts = [float(getattr(s, "time", 0.0) or 0.0) for s in stages]
+        if any(t <= 0.0 for t in stage_ts):
+            raise ValueError(
+                "启用阶段龄期时变时每个施工阶段 TIME 必须 >0"
+                "（生命周期追加阶段请在 JSON entry 中用 time 给出）")
+        if any(stage_ts[k] < stage_ts[k - 1] - 1e-12
+               for k in range(1, len(stage_ts))):
+            raise ValueError("启用阶段龄期时变时施工阶段 TIME 不能倒退")
 
     # 三维梁端释放（opt-in）：空输入不写 *RELEASE，既有 .dat 逐位不变。
     # 释放模型支持线性静力/阶段、模态/屈曲与车道活载；未给 IMPACT 时由
@@ -634,4 +774,15 @@ def build_box_grillage_3d(
         influences=influences,
         lanes=lanes,
         releases=release_defs,
+        creep_phi=creep_phi,
+        creep_chi=creep_chi,
+        shrinkage_ecs=shrinkage_ecs,
+        creep_phi0=float(age_params.get("creep_phi0") or 0.0),
+        creep_t0=float(age_params.get("creep_t0") or 0.0),
+        creep_beta_h=float(age_params.get("creep_beta_h") or 0.0),
+        creep_power=float(age_params.get("creep_power") or 0.0),
+        creep_rh=float(age_params.get("creep_rh") or 0.0),
+        creep_h=float(age_params.get("creep_h") or 0.0),
+        creep_fcm=float(age_params.get("creep_fcm") or 0.0),
+        shrinkage_ts=float(age_params.get("shrinkage_ts") or 0.0),
     )

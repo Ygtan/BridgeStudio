@@ -344,6 +344,10 @@ DEFAULTS: dict[str, dict[str, Any]] = {
         # 三阶段 TIME（d，逗号分隔，例 "7,30,100"）；默认空不写，零污染。
         # STAGEEVOL=1 必须显式给出且 >0、不倒退。
         "stage_time_days": "",
+        # 3D 静力徐变/收缩与阶段龄期曲线（默认全 0 零污染）。
+        "creep_phi": 0.0,
+        "creep_chi": 0.8,
+        "shrinkage_ecs": 0.0,
         # 阶段束放张/重新激活 JSON（默认空=不启用，.dat 零污染）。
         "stage_lifecycle_json": "",
         # 三维梁端释放 JSON（默认空=不启用，.dat 零污染）；仅 grillage3d 入口。
@@ -817,6 +821,28 @@ FIELDS: dict[str, list[list[Field]]] = {
              "help": "按原始三个施工阶段顺序写 TIME（d）；留空不写 TIME，"
                      "既有 .dat 不变。启用 stage_evolve 时前三个 TIME 必须 >0 且不倒退；"
                      "生命周期追加阶段的龄期在放张/激活 JSON 的 time 中给出。"},
+        ],
+        [
+            {"key": "creep_phi", "label": "静力徐变系数 φ（0=不计）",
+             "type": "float", "min": 0.0, "max": 5.0, "step": 0.1,
+             "help": "全模型静力折减 E/(1+χφ)；0=不折减。可与阶段龄期曲线叠加。"},
+            {"key": "creep_chi", "label": "徐变老化系数 χ",
+             "type": "float", "min": 0.0, "max": 2.0, "step": 0.05},
+            {"key": "shrinkage_ecs", "label": "一次性自由收缩应变",
+             "type": "float", "min": 0.0, "max": 0.002, "step": 0.00005,
+             "help": "正=缩短，只在构件首次激活施加一次；非 0 时优先于 JTG 阶段收缩增量。"},
+        ],
+        [
+            {"key": "age_creep_json",
+             "label": "阶段龄期徐变/收缩 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "严格 JSON。解析曲线：{\"mode\":\"PHI0\",\"creep_phi0\":2.0,"
+                     "\"creep_t0\":7,\"creep_beta_h\":700,\"creep_power\":0.3}；"
+                     "JTG 曲线：{\"mode\":\"JTG\",\"creep_rh\":55,\"creep_h\":200,"
+                     "\"creep_fcm\":40,\"creep_t0\":7,\"shrinkage_ts\":7}。"
+                     "启用时须填阶段 TIME（三阶段均 >0 不倒退）；JTG 需理论厚度 "
+                     "creep_h>0 mm；留空不写 *CREEP，既有 .dat 逐位不变。"},
         ],
         [
             {"key": "stage_tension_Ap_mm2",
@@ -2074,6 +2100,9 @@ class ModelDoc:
             str(p.get("stage_lifecycle_json") or ""))
         raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
         raw_releases = str(p.get("releases_json") or "").strip()
+        raw_age_creep = str(p.get("age_creep_json") or "").strip()
+        creep_chi_raw = p.get("creep_chi")
+        creep_chi = 0.8 if creep_chi_raw is None else float(creep_chi_raw)
         return build_box_grillage_3d(
             spans=(float(p["sp1"]), float(p["sp2"]), float(p["sp1"])),
             B=float(p["B"]), h=float(p["h"]),
@@ -2102,6 +2131,10 @@ class ModelDoc:
                           if (p.get("lane", True) and lane_impacts) else None),
             stage_lifecycle=lifecycle,
             releases=raw_releases or None,
+            creep_phi=float(p.get("creep_phi") or 0.0),
+            creep_chi=creep_chi,
+            shrinkage_ecs=float(p.get("shrinkage_ecs") or 0.0),
+            age_creep=(raw_age_creep or None),
         )
 
     def _build_cable_stayed(self):
@@ -2445,6 +2478,9 @@ class ModelDoc:
             early = self._grillage3d_tension_checks()
             if early:
                 return early
+            early = self._grillage3d_creep_checks()
+            if early:
+                return early
         # 分项损失 JSON 先给中文诊断：等建造器抛出来，界面只会看到一句
         # 「模型参数不完整或非法」，看不出是哪个键写错了。
         if self.builder_key == "ps_beam":
@@ -2743,6 +2779,29 @@ class ModelDoc:
                 e.append(f"单索面积 {A:g} mm² 过小，请核对是否写成 cm²")
         return e
 
+    def _grillage3d_merge_lifecycle_times(
+            self, stage_times: list[float],
+            life_entries: list[dict[str, Any]]) -> tuple[list[float], list[str]]:
+        """合并原始三跨 TIME 与生命周期追加阶段的 time，返回冲突说明。"""
+        all_times = list(stage_times)
+        max_sid = max([len(all_times)] + [int(e["stage"]) for e in life_entries])
+        all_times.extend([0.0] * (max_sid - len(all_times)))
+        conflicts: list[str] = []
+        for e in life_entries:
+            sid = int(e["stage"])
+            if "time" not in e:
+                continue
+            want = float(e["time"])
+            cur = all_times[sid - 1]
+            if cur > 0.0 and abs(cur - want) > 1e-12 * max(
+                    1.0, abs(cur), abs(want)):
+                conflicts.append(
+                    f"施工阶段 {sid} 已设置 TIME={cur:g}，"
+                    f"与生命周期配置 time={want:g} 冲突")
+            elif cur <= 0.0:
+                all_times[sid - 1] = want
+        return all_times, conflicts
+
     def _grillage3d_release_checks(self) -> list[str]:
         """3D 梁格梁端释放 JSON 的界面先验校验（构造器再统一复核）。"""
         p = self.params
@@ -2882,22 +2941,9 @@ class ModelDoc:
                         "启用 stage_evolve 时前三个施工阶段 TIME 必须 > 0")
                 all_times = list(stage_times)
                 if life_entries:
-                    max_sid = max([len(all_times)]
-                                  + [int(e["stage"]) for e in life_entries])
-                    all_times.extend([0.0] * (max_sid - len(all_times)))
-                    for e in life_entries:
-                        sid = int(e["stage"])
-                        if "time" not in e:
-                            continue
-                        want = float(e["time"])
-                        cur = all_times[sid - 1]
-                        if cur > 0.0 and abs(cur - want) > 1e-12 * max(
-                                1.0, abs(cur), abs(want)):
-                            errs.append(
-                                f"施工阶段 {sid} 已设置 TIME={cur:g}，"
-                                f"与生命周期配置 time={want:g} 冲突")
-                        elif cur <= 0.0:
-                            all_times[sid - 1] = want
+                    all_times, conflicts = self._grillage3d_merge_lifecycle_times(
+                        all_times, life_entries)
+                    errs.extend(conflicts)
                 if any(v <= 0.0 for v in all_times):
                     errs.append(
                         "启用 stage_evolve 时每个施工阶段 TIME 必须 > 0"
@@ -2915,6 +2961,77 @@ class ModelDoc:
             if abs(s) > h / 2:
                 errs.append(
                     f"曲线筋矢高 |s|={abs(s):g} m 超出截面半高 {h / 2:g} m")
+        return errs
+
+    def _grillage3d_creep_checks(self) -> list[str]:
+        """3D 梁格静力徐变/收缩与阶段龄期曲线的前处理校验。"""
+        p = self.params
+        errs: list[str] = []
+        for key, label, default in (
+                ("creep_phi", "静力徐变系数 creep_phi", 0.0),
+                ("creep_chi", "老化系数 creep_chi", 0.8),
+                ("shrinkage_ecs", "收缩应变 shrinkage_ecs", 0.0)):
+            raw = p.get(key, default)
+            try:
+                val = float(default if raw is None else raw)
+            except (TypeError, ValueError):
+                errs.append(f"{label} 必须是有限数值")
+                continue
+            if not math.isfinite(val) or val < 0.0:
+                errs.append(f"{label} 必须为非负有限数")
+        raw_age = str(p.get("age_creep_json") or "").strip()
+        if not raw_age:
+            return errs
+        from grillage_3d import parse_age_creep_params_3d
+
+        try:
+            age = parse_age_creep_params_3d(raw_age)
+        except ValueError as exc:
+            errs.append(str(exc))
+            return errs
+        if not p.get("staged"):
+            errs.append(
+                "3D 梁格阶段龄期徐变/收缩曲线需要开启「逐跨施工（3 阶段）」")
+        if age.get("mode") == "JTG" and float(age.get("creep_h") or 0.0) <= 0.0:
+            errs.append(
+                "JTG 龄期曲线需要理论厚度 creep_h>0 mm（梁格实常数未填 HTH）")
+        raw_times = str(p.get("stage_time_days") or "").strip()
+        stage_times: list[float] = []
+        if not raw_times:
+            errs.append(
+                "启用 3D 龄期徐变/收缩曲线必须填写施工阶段 TIME（3 个龄期，d）")
+        else:
+            try:
+                stage_times = _parse_stage_times_text(raw_times)
+            except ValueError as exc:
+                errs.append(str(exc))
+            else:
+                if len(stage_times) != 3:
+                    errs.append("施工阶段 TIME 必须给出 3 个龄期（按三跨阶段顺序）")
+                elif any(v <= 0.0 for v in stage_times):
+                    errs.append(
+                        "启用 3D 龄期徐变/收缩曲线时前三个施工阶段 TIME 必须 >0")
+        if (len(stage_times) == 3
+                and all(math.isfinite(v) and v > 0.0 for v in stage_times)):
+            all_times = list(stage_times)
+            raw_life = str(p.get("stage_lifecycle_json") or "").strip()
+            if raw_life:
+                try:
+                    life_entries = parse_stage_lifecycle(raw_life)
+                except StageLifecycleError as exc:
+                    errs.append(str(exc))
+                else:
+                    if life_entries:
+                        all_times, conflicts = self._grillage3d_merge_lifecycle_times(
+                            stage_times, life_entries)
+                        errs.extend(conflicts)
+            if any(v <= 0.0 for v in all_times):
+                errs.append(
+                    "启用 3D 龄期徐变/收缩曲线时每个施工阶段 TIME 必须 >0"
+                    "（生命周期追加阶段请用 time 给出）")
+            if any(all_times[k] < all_times[k - 1] - 1e-12
+                   for k in range(1, len(all_times))):
+                errs.append("启用 3D 龄期徐变/收缩曲线时施工阶段 TIME 不能倒退")
         return errs
 
     def _bridge_param_checks(self) -> list[str]:

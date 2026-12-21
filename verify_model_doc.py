@@ -284,9 +284,10 @@ def t_scope():
     from result_3d import SolveResult
     lin_note = SolveResult(kind="grillage3d", solver="example_3d_grillage.exe").tables(
         humid.model)["stage_schedule"]["note"]
-    check("线性阶段写明未按规范曲线计算徐变和收缩",
+    check("线性阶段按龄期曲线计算徐变和收缩",
           "φ0=2.727" in lin_note and "4.781e-04" in lin_note
-          and "没有按这条曲线" in lin_note,
+          and "按相邻正龄期" in lin_note
+          and "没有按这条曲线" not in lin_note,
           lin_note[-40:])
     keep_phi, _, keep_notes = ModelDoc.from_text(
         "空间单索面斜拉桥，主跨80米，悬臂施工，徐变系数2，相对湿度55%，理论厚度200毫米")
