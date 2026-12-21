@@ -746,6 +746,18 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "float", "min": 0.0, "max": 100000.0, "step": 1.0,
              "help": "填了 age_creep_json 时必须 > JSON 中的 t0；留 0 表示不启用读数阶段。"},
         ],
+        [
+            {"key": "stage_unloads_json",
+             "label": "阶段卸荷 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: (bool(p.get("staged"))
+                                or bool(str(p.get("age_creep_json") or "").strip())),
+             "help": "严格 JSON 数组，例 [{\"stage\":2,\"elems\":[3,4]}] 或 "
+                     "[{\"stage\":2,\"node\":5,\"dofs\":\"2\"}]。stage 是执行卸荷的"
+                     "施工阶段号（需已存在且至少两个阶段）；elems 与 node/dofs 二选一，"
+                     "dofs 仅 1~3。卸除此前累计的阶段荷载，同阶段随后的新荷载仍生效；"
+                     "留空不写 *STAGE_UNLOAD，既有 .dat 逐位不变。"},
+        ],
     ],
     "grillage3d": [
         [
@@ -891,6 +903,18 @@ FIELDS: dict[str, list[list[Field]]] = {
                      "\"time\":200}]；3D 每阶段每根纵梁线按顺序编号 1..n_lines。"
                      "需逐跨施工且张拉力>0；留空不写 PRESTRESS_OFF/ON。可与 "
                      "STAGEEVOL=1 同用，追加阶段用 time 给出 >0 且不倒退的龄期。"},
+        ],
+        [
+            {"key": "stage_unloads_json",
+             "label": "阶段卸荷 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "严格 JSON 数组，例 [{\"stage\":2,\"node\":17,\"dofs\":\"3\"}]；"
+                     "stage 为已有施工阶段号（逐跨施工三阶段或生命周期追加阶段），"
+                     "dofs 为普通 BEAM 节点 1~6（BEAM7 节点 1~7，梁格建造器仅普通 BEAM）。"
+                     "按 NODE/DOF 卸除此前累计 *STAGE_LOAD，本阶段随后的新荷载仍生效；"
+                     "3D 阶段不支持 *ELEMENT_LOAD，不接受 elems 键。"
+                     "留空不写 *STAGE_UNLOAD，既有 .dat 逐位不变。"},
         ],
     ],
     "cable_stayed": [
@@ -2063,6 +2087,7 @@ class ModelDoc:
             str(p.get("stage_lifecycle_json") or ""))
         raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
         raw_age_creep = str(p.get("age_creep_json") or "").strip()
+        raw_unloads = str(p.get("stage_unloads_json") or "").strip()
         return build_beam_bridge(
             span=float(p["span"]), n_spans=int(p["n_spans"]),
             shape=p.get("shape", "box"), h=float(p["h"]), b=float(p["b"]),
@@ -2093,6 +2118,7 @@ class ModelDoc:
             shrinkage_ts=float(p.get("shrinkage_ts") or 0.0),
             age_creep=(raw_age_creep or None),
             stage_lifecycle=lifecycle,
+            stage_unloads=(raw_unloads or None),
         )
 
     def _build_grillage3d(self):
@@ -2121,6 +2147,7 @@ class ModelDoc:
         raw_profile = str(p.get("stage_tension_profile_json") or "").strip()
         raw_releases = str(p.get("releases_json") or "").strip()
         raw_age_creep = str(p.get("age_creep_json") or "").strip()
+        raw_unloads = str(p.get("stage_unloads_json") or "").strip()
         creep_chi_raw = p.get("creep_chi")
         creep_chi = 0.8 if creep_chi_raw is None else float(creep_chi_raw)
         return build_box_grillage_3d(
@@ -2155,6 +2182,7 @@ class ModelDoc:
             creep_chi=creep_chi,
             shrinkage_ecs=float(p.get("shrinkage_ecs") or 0.0),
             age_creep=(raw_age_creep or None),
+            stage_unloads=(raw_unloads or None),
         )
 
     def _build_cable_stayed(self):
@@ -2499,6 +2527,9 @@ class ModelDoc:
             if early:
                 return early
             early = self._grillage3d_creep_checks()
+            if early:
+                return early
+            early = self._grillage3d_unload_checks()
             if early:
                 return early
         # 分项损失 JSON 先给中文诊断：等建造器抛出来，界面只会看到一句
@@ -3054,6 +3085,44 @@ class ModelDoc:
                 errs.append("启用 3D 龄期徐变/收缩曲线时施工阶段 TIME 不能倒退")
         return errs
 
+    def _grillage3d_unload_checks(self) -> list[str]:
+        """3D 梁格阶段卸荷 JSON 的界面先验校验（建造器再统一复核）。"""
+        p = self.params
+        raw = str(p.get("stage_unloads_json") or "").strip()
+        if not raw:
+            return []
+        from model_spec_3d import parse_stage_unloads_3d
+
+        try:
+            entries = parse_stage_unloads_3d(raw)
+        except ValueError as exc:
+            return [str(exc)]
+        errs: list[str] = []
+        if not p.get("staged"):
+            errs.append(
+                "填写 3D 梁格阶段卸荷 JSON 需要开启「逐跨施工（3 阶段）」")
+            return errs
+        max_stage = 3
+        raw_life = str(p.get("stage_lifecycle_json") or "").strip()
+        if raw_life:
+            try:
+                life = parse_stage_lifecycle(raw_life)
+            except StageLifecycleError:
+                life = []
+            if life:
+                max_stage = max(max_stage, max(int(e["stage"]) for e in life))
+        bad_stage = sorted({sid for sid, _ in entries if sid > max_stage})
+        if bad_stage:
+            errs.append(
+                f"3D 阶段卸荷引用了不存在的施工阶段 {bad_stage}"
+                f"（当前可用阶段 1~{max_stage}）")
+        bad_dof = sorted({sid for sid, u in entries if u.dofs[1] > 6})
+        if bad_dof:
+            errs.append(
+                "3D 梁格阶段卸荷节点均为普通 BEAM，自由度只允许 1~6"
+                f"（涉及阶段 {bad_dof}）")
+        return errs
+
     def _bridge_param_checks(self) -> list[str]:
         """桥型的参数量级检查。
 
@@ -3214,6 +3283,50 @@ class ModelDoc:
                             errs.append(
                                 "启用 2D 龄期徐变曲线时生命周期追加阶段须在 JSON "
                                 "entry 中给正 time")
+            raw_unloads = str(p.get("stage_unloads_json") or "").strip()
+            if raw_unloads:
+                from bridge_spec import parse_stage_unloads_2d
+
+                try:
+                    unloads = parse_stage_unloads_2d(raw_unloads)
+                except ValueError as exc:
+                    errs.append(str(exc))
+                else:
+                    ns = int(p.get("n_spans") or 1)
+                    has_age = bool(str(p.get("age_creep_json") or "").strip())
+                    max_stage = 0
+                    available = ""
+                    if p.get("staged") and ns >= 2:
+                        n_base = ns + (
+                            1 if float(p.get("q2_kN") or 0.0) > 0.0 else 0)
+                        max_stage = n_base
+                        if raw_life:
+                            try:
+                                life_entries = parse_stage_lifecycle(raw_life)
+                            except StageLifecycleError:
+                                life_entries = []
+                            if life_entries:
+                                max_stage = max(
+                                    max_stage,
+                                    max(int(e["stage"]) for e in life_entries))
+                        available = f"逐跨施工基础阶段 {n_base} 个"
+                        if has_age:
+                            max_stage += 1
+                            available += " + 可能追加的龄期读数阶段"
+                    elif has_age:
+                        max_stage = 2
+                        available = "龄期加载/读数两阶段"
+                    if max_stage:
+                        bad_sid = sorted({
+                            sid for sid, _ in unloads if sid > max_stage})
+                        if bad_sid:
+                            errs.append(
+                                f"2D 阶段卸荷引用了不存在的施工阶段 {bad_sid}"
+                                f"（当前可用阶段 1~{max_stage}：{available}）")
+                    else:
+                        errs.append(
+                            "填写 2D 梁桥阶段卸荷 JSON 需要开启「逐跨施工」且跨数 ≥ 2，"
+                            "或配置阶段龄期曲线生成加载/读数阶段")
         return errs
 
     # ------------------------------------------------------------ 契约

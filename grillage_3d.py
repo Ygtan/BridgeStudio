@@ -52,8 +52,10 @@ from model_spec_3d import (
     RealConst3D,
     RebarSpec3D,
     Stage3D,
+    StageUnload3D,
     TempSectionPoint3D,
     parse_release_3d_spec,
+    parse_stage_unloads_3d,
 )
 
 
@@ -266,6 +268,7 @@ def build_box_grillage_3d(
     creep_chi: float = 0.8,              # 老化系数 χ
     shrinkage_ecs: float = 0.0,          # 一次性自由收缩应变（正=缩短）
     age_creep: Any = None,               # 阶段龄期徐变/收缩 JSON/对象（PHI0/JTG）
+    stage_unloads: Any = None,           # 阶段卸荷 JSON/列表（opt-in）：NODE/DOF
 ) -> ModelSpec3D:
     """生成三跨连续箱梁空间梁格模型。
 
@@ -307,6 +310,11 @@ def build_box_grillage_3d(
       解析后列表）；空默认不写 ``PRESTRESS_OFF/ON``，非空要求 ``staged=True``
       且 ``stage_tension_kN > 0``，必要时按连续阶段号追加空阶段，每阶段束号
       按纵梁线生成顺序 1..n_lines；可与 ``stage_evolve`` 同用。
+    * ``stage_unloads`` 为 opt-in 阶段卸荷配置（JSON 字符串/列表），每项
+      ``{"stage": 2, "node": 17, "dofs": "3"}``；要求 ``staged=True``
+      且至少两个施工阶段，按 ``(node,dof)`` 卸除此前累计的 ``*STAGE_LOAD``，
+      本阶段随后施加的荷载仍生效；仅支持 NODE/DOF，``elems`` 显式拒绝。
+      默认 None 不写 ``*STAGE_UNLOAD``，既有 ``.dat`` 逐位不变。
     * ``releases`` 为 opt-in 三维梁端释放（``Release3D`` 数组/dict/JSON）；
       默认 None 不写 ``*RELEASE``，既有 ``.dat`` 逐位不变。仅 BEAM 线性静力/
       线性阶段；模态/屈曲通过 ``CᵀFC`` 释放凝聚支持。释放模型可使用
@@ -675,6 +683,37 @@ def build_box_grillage_3d(
         if any(stage_ts[k] < stage_ts[k - 1] - 1e-12
                for k in range(1, len(stage_ts))):
             raise ValueError("启用阶段龄期时变时施工阶段 TIME 不能倒退")
+
+    # 阶段卸荷（opt-in）：在阶段序列（含生命周期追加阶段）确定后挂接。
+    unload_entries = parse_stage_unloads_3d(stage_unloads)
+    if unload_entries:
+        if not staged or len(stages) < 2:
+            raise ValueError(
+                "3D 梁格阶段卸荷需要至少两个施工阶段（请开启逐跨施工三阶段序列）")
+        stage_by_id = {int(s.id): s for s in stages}
+        node_ids = {n.id for n in nodes}
+        for sid, item in unload_entries:
+            target = stage_by_id.get(sid)
+            if target is None:
+                raise ValueError(
+                    f"阶段卸荷引用了不存在的施工阶段 {sid}"
+                    f"（当前阶段号：{sorted(stage_by_id)}）")
+            if item.node not in node_ids:
+                raise ValueError(
+                    f"阶段 {sid} 卸荷引用了不存在的节点 {item.node}")
+            if item.dofs[1] > 6:
+                raise ValueError(
+                    f"阶段 {sid} 卸荷自由度超出普通 BEAM 节点上限 6：{item.dofs}")
+            existing = {
+                (u.node, d) for u in target.unloads
+                for d in range(u.dofs[0], u.dofs[1] + 1)}
+            new_pairs = {(item.node, d)
+                         for d in range(item.dofs[0], item.dofs[1] + 1)}
+            overlap = sorted(existing & new_pairs)
+            if overlap:
+                ov = "、".join(f"N{n}/DOF{d}" for n, d in overlap)
+                raise ValueError(f"阶段 {sid} 重复卸荷 {ov}")
+            target.unloads.append(item)
 
     # 三维梁端释放（opt-in）：空输入不写 *RELEASE，既有 .dat 逐位不变。
     # 释放模型支持线性静力/阶段、模态/屈曲与车道活载；未给 IMPACT 时由

@@ -931,6 +931,99 @@ class StageUnload3D(BaseModel):
         return (a, b)
 
 
+def _parse_unload_dofs_3d(raw: Any, label: str) -> tuple[int, int]:
+    """严格解析 3D 阶段卸荷自由度：整数、``a-b`` 或二元数组，限制 1~7。"""
+    if isinstance(raw, bool):
+        raise ValueError(f"{label} 的 dofs 不能是布尔值")
+    if isinstance(raw, int):
+        a = b = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            raise ValueError(f"{label} 的 dofs 不能为空")
+        if "-" in text:
+            parts = text.split("-")
+            if len(parts) != 2:
+                raise ValueError(f"{label} 的 dofs 区间非法：{raw!r}")
+            try:
+                a, b = int(parts[0]), int(parts[1])
+            except ValueError as exc:
+                raise ValueError(f"{label} 的 dofs 区间非法：{raw!r}") from exc
+        else:
+            try:
+                a = b = int(text)
+            except ValueError as exc:
+                raise ValueError(f"{label} 的 dofs 非法：{raw!r}") from exc
+    elif isinstance(raw, (list, tuple)) and len(raw) == 2:
+        if any(isinstance(v, bool) for v in raw):
+            raise ValueError(f"{label} 的 dofs 不能是布尔值")
+        try:
+            a, b = int(raw[0]), int(raw[1])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} 的 dofs 非法：{raw!r}") from exc
+    else:
+        raise ValueError(
+            f"{label} 的 dofs 必须是整数、'3'/'2-4' 字符串或 [a,b] 数组")
+    if not (1 <= a <= b <= 7):
+        raise ValueError(f"{label} 的 dofs 必须满足 1<=a<=b<=7：{raw!r}")
+    return (a, b)
+
+
+def parse_stage_unloads_3d(raw: Any) -> list[tuple[int, StageUnload3D]]:
+    """解析 3D 阶段卸荷配置（JSON 字符串或列表），返回 ``[(stage, StageUnload3D)]``。
+
+    每项严格为 ``{"stage": 2, "node": 17, "dofs": "3"}``（dofs 可为单值、
+    ``a-b`` 或 ``[a,b]``，1~7；普通 BEAM 节点实际上限由模型/建造器复核）。
+    3D 阶段求解不支持 ``*ELEMENT_LOAD``，故 ``elems`` 键显式拒绝。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            raw = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"阶段卸荷 JSON 解析失败：{exc}") from exc
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(
+            "3D 阶段卸荷配置必须是 JSON 数组，每项形如 "
+            "{\"stage\":2,\"node\":17,\"dofs\":\"3\"}")
+    out: list[tuple[int, StageUnload3D]] = []
+    seen_pairs: dict[int, set[tuple[int, int]]] = {}
+    for i, item in enumerate(raw, start=1):
+        label = f"3D 阶段卸荷第 {i} 项"
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} 必须是 JSON 对象")
+        if "elems" in item:
+            raise ValueError(
+                f"{label}：3D 阶段卸荷仅支持 NODE/DOF，不支持 elems"
+                "（3D 阶段求解不支持 *ELEMENT_LOAD）")
+        unknown = sorted(set(item) - {"stage", "node", "dofs"})
+        if unknown:
+            raise ValueError(f"{label} 含未知键：{'、'.join(unknown)}")
+        for key in ("stage", "node", "dofs"):
+            if key not in item:
+                raise ValueError(f"{label} 缺少 {key}")
+        sid = item["stage"]
+        node = item["node"]
+        if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
+            raise ValueError(f"{label} 的 stage 必须为正整数")
+        if isinstance(node, bool) or not isinstance(node, int) or node <= 0:
+            raise ValueError(f"{label} 的 node 必须为正整数")
+        dofs = _parse_unload_dofs_3d(item["dofs"], label)
+        pairs = {(node, d) for d in range(dofs[0], dofs[1] + 1)}
+        seen = seen_pairs.setdefault(sid, set())
+        dup = sorted(pairs & seen)
+        if dup:
+            dup_txt = "、".join(f"N{n}/DOF{d}" for n, d in dup)
+            raise ValueError(f"{label} 重复卸荷 {dup_txt}")
+        seen.update(pairs)
+        out.append((sid, StageUnload3D(node=node, dofs=dofs)))
+    return out
+
+
 class Stage3D(BaseModel):
     """施工阶段（*STAGE + *STAGE_LOAD + *STAGE 行内的 TENSION= / L0= / PRESTRESS=）。
 

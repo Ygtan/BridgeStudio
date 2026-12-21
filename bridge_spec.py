@@ -23,6 +23,7 @@ X20 导出用的 canonical dict 同名不同物，不得混用。
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from enum import Enum
@@ -810,6 +811,136 @@ def _dof_set(dofs: str) -> set[int]:
                 out.add(int(part))
             except ValueError:
                 pass
+    return out
+
+
+def _parse_unload_dofs_2d(raw: Any, label: str) -> str:
+    """严格解析阶段卸荷的 2D 自由度写法，返回规范化的 ``2`` / ``1-2`` / ``1,3``。"""
+    if isinstance(raw, bool):
+        raise ValueError(f"{label} 的 dofs 不能是布尔值")
+    if isinstance(raw, int):
+        vals = [raw]
+    elif isinstance(raw, str):
+        text = raw.strip().replace("，", ",")
+        if not text:
+            raise ValueError(f"{label} 的 dofs 不能为空")
+        vals: list[int] = []
+        for part in text.split(","):
+            part = part.strip()
+            if not part:
+                raise ValueError(f"{label} 的 dofs 含空项：{raw!r}")
+            if "-" in part:
+                pieces = part.split("-")
+                if len(pieces) != 2:
+                    raise ValueError(f"{label} 的 dofs 区间非法：{part!r}")
+                try:
+                    a, b = int(pieces[0]), int(pieces[1])
+                except ValueError as exc:
+                    raise ValueError(f"{label} 的 dofs 区间非法：{part!r}") from exc
+                if a > b:
+                    raise ValueError(f"{label} 的 dofs 区间倒置：{part!r}")
+                vals.extend(range(a, b + 1))
+            else:
+                try:
+                    vals.append(int(part))
+                except ValueError as exc:
+                    raise ValueError(f"{label} 的 dofs 非法：{part!r}") from exc
+    else:
+        raise ValueError(
+            f"{label} 的 dofs 必须是整数或形如 '2'/'1-2'/'1,3' 的字符串")
+    if not vals or any(d not in (1, 2, 3) for d in vals):
+        raise ValueError(f"{label} 的 dofs 只允许 1~3：{raw!r}")
+    uniq = sorted(set(vals))
+    parts: list[str] = []
+    start = prev = uniq[0]
+    for d in uniq[1:]:
+        if d == prev + 1:
+            prev = d
+            continue
+        parts.append(str(start) if start == prev else f"{start}-{prev}")
+        start = prev = d
+    parts.append(str(start) if start == prev else f"{start}-{prev}")
+    return ",".join(parts)
+
+
+def parse_stage_unloads_2d(raw: Any) -> list[tuple[int, StageUnloadDef]]:
+    """解析 2D 阶段卸荷配置（JSON 字符串或列表），返回 ``[(stage, StageUnloadDef)]``。
+
+    两种互斥写法：
+    - ``{"stage": 2, "elems": [1, 2, ...]}``：卸除这些单元上累计均布荷载；
+    - ``{"stage": 2, "node": 5, "dofs": "2"}``：卸除该节点/自由度累计节点荷载。
+
+    空值返回空列表；非法 JSON/未知键/非法阶段号/重复卸荷抛中文 ``ValueError``。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            raw = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"阶段卸荷 JSON 解析失败：{exc}") from exc
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(
+            "阶段卸荷配置必须是 JSON 数组，每项形如 "
+            "{\"stage\":2,\"elems\":[1,2]} 或 {\"stage\":2,\"node\":5,\"dofs\":\"2\"}")
+    out: list[tuple[int, StageUnloadDef]] = []
+    seen_node_dof: dict[int, set[tuple[int, int]]] = {}
+    seen_elems: dict[int, set[int]] = {}
+    for i, item in enumerate(raw, start=1):
+        label = f"阶段卸荷第 {i} 项"
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} 必须是 JSON 对象")
+        has_elems = "elems" in item
+        has_node = ("node" in item) or ("dofs" in item)
+        if has_elems and has_node:
+            raise ValueError(f"{label} 的 elems 与 node/dofs 只能取一")
+        if not has_elems and not has_node:
+            raise ValueError(f"{label} 需要 elems 或 node+dofs")
+        allowed = {"stage", "elems"} if has_elems else {"stage", "node", "dofs"}
+        unknown = sorted(set(item) - allowed)
+        if unknown:
+            raise ValueError(f"{label} 含未知键：{'、'.join(unknown)}")
+        if "stage" not in item:
+            raise ValueError(f"{label} 缺少 stage")
+        sid = item["stage"]
+        if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
+            raise ValueError(f"{label} 的 stage 必须为正整数")
+        if has_elems:
+            elems_raw = item.get("elems")
+            if not isinstance(elems_raw, (list, tuple)) or not elems_raw:
+                raise ValueError(f"{label} 的 elems 必须是非空整数数组")
+            elems: list[int] = []
+            for e in elems_raw:
+                if isinstance(e, bool) or not isinstance(e, int) or e <= 0:
+                    raise ValueError(f"{label} 的 elems 只允许正整数")
+                elems.append(int(e))
+            dup_in = sorted({e for e in elems if elems.count(e) > 1})
+            if dup_in:
+                raise ValueError(f"{label} 的 elems 含重复单元 {dup_in}")
+            seen = seen_elems.setdefault(sid, set())
+            dup = sorted(set(elems) & seen)
+            if dup:
+                raise ValueError(f"{label} 重复卸荷单元 {dup}")
+            seen.update(elems)
+            out.append((sid, StageUnloadDef(elems=elems)))
+        else:
+            node = item.get("node")
+            if isinstance(node, bool) or not isinstance(node, int) or node <= 0:
+                raise ValueError(f"{label} 的 node 必须为正整数")
+            if "dofs" not in item:
+                raise ValueError(f"{label} 缺少 dofs")
+            dofs_text = _parse_unload_dofs_2d(item["dofs"], label)
+            pairs = {(node, d) for d in _dof_set(dofs_text)}
+            seen_pairs = seen_node_dof.setdefault(sid, set())
+            dup_pairs = sorted(pairs & seen_pairs)
+            if dup_pairs:
+                dup_txt = "、".join(f"N{n}/DOF{d}" for n, d in dup_pairs)
+                raise ValueError(f"{label} 重复卸荷 {dup_txt}")
+            seen_pairs.update(pairs)
+            out.append((sid, StageUnloadDef(node=node, dofs=dofs_text)))
     return out
 
 
@@ -2365,6 +2496,7 @@ def build_beam_bridge(
     # opt-in 逐跨归一化曲线线形（与 3D 同名参数同格式；e/sag 相对形心向上为正）
     stage_tension_profile: Any = None,
     stage_lifecycle: Any = None,
+    stage_unloads: Any = None,
 ) -> BridgeSpec:
     """简支 / 连续梁桥。用于与拱桥、桁架桥在同一内核上做对比。
 
@@ -2399,6 +2531,12 @@ def build_beam_bridge(
     启用时必须给 ``creep_t_end > creep_t0``，非逐跨施工会自动生成加载/读数
     两阶段，逐跨施工会自动补齐阶段 ``TIME`` 并追加最终读数阶段；生命周期追加
     阶段须在 entry 中给正龄期。默认 None 时不改变既有 JTG/弹性输出。
+    ``stage_unloads`` 为 opt-in 阶段卸荷配置（JSON 字符串/列表），每项
+    ``{"stage": 2, "elems": [1, 2]}`` 按单元卸除此前累计均布荷载，或
+    ``{"stage": 2, "node": 5, "dofs": "2"}`` 按节点自由度卸除累计节点荷载。
+    要求已生成至少两个施工阶段（逐跨施工且跨数≥2，或配置 ``age_creep``
+    生成加载/读数阶段）；stage 必须是现有阶段号。默认 None 不写
+    ``*STAGE_UNLOAD``，既有 ``.dat`` 逐位不变。
     """
     from grillage_3d import parse_age_creep_params_3d
 
@@ -2601,6 +2739,33 @@ def build_beam_bridge(
         if any(stage_ts[k] < stage_ts[k - 1] - 1e-12
                for k in range(1, len(stage_ts))):
             raise ValueError("启用 2D 龄期徐变曲线时施工阶段 TIME 不能倒退")
+
+    # 阶段卸荷（opt-in）：在阶段序列（含生命周期/龄期自动追加阶段）确定后挂接。
+    unload_entries = parse_stage_unloads_2d(stage_unloads)
+    if unload_entries:
+        if len(stages) < 2:
+            raise ValueError(
+                "2D 阶段卸荷需要施工阶段序列（至少两个阶段：请开启逐跨施工且跨数≥2，"
+                "或配置阶段龄期曲线）")
+        stage_by_id = {int(s.id): s for s in stages}
+        node_ids = {n.id for n in nodes}
+        elem_ids = {e.id for e in elements}
+        for sid, item in unload_entries:
+            target = stage_by_id.get(sid)
+            if target is None:
+                raise ValueError(
+                    f"阶段卸荷引用了不存在的施工阶段 {sid}"
+                    f"（当前阶段号：{sorted(stage_by_id)}）")
+            if item.elems:
+                missing = sorted(e for e in item.elems if e not in elem_ids)
+                if missing:
+                    raise ValueError(
+                        f"阶段 {sid} 卸荷引用了不存在的单元 {missing}")
+            else:
+                if item.node not in node_ids:
+                    raise ValueError(
+                        f"阶段 {sid} 卸荷引用了不存在的节点 {item.node}")
+            target.unloads.append(item)
 
     lanes: list[Lane2D] = []
     if lane:

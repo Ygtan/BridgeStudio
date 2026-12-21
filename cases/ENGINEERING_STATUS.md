@@ -6738,3 +6738,52 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      3D 阶段求解不支持 `*ELEMENT_LOAD`，`ELEM=` 与 `*STAGE_UNLOAD` 的单元卸荷显式拒绝；
      3D 单阶段一次成桥基准不支持阶段卸荷；3D 阶段卸荷不涉及非线性命名组合、索承/板壳、
      承载力/裂缝自动判定或 Midas 逐值对拍，报告只消费已算结果。
+
+167. **【阶段 2 第八十九批：2D/3D 阶段卸荷前处理、ModelDoc 与工作台入口（2026-12-21）】**
+
+     第 88 批补齐 3D `*STAGE_UNLOAD` 内核与命名组合审计，并把 `StageUnload3D`
+     接到 `ModelSpec3D`；但 2D/3D 建造器与 `ModelDoc`/Streamlit 仍没有阶段卸荷
+     输入入口，用户只能手写 `.dat` 或直接改 `Stage2D/Stage3D`。本批补齐前处理与
+     工作台可达性，覆盖临时堆载卸除、张拉设备反力卸载等常见施工场景。
+
+     `bridge_spec.py`：新增 `_parse_unload_dofs_2d()` 与 `parse_stage_unloads_2d()`，
+     严格解析 JSON 字符串/列表，条目只允许 `{"stage", "elems"}` 或
+     `{"stage", "node", "dofs"}` 二选一；stage/node 为正整数，elems 非空不重复，
+     dofs 仅 1~3（支持单值/`a-b`/逗号列表并规范化），同阶段重复节点自由度或单元
+     卸荷中文拒绝。`build_beam_bridge()` 新增 `stage_unloads` 参数，在逐跨施工、二期、
+     龄期两阶段与生命周期追加阶段全部确定后挂接 `StageUnloadDef`，要求至少两个
+     阶段并校验阶段/节点/单元存在。
+
+     `model_spec_3d.py`：新增 `_parse_unload_dofs_3d()` 与 `parse_stage_unloads_3d()`，
+     条目严格为 `{"stage", "node", "dofs"}`（dofs 单值/`a-b`/`[a,b]`，1<=a<=b<=7），
+     `elems` 显式拒绝（3D 阶段求解不支持 `*ELEMENT_LOAD`）。`grillage_3d.py` 的
+     `build_box_grillage_3d()` 新增 `stage_unloads`，在三阶段/生命周期追加阶段确定后
+     挂接 `StageUnload3D`，要求 `staged=True` 且至少两个阶段，校验阶段/节点存在、
+     普通 BEAM 节点 DOF 上限 6 与重复卸荷。
+
+     `model_doc.py`：`FIELDS["beam_bridge"]` 与 `FIELDS["grillage3d"]` 新增
+     `stage_unloads_json` 文本控件（`default=""`，extra 不进 DEFAULTS，默认 `.dat`
+     与 12 格默认哈希不变）；`_build_beam_bridge()` / `_build_grillage3d()` 原样传
+     `stage_unloads`。新增 `_grillage3d_unload_checks()` 并在 `validate()` 调用，
+     `_bridge_param_checks()` 增加 2D 阶段卸荷校验：坏 JSON、非法字段、未开逐跨
+     施工/无阶段、越界阶段、DOF7 等均给中文先验提示；工程 JSON 往返保留控件值并
+     重建逐位一致 `.dat`。
+
+     验证：新增 `cases/verify_stage_unload.py` 本机 **20/20** / 无内核 CI **18/18**（2D/3D 解析正负例、默认零
+     污染、2D/3D 建造器与生命周期追加阶段、ModelDoc 控件/校验/JSON 往返；本机真实
+     2D 阶段卸荷与直接删载模型对拍 `diff=2.81e4`、`err=0`，真实 3D 阶段卸荷与显式
+     反向卸载节点荷载模型对拍 `diff=1.65e4`、`err=0`，无内核时自动 SKIP）；
+     `verify_capability_matrix.py` **431/431**（`beam_bridge` §3 覆盖 22/24/0、
+     `grillage3d` 26/30/0）、`verify_model_doc.py` **56/56**、
+     `cases/verify_workbench_ui.py` **83/83**、`cases/verify_optin_reachability.py`
+     **155/155**、`verify_grillage_3d.py` **13/13**、
+     `cases/verify_staged_action_combinations.py` **61/61**、
+     `cases/verify_stage_creep_3d.py` **14/14**、
+     `cases/verify_stage_creep_2d.py` **11/11**、
+     `cases/verify_action_combinations_2d.py` **32/32**、
+     `cases/verify_action_combinations_3d.py` **37/37** 保持通过。
+
+     边界：2D `elems` 卸荷只作用于累计阶段均布荷载，2D/3D 节点自由度卸荷只作用于
+     累计阶段节点荷载，不卸除阶段预应力等效荷载或支座约束；3D 阶段求解仍不支持
+     `*ELEMENT_LOAD`，`elems` 显式拒绝；3D 单阶段组合仍拒绝阶段卸荷；不含非线性
+     命名组合、索承/板壳、承载力/裂缝自动判定或 Midas 逐值对拍，报告只消费已算结果。
