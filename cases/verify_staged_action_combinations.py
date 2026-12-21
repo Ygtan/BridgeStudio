@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第八十七批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度与 2D/3D 阶段支座）
+"""阶段 2 第八十八批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度、阶段支座与 3D 阶段卸荷）
 接入 2D/3D 命名作用组合守卫。
 
 离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
 温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
 本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期、
-阶段时变、阶段温度梯度与 2D/3D 阶段支座增减成桥基准和直接静力对拍；无内核 SKIP。
+阶段时变、阶段温度梯度、2D/3D 阶段支座增减与 3D 阶段卸荷成桥基准和直接静力对拍；
+无内核 SKIP。
 """
 from __future__ import annotations
 
@@ -37,7 +38,8 @@ from load_combination import (CombinationRule, EffectState,  # noqa: E402
 from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D,  # noqa: E402
                            Material3D, ModelSpec3D, NodalLoad3D, Node3D,
                            PrestressLoss3D, RealConst3D, Release3D, Stage3D,
-                           StageBoundary3D, TempProfile3D, validate_model_3d)
+                           StageBoundary3D, StageUnload3D, TempProfile3D,
+                           validate_model_3d)
 from temperature_gradient import (apply_profile_to_bridge_spec,  # noqa: E402
                                   apply_profile_to_model3d,
                                   jtg_d60_profile_values)
@@ -112,6 +114,28 @@ def _staged_3d_boundary_model():
                 removed_boundaries=[StageBoundary3D(node=3, dofs=(3, 3))],
                 added_boundaries=[StageBoundary3D(
                     node=2, dofs=(3, 3), value=-0.001)]),
+        ],
+    )
+
+
+def _staged_3d_unload_model():
+    """两阶段三节点悬臂：阶段 1 施加临时节点荷载，阶段 2 按 NODE/DOF 卸除。"""
+    return ModelSpec3D(
+        title="3D阶段卸荷",
+        nodes=[Node3D(id=1, x=0.0, y=0.0, z=0.0),
+               Node3D(id=2, x=5.0, y=0.0, z=0.0),
+               Node3D(id=3, x=10.0, y=0.0, z=0.0)],
+        materials=[Material3D(id=1, E=3.0e10, dens=0.0)],
+        reals=[RealConst3D(id=1, A=0.25, IY=1.0, IZ=1.0, J=0.1,
+                           G=1.25e10, WT=1.0, WB=1.0, AW=0.2)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                  Element3D(id=2, etype=1, n1=2, n2=3)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6))],
+        stages=[
+            Stage3D(id=1, activate=[1, 2], loads=[
+                NodalLoad3D(node=3, dof=3, value=-5000.0)]),
+            Stage3D(id=2, unloads=[StageUnload3D(node=3, dofs=(3, 3))]),
         ],
     )
 
@@ -607,6 +631,54 @@ def group_validation() -> None:
           and any("不存在于基础" in e for e in errs_mb3),
           f"{mb3_audit} / comp={comp_mb3_bounds}")
 
+    mu3 = _staged_3d_unload_model()
+    info_mu3 = A3._validate_base_spec(mu3)
+    comp_mu3 = A3._completion_base_3d(mu3)
+    mu3_audit = info_mu3.get("base_stage_unloads") or {}
+    mu3_dat = mu3.to_dat()
+    bad_un_node = copy.deepcopy(mu3)
+    bad_un_node.stages[1].unloads = [StageUnload3D(node=999, dofs=(3, 3))]
+    bad_un_dof7 = copy.deepcopy(mu3)
+    bad_un_dof7.stages[1].unloads = [StageUnload3D(node=3, dofs=(7, 7))]
+    bad_un_dup = copy.deepcopy(mu3)
+    bad_un_dup.stages[1].unloads = [
+        StageUnload3D(node=3, dofs=(2, 3)),
+        StageUnload3D(node=3, dofs=(3, 3))]
+    bad_un_single = copy.deepcopy(mu3)
+    bad_un_single.stages = [Stage3D(
+        id=1, activate=[1, 2],
+        loads=[NodalLoad3D(node=3, dof=3, value=-5000.0)],
+        unloads=[StageUnload3D(node=3, dofs=(3, 3))])]
+    mut_mu3 = copy.deepcopy(mu3)
+    mut_mu3.stages[1].unloads = [StageUnload3D(node=3, dofs=(7, 7))]
+    errs_mu3, _ = validate_model_3d(mut_mu3)
+    check("3D 多阶段卸荷审计/清载荷值/.dat 与单阶段拒绝，非法输入拒绝",
+          mu3_audit.get("enabled") is True
+          and mu3_audit.get("stage_ids") == [2]
+          and mu3_audit.get("changes") == [{
+              "stage": 2,
+              "unloads": [{"node": 3, "dof": 3}],
+              "cleared": [{"node": 3, "dof": 3, "value": -5000.0}]}]
+          and mu3_audit.get("total_unloaded_dofs") == 1
+          and mu3_audit.get("total_cleared_loads") == 1
+          and mu3_audit.get("final_nodal_load_dof_count") == 0
+          and len(comp_mu3.stages) == 1
+          and comp_mu3.stages[0].activate == [1, 2]
+          and comp_mu3.stages[0].loads == []
+          and comp_mu3.stages[0].unloads == []
+          and mu3_dat.count("*STAGE_UNLOAD") == 1
+          and "2 NODE=3 DOF=3" in mu3_dat
+          and raises(lambda: A3._validate_base_spec(bad_un_node),
+                     A3.ActionCombination3DError, "节点")
+          and raises(lambda: A3._validate_base_spec(bad_un_dof7),
+                     A3.ActionCombination3DError, "上限")
+          and raises(lambda: A3._validate_base_spec(bad_un_dup),
+                     A3.ActionCombination3DError, "重复卸荷")
+          and raises(lambda: A3._validate_base_spec(bad_un_single),
+                     A3.ActionCombination3DError, "单阶段")
+          and any("上限" in e for e in errs_mu3),
+          f"{mu3_audit} / comp_stages={len(comp_mu3.stages)}")
+
     bad_3_time_plain = copy.deepcopy(model3)
     bad_3_time_plain.stages[1].time = 28.0
     check("3D 未配置龄期曲线时阶段 TIME 仍显式拒绝，配置曲线后同字段可接受",
@@ -827,11 +899,17 @@ def group_3d_fake() -> None:
     model_temp.stages[-1].temp_profiles = [TempProfile3D(
         elements="ALL", T1=14.0, T2=5.5, A=0.1, B=0.3, H=2.5)]
     model_bound = _staged_3d_boundary_model()
+    model_unload = _staged_3d_unload_model()
     act_bound = A3.LoadDeltaAction3D("P", (
         A3.NodalLoadCase3D("P1", (
             NodalLoad3D(node=3, dof=3, value=-500.0),)),))
     rule_bound = CombinationRule(
         "ULS", "3D阶段支座", 1.2, 1.0, {"P": 1.4}, "阶段支座测试")
+    act_unload = A3.LoadDeltaAction3D("P", (
+        A3.NodalLoadCase3D("P1", (
+            NodalLoad3D(node=3, dof=3, value=-5000.0),)),))
+    rule_unload = CombinationRule(
+        "ULS", "3D阶段卸荷", 1.2, 1.0, {"P": 1.4}, "阶段卸荷测试")
     secs = _beam_sections_3d(model)
     node = min(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)
     comp = A3.PermanentLoadComponent3D(
@@ -844,6 +922,7 @@ def group_3d_fake() -> None:
     seen: list[tuple[int, int, int]] = []
     seen_temp: list[int] = []
     seen_bounds: list[list[tuple[int, tuple[int, int], float]]] = []
+    seen_unloads: list[int] = []
 
     def fake_solve(sp, out_dir, stem, timeout):
         del out_dir, stem, timeout
@@ -856,6 +935,9 @@ def group_3d_fake() -> None:
             (int(b.node), tuple(int(x) for x in b.dofs),
              float(getattr(b, "value", 0.0) or 0.0))
             for b in (getattr(sp, "boundaries", []) or [])))
+        seen_unloads.append(sum(
+            len(getattr(st, "unloads", []) or [])
+            for st in (getattr(sp, "stages", []) or [])))
         if len(sp.stages) > 1:
             return {"final_beam": {
                 sec: {"N": 10.0, "Vy": 5.0, "Vz": 20.0, "T": 3.0,
@@ -919,6 +1001,16 @@ def group_3d_fake() -> None:
             bundle_bound = A3.load_action_project_3d_bundle(proj_bound)
             run_bound = A3.run_action_project_3d(
                 proj_bound, Path(td) / "run_bound")
+            unload_start = len(seen_unloads)
+            res_unload = A3.solve_action_combinations_3d(
+                model_unload, [act_unload], [rule_unload],
+                Path(td) / "unload")
+            unload_calls = seen_unloads[unload_start:]
+            proj_unload = A3.action_project_to_dict(
+                model_unload, [act_unload], [rule_unload])
+            bundle_unload = A3.load_action_project_3d_bundle(proj_unload)
+            run_unload = A3.run_action_project_3d(
+                proj_unload, Path(td) / "run_unload")
     finally:
         A3._solve_variant = orig
 
@@ -1010,6 +1102,23 @@ def group_3d_fake() -> None:
           and "约束值归零" in bound_note
           and "组合侧不重演阶段支座变换" in bound_note,
           f"bound_calls={bound_calls}")
+    unload_note = ACR.action_combination_tables(res_unload)[
+        "action_states_table"]["note"]
+    unload_audit = res_unload.data.get("base_stage_unloads") or {}
+    check("3D 阶段卸荷替身：永久模型带卸荷审计，成桥增量清阶段卸荷并贯通工程/计算书",
+          unload_calls == [1, 0]
+          and unload_audit.get("enabled") is True
+          and unload_audit.get("changes") == [{
+              "stage": 2,
+              "unloads": [{"node": 3, "dof": 3}],
+              "cleared": [{"node": 3, "dof": 3, "value": -5000.0}]}]
+          and len(bundle_unload.spec.stages[1].unloads) == 1
+          and bundle_unload.spec.stages[1].unloads[0].node == 3
+          and run_unload.data.get("base_stage_unloads") == unload_audit
+          and "施工阶段卸荷" in unload_note
+          and "卸除 N3/DOF3" in unload_note
+          and "组合侧不重演阶段卸荷" in unload_note,
+          f"unload_calls={unload_calls} audit={unload_audit}")
 
     # 3D 车辆目标响应组合同口径：G 取阶段最终位移，车辆/静态增量在成桥零模型上求差。
     near = sorted(model.nodes, key=lambda n: (n.x - 15.0) ** 2 + n.y ** 2)[:2]
@@ -1703,6 +1812,74 @@ def group_real_kernels() -> None:
                   and "约束值归零" in ACR.action_combination_tables(res_sb3)[
                       "action_states_table"]["note"],
                   f"sup_diff={sup_diff3:.3g} bounds={comp_sb3_bounds}")
+
+            # 3D 多阶段卸荷进入永久 G：阶段 1 临时荷载在阶段 2 按 NODE/DOF 卸除。
+            m3_un = _staged_3d_unload_model()
+            m3_un_keep = copy.deepcopy(m3_un)
+            m3_un_keep.stages[1].unloads = []
+            r3_un = fem_eigen_3d.solve_3d(
+                m3_un, tmp / "t3un", "t3un.dat")
+            r3_un_keep = fem_eigen_3d.solve_3d(
+                m3_un_keep, tmp / "t3unkeep", "t3unkeep.dat")
+            un_diff = max(
+                abs(r3_un_keep["final_beam"][s][c]
+                    - r3_un["final_beam"][s][c])
+                for s in r3_un["final_beam"] for c in comps3)
+            un_zero = max(
+                abs(r3_un["final_beam"][s][c])
+                for s in r3_un["final_beam"] for c in comps3)
+            act_un3 = A3.LoadDeltaAction3D("P", (
+                A3.NodalLoadCase3D("P1", (
+                    NodalLoad3D(node=3, dof=3, value=-5e3),)),))
+            rule_un3 = CombinationRule(
+                "ULS", "3D阶段卸荷", 1.2, 1.0, {"P": 1.4}, "阶段卸荷真跑")
+            res_un3 = A3.solve_action_combinations_3d(
+                m3_un, [act_un3], [rule_un3], tmp / "combo_un3")
+            comp_un3 = A3._completion_base_3d(m3_un)
+            r3_un_zero = fem_eigen_3d.solve_3d(
+                comp_un3, tmp / "t3unzero", "t3unzero.dat")
+            comp_un3_var = copy.deepcopy(comp_un3)
+            A3._add_nodal_loads(comp_un3_var, act_un3.cases[0].nodal_loads)
+            r3_un_inc = fem_eigen_3d.solve_3d(
+                comp_un3_var, tmp / "t3uninc", "t3uninc.dat")
+            g3_un_ok = all(
+                close(res_un3.permanent_states[s][0].components[c],
+                      r3_un["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_un3.permanent_states for c in comps3)
+            p3_un_ok = all(
+                close(res_un3.action_states["P"][s][0].components[c],
+                      r3_un_inc["final_beam"][s][c]
+                      - r3_un_zero["final_beam"][s][c], 1e-5, 1e-2)
+                for s in res_un3.permanent_states for c in comps3)
+            env3_un_ok = all(
+                close(env.max_values[c],
+                      max(1.2 * r3_un["final_beam"][s][c],
+                          1.0 * r3_un["final_beam"][s][c])
+                      + 1.4 * (r3_un_inc["final_beam"][s][c]
+                               - r3_un_zero["final_beam"][s][c]), 1e-5, 5e-2)
+                and close(env.min_values[c],
+                          min(1.2 * r3_un["final_beam"][s][c],
+                              1.0 * r3_un["final_beam"][s][c])
+                          + 1.4 * (r3_un_inc["final_beam"][s][c]
+                                   - r3_un_zero["final_beam"][s][c]), 1e-5, 5e-2)
+                for s in res_un3.envelopes for c in comps3
+                for env in [res_un3.envelopes[s]["ULS"]])
+            un_audit3 = res_un3.data.get("base_stage_unloads") or {}
+            un_note3 = ACR.action_combination_tables(res_un3)[
+                "action_states_table"]["note"]
+            check("真实 3D 多阶段卸荷进入永久 G，成桥增量清除阶段卸荷并写审计",
+                  un_audit3.get("enabled") is True
+                  and un_audit3.get("stage_ids") == [2]
+                  and un_audit3.get("total_unloaded_dofs") == 1
+                  and un_audit3.get("final_nodal_load_dof_count") == 0
+                  and abs(un_audit3["changes"][0]["cleared"][0]["value"]
+                          + 5000.0) < 1e-9
+                  and un_diff > 1.0 and un_zero < 1e-6
+                  and g3_un_ok and p3_un_ok and env3_un_ok
+                  and "施工阶段卸荷" in un_note3
+                  and "卸除 N3/DOF3" in un_note3
+                  and "组合侧不重演阶段卸荷" in un_note3,
+                  f"un_diff={un_diff:.3g} un_zero={un_zero:.3g}")
 
             # 3D 模型龄期徐变曲线（PHI0 + TIME）真实核：与逐阶段手写 DPHI 对拍。
             m3_age = build_box_grillage_3d(

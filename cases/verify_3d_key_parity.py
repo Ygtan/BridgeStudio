@@ -186,6 +186,10 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("STAGE_BOUNDARY", "VALUE"): ("StageBoundary3D", "value"),
     ("STAGE_UNBOUNDARY", "NODE"): ("StageBoundary3D", "node"),
     ("STAGE_UNBOUNDARY", "DOF"): ("StageBoundary3D", "dofs"),
+    # ---- *STAGE_UNLOAD（3D 仅支持节点自由度卸荷；ELEM= 显式拒绝）----
+    ("STAGE_UNLOAD", "NODE"): ("StageUnload3D", "node"),
+    ("STAGE_UNLOAD", "DOF"): ("StageUnload3D", "dofs"),
+    ("STAGE_UNLOAD", "ELEM"): ("!", "3D 阶段求解不支持 *ELEMENT_LOAD，ELEM= 显式拒绝"),
     # ---- *LANE_3D ----
     ("LANE_3D", "NODES"): ("Lane3D", "nodes"),
     ("LANE_3D", "Q"): ("Lane3D", "q"),

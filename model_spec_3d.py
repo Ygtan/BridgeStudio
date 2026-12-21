@@ -910,6 +910,27 @@ class StageBoundary3D(BaseModel):
         return float(v)
 
 
+class StageUnload3D(BaseModel):
+    """3D ``*STAGE_UNLOAD`` 阶段内卸除累计节点荷载。
+
+    每对 ``(node, dof)`` 表示该节点该自由度上此前各阶段累计的全部
+    ``*STAGE_LOAD`` 在本阶段开始时被卸除（先卸后加）；本阶段随后施加的
+    ``loads`` 仍按新荷载加入，可在同阶段实现"卸旧载、加新载"。
+    ``dofs`` 为闭区间 ``(a, b)``（1~6；BEAM7 节点允许 7）。
+    """
+
+    node: int
+    dofs: tuple[int, int] = (3, 3)
+
+    @field_validator("dofs")
+    @classmethod
+    def _valid_dofs(cls, v: tuple[int, int]) -> tuple[int, int]:
+        a, b = int(v[0]), int(v[1])
+        if not (1 <= a <= b <= 7):
+            raise ValueError("阶段卸荷自由度区间必须满足 1 <= a <= b <= 7")
+        return (a, b)
+
+
 class Stage3D(BaseModel):
     """施工阶段（*STAGE + *STAGE_LOAD + *STAGE 行内的 TENSION= / L0= / PRESTRESS=）。
 
@@ -931,6 +952,8 @@ class Stage3D(BaseModel):
     activate: list[int] = Field(default_factory=list)    # 激活单元 id
     deactivate: list[int] = Field(default_factory=list)  # 钝化单元 id
     loads: list[NodalLoad3D] = Field(default_factory=list)
+    # 阶段内卸除此前的累计 *STAGE_LOAD（*STAGE_UNLOAD，opt-in）。
+    unloads: list[StageUnload3D] = Field(default_factory=list)
     tensions: dict[int, float] = Field(default_factory=dict)    # 单元号 → 目标索力 N
     unstrained: dict[int, float] = Field(default_factory=dict)  # 单元号 → 无应力索长 m
     prestress: list[Prestress3D] = Field(default_factory=list)  # 本阶段张拉的预应力束
@@ -1553,6 +1576,21 @@ class ModelSpec3D(BaseModel):
                             f"阶段 {s.id} 新增约束 N{b.node}/DOF{d} 已存在于基础 *BOUNDARY；"
                             "如需替换请在同一阶段先加入 removed_boundaries")
                     added_pairs.add(pair)
+            unload_pairs: set[tuple[int, int]] = set()
+            for u in s.unloads:
+                if u.node not in node_ids:
+                    raise ValueError(
+                        f"阶段 {s.id} 卸荷引用了不存在的节点 {u.node}")
+                max_dof = 7 if u.node in beam7_nodes else 6
+                for d in range(u.dofs[0], u.dofs[1] + 1):
+                    if d > max_dof:
+                        raise ValueError(
+                            f"阶段 {s.id} 卸荷自由度超出节点 {u.node} 上限 {max_dof}")
+                    pair = (u.node, d)
+                    if pair in unload_pairs:
+                        raise ValueError(
+                            f"阶段 {s.id} 重复卸荷 N{u.node}/DOF{d}")
+                    unload_pairs.add(pair)
         # 阶段预应力放张/重新激活：引用必须指向更早阶段束；按阶段顺序模拟
         # 活动状态，拒绝同一阶段冲突、重复放张或未放张就重新激活。
         _lifecycle_errs = _prestress_lifecycle_errors(
@@ -2328,6 +2366,15 @@ class ModelSpec3D(BaseModel):
                           else f"{b.dofs[0]}-{b.dofs[1]}")
                     L.append(f"{s.id} NODE={b.node} DOF={ds}")
 
+        # 阶段卸除此前累计节点荷载（opt-in）：默认空表不写，既有 .dat 逐位不变。
+        if any(s.unloads for s in self.stages):
+            L.append("*STAGE_UNLOAD")
+            for s in self.stages:
+                for u in s.unloads:
+                    ds = (str(u.dofs[0]) if u.dofs[0] == u.dofs[1]
+                          else f"{u.dofs[0]}-{u.dofs[1]}")
+                    L.append(f"{s.id} NODE={u.node} DOF={ds}")
+
         for inf in self.influences:
             L.append("*INFLUENCE_3D")
             L.append(f"{inf.node} {inf.dof}")
@@ -2801,6 +2848,20 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                         f"阶段 {s.id} 新增约束 N{b.node}/DOF{d} 已存在于基础 *BOUNDARY，"
                         "如需替换请在同一阶段先加入 removed_boundaries")
                 _add_pairs.add(pair)
+        _unload_pairs: set[tuple[int, int]] = set()
+        for u in s.unloads:
+            if u.node not in node_ids:
+                errors.append(f"阶段 {s.id} 卸荷引用了不存在的节点 {u.node}")
+                continue
+            _max = 7 if u.node in beam7_nodes else 6
+            for d in range(u.dofs[0], u.dofs[1] + 1):
+                if d > _max:
+                    errors.append(
+                        f"阶段 {s.id} 卸荷自由度超出节点 {u.node} 上限 {_max}")
+                pair = (u.node, d)
+                if pair in _unload_pairs:
+                    errors.append(f"阶段 {s.id} 重复卸荷 N{u.node}/DOF{d}")
+                _unload_pairs.add(pair)
 
     # 分项损失表 / STAGEEVOL 在已有对象被界面改字段后不会重跑 Pydantic，
     # 这里补同一套中文边界检查。默认无分项表时零命中。

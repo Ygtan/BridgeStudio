@@ -12,11 +12,11 @@
 BETA_H/POWER`` 或 JTG ``creep_rh/creep_h/creep_fcm/shrinkage_ts`` + 阶段 ``TIME``）
 与阶段 ``creep_dphi``；模型龄期曲线要求全部阶段 ``TIME>0``、不倒退，且同阶段
 ``TIME`` 与 ``DPHI`` 互斥；最终阶段须激活
-全部单元，其最终累计成桥内力作为永久 G（已含阶段时变、阶段温度梯度与
-阶段支座增减），可变温度作用与追加永久分量在清除阶段温度与时变参数后的
+全部单元，其最终累计成桥内力作为永久 G（已含阶段时变、阶段温度梯度、
+阶段支座增减与阶段卸荷），可变温度作用与追加永久分量在清除阶段温度与时变参数后的
 成桥线性结构上瞬时增量求解；阶段支座增减后的成桥增量沿用最终阶段约束且
-约束值归零，组合侧不重演时变、阶段温度或阶段支座变换。
-K0 耦合、3D 单阶段阶段温度/支座增减、索张拉、阶段 CE 覆盖、
+约束值归零，组合侧不重演时变、阶段温度、阶段支座变换或阶段卸荷。
+K0 耦合、3D 单阶段阶段温度/支座增减/卸荷、索张拉、阶段 CE 覆盖、
 CABLE/STRUT 或非线性路径仍显式拒绝。3D 阶段求解不消费 *ELEMENT_LOAD /
 *GRAVITY / *SELF_WEIGHT，附加荷载仅接受已折算的 ``NodalLoad3D``。
 组合系数仍由调用方显式给出并填写 basis。
@@ -799,6 +799,11 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         int(e.id) for e in getattr(spec, "elements", []) or []
         if kinds.get(int(getattr(e, "etype", 0) or 0)) == "BEAM"
     }
+    beam7_nodes = {
+        node for e in getattr(spec, "elements", []) or []
+        if kinds.get(int(getattr(e, "etype", 0) or 0)) == "BEAM7"
+        for node in (int(e.n1), int(e.n2))
+    }
     if not stages:
         raise ActionCombination3DError(
             "3D 命名作用编排需要至少 1 个施工阶段（一次成桥单阶段或施工阶段序列）")
@@ -828,6 +833,10 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             raise ActionCombination3DError(
                 "3D 单阶段一次成桥基准不支持阶段支座增减；"
                 "请直接修改最终 boundaries，或使用多阶段施工序列")
+        if getattr(st, "unloads", None):
+            raise ActionCombination3DError(
+                "3D 单阶段一次成桥基准不支持阶段卸荷；"
+                "请直接删除对应 *STAGE_LOAD，或使用多阶段施工序列")
         base_info = {
             "staged": False, "stage_count": 1,
             "stage_ids": [int(st.id)],
@@ -847,6 +856,8 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         boundary_rows: list[dict[str, Any]] = []
         boundary_by_stage: dict[
             int, tuple[set[tuple[int, int]], list[dict[str, Any]]]] = {}
+        stage_unload_rows: list[dict[str, Any]] = []
+        stage_cum_loads: dict[tuple[int, int], float] = {}
         has_boundary_changes = any(
             getattr(st, "added_boundaries", None)
             or getattr(st, "removed_boundaries", None)
@@ -946,6 +957,49 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                     "removed": [[n, d] for n, d in sorted(removed_pairs)],
                     "added": copy.deepcopy(added_entries),
                 })
+            # 阶段卸荷（*STAGE_UNLOAD）：按 (node,dof) 移除此前累计阶段节点荷载，
+            # 再计入本阶段 *STAGE_LOAD；审计记录实际清掉的累计值，避免把卸荷
+            # 误读成普通反向荷载。
+            unload_pairs: set[tuple[int, int]] = set()
+            unload_entries: list[dict[str, Any]] = []
+            for ui, u in enumerate(getattr(st, "unloads", []) or [], start=1):
+                node = int(getattr(u, "node", 0) or 0)
+                if node not in node_ids:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {ui} 条卸荷引用了不存在的节点 {node}")
+                max_dof = 7 if node in beam7_nodes else 6
+                for dof in _boundary_dofs_3d(
+                        getattr(u, "dofs", (0, 0)),
+                        f"施工阶段 {sid} 第 {ui} 条卸荷"):
+                    if dof > max_dof:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {ui} 条卸荷自由度超出节点 {node} 上限 {max_dof}")
+                    pair = (node, dof)
+                    if pair in unload_pairs:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 重复卸荷 N{node}/DOF{dof}")
+                    unload_pairs.add(pair)
+                    unload_entries.append({"node": node, "dof": dof})
+            if unload_entries:
+                unload_entries.sort(key=lambda x: (x["node"], x["dof"]))
+                cleared: list[dict[str, Any]] = []
+                for entry in unload_entries:
+                    pair = (int(entry["node"]), int(entry["dof"]))
+                    val = stage_cum_loads.pop(pair, 0.0)
+                    if val != 0.0:
+                        cleared.append({
+                            "node": pair[0], "dof": pair[1], "value": val})
+                stage_unload_rows.append({
+                    "stage": sid,
+                    "unloads": copy.deepcopy(unload_entries),
+                    "cleared": cleared,
+                })
+            for ld in getattr(st, "loads", []) or []:
+                key = (int(getattr(ld, "node", 0) or 0),
+                       int(getattr(ld, "dof", 0) or 0))
+                stage_cum_loads[key] = (
+                    stage_cum_loads.get(key, 0.0)
+                    + float(getattr(ld, "value", 0.0) or 0.0))
             try:
                 stage_dphi = float(getattr(st, "creep_dphi", 0.0) or 0.0)
             except (TypeError, ValueError) as exc:
@@ -1099,6 +1153,19 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                 "final_added": copy.deepcopy(final_added),
                 "base_boundary_dof_count": len(base_boundary_dofs),
                 "final_boundary_dof_count": len(final_dofs),
+            }
+        if stage_unload_rows:
+            base_info["base_stage_unloads"] = {
+                "enabled": True,
+                "stage_count": len(stage_unload_rows),
+                "stage_ids": [int(r["stage"]) for r in stage_unload_rows],
+                "changes": copy.deepcopy(stage_unload_rows),
+                "total_unloaded_dofs": sum(
+                    len(r["unloads"]) for r in stage_unload_rows),
+                "total_cleared_loads": sum(
+                    len(r["cleared"]) for r in stage_unload_rows),
+                "final_nodal_load_dof_count": sum(
+                    1 for v in stage_cum_loads.values() if v != 0.0),
             }
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
@@ -2155,12 +2222,12 @@ def combine_vehicle_response_actions_3d(
             "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 "
             "龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 "
             "creep_phi/creep_chi/shrinkage_ecs 与阶段 creep_dphi；时变效应由阶段"
-            "求解器一次算入最终累计 G，阶段温度梯度与阶段支座增减也按阶段求解器"
+            "求解器一次算入最终累计 G，阶段温度梯度、阶段支座增减与阶段卸荷也按阶段求解器"
             "口径计入 G；可变温度作用与追加永久分量在清除阶段温度与时变参数后的"
             "成桥弹性结构上瞬时增量求解；阶段支座增减后的成桥增量沿用最终阶段"
-            "约束且约束值归零，组合侧不重演时变、阶段温度或阶段支座变换；"
+            "约束且约束值归零，组合侧不重演时变、阶段温度、阶段支座变换或阶段卸荷；"
             "模型龄期曲线要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥；"
-            "K0 耦合、3D 单阶段阶段温度/支座增减、索张拉/下料长度、阶段 CE 覆盖、"
+            "K0 耦合、3D 单阶段阶段温度/支座增减/卸荷、索张拉/下料长度、阶段 CE 覆盖、"
             "非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。")
     response_boundaries.extend([
         "预计算车辆状态按已给轴载口径，不自动叠加冲击；组合规则系数由调用方"
@@ -2207,6 +2274,9 @@ def combine_vehicle_response_actions_3d(
     if base_info.get("base_stage_boundary_changes"):
         data["base_stage_boundary_changes"] = copy.deepcopy(
             base_info["base_stage_boundary_changes"])
+    if base_info.get("base_stage_unloads"):
+        data["base_stage_unloads"] = copy.deepcopy(
+            base_info["base_stage_unloads"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
@@ -2491,8 +2561,8 @@ def solve_action_combinations_3d(
 
     if staged:
         boundaries = [
-            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络，已含阶段徐变/收缩/阶段 DPHI、阶段温度梯度与阶段支座增减效应）；可变温度、沉降、附加荷载、活载与追加永久分量在清除阶段温度与时变参数后的成桥弹性结构上瞬时增量求解；阶段支座增减后的成桥增量沿用最终阶段约束且约束值归零，组合侧不重演时变、阶段温度或阶段支座变换。",
-            "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 creep_phi/creep_chi/shrinkage_ecs、解析/JTG 模型龄期曲线 + 阶段 TIME（要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥）或阶段 creep_dphi；阶段温度梯度与阶段支座增减由阶段求解器按既有口径一次计入最终累计 G（2D 累计平衡、3D 阶段增量累加）；可变温度作用由 TemperatureAction 在清除阶段温度后的成桥弹性结构上独立增量求解，组合侧不重算阶段温度或阶段支座变换；K0 耦合、3D 单阶段阶段温度/支座增减、索张拉/下料长度、阶段 CE 覆盖、非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。",
+            "永久基准 G 取自施工阶段分析的最终阶段累计成桥内力（未使用施工阶段包络，已含阶段徐变/收缩/阶段 DPHI、阶段温度梯度、阶段支座增减与阶段卸荷效应）；可变温度、沉降、附加荷载、活载与追加永久分量在清除阶段温度与时变参数后的成桥弹性结构上瞬时增量求解；阶段支座增减后的成桥增量沿用最终阶段约束且约束值归零，组合侧不重演时变、阶段温度、阶段支座变换或阶段卸荷。",
+            "施工阶段基准支持固定线性阶段荷载、固定有效系数或 STAGEEVOL=1 龄期演化的等效预张拉（含 PRESTRESS_OFF/ON 生命周期），以及模型 creep_phi/creep_chi/shrinkage_ecs、解析/JTG 模型龄期曲线 + 阶段 TIME（要求全阶段 TIME>0、不倒退且同阶段与 DPHI 互斥）或阶段 creep_dphi；阶段温度梯度、阶段支座增减与阶段卸荷由阶段求解器按既有口径一次计入最终累计 G（2D 累计平衡、3D 阶段增量累加）；可变温度作用由 TemperatureAction 在清除阶段温度后的成桥弹性结构上独立增量求解，组合侧不重算阶段温度、不重演阶段支座变换或阶段卸荷；K0 耦合、3D 单阶段阶段温度/支座增减/卸荷、索张拉/下料长度、阶段 CE 覆盖、非 BEAM 或非线性显式拒绝；最终阶段须激活全部单元。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -2543,6 +2613,9 @@ def solve_action_combinations_3d(
     if base_info.get("base_stage_boundary_changes"):
         data["base_stage_boundary_changes"] = copy.deepcopy(
             base_info["base_stage_boundary_changes"])
+    if base_info.get("base_stage_unloads"):
+        data["base_stage_unloads"] = copy.deepcopy(
+            base_info["base_stage_unloads"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])

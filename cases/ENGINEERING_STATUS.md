@@ -6689,3 +6689,52 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      新增约束 VALUE 只计入永久 G，成桥增量中约束值归零；3D 单阶段阶段支座
      增减/阶段温度与顶层温度仍拒绝；3D 倒拆不含阶段支座变换；不含 Midas 逐值
      对拍、钢束—混凝土协同、承载力/裂缝验算或自动合格判定，报告只消费已算结果。
+
+166. **【阶段 2 第八十八批：3D 施工阶段卸荷进入正装/倒拆/屈曲与命名作用组合审计（2026-12-21）】**
+
+     第 87 批补齐 3D 阶段支座增减后，3D 施工阶段仍只有 `*STAGE_LOAD` 逐阶段施加，
+     不能撤除此前的临时节点荷载（施工临时堆载、张拉设备反力等）；2D 内核早已支持
+     `*STAGE_UNLOAD`，但 3D 内核无对应字段与解析，BridgeStudio `Stage3D` 与命名组合
+     校验也无该入口。本批打通 3D 阶段卸荷完整链路，并让 3D 线性/非线性正装、正装-
+     倒拆与屈曲参考荷载共享同一阶段荷载历史。
+
+     FEM-Eigen：`fem_3d.hpp::Model3D::Stage3D` 新增 `unloadNodeDofs`；`readModel3D()`
+     解析 `*STAGE_UNLOAD <阶段号> NODE=<节点> DOF=<单值或 a-b>`，预检阶段/节点存在、
+     DOF 上限（BEAM7 节点 1~7，其余 1~6）与同阶段无重复；`ELEM=` 显式拒绝（3D 阶段
+     求解不消费 `*ELEMENT_LOAD`）。线性 `solveModel3DStages()` 在不含卸荷的模型上保持
+     原 `mc.loads = st.loads` 路径逐位不变；含卸荷时按 `(node,dof)` 维护累计阶段节点
+     荷载，在本阶段叠加“被卸除累计值的相反数”再加入本阶段 `loads`，张力迭代轮次改用
+     `mc.loads` 以免丢掉卸载增量。非线性 `solveModel3DStagesNonlinear()` 在累计
+     `loadSum` 中先 erase 再累加本阶段荷载；`buildStageCumulative3D()` 的 `loadsAfter`
+     快照同步扣除卸荷，使 3D 线性/非线性倒拆无需特判即可复现各阶段累计荷载；
+     `finalStageBucklingModel3D()` 的屈曲参考荷载同步扣除卸荷。`test_3d.cpp` 新增
+     `test3DStageUnload()` 7 项（解析、线性卸载抵消、倒拆、屈曲参考荷载、同阶段卸荷
+     再加载、ELEM/越界/DOF7 拒绝、重复与坏阶段拒绝），`test_3d_nl.cpp` 新增
+     `testNonlinearStageUnload()` 2 项。
+
+     BridgeStudio：`model_spec_3d.py` 新增 `StageUnload3D(node, dofs)` 与
+     `Stage3D.unloads`，Pydantic 与 `validate_model_3d()` 双通道校验节点/DOF/重复项，
+     `to_dat()` 输出 `*STAGE_UNLOAD`（默认空表不写、既有 `.dat` 逐位不变）。
+     `action_combinations_3d.py` 对 3D 单阶段继续拒绝阶段卸荷；多阶段接纳并校验
+     `st.unloads`，按阶段顺序模拟累计节点荷载，记录 `base_stage_unloads` 审计
+     （enabled、stage_count、stage_ids、changes[stage/unloads/cleared]、
+     total_unloaded_dofs、total_cleared_loads、final_nodal_load_dof_count）。阶段模型
+     仍只解一次，最终累计 G 已含卸荷效应；`_completion_base_3d()` 成桥增量模型为
+     全激活单阶段零荷载，组合侧不重演阶段卸荷。结果 JSON/CLI/3D 车辆目标响应透传
+     `base_stage_unloads`；`action_combination_report.py` 作用表注/边界与
+     `ui_action_combinations.py` 说明同步写明“G 已含阶段卸荷、组合侧不重演阶段卸荷”。
+     `cases/verify_3d_key_parity.py` 映射 `STAGE_UNLOAD.NODE/DOF` 并登记 `ELEM=` 显式拒绝。
+
+     验证：FEM-Eigen `test_3d` **249/249**、`test_3d_nl` **134/134**；BridgeStudio
+     `cases/verify_staged_action_combinations.py` 本机 **61/61** / 无内核 CI **42/42**
+     （新增 3D 卸荷离线和替身检查、真实 3D 卸荷对照：保留阶段 1 临时荷载的模型与卸荷
+     模型成桥内力最大差 `5e4`，卸荷模型末态内力残差 `<1e-6`，G/增量/包络逐分量对拍）；
+     `cases/verify_action_combinations_3d.py` **37/37**、`cases/verify_action_combination_report.py`
+     **16/16**、`cases/verify_action_combination_report_3d.py` **16/16**、
+     `cases/verify_action_combination_ui.py` **22/22**、`cases/verify_3d_key_parity.py` **45/45**、
+     `verify_capability_matrix.py` **431/431**、`cases/verify_midas_feature_gap.py` **60/60** 等通过。
+
+     边界：`*STAGE_UNLOAD` 只卸除累计阶段节点荷载，不卸除阶段预应力等效荷载或支座约束；
+     3D 阶段求解不支持 `*ELEMENT_LOAD`，`ELEM=` 与 `*STAGE_UNLOAD` 的单元卸荷显式拒绝；
+     3D 单阶段一次成桥基准不支持阶段卸荷；3D 阶段卸荷不涉及非线性命名组合、索承/板壳、
+     承载力/裂缝自动判定或 Midas 逐值对拍，报告只消费已算结果。
