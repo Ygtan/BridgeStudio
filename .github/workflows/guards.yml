@@ -224,7 +224,7 @@ jobs:
       - name: 8df/9 永久作用分量与逐分量分项系数守卫（2D/3D/车辆响应 + JTG 表4.1.5-2；无内核离线）
         run: python cases/verify_permanent_action_components.py
 
-      - name: 8dg/9 施工阶段成桥态接入 2D/3D 命名作用组合守卫（最终累计 G 含徐变/收缩/龄期曲线/阶段 DPHI/阶段温度/2D/3D 阶段支座/2D/3D 阶段卸荷 + 成桥弹性增量 + 释放模型；无内核离线）
+      - name: 8dg/9 施工阶段成桥态接入 2D/3D 命名作用组合守卫（最终累计 G 含徐变/收缩/龄期曲线/阶段 DPHI/阶段温度/2D/3D 阶段支座/2D/3D 阶段卸荷/阶段节点与单元分布荷载审计 + 成桥弹性增量 + 释放模型；无内核离线）
         run: python cases/verify_staged_action_combinations.py
 
       - name: 8dg2/9 3D 梁格/ModelDoc 阶段龄期徐变与 JTG 收缩前处理入口守卫（默认零污染；无内核时 SKIP 真跑）

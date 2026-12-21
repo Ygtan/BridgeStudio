@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第九十二批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度、阶段支座、2D/3D 阶段卸荷与 3D 阶段单元分布荷载）
+"""阶段 2 第九十三批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度、阶段支座、阶段卸荷、阶段节点/单元分布荷载审计）
 接入 2D/3D 命名作用组合守卫。
 
 离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
 温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
 本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期、
-阶段时变、阶段温度梯度、2D/3D 阶段支座增减、2D/3D 阶段卸荷与 3D 阶段单元分布荷载成桥基准和对拍；
+阶段时变、阶段温度梯度、2D/3D 阶段支座增减、2D/3D 阶段卸荷、2D/3D 阶段荷载审计与 3D 阶段单元分布荷载成桥基准和对拍；
 无内核 SKIP。
 """
 from __future__ import annotations
@@ -359,6 +359,33 @@ def group_validation() -> None:
           and raises(lambda: A2._validate_base_spec(bad_un_single2),
                      A2.ActionCombinationError, "单阶段"),
           f"{un2_audit}")
+
+    un2_load_audit = info_un2.get("base_stage_loads") or {}
+    un2_elem_audit = info_un2.get("base_stage_elem_loads") or {}
+    bad_el2_dir = copy.deepcopy(spec2)
+    bad_el2_dir.stages[0].elem_loads[0].dir = "GZ"
+    check("2D 阶段节点荷载与单元分布荷载写 base_stage_loads/base_stage_elem_loads 审计",
+          un2_load_audit.get("enabled") is True
+          and un2_load_audit.get("stage_ids") == [1]
+          and un2_load_audit.get("changes") == [{
+              "stage": 1,
+              "loads": [{"node": 3, "dof": 2, "value": -1000.0}]}]
+          and un2_load_audit.get("load_entry_count") == 1
+          and un2_load_audit.get("final_nodal_load_dof_count") == 0
+          and un2_elem_audit.get("enabled") is True
+          and un2_elem_audit.get("stage_ids") == [1, 2]
+          and un2_elem_audit.get("changes") == [
+              {"stage": 1, "loads": [{"elems": [1, 2], "dir": "GY",
+                                        "q1": -10000.0, "q2": -10000.0}]},
+              {"stage": 2, "loads": [{"elems": [3, 4], "dir": "GY",
+                                        "q1": -10000.0, "q2": -10000.0}]},
+          ]
+          and un2_elem_audit.get("load_entry_count") == 2
+          and un2_elem_audit.get("element_load_count") == 4
+          and un2_elem_audit.get("final_element_load_count") == 2
+          and raises(lambda: A2._validate_base_spec(bad_el2_dir),
+                     A2.ActionCombinationError, "方向"),
+          f"loads={un2_load_audit} elem={un2_elem_audit}")
 
     temp2 = copy.deepcopy(spec2)
     temp2.stages[-1].temp_profiles = [TempProfileDef(
@@ -719,6 +746,7 @@ def group_validation() -> None:
     info_mu3 = A3._validate_base_spec(mu3)
     comp_mu3 = A3._completion_base_3d(mu3)
     mu3_audit = info_mu3.get("base_stage_unloads") or {}
+    mu3_load_audit = info_mu3.get("base_stage_loads") or {}
     mu3_dat = mu3.to_dat()
     bad_un_node = copy.deepcopy(mu3)
     bad_un_node.stages[1].unloads = [StageUnload3D(node=999, dofs=(3, 3))]
@@ -750,6 +778,13 @@ def group_validation() -> None:
           and comp_mu3.stages[0].activate == [1, 2]
           and comp_mu3.stages[0].loads == []
           and comp_mu3.stages[0].unloads == []
+          and mu3_load_audit.get("enabled") is True
+          and mu3_load_audit.get("stage_ids") == [1]
+          and mu3_load_audit.get("changes") == [{
+              "stage": 1,
+              "loads": [{"node": 3, "dof": 3, "value": -5000.0}]}]
+          and mu3_load_audit.get("load_entry_count") == 1
+          and mu3_load_audit.get("final_nodal_load_dof_count") == 0
           and mu3_dat.count("*STAGE_UNLOAD") == 1
           and "2 NODE=3 DOF=3" in mu3_dat
           and raises(lambda: A3._validate_base_spec(bad_un_node),

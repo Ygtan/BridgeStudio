@@ -1396,6 +1396,8 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
     boundary_rows: list[dict[str, Any]] = []
     boundary_by_stage: dict[int, tuple[set[tuple[int, int]], list[dict[str, Any]]]] = {}
     stage_unload_rows: list[dict[str, Any]] = []
+    stage_load_rows: list[dict[str, Any]] = []
+    stage_elem_load_rows: list[dict[str, Any]] = []
     stage_cum_nodal: dict[tuple[int, int], float] = {}
     stage_cum_elem: dict[int, list[tuple[str, float, float]]] = {}
     has_stage_boundary_changes = any(
@@ -1572,37 +1574,77 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
                 "unloads": copy.deepcopy(unload_entries),
                 "cleared": copy.deepcopy(cleared_entries),
             })
-        # 累计本阶段新增阶段荷载（与 2D 内核“先卸后加、累计求解”同口径）。
-        for ld in getattr(st, "loads", []) or []:
+        # 累计本阶段新增阶段荷载（与 2D 内核“先卸后加、累计求解”同口径），
+        # 同时记录每阶段节点荷载与单元分布荷载审计（只对实际填写的阶段出行）。
+        load_entries: list[dict[str, Any]] = []
+        for li, ld in enumerate(getattr(st, "loads", []) or [], start=1):
             try:
-                key = (int(getattr(ld, "node", 0) or 0),
-                       int(getattr(ld, "dof", 0) or 0))
+                node = int(getattr(ld, "node", 0) or 0)
+                dof = int(getattr(ld, "dof", 0) or 0)
                 val = float(getattr(ld, "value", 0.0) or 0.0)
             except (TypeError, ValueError) as exc:
                 raise ActionCombinationError(
-                    f"施工阶段 {sid} 节点荷载格式非法") from exc
+                    f"施工阶段 {sid} 第 {li} 条节点荷载格式非法") from exc
+            if node not in node_ids:
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 第 {li} 条节点荷载引用了不存在的节点 {node}")
+            if dof not in (1, 2, 3):
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 第 {li} 条节点荷载 DOF 只允许 1~3")
             if not math.isfinite(val):
                 raise ActionCombinationError(
-                    f"施工阶段 {sid} 节点荷载 VALUE 必须为有限数值")
-            stage_cum_nodal[key] = stage_cum_nodal.get(key, 0.0) + val
-        for el in getattr(st, "elem_loads", []) or []:
+                    f"施工阶段 {sid} 第 {li} 条节点荷载 VALUE 必须为有限数值")
+            stage_cum_nodal[(node, dof)] = (
+                stage_cum_nodal.get((node, dof), 0.0) + val)
+            load_entries.append({"node": node, "dof": dof, "value": val})
+        if load_entries:
+            stage_load_rows.append({
+                "stage": sid,
+                "loads": copy.deepcopy(load_entries),
+            })
+        elem_entries: list[dict[str, Any]] = []
+        for li, el in enumerate(getattr(st, "elem_loads", []) or [], start=1):
             try:
                 q1 = float(getattr(el, "q1", 0.0) or 0.0)
                 q2 = float(getattr(el, "q2", 0.0) or 0.0)
             except (TypeError, ValueError) as exc:
                 raise ActionCombinationError(
-                    f"施工阶段 {sid} 单元荷载数值非法") from exc
+                    f"施工阶段 {sid} 第 {li} 条单元荷载数值非法") from exc
             if not math.isfinite(q1) or not math.isfinite(q2):
                 raise ActionCombinationError(
-                    f"施工阶段 {sid} 单元荷载必须为有限数值")
-            el_dir = str(getattr(el, "dir", "GY") or "GY")
-            for raw_e in getattr(el, "elems", []) or []:
+                    f"施工阶段 {sid} 第 {li} 条单元荷载必须为有限数值")
+            el_dir = str(getattr(el, "dir", "GY") or "GY").strip().upper()
+            if el_dir not in ("GX", "GY", "LX", "LY"):
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 第 {li} 条单元荷载方向只允许 GX/GY/LX/LY：{el_dir!r}")
+            elems_raw = list(getattr(el, "elems", []) or [])
+            if not elems_raw:
+                raise ActionCombinationError(
+                    f"施工阶段 {sid} 第 {li} 条单元荷载 elems 不能为空")
+            clean_elems: list[int] = []
+            for raw_e in elems_raw:
+                if isinstance(raw_e, bool):
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {li} 条单元荷载单元号不能是布尔值")
                 try:
                     eid = int(raw_e)
                 except (TypeError, ValueError) as exc:
                     raise ActionCombinationError(
-                        f"施工阶段 {sid} 单元荷载引用了非法单元号 {raw_e!r}") from exc
+                        f"施工阶段 {sid} 第 {li} 条单元荷载引用了非法单元号 {raw_e!r}") from exc
+                if eid <= 0 or eid not in elem_ids:
+                    raise ActionCombinationError(
+                        f"施工阶段 {sid} 第 {li} 条单元荷载引用了不存在的单元 {eid}")
                 stage_cum_elem.setdefault(eid, []).append((el_dir, q1, q2))
+                clean_elems.append(eid)
+            elem_entries.append({
+                "elems": sorted(clean_elems), "dir": el_dir,
+                "q1": q1, "q2": q2,
+            })
+        if elem_entries:
+            stage_elem_load_rows.append({
+                "stage": sid,
+                "loads": copy.deepcopy(elem_entries),
+            })
         try:
             stage_time = float(getattr(st, "time", 0.0) or 0.0)
         except (TypeError, ValueError) as exc:
@@ -1772,6 +1814,30 @@ def _validate_staged_base_2d(spec: Any) -> dict[str, Any]:
             "final_nodal_load_dof_count": sum(
                 1 for v in stage_cum_nodal.values() if v != 0.0),
             "final_elem_load_count": sum(
+                len(v) for v in stage_cum_elem.values()),
+        }
+    if stage_load_rows:
+        info["base_stage_loads"] = {
+            "enabled": True,
+            "stage_count": len(stage_load_rows),
+            "stage_ids": [int(r["stage"]) for r in stage_load_rows],
+            "changes": copy.deepcopy(stage_load_rows),
+            "load_entry_count": sum(len(r["loads"]) for r in stage_load_rows),
+            "final_nodal_load_dof_count": sum(
+                1 for v in stage_cum_nodal.values() if v != 0.0),
+        }
+    if stage_elem_load_rows:
+        info["base_stage_elem_loads"] = {
+            "enabled": True,
+            "stage_count": len(stage_elem_load_rows),
+            "stage_ids": [int(r["stage"]) for r in stage_elem_load_rows],
+            "changes": copy.deepcopy(stage_elem_load_rows),
+            "load_entry_count": sum(
+                len(r["loads"]) for r in stage_elem_load_rows),
+            "element_load_count": sum(
+                len(load.get("elems") or []) for r in stage_elem_load_rows
+                for load in r["loads"]),
+            "final_element_load_count": sum(
                 len(v) for v in stage_cum_elem.values()),
         }
     return info
@@ -2388,6 +2454,12 @@ def solve_action_combinations_2d(
     if base_info.get("base_stage_unloads"):
         data["base_stage_unloads"] = copy.deepcopy(
             base_info["base_stage_unloads"])
+    if base_info.get("base_stage_loads"):
+        data["base_stage_loads"] = copy.deepcopy(
+            base_info["base_stage_loads"])
+    if base_info.get("base_stage_elem_loads"):
+        data["base_stage_elem_loads"] = copy.deepcopy(
+            base_info["base_stage_elem_loads"])
     if release_audit is not None:
         data["release_condensation"] = release_audit
     if base_info.get("stage_prestress_evolve"):

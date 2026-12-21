@@ -865,6 +865,7 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         boundary_by_stage: dict[
             int, tuple[set[tuple[int, int]], list[dict[str, Any]]]] = {}
         stage_unload_rows: list[dict[str, Any]] = []
+        stage_load_rows: list[dict[str, Any]] = []
         stage_cum_loads: dict[tuple[int, int], float] = {}
         stage_elem_load_rows: list[dict[str, Any]] = []
         stage_cum_elem_loads: dict[int, list[tuple[str, float, float]]] = {}
@@ -1042,12 +1043,34 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                     "unloads": copy.deepcopy(unload_entries),
                     "cleared": copy.deepcopy(cleared),
                 })
-            for ld in getattr(st, "loads", []) or []:
-                key = (int(getattr(ld, "node", 0) or 0),
-                       int(getattr(ld, "dof", 0) or 0))
-                stage_cum_loads[key] = (
-                    stage_cum_loads.get(key, 0.0)
-                    + float(getattr(ld, "value", 0.0) or 0.0))
+            node_load_entries: list[dict[str, Any]] = []
+            for li, ld in enumerate(getattr(st, "loads", []) or [], start=1):
+                try:
+                    node = int(getattr(ld, "node", 0) or 0)
+                    dof = int(getattr(ld, "dof", 0) or 0)
+                    val = float(getattr(ld, "value", 0.0) or 0.0)
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {li} 条节点荷载格式非法") from exc
+                if node not in node_ids:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {li} 条节点荷载引用了不存在的节点 {node}")
+                max_dof = 7 if node in beam7_nodes else 6
+                if dof < 1 or dof > max_dof:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {li} 条节点荷载 DOF 应为 1~{max_dof}")
+                if not math.isfinite(val):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {li} 条节点荷载 VALUE 必须为有限数值")
+                stage_cum_loads[(node, dof)] = (
+                    stage_cum_loads.get((node, dof), 0.0) + val)
+                node_load_entries.append(
+                    {"node": node, "dof": dof, "value": val})
+            if node_load_entries:
+                stage_load_rows.append({
+                    "stage": sid,
+                    "loads": copy.deepcopy(node_load_entries),
+                })
             # 阶段单元分布荷载：校验存在/类型/方向/本阶段激活后计入累计。
             load_entries: list[dict[str, Any]] = []
             for li, el in enumerate(getattr(st, "elem_loads", []) or [], start=1):
@@ -1266,6 +1289,17 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                     1 for v in stage_cum_loads.values() if v != 0.0),
                 "final_elem_load_count": sum(
                     len(v) for v in stage_cum_elem_loads.values()),
+            }
+        if stage_load_rows:
+            base_info["base_stage_loads"] = {
+                "enabled": True,
+                "stage_count": len(stage_load_rows),
+                "stage_ids": [int(r["stage"]) for r in stage_load_rows],
+                "changes": copy.deepcopy(stage_load_rows),
+                "load_entry_count": sum(
+                    len(r["loads"]) for r in stage_load_rows),
+                "final_nodal_load_dof_count": sum(
+                    1 for v in stage_cum_loads.values() if v != 0.0),
             }
         if stage_elem_load_rows:
             base_info["base_stage_elem_loads"] = {
@@ -2391,6 +2425,9 @@ def combine_vehicle_response_actions_3d(
     if base_info.get("base_stage_unloads"):
         data["base_stage_unloads"] = copy.deepcopy(
             base_info["base_stage_unloads"])
+    if base_info.get("base_stage_loads"):
+        data["base_stage_loads"] = copy.deepcopy(
+            base_info["base_stage_loads"])
     if base_info.get("base_stage_elem_loads"):
         data["base_stage_elem_loads"] = copy.deepcopy(
             base_info["base_stage_elem_loads"])
@@ -2733,6 +2770,9 @@ def solve_action_combinations_3d(
     if base_info.get("base_stage_unloads"):
         data["base_stage_unloads"] = copy.deepcopy(
             base_info["base_stage_unloads"])
+    if base_info.get("base_stage_loads"):
+        data["base_stage_loads"] = copy.deepcopy(
+            base_info["base_stage_loads"])
     if base_info.get("base_stage_elem_loads"):
         data["base_stage_elem_loads"] = copy.deepcopy(
             base_info["base_stage_elem_loads"])

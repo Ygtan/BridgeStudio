@@ -6922,3 +6922,46 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      梁格建造器仅普通 BEAM 单元且须本阶段已激活；不卸除阶段预应力或支座约束；
      顶层 `*ELEMENT_LOAD`/`*GRAVITY`/`*SELF_WEIGHT` 在含阶段模型仍拒绝；不含非线性
      命名组合、索承/板壳、承载力/裂缝自动判定或 Midas 逐值对拍，报告只消费已算结果。
+
+171. **【阶段 2 第九十三批：2D/3D 施工阶段节点荷载与 2D 阶段单元分布荷载审计闭环（2026-12-21）】**
+
+     第 90/92 批已把阶段卸荷与 3D 阶段单元分布荷载纳入命名组合审计，但 2D 阶段
+     节点荷载/单元分布荷载本身尚无逐阶段记录，2D 也缺少与 3D 对等的
+     `base_stage_elem_loads` 审计；3D 阶段节点荷载同样未单独登记。本批补齐阶段
+     荷载的校验、审计、结果透传与报告/UI 展示，不改变既有求解与 `.dat`。
+
+     `action_combinations_2d.py`：`_validate_staged_base_2d()` 对每阶段 `Stage2D.loads`
+     校验节点存在、DOF 1~3、VALUE 有限；对 `Stage2D.elem_loads` 校验 elems 非空/
+     存在、方向 GX/GY/LX/LY、Q1/Q2 有限。按先卸后加累计口径新增 `base_stage_loads`
+     （stage_ids、changes[stage/loads]、load_entry_count、
+     final_nodal_load_dof_count）与 `base_stage_elem_loads`（stage_ids、changes[
+     stage/loads]、load_entry_count、element_load_count、
+     final_element_load_count）审计；`base_stage_unloads` 的最终计数同步基于累计状态。
+     `solve_action_combinations_2d()` 结果 JSON 透传两个审计。
+
+     `action_combinations_3d.py`：`_validate_base_spec()` 对多阶段 `Stage3D.loads` 校验
+     节点存在、DOF 上限（BEAM7 7，其余 6）、VALUE 有限，写 `base_stage_loads` 审计
+     （stage_ids、changes[loads]、load_entry_count、final_nodal_load_dof_count）；
+     与既有 `base_stage_elem_loads` / `base_stage_unloads` 一起透传到 3D 组合与车辆
+     目标响应结果。
+
+     `action_combination_report.py` / `ui_action_combinations.py`：作用表注/边界新增
+     阶段节点荷载块（`N3/DOF2=-1000` 等标签）与 2D 阶段单元分布荷载块（`单元 1,2`），
+     与 3D 阶段单元分布荷载块共享“G 已含阶段荷载、组合侧不重演阶段荷载”文案；
+     2D/3D schema 边界与 UI 说明同步。
+
+     验证：`cases/verify_staged_action_combinations.py` 本机 **66/66** / 无内核 CI
+     **45/45**（新增 2D 阶段节点/单元分布荷载审计与方向非法负例、3D 阶段节点荷载
+     审计断言；真实 2D/3D 卸荷与 3D 分布荷载回归保持）；
+     `cases/verify_action_combination_report.py` **19/19**（新增阶段节点荷载表注与
+     报告边界检查）；`cases/verify_action_combinations_2d.py` **32/32**、
+     `cases/verify_action_combinations_3d.py` **37/37**、
+     `cases/verify_action_combination_report_3d.py` **16/16**、
+     `cases/verify_action_combination_ui.py` **22/22**、
+     `verify_capability_matrix.py` **431/431**、`cases/verify_midas_feature_gap.py`
+     **60/60** 保持通过。
+
+     边界：本批只补前处理校验、命名组合审计与报告/UI 展示，不重新求解、不改变
+     2D/3D 阶段求解或既有 `.dat`/数值；2D 阶段分布荷载方向仅 GX/GY/LX/LY；不含
+     非线性命名组合、索承/板壳、承载力/裂缝自动判定或 Midas 逐值对拍，报告只消费
+     已算结果。
