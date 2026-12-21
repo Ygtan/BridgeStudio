@@ -911,24 +911,104 @@ class StageBoundary3D(BaseModel):
 
 
 class StageUnload3D(BaseModel):
-    """3D ``*STAGE_UNLOAD`` 阶段内卸除累计节点荷载。
+    """3D ``*STAGE_UNLOAD`` 阶段内卸除累计阶段荷载（节点或单元分布）。
 
-    每对 ``(node, dof)`` 表示该节点该自由度上此前各阶段累计的全部
-    ``*STAGE_LOAD`` 在本阶段开始时被卸除（先卸后加）；本阶段随后施加的
-    ``loads`` 仍按新荷载加入，可在同阶段实现"卸旧载、加新载"。
-    ``dofs`` 为闭区间 ``(a, b)``（1~6；BEAM7 节点允许 7）。
+    两种互斥写法：
+    - ``node`` + ``dofs``：卸除该节点/自由度上此前累计的全部 ``*STAGE_LOAD``；
+    - ``elems``：卸除这些单元上此前累计的全部 ``*STAGE_ELEMENT_LOAD``。
+
+    每阶段先卸后加；``dofs`` 为闭区间 ``(a, b)``（1~6；BEAM7 节点允许 7）。
     """
 
-    node: int
-    dofs: tuple[int, int] = (3, 3)
+    node: int | None = None
+    dofs: tuple[int, int] | None = None
+    elems: list[int] = Field(default_factory=list)
 
     @field_validator("dofs")
     @classmethod
-    def _valid_dofs(cls, v: tuple[int, int]) -> tuple[int, int]:
+    def _valid_dofs(cls, v: tuple[int, int] | None) -> tuple[int, int] | None:
+        if v is None:
+            return None
         a, b = int(v[0]), int(v[1])
         if not (1 <= a <= b <= 7):
             raise ValueError("阶段卸荷自由度区间必须满足 1 <= a <= b <= 7")
         return (a, b)
+
+    @model_validator(mode="after")
+    def _one_form(self) -> "StageUnload3D":
+        if self.elems:
+            if self.node is not None or self.dofs is not None:
+                raise ValueError("StageUnload3D 的 elems 与 node/dofs 只能取一")
+            clean: list[int] = []
+            for raw in self.elems:
+                if isinstance(raw, bool):
+                    raise ValueError("阶段卸荷 elems 不能是布尔值")
+                try:
+                    eid = int(raw)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(f"阶段卸荷 elems 含非法单元号：{raw!r}") from exc
+                if eid <= 0:
+                    raise ValueError(f"阶段卸荷 elems 只允许正整数：{raw!r}")
+                clean.append(eid)
+            if len(set(clean)) != len(clean):
+                raise ValueError("阶段卸荷 elems 不能重复")
+            self.elems = clean
+            return self
+        if self.node is None:
+            raise ValueError("StageUnload3D 需要 elems 或 node+dofs")
+        if self.dofs is None:
+            self.dofs = (3, 3)
+        return self
+
+
+class StageElemLoad3D(BaseModel):
+    """3D ``*STAGE_ELEMENT_LOAD`` 阶段内单元分布荷载（线性阶段内核）。
+
+    ``elems`` 为单元号列表；``dir`` 取 GX/GY/GZ/LX/LY/LZ；``q1``/``q2`` 为
+    单元 i/j 端线荷载强度（N/m）。等价于 ``*STAGE_ELEMENT_LOAD <阶段>
+    ELEM=<列表> DIR=<dir> Q1=<q1> Q2=<q2>``。
+    """
+
+    elems: list[int]
+    q1: float
+    q2: float
+    dir: str = "GZ"
+
+    @field_validator("elems")
+    @classmethod
+    def _valid_elems(cls, v: list[int]) -> list[int]:
+        clean: list[int] = []
+        for raw in v:
+            if isinstance(raw, bool):
+                raise ValueError("阶段单元分布荷载 elems 不能是布尔值")
+            try:
+                eid = int(raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"阶段单元分布荷载 elems 含非法单元号：{raw!r}") from exc
+            if eid <= 0:
+                raise ValueError(f"阶段单元分布荷载 elems 只允许正整数：{raw!r}")
+            clean.append(eid)
+        if not clean:
+            raise ValueError("阶段单元分布荷载 elems 不能为空")
+        if len(set(clean)) != len(clean):
+            raise ValueError("阶段单元分布荷载 elems 不能重复")
+        return clean
+
+    @field_validator("dir")
+    @classmethod
+    def _valid_dir(cls, v: str) -> str:
+        d = str(v or "").strip().upper()
+        if d not in ("GX", "GY", "GZ", "LX", "LY", "LZ"):
+            raise ValueError("阶段单元分布荷载方向仅支持 GX/GY/GZ/LX/LY/LZ")
+        return d
+
+    @field_validator("q1", "q2")
+    @classmethod
+    def _finite_q(cls, v: float) -> float:
+        x = float(v)
+        if not math.isfinite(x):
+            raise ValueError("阶段单元分布荷载 Q1/Q2 必须为有限数")
+        return x
 
 
 def _parse_unload_dofs_3d(raw: Any, label: str) -> tuple[int, int]:
@@ -972,9 +1052,10 @@ def _parse_unload_dofs_3d(raw: Any, label: str) -> tuple[int, int]:
 def parse_stage_unloads_3d(raw: Any) -> list[tuple[int, StageUnload3D]]:
     """解析 3D 阶段卸荷配置（JSON 字符串或列表），返回 ``[(stage, StageUnload3D)]``。
 
-    每项严格为 ``{"stage": 2, "node": 17, "dofs": "3"}``（dofs 可为单值、
-    ``a-b`` 或 ``[a,b]``，1~7；普通 BEAM 节点实际上限由模型/建造器复核）。
-    3D 阶段求解不支持 ``*ELEMENT_LOAD``，故 ``elems`` 键显式拒绝。
+    两种互斥写法：
+    - ``{"stage": 2, "node": 17, "dofs": "3"}``（dofs 可为单值、``a-b`` 或
+      ``[a,b]``，1~7；普通 BEAM 节点实际上限由模型/建造器复核）；
+    - ``{"stage": 2, "elems": [3, 4]}``（卸除这些单元上累计阶段分布荷载）。
     """
     if raw is None:
         return []
@@ -989,38 +1070,107 @@ def parse_stage_unloads_3d(raw: Any) -> list[tuple[int, StageUnload3D]]:
     if not isinstance(raw, (list, tuple)):
         raise ValueError(
             "3D 阶段卸荷配置必须是 JSON 数组，每项形如 "
-            "{\"stage\":2,\"node\":17,\"dofs\":\"3\"}")
+            "{\"stage\":2,\"node\":17,\"dofs\":\"3\"} 或 "
+            "{\"stage\":2,\"elems\":[3,4]}")
     out: list[tuple[int, StageUnload3D]] = []
     seen_pairs: dict[int, set[tuple[int, int]]] = {}
+    seen_elems: dict[int, set[int]] = {}
     for i, item in enumerate(raw, start=1):
         label = f"3D 阶段卸荷第 {i} 项"
         if not isinstance(item, dict):
             raise ValueError(f"{label} 必须是 JSON 对象")
-        if "elems" in item:
-            raise ValueError(
-                f"{label}：3D 阶段卸荷仅支持 NODE/DOF，不支持 elems"
-                "（3D 阶段求解不支持 *ELEMENT_LOAD）")
-        unknown = sorted(set(item) - {"stage", "node", "dofs"})
+        has_elems = "elems" in item
+        has_node = ("node" in item) or ("dofs" in item)
+        if has_elems and has_node:
+            raise ValueError(f"{label} 的 elems 与 node/dofs 只能取一")
+        if not has_elems and not has_node:
+            raise ValueError(f"{label} 需要 elems 或 node+dofs")
+        allowed = {"stage", "elems"} if has_elems else {"stage", "node", "dofs"}
+        unknown = sorted(set(item) - allowed)
         if unknown:
             raise ValueError(f"{label} 含未知键：{'、'.join(unknown)}")
-        for key in ("stage", "node", "dofs"):
+        if "stage" not in item:
+            raise ValueError(f"{label} 缺少 stage")
+        sid = item["stage"]
+        if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
+            raise ValueError(f"{label} 的 stage 必须为正整数")
+        if has_elems:
+            elems_raw = item.get("elems")
+            if not isinstance(elems_raw, (list, tuple)) or not elems_raw:
+                raise ValueError(f"{label} 的 elems 必须是非空整数数组")
+            try:
+                model = StageUnload3D(elems=list(elems_raw))
+            except ValidationError as exc:
+                msg = exc.errors()[0].get("msg", str(exc)) if exc.errors() else str(exc)
+                raise ValueError(f"{label} 非法：{msg}") from exc
+            seen = seen_elems.setdefault(sid, set())
+            dup = sorted(set(model.elems) & seen)
+            if dup:
+                raise ValueError(f"{label} 重复卸荷单元 {dup}")
+            seen.update(model.elems)
+            out.append((sid, model))
+        else:
+            for key in ("node", "dofs"):
+                if key not in item:
+                    raise ValueError(f"{label} 缺少 {key}")
+            node = item["node"]
+            if isinstance(node, bool) or not isinstance(node, int) or node <= 0:
+                raise ValueError(f"{label} 的 node 必须为正整数")
+            dofs = _parse_unload_dofs_3d(item["dofs"], label)
+            pairs = {(node, d) for d in range(dofs[0], dofs[1] + 1)}
+            seen = seen_pairs.setdefault(sid, set())
+            dup = sorted(pairs & seen)
+            if dup:
+                dup_txt = "、".join(f"N{n}/DOF{d}" for n, d in dup)
+                raise ValueError(f"{label} 重复卸荷 {dup_txt}")
+            seen.update(pairs)
+            out.append((sid, StageUnload3D(node=node, dofs=dofs)))
+    return out
+
+
+def parse_stage_elem_loads_3d(raw: Any) -> list[tuple[int, StageElemLoad3D]]:
+    """解析 3D 阶段单元分布荷载配置，返回 ``[(stage, StageElemLoad3D)]``。
+
+    每项严格为 ``{"stage": 1, "elems": [1, 2], "dir": "GZ", "q1": -5000,
+    "q2": -5000}``（``dir`` 缺省 GZ；未知键/坏阶段/空或重复 elems/非法方向/
+    非有限 Q 值给中文错误）。
+    """
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            raw = json.loads(text)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"阶段单元分布荷载 JSON 解析失败：{exc}") from exc
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(
+            "3D 阶段单元分布荷载配置必须是 JSON 数组，每项形如 "
+            "{\"stage\":1,\"elems\":[1,2],\"dir\":\"GZ\",\"q1\":-5000,\"q2\":-5000}")
+    out: list[tuple[int, StageElemLoad3D]] = []
+    for i, item in enumerate(raw, start=1):
+        label = f"3D 阶段单元分布荷载第 {i} 项"
+        if not isinstance(item, dict):
+            raise ValueError(f"{label} 必须是 JSON 对象")
+        unknown = sorted(set(item) - {"stage", "elems", "dir", "q1", "q2"})
+        if unknown:
+            raise ValueError(f"{label} 含未知键：{'、'.join(unknown)}")
+        for key in ("stage", "elems", "q1", "q2"):
             if key not in item:
                 raise ValueError(f"{label} 缺少 {key}")
         sid = item["stage"]
-        node = item["node"]
         if isinstance(sid, bool) or not isinstance(sid, int) or sid <= 0:
             raise ValueError(f"{label} 的 stage 必须为正整数")
-        if isinstance(node, bool) or not isinstance(node, int) or node <= 0:
-            raise ValueError(f"{label} 的 node 必须为正整数")
-        dofs = _parse_unload_dofs_3d(item["dofs"], label)
-        pairs = {(node, d) for d in range(dofs[0], dofs[1] + 1)}
-        seen = seen_pairs.setdefault(sid, set())
-        dup = sorted(pairs & seen)
-        if dup:
-            dup_txt = "、".join(f"N{n}/DOF{d}" for n, d in dup)
-            raise ValueError(f"{label} 重复卸荷 {dup_txt}")
-        seen.update(pairs)
-        out.append((sid, StageUnload3D(node=node, dofs=dofs)))
+        try:
+            load = StageElemLoad3D(
+                elems=item["elems"], dir=item.get("dir", "GZ"),
+                q1=item["q1"], q2=item["q2"])
+        except ValidationError as exc:
+            msg = exc.errors()[0].get("msg", str(exc)) if exc.errors() else str(exc)
+            raise ValueError(f"{label} 非法：{msg}") from exc
+        out.append((sid, load))
     return out
 
 
@@ -1045,6 +1195,8 @@ class Stage3D(BaseModel):
     activate: list[int] = Field(default_factory=list)    # 激活单元 id
     deactivate: list[int] = Field(default_factory=list)  # 钝化单元 id
     loads: list[NodalLoad3D] = Field(default_factory=list)
+    # 阶段内单元分布荷载（*STAGE_ELEMENT_LOAD，opt-in，3D 线性阶段）。
+    elem_loads: list[StageElemLoad3D] = Field(default_factory=list)
     # 阶段内卸除此前的累计 *STAGE_LOAD（*STAGE_UNLOAD，opt-in）。
     unloads: list[StageUnload3D] = Field(default_factory=list)
     tensions: dict[int, float] = Field(default_factory=dict)    # 单元号 → 目标索力 N
@@ -1624,10 +1776,26 @@ class ModelSpec3D(BaseModel):
             for b in self.boundaries
             for d in range(b.dofs[0], b.dofs[1] + 1)
         }
+        active_elems: set[int] = set()
         for s in self.stages:
             for eid in s.activate + s.deactivate:
                 if eid not in elem_ids:
                     raise ValueError(f"阶段 {s.id} 激活/钝化了不存在的单元 {eid}")
+            active_elems.update(s.activate)
+            active_elems.difference_update(s.deactivate)
+            for el in s.elem_loads:
+                for eid in el.elems:
+                    if eid not in elem_ids:
+                        raise ValueError(
+                            f"阶段 {s.id} 的单元分布荷载引用了不存在的单元 {eid}")
+                    kind = kind_of[elem_by_id[eid].etype]
+                    if kind not in ("BEAM", "TRUSS", "CABLE"):
+                        raise ValueError(
+                            f"阶段 {s.id} 的单元分布荷载仅支持 BEAM/TRUSS/CABLE；"
+                            f"单元 {eid} 是 {kind}")
+                    if eid not in active_elems:
+                        raise ValueError(
+                            f"阶段 {s.id} 的单元分布荷载引用了本阶段未激活的单元 {eid}")
             for ld in s.loads:
                 if ld.node not in node_ids:
                     raise ValueError(f"阶段 {s.id} 荷载引用了不存在的节点 {ld.node}")
@@ -1670,7 +1838,20 @@ class ModelSpec3D(BaseModel):
                             "如需替换请在同一阶段先加入 removed_boundaries")
                     added_pairs.add(pair)
             unload_pairs: set[tuple[int, int]] = set()
+            unload_elems_seen: set[int] = set()
             for u in s.unloads:
+                if u.elems:
+                    for eid in u.elems:
+                        if eid not in elem_ids:
+                            raise ValueError(
+                                f"阶段 {s.id} 卸荷引用了不存在的单元 {eid}")
+                        if eid in unload_elems_seen:
+                            raise ValueError(
+                                f"阶段 {s.id} 重复卸荷单元 {eid}")
+                        unload_elems_seen.add(eid)
+                    continue
+                if u.node is None or u.dofs is None:
+                    raise ValueError(f"阶段 {s.id} 卸荷需要 elems 或 node/dofs")
                 if u.node not in node_ids:
                     raise ValueError(
                         f"阶段 {s.id} 卸荷引用了不存在的节点 {u.node}")
@@ -2440,6 +2621,16 @@ class ModelSpec3D(BaseModel):
                 L.append("*STAGE_TEMP_PROFILE")
                 L.append(f"{s.id} {str(tp.elements).strip() or 'ALL'} " + " ".join(bits))
 
+        # 阶段内单元分布荷载（opt-in，3D 线性阶段）：默认空表不写，既有 .dat 逐位不变。
+        if any(s.elem_loads for s in self.stages):
+            L.append("*STAGE_ELEMENT_LOAD")
+            for s in self.stages:
+                for el in s.elem_loads:
+                    elems_txt = _int_list_ranges(sorted(el.elems))
+                    L.append(
+                        f"{s.id} ELEM={elems_txt} DIR={el.dir} "
+                        f"Q1={fmt(el.q1)} Q2={fmt(el.q2)}")
+
         # 阶段内支座增减（opt-in）：默认空表不写，既有 .dat 逐位不变。
         if any(s.added_boundaries for s in self.stages):
             L.append("*STAGE_BOUNDARY")
@@ -2459,14 +2650,18 @@ class ModelSpec3D(BaseModel):
                           else f"{b.dofs[0]}-{b.dofs[1]}")
                     L.append(f"{s.id} NODE={b.node} DOF={ds}")
 
-        # 阶段卸除此前累计节点荷载（opt-in）：默认空表不写，既有 .dat 逐位不变。
+        # 阶段卸除此前累计节点/单元分布荷载（opt-in）：默认空表不写，既有 .dat 逐位不变。
         if any(s.unloads for s in self.stages):
             L.append("*STAGE_UNLOAD")
             for s in self.stages:
                 for u in s.unloads:
-                    ds = (str(u.dofs[0]) if u.dofs[0] == u.dofs[1]
-                          else f"{u.dofs[0]}-{u.dofs[1]}")
-                    L.append(f"{s.id} NODE={u.node} DOF={ds}")
+                    if u.elems:
+                        elems_txt = _int_list_ranges(sorted(u.elems))
+                        L.append(f"{s.id} ELEM={elems_txt}")
+                    else:
+                        d0, d1 = u.dofs if u.dofs is not None else (3, 3)
+                        ds = str(d0) if d0 == d1 else f"{d0}-{d1}"
+                        L.append(f"{s.id} NODE={u.node} DOF={ds}")
 
         for inf in self.influences:
             L.append("*INFLUENCE_3D")
@@ -2889,10 +3084,28 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
         for b in model.boundaries
         for d in range(b.dofs[0], b.dofs[1] + 1)
     }
+    _active_elems: set[int] = set()
     for s in model.stages:
         for eid in list(s.activate) + list(s.deactivate):
             if eid not in {e.id for e in model.elements}:
                 errors.append(f"阶段 {s.id} 激活/去激活了不存在的单元 {eid}")
+        _active_elems.update(s.activate)
+        _active_elems.difference_update(s.deactivate)
+        for el in s.elem_loads:
+            for eid in el.elems:
+                _e = elem_by_id_3d.get(eid)
+                if _e is None:
+                    errors.append(
+                        f"阶段 {s.id} 的单元分布荷载引用了不存在的单元 {eid}")
+                    continue
+                _kind = et_by_id[_e.etype].kind if _e.etype in et_by_id else "?"
+                if _kind not in ("BEAM", "TRUSS", "CABLE"):
+                    errors.append(
+                        f"阶段 {s.id} 的单元分布荷载仅支持 BEAM/TRUSS/CABLE；"
+                        f"单元 {eid} 是 {_kind}")
+                if eid not in _active_elems:
+                    errors.append(
+                        f"阶段 {s.id} 的单元分布荷载引用了本阶段未激活的单元 {eid}")
         # 分级顶推 CE 覆盖：引用的 CE 编号必须在模型中声明，否则内核会
         # 显式拒绝（防静默丢弃）。这里提前在前端给出同样的报错。
         for cid in s.ce_constants:
@@ -2942,7 +3155,20 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                         "如需替换请在同一阶段先加入 removed_boundaries")
                 _add_pairs.add(pair)
         _unload_pairs: set[tuple[int, int]] = set()
+        _unload_elems: set[int] = set()
         for u in s.unloads:
+            if u.elems:
+                for eid in u.elems:
+                    if eid not in elem_by_id_3d:
+                        errors.append(
+                            f"阶段 {s.id} 卸荷引用了不存在的单元 {eid}")
+                    if eid in _unload_elems:
+                        errors.append(f"阶段 {s.id} 重复卸荷单元 {eid}")
+                    _unload_elems.add(eid)
+                continue
+            if u.node is None or u.dofs is None:
+                errors.append(f"阶段 {s.id} 卸荷需要 elems 或 node/dofs")
+                continue
             if u.node not in node_ids:
                 errors.append(f"阶段 {s.id} 卸荷引用了不存在的节点 {u.node}")
                 continue

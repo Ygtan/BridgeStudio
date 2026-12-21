@@ -804,6 +804,10 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
         if kinds.get(int(getattr(e, "etype", 0) or 0)) == "BEAM7"
         for node in (int(e.n1), int(e.n2))
     }
+    elem_kind_by_id = {
+        int(e.id): kinds.get(int(getattr(e, "etype", 0) or 0), "?")
+        for e in getattr(spec, "elements", []) or []
+    }
     if not stages:
         raise ActionCombination3DError(
             "3D 命名作用编排需要至少 1 个施工阶段（一次成桥单阶段或施工阶段序列）")
@@ -837,6 +841,10 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             raise ActionCombination3DError(
                 "3D 单阶段一次成桥基准不支持阶段卸荷；"
                 "请直接删除对应 *STAGE_LOAD，或使用多阶段施工序列")
+        if getattr(st, "elem_loads", None):
+            raise ActionCombination3DError(
+                "3D 单阶段一次成桥基准不支持阶段单元分布荷载；"
+                "请使用多阶段施工序列，或折算为节点荷载")
         base_info = {
             "staged": False, "stage_count": 1,
             "stage_ids": [int(st.id)],
@@ -858,6 +866,8 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
             int, tuple[set[tuple[int, int]], list[dict[str, Any]]]] = {}
         stage_unload_rows: list[dict[str, Any]] = []
         stage_cum_loads: dict[tuple[int, int], float] = {}
+        stage_elem_load_rows: list[dict[str, Any]] = []
+        stage_cum_elem_loads: dict[int, list[tuple[str, float, float]]] = {}
         has_boundary_changes = any(
             getattr(st, "added_boundaries", None)
             or getattr(st, "removed_boundaries", None)
@@ -957,42 +967,80 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                     "removed": [[n, d] for n, d in sorted(removed_pairs)],
                     "added": copy.deepcopy(added_entries),
                 })
-            # 阶段卸荷（*STAGE_UNLOAD）：按 (node,dof) 移除此前累计阶段节点荷载，
-            # 再计入本阶段 *STAGE_LOAD；审计记录实际清掉的累计值，避免把卸荷
-            # 误读成普通反向荷载。
+            # 阶段卸荷（*STAGE_UNLOAD）：节点/自由度卸累计节点荷载，ELEM 卸累计
+            # 阶段单元分布荷载；随后再计入本阶段 *STAGE_LOAD / *STAGE_ELEMENT_LOAD。
             unload_pairs: set[tuple[int, int]] = set()
+            unload_elems_seen: set[int] = set()
             unload_entries: list[dict[str, Any]] = []
+            node_unload_entries: list[tuple[int, int]] = []
+            cleared: list[dict[str, Any]] = []
             for ui, u in enumerate(getattr(st, "unloads", []) or [], start=1):
-                node = int(getattr(u, "node", 0) or 0)
-                if node not in node_ids:
-                    raise ActionCombination3DError(
-                        f"施工阶段 {sid} 第 {ui} 条卸荷引用了不存在的节点 {node}")
-                max_dof = 7 if node in beam7_nodes else 6
-                for dof in _boundary_dofs_3d(
-                        getattr(u, "dofs", (0, 0)),
-                        f"施工阶段 {sid} 第 {ui} 条卸荷"):
-                    if dof > max_dof:
+                elems_raw = list(getattr(u, "elems", []) or [])
+                if elems_raw:
+                    if (getattr(u, "node", None) is not None
+                            or getattr(u, "dofs", None) is not None):
                         raise ActionCombination3DError(
-                            f"施工阶段 {sid} 第 {ui} 条卸荷自由度超出节点 {node} 上限 {max_dof}")
-                    pair = (node, dof)
-                    if pair in unload_pairs:
+                            f"施工阶段 {sid} 第 {ui} 条卸荷的 elems 与 node/dofs 只能取一")
+                    clean_elems: list[int] = []
+                    for raw_e in elems_raw:
+                        if isinstance(raw_e, bool):
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 第 {ui} 条卸荷的单元号不能是布尔值")
+                        try:
+                            eid = int(raw_e)
+                        except (TypeError, ValueError) as exc:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 第 {ui} 条卸荷的单元号非法：{raw_e!r}") from exc
+                        if eid <= 0 or eid not in all_ids:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 第 {ui} 条卸荷引用了不存在的单元 {eid}")
+                        if eid not in active:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 第 {ui} 条卸荷引用了本阶段未激活的单元 {eid}")
+                        if eid in unload_elems_seen:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 重复卸荷单元 {eid}")
+                        unload_elems_seen.add(eid)
+                        clean_elems.append(eid)
+                    clean_elems.sort()
+                    unload_entries.append({"elems": clean_elems})
+                    had = [eid for eid in clean_elems
+                           if stage_cum_elem_loads.get(eid)]
+                    if had:
+                        load_count = sum(
+                            len(stage_cum_elem_loads[eid]) for eid in had)
+                        for eid in had:
+                            stage_cum_elem_loads.pop(eid, None)
+                        cleared.append({"elems": had,
+                                        "load_count": load_count})
+                else:
+                    node = int(getattr(u, "node", 0) or 0)
+                    if node not in node_ids:
                         raise ActionCombination3DError(
-                            f"施工阶段 {sid} 重复卸荷 N{node}/DOF{dof}")
-                    unload_pairs.add(pair)
-                    unload_entries.append({"node": node, "dof": dof})
+                            f"施工阶段 {sid} 第 {ui} 条卸荷引用了不存在的节点 {node}")
+                    max_dof = 7 if node in beam7_nodes else 6
+                    for dof in _boundary_dofs_3d(
+                            getattr(u, "dofs", (0, 0)),
+                            f"施工阶段 {sid} 第 {ui} 条卸荷"):
+                        if dof > max_dof:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 第 {ui} 条卸荷自由度超出节点 {node} 上限 {max_dof}")
+                        pair = (node, dof)
+                        if pair in unload_pairs:
+                            raise ActionCombination3DError(
+                                f"施工阶段 {sid} 重复卸荷 N{node}/DOF{dof}")
+                        unload_pairs.add(pair)
+                        node_unload_entries.append(pair)
+            for node, dof in sorted(node_unload_entries):
+                unload_entries.append({"node": node, "dof": dof})
+                val = stage_cum_loads.pop((node, dof), 0.0)
+                if val != 0.0:
+                    cleared.append({"node": node, "dof": dof, "value": val})
             if unload_entries:
-                unload_entries.sort(key=lambda x: (x["node"], x["dof"]))
-                cleared: list[dict[str, Any]] = []
-                for entry in unload_entries:
-                    pair = (int(entry["node"]), int(entry["dof"]))
-                    val = stage_cum_loads.pop(pair, 0.0)
-                    if val != 0.0:
-                        cleared.append({
-                            "node": pair[0], "dof": pair[1], "value": val})
                 stage_unload_rows.append({
                     "stage": sid,
                     "unloads": copy.deepcopy(unload_entries),
-                    "cleared": cleared,
+                    "cleared": copy.deepcopy(cleared),
                 })
             for ld in getattr(st, "loads", []) or []:
                 key = (int(getattr(ld, "node", 0) or 0),
@@ -1000,6 +1048,48 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                 stage_cum_loads[key] = (
                     stage_cum_loads.get(key, 0.0)
                     + float(getattr(ld, "value", 0.0) or 0.0))
+            # 阶段单元分布荷载：校验存在/类型/方向/本阶段激活后计入累计。
+            load_entries: list[dict[str, Any]] = []
+            for li, el in enumerate(getattr(st, "elem_loads", []) or [], start=1):
+                try:
+                    elems = [int(x) for x in (getattr(el, "elems", []) or [])]
+                    q1 = float(getattr(el, "q1", 0.0) or 0.0)
+                    q2 = float(getattr(el, "q2", 0.0) or 0.0)
+                except (TypeError, ValueError) as exc:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {li} 条单元分布荷载格式非法") from exc
+                if not elems:
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {li} 条单元分布荷载 elems 不能为空")
+                if not math.isfinite(q1) or not math.isfinite(q2):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {li} 条单元分布荷载 Q1/Q2 必须为有限数值")
+                dir_ = str(getattr(el, "dir", "GZ") or "GZ").strip().upper()
+                if dir_ not in ("GX", "GY", "GZ", "LX", "LY", "LZ"):
+                    raise ActionCombination3DError(
+                        f"施工阶段 {sid} 第 {li} 条单元分布荷载方向非法：{dir_!r}")
+                clean_e: list[int] = []
+                for eid in elems:
+                    if eid not in all_ids:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {li} 条单元分布荷载引用了不存在的单元 {eid}")
+                    if eid not in active:
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {li} 条单元分布荷载引用了本阶段未激活的单元 {eid}")
+                    kind = elem_kind_by_id.get(eid, "?")
+                    if kind not in ("BEAM", "TRUSS", "CABLE"):
+                        raise ActionCombination3DError(
+                            f"施工阶段 {sid} 第 {li} 条单元分布荷载仅支持 BEAM/TRUSS/CABLE；"
+                            f"单元 {eid} 是 {kind}")
+                    stage_cum_elem_loads.setdefault(eid, []).append((dir_, q1, q2))
+                    clean_e.append(eid)
+                load_entries.append({"elems": sorted(clean_e), "dir": dir_,
+                                     "q1": q1, "q2": q2})
+            if load_entries:
+                stage_elem_load_rows.append({
+                    "stage": sid,
+                    "loads": copy.deepcopy(load_entries),
+                })
             try:
                 stage_dphi = float(getattr(st, "creep_dphi", 0.0) or 0.0)
             except (TypeError, ValueError) as exc:
@@ -1161,11 +1251,35 @@ def _validate_base_spec(spec: Any) -> dict[str, Any]:
                 "stage_ids": [int(r["stage"]) for r in stage_unload_rows],
                 "changes": copy.deepcopy(stage_unload_rows),
                 "total_unloaded_dofs": sum(
-                    len(r["unloads"]) for r in stage_unload_rows),
+                    1 for r in stage_unload_rows for item in r["unloads"]
+                    if "dof" in item),
+                "total_unloaded_elems": sum(
+                    len(item.get("elems") or []) for r in stage_unload_rows
+                    for item in r["unloads"] if "elems" in item),
                 "total_cleared_loads": sum(
-                    len(r["cleared"]) for r in stage_unload_rows),
+                    1 for r in stage_unload_rows for c in r["cleared"]
+                    if "value" in c),
+                "total_cleared_elem_loads": sum(
+                    int(c.get("load_count", 0)) for r in stage_unload_rows
+                    for c in r["cleared"] if "load_count" in c),
                 "final_nodal_load_dof_count": sum(
                     1 for v in stage_cum_loads.values() if v != 0.0),
+                "final_elem_load_count": sum(
+                    len(v) for v in stage_cum_elem_loads.values()),
+            }
+        if stage_elem_load_rows:
+            base_info["base_stage_elem_loads"] = {
+                "enabled": True,
+                "stage_count": len(stage_elem_load_rows),
+                "stage_ids": [int(r["stage"]) for r in stage_elem_load_rows],
+                "changes": copy.deepcopy(stage_elem_load_rows),
+                "load_entry_count": sum(
+                    len(r["loads"]) for r in stage_elem_load_rows),
+                "element_load_count": sum(
+                    len(load.get("elems") or []) for r in stage_elem_load_rows
+                    for load in r["loads"]),
+                "final_element_load_count": sum(
+                    len(v) for v in stage_cum_elem_loads.values()),
             }
     if getattr(spec, "cable_bridge", None) is not None:
         raise ActionCombination3DError("3D 命名作用编排不支持索承体系 cable_bridge")
@@ -2277,6 +2391,9 @@ def combine_vehicle_response_actions_3d(
     if base_info.get("base_stage_unloads"):
         data["base_stage_unloads"] = copy.deepcopy(
             base_info["base_stage_unloads"])
+    if base_info.get("base_stage_elem_loads"):
+        data["base_stage_elem_loads"] = copy.deepcopy(
+            base_info["base_stage_elem_loads"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])
@@ -2616,6 +2733,9 @@ def solve_action_combinations_3d(
     if base_info.get("base_stage_unloads"):
         data["base_stage_unloads"] = copy.deepcopy(
             base_info["base_stage_unloads"])
+    if base_info.get("base_stage_elem_loads"):
+        data["base_stage_elem_loads"] = copy.deepcopy(
+            base_info["base_stage_elem_loads"])
     if base_info.get("stage_prestress_evolve"):
         data["stage_prestress_evolve"] = True
         data["stage_times"] = list(base_info.get("stage_times") or [])

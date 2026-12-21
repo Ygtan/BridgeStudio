@@ -280,7 +280,7 @@ Midas GUI 工作流，不替代 CAD 式前后处理界面。
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 梁单元分布荷载 / 自重（`*BEAMLOAD` / `*SELFWEIGHT`）直接进分析 | P（3D 线性阶段内核原生 + 前处理折算） | **第 91 批已补 3D 线性施工阶段原生分布荷载**：FEM-Eigen `fem_3d.hpp` 新增 `*STAGE_ELEMENT_LOAD <阶段号> ELEM=<列表/区间> DIR=<GX/GY/GZ/LX/LY/LZ> Q1= Q2=` 与 `*STAGE_UNLOAD ELEM=`，线性正装经一致节点荷载（含 BEAM 端部释放凝聚）增量求解，`buildStageCumulative3D()` 保存 `elemLoadsAfter` 快照使线性倒拆可复现，`finalStageBucklingModel3D()` 同步累计/扣除；仅 BEAM/TRUSS/CABLE（BEAM7/离散拒绝），每阶段单元须已激活；非线性正装与非线性倒拆显式拒绝。顶层 `*ELEMENT_LOAD`/`*GRAVITY`/`*SELF_WEIGHT` 在含阶段模型仍拒绝，非阶段静力摘要输出未改；BridgeStudio `Stage3D`/建造器/工作台与命名作用组合入口待后续批次接入，`mct_load_transfer.py` 折算仍可用。FEM `test_3d` 257/257、`test_3d_nl` 136/136、键位对拍 45/45 | 下一批接入 BridgeStudio Stage3D/前处理/组合审计；阶段自重/顶层荷载与非阶段静力输出另立 |
+| 梁单元分布荷载 / 自重（`*BEAMLOAD` / `*SELFWEIGHT`）直接进分析 | P（3D 线性阶段内核原生 + 前处理折算） | **第 91 批已补 3D 线性施工阶段原生分布荷载**：FEM-Eigen `fem_3d.hpp` 新增 `*STAGE_ELEMENT_LOAD <阶段号> ELEM=<列表/区间> DIR=<GX/GY/GZ/LX/LY/LZ> Q1= Q2=` 与 `*STAGE_UNLOAD ELEM=`，线性正装经一致节点荷载（含 BEAM 端部释放凝聚）增量求解，`buildStageCumulative3D()` 保存 `elemLoadsAfter` 快照使线性倒拆可复现，`finalStageBucklingModel3D()` 同步累计/扣除；仅 BEAM/TRUSS/CABLE（BEAM7/离散拒绝），每阶段单元须已激活；非线性正装与非线性倒拆显式拒绝。顶层 `*ELEMENT_LOAD`/`*GRAVITY`/`*SELF_WEIGHT` 在含阶段模型仍拒绝，非阶段静力摘要输出未改；**第 92 批已接入 BridgeStudio**：`StageElemLoad3D` / `Stage3D.elem_loads`、`StageUnload3D.elems`、`build_box_grillage_3d(stage_elem_loads=...)`、`ModelDoc.stage_elem_loads_json` 与命名组合 `base_stage_elem_loads`/`base_stage_unloads` 审计（`verify_stage_elem_load.py` 10/10、`verify_staged_action_combinations.py` 65/65），`mct_load_transfer.py` 折算仍可用。FEM `test_3d` 257/257、`test_3d_nl` 136/136、键位对拍 45/45 | 阶段自重/顶层荷载与非阶段静力输出另立 |
 
 ### §7.3 本程序侧已收口的五类真实写法差异（不是功能差距）
 

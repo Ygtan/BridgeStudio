@@ -195,6 +195,23 @@ def main() -> int:
           and "组合侧不重演阶段卸荷" in unload_note
           and "阶段卸荷" in unload_html)
 
+    elem_data = copy.deepcopy(data)
+    elem_data["base_stage_elem_loads"] = {
+        "enabled": True, "stage_count": 1, "stage_ids": [1],
+        "changes": [{"stage": 1, "loads": [
+            {"elems": [1, 2], "dir": "GZ", "q1": -5000.0, "q2": -5000.0}]}],
+        "load_entry_count": 1, "element_load_count": 2,
+        "final_element_load_count": 2,
+    }
+    elem_tables = ACR.action_combination_tables(elem_data)
+    elem_html = render_html(ACR.build_action_combination_document(elem_data))
+    elem_note = elem_tables["action_states_table"]["note"]
+    check("阶段单元分布荷载在表注与报告边界写明 G 已含且组合侧不重演",
+          "施工阶段单元分布荷载（最终累计 G 已反映）" in elem_note
+          and "阶段 1 施加 单元 1,2 (GZ -5000/-5000)" in elem_note
+          and "组合侧不重演阶段荷载" in elem_note
+          and "阶段单元分布荷载" in elem_html)
+
     trunc = ACR.action_combination_tables(data, max_control_rows=2)
     check("控制表可限行且明确标注截断",
           len(trunc["combination_control_table"]["rows"]) == 2

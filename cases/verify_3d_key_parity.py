@@ -189,12 +189,12 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     # ---- *STAGE_UNLOAD（3D 仅支持节点自由度卸荷；ELEM= 显式拒绝）----
     ("STAGE_UNLOAD", "NODE"): ("StageUnload3D", "node"),
     ("STAGE_UNLOAD", "DOF"): ("StageUnload3D", "dofs"),
-    ("STAGE_UNLOAD", "ELEM"): ("!", "3D 线性阶段内核已支持按单元卸荷；BridgeStudio Stage3D 前处理入口待后续批次接入"),
-    # ---- *STAGE_ELEMENT_LOAD（3D 线性阶段内核原生；前处理入口待后续批次）----
-    ("STAGE_ELEMENT_LOAD", "ELEM"): ("!", "3D 线性阶段内核原生分布荷载；BridgeStudio Stage3D 前处理入口待后续批次接入"),
-    ("STAGE_ELEMENT_LOAD", "DIR"): ("!", "3D 线性阶段内核原生分布荷载；BridgeStudio Stage3D 前处理入口待后续批次接入"),
-    ("STAGE_ELEMENT_LOAD", "Q1"): ("!", "3D 线性阶段内核原生分布荷载；BridgeStudio Stage3D 前处理入口待后续批次接入"),
-    ("STAGE_ELEMENT_LOAD", "Q2"): ("!", "3D 线性阶段内核原生分布荷载；BridgeStudio Stage3D 前处理入口待后续批次接入"),
+    ("STAGE_UNLOAD", "ELEM"): ("StageUnload3D", "elems"),
+    # ---- *STAGE_ELEMENT_LOAD（3D 线性阶段内核与 StageElemLoad3D）----
+    ("STAGE_ELEMENT_LOAD", "ELEM"): ("StageElemLoad3D", "elems"),
+    ("STAGE_ELEMENT_LOAD", "DIR"): ("StageElemLoad3D", "dir"),
+    ("STAGE_ELEMENT_LOAD", "Q1"): ("StageElemLoad3D", "q1"),
+    ("STAGE_ELEMENT_LOAD", "Q2"): ("StageElemLoad3D", "q2"),
     # ---- *LANE_3D ----
     ("LANE_3D", "NODES"): ("Lane3D", "nodes"),
     ("LANE_3D", "Q"): ("Lane3D", "q"),

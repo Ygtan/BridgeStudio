@@ -94,7 +94,11 @@ def group_parsers() -> None:
     bad3 = [
         raises(lambda: parse_stage_unloads_3d("{bad"), "JSON"),
         raises(lambda: parse_stage_unloads_3d({"stage": 2}), "数组"),
-        raises(lambda: parse_stage_unloads_3d([{"stage": 2, "elems": [1]}]), "不支持 elems"),
+        raises(lambda: parse_stage_unloads_3d([{"stage": 2, "elems": []}]), "非空"),
+        raises(lambda: parse_stage_unloads_3d([{"stage": 2, "elems": [1, 1]}]), "不能重复"),
+        raises(lambda: parse_stage_unloads_3d([{"stage": 2, "elems": [1], "node": 7, "dofs": "3"}]), "只能取一"),
+        raises(lambda: parse_stage_unloads_3d([
+            {"stage": 2, "elems": [1]}, {"stage": 2, "elems": [1]}]), "重复卸荷单元"),
         raises(lambda: parse_stage_unloads_3d([{"stage": 2, "node": 7}]), "缺少 dofs"),
         raises(lambda: parse_stage_unloads_3d([{"stage": 2, "node": 0, "dofs": "3"}]), "node"),
         raises(lambda: parse_stage_unloads_3d([{"stage": 2, "node": 7, "dofs": "8"}]), "1<=a<=b<=7"),
@@ -206,19 +210,26 @@ def group_3d() -> None:
           and all(not s.unloads for s in m0.stages))
     n1 = m0.stages[0].loads[0].node
     n2 = m0.stages[1].loads[0].node
+    e1 = m0.stages[0].activate[0]
+    e_span3 = next(
+        eid for eid in m0.stages[2].activate
+        if eid not in set(m0.stages[0].activate) | set(m0.stages[1].activate))
     spec = [{"stage": 2, "node": n1, "dofs": "3"},
+            {"stage": 2, "elems": [e1]},
             {"stage": 3, "node": n2, "dofs": "2-3"}]
     m = build_box_grillage_3d(**base, stage_unloads=json.dumps(spec))
     dat = m.to_dat()
-    check("3D 建造器挂接阶段 NODE/DOF 卸荷并输出 *STAGE_UNLOAD",
+    check("3D 建造器挂接阶段 NODE/DOF 与 ELEM 卸荷并输出 *STAGE_UNLOAD",
           len(m.stages) == 3
           and m.stages[0].unloads == []
           and m.stages[1].unloads[0].node == n1
           and m.stages[1].unloads[0].dofs == (3, 3)
+          and m.stages[1].unloads[1].elems == [e1]
           and m.stages[2].unloads[0].node == n2
           and m.stages[2].unloads[0].dofs == (2, 3)
           and dat.count("*STAGE_UNLOAD") == 1
           and f"2 NODE={n1} DOF=3" in dat
+          and f"2 ELEM={e1}" in dat
           and f"3 NODE={n2} DOF=2-3" in dat)
 
     m_life = build_box_grillage_3d(
@@ -248,10 +259,17 @@ def group_3d() -> None:
                                                              {"stage": 2, "node": n1, "dofs": "2-3"}]),
                "重复卸荷"),
         raises(lambda: build_box_grillage_3d(**base,
-                                             stage_unloads=[{"stage": 2, "elems": [1]}]),
-               "不支持 elems"),
+                                             stage_unloads=[{"stage": 2, "elems": [999999]}]),
+               "不存在的单元"),
+        raises(lambda: build_box_grillage_3d(**base,
+                                             stage_unloads=[{"stage": 2, "elems": [e_span3]}]),
+               "未激活"),
+        raises(lambda: build_box_grillage_3d(**base,
+                                             stage_unloads=[{"stage": 2, "elems": [e1]},
+                                                             {"stage": 2, "elems": [e1]}]),
+               "重复卸荷单元"),
     ]
-    check("3D 建造器拒绝无阶段/坏阶段节点/DOF7/重复/elems",
+    check("3D 建造器拒绝无阶段/坏阶段节点/DOF7/重复/坏单元/未激活单元",
           all(bad), str(bad))
 
     doc0 = ModelDoc("grillage3d")
@@ -263,7 +281,8 @@ def group_3d() -> None:
     doc = ModelDoc("grillage3d")
     doc.params.update({
         "lane": False, "stage_unloads_json": json.dumps(
-            [{"stage": 2, "node": n1, "dofs": "3"}]),
+            [{"stage": 2, "node": n1, "dofs": "3"},
+             {"stage": 2, "elems": [e1]}]),
     })
     errs = doc.validate()
     built = doc.build().model
@@ -271,6 +290,7 @@ def group_3d() -> None:
     doc2 = ModelDoc.from_dict(payload)
     check("ModelDoc 3D 阶段卸荷校验通过、工程 JSON 往返且 .dat 逐位一致",
           not errs and "*STAGE_UNLOAD" in built.to_dat()
+          and f"2 ELEM={e1}" in built.to_dat()
           and doc2.params["stage_unloads_json"] == doc.params["stage_unloads_json"]
           and doc2.build().model.to_dat() == built.to_dat(),
           "；".join(errs))

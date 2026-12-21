@@ -38,7 +38,7 @@ _SCHEMA_INFO: dict[str, dict[str, Any]] = {
         "title": "3D 命名作用完整状态组合计算书",
         "kind": "3d_action_combination",
         "boundaries": [
-            "当前为 3D 固定线性 BEAM 命名作用模型（单阶段一次成桥或线性施工阶段成桥态）；施工阶段徐变/收缩/模型龄期曲线/阶段 DPHI、多阶段温度梯度、阶段支座增减与阶段卸荷由阶段求解器一次算入永久 G，可变作用在清除阶段温度与时变参数后的成桥弹性结构上增量求解；组合侧不重演阶段卸荷；索承体系/非线性不适用。",
+            "当前为 3D 固定线性 BEAM 命名作用模型（单阶段一次成桥或线性施工阶段成桥态）；施工阶段徐变/收缩/模型龄期曲线/阶段 DPHI、多阶段温度梯度、阶段支座增减、阶段卸荷与阶段单元分布荷载由阶段求解器一次算入永久 G，可变作用在清除阶段温度与时变参数后的成桥弹性结构上增量求解；组合侧不重演阶段卸荷/阶段荷载；索承体系/非线性不适用。",
             "3D 完整状态覆盖 N/Vy/Vz/T/My/Mz 六分量梁端内力；N/My 线性正应力与 Vz 剪应力由同一截面换算，T/Vy/Mz 仅作内力分量，未做弯扭组合应力/翘曲应力或规范验算。",
             "组合系数与规范依据以规则 basis 为准；自动模板不构成规范合格判定。",
             "本报告不自动判定承载力、裂缝或正常使用限值，也不替代第三方对拍。",
@@ -311,6 +311,27 @@ def action_combination_tables(
             action_table["note"] += (
                 " 施工阶段卸荷（最终累计 G 已反映）：" + "；".join(bits)
                 + "。被卸除的累计阶段节点/单元荷载从后续阶段消除，组合侧不重演阶段卸荷。")
+    elem_eff = data.get("base_stage_elem_loads")
+    if isinstance(elem_eff, Mapping) and elem_eff.get("enabled"):
+        bits = []
+        for row in elem_eff.get("changes") or []:
+            if not isinstance(row, Mapping):
+                continue
+            llist = []
+            for item in row.get("loads") or []:
+                if not isinstance(item, Mapping):
+                    continue
+                elems = [str(x) for x in (item.get("elems") or [])]
+                if elems:
+                    llist.append(
+                        f"单元 {','.join(elems)} "
+                        f"({item.get('dir')} {_num(item.get('q1'))}/{_num(item.get('q2'))})")
+            if llist:
+                bits.append(f"阶段 {row.get('stage')} 施加 " + "、".join(llist))
+        if bits:
+            action_table["note"] += (
+                " 施工阶段单元分布荷载（最终累计 G 已反映）：" + "；".join(bits)
+                + "。组合侧不重演阶段荷载。")
 
     factor_rows: list[list[Any]] = []
     basis_rows: list[list[Any]] = []
@@ -448,6 +469,12 @@ def build_action_combination_document(
         boundaries.append(
             "永久基准 G 已含施工阶段卸荷（被卸除的累计阶段节点荷载在后续阶段消除）；"
             "可变作用与追加永久分量在成桥弹性结构上增量求解，组合侧不重演阶段卸荷。")
+    elem_eff = data.get("base_stage_elem_loads")
+    if (isinstance(elem_eff, Mapping) and elem_eff.get("enabled")
+            and not any("阶段单元分布荷载" in str(b) for b in boundaries)):
+        boundaries.append(
+            "永久基准 G 已含施工阶段单元分布荷载；可变作用与追加永久分量在成桥弹性结构上"
+            "增量求解，组合侧不重演阶段荷载。")
     tables = action_combination_tables(result, max_control_rows=max_control_rows)
     canonical = json.dumps(data, ensure_ascii=False, sort_keys=True,
                            separators=(",", ":"), allow_nan=False)

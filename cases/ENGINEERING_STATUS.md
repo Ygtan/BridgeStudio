@@ -6872,3 +6872,53 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      与既有前处理行为不变，下一批再补前处理与组合闭环；顶层 `*ELEMENT_LOAD` /
      `*GRAVITY` / `*SELF_WEIGHT` 在含阶段模型中仍拒绝；非线性阶段分布荷载不做，报告
      只消费已算结果，不自动判定承载力或裂缝。
+
+170. **【阶段 2 第九十二批：3D 线性阶段单元分布荷载与 ELEM 卸荷接入 BridgeStudio 前处理/工作台/命名组合（2026-12-21）】**
+
+     第 91 批已在 FEM-Eigen 内核补齐 3D 线性阶段 `*STAGE_ELEMENT_LOAD` 与
+     `*STAGE_UNLOAD ELEM=`；本批把该能力接入 BridgeStudio `ModelSpec3D`、
+     `grillage_3d` 建造器、`ModelDoc`/Streamlit 工作台、3D 多阶段命名作用组合
+     审计、计算书表注与 UI，形成前处理—求解—报告闭环。
+
+     `model_spec_3d.py`：新增 `StageElemLoad3D(elems, dir, q1, q2)`（dir 大写校验，
+     仅 GX/GY/GZ/LX/LY/LZ；elems 非空不重复；Q1/Q2 有限）与 `Stage3D.elem_loads`；
+     `StageUnload3D` 扩展为 `node/dofs` 或 `elems` 二选一（旧 node/dofs 构造与默认
+     dofs=(3,3) 兼容）。`ModelSpec3D._check_refs` 与 `validate_model_3d()` 双通道校验
+     单元存在、BEAM/TRUSS/CABLE 类型、本阶段已激活、卸荷单元不重复；`to_dat()` 输出
+     `*STAGE_ELEMENT_LOAD` 与 `*STAGE_UNLOAD ELEM=`（默认空表不写，既有 `.dat` 逐位
+     不变）。新增 `parse_stage_elem_loads_3d()` 并扩展 `parse_stage_unloads_3d()` 支持
+     `{"stage":2,"elems":[...]}`。
+
+     `grillage_3d.py` / `model_doc.py`：`build_box_grillage_3d()` 新增
+     `stage_elem_loads`、`stage_unloads` 支持 `elems`，在阶段序列（含生命周期追加
+     阶段）确定后计算每阶段激活集合，校验单元存在且已激活、同阶段重复卸荷；
+     `ModelDoc` 的 `grillage3d` FIELDS 新增 `stage_elem_loads_json` 并更新
+     `stage_unloads_json` 说明，新增 `_grillage3d_elem_load_checks()`、更新
+     `_grillage3d_unload_checks()` 支持 elems，`_build_grillage3d()` 同源传参；工程
+     JSON 往返保留并重建逐位一致 `.dat`，默认不写 `*STAGE_ELEMENT_LOAD`/`ELEM=`。
+
+     `action_combinations_3d.py`：3D 单阶段继续拒绝阶段单元分布荷载与阶段卸荷；
+     多阶段逐条校验 `st.elem_loads`（单元存在/类型/方向/有限强度/本阶段已激活）与
+     `StageUnload3D.elems`（存在/已激活/无重复），按先卸后加模拟累计单元分布荷载。
+     新增 `base_stage_elem_loads` 审计（enabled、stage_count、stage_ids、changes[
+     stage/loads]、load_entry_count、element_load_count、final_element_load_count）；
+     `base_stage_unloads` 扩展 total_unloaded_elems、total_cleared_elem_loads、
+     final_elem_load_count（节点字段保持兼容）。结果 JSON/CLI/3D 车辆响应透传两个
+     审计；`action_combination_report.py` 作用表注/边界与 `ui_action_combinations.py`
+     说明同步支持阶段单元分布荷载与 ELEM 卸荷，组合侧不重演阶段荷载。
+
+     验证：新增 `cases/verify_stage_elem_load.py` 本机 **10/10** / 无内核 CI **9/9**
+     （解析正负例、建造器默认零污染/阶段/生命周期/激活校验、ModelDoc 控件/校验/工程
+     JSON 往返、真实 3D 内核消费 `*STAGE_ELEMENT_LOAD` 改变成桥六分量 `diff=1e4`）；
+     `cases/verify_stage_unload.py` **20/20** / 无内核 **18/18**（3D ELEM 卸荷入口、
+     重复/未激活/不存在单元拒绝）；`cases/verify_staged_action_combinations.py` 本机
+     **65/65** / 无内核 **44/44**（新增 3D 阶段分布荷载/ELEM 卸荷离线审计与真实内核
+     G/审计/报告对拍）；`cases/verify_action_combination_report.py` **18/18**（新增
+     阶段单元分布荷载表注与报告边界检查）、3D 组合 37/37、组合 UI 22/22、
+     `cases/verify_3d_key_parity.py` **45/45**、能力矩阵 **431/431**、Midas 差距表
+     **60/60** 通过。
+
+     边界：3D 阶段单元分布荷载仅线性阶段内核支持（非线性正装/倒拆显式拒绝），
+     梁格建造器仅普通 BEAM 单元且须本阶段已激活；不卸除阶段预应力或支座约束；
+     顶层 `*ELEMENT_LOAD`/`*GRAVITY`/`*SELF_WEIGHT` 在含阶段模型仍拒绝；不含非线性
+     命名组合、索承/板壳、承载力/裂缝自动判定或 Midas 逐值对拍，报告只消费已算结果。

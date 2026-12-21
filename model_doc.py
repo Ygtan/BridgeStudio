@@ -909,12 +909,20 @@ FIELDS: dict[str, list[list[Field]]] = {
              "label": "阶段卸荷 JSON（留空=不启用）",
              "type": "text", "default": "",
              "when": lambda p: p.get("staged"),
-             "help": "严格 JSON 数组，例 [{\"stage\":2,\"node\":17,\"dofs\":\"3\"}]；"
-                     "stage 为已有施工阶段号（逐跨施工三阶段或生命周期追加阶段），"
-                     "dofs 为普通 BEAM 节点 1~6（BEAM7 节点 1~7，梁格建造器仅普通 BEAM）。"
-                     "按 NODE/DOF 卸除此前累计 *STAGE_LOAD，本阶段随后的新荷载仍生效；"
-                     "3D 阶段不支持 *ELEMENT_LOAD，不接受 elems 键。"
-                     "留空不写 *STAGE_UNLOAD，既有 .dat 逐位不变。"},
+             "help": "严格 JSON 数组，例 [{\"stage\":2,\"node\":17,\"dofs\":\"3\"}] 或 "
+                     "[{\"stage\":2,\"elems\":[1,2]}]；stage 为已有施工阶段号"
+                     "（逐跨施工三阶段或生命周期追加阶段）；NODE/DOF 卸累计节点荷载，"
+                     "ELEM 卸累计阶段单元分布荷载（两者互斥；dofs 普通 BEAM 1~6）。"
+                     "本阶段随后的新荷载仍生效；留空不写 *STAGE_UNLOAD，既有 .dat 逐位不变。"},
+            {"key": "stage_elem_loads_json",
+             "label": "阶段单元分布荷载 JSON（留空=不启用）",
+             "type": "text", "default": "",
+             "when": lambda p: p.get("staged"),
+             "help": "严格 JSON 数组，例 [{\"stage\":1,\"elems\":[1,2],\"dir\":\"GZ\","
+                     "\"q1\":-5000,\"q2\":-5000}]；stage 为已有施工阶段号，elems 必须"
+                     "为本阶段已激活的梁格普通 BEAM 单元，dir 取 GX/GY/GZ/LX/LY/LZ，"
+                     "q1/q2 为单元 i/j 端线荷载 N/m。线性阶段内核转一致节点荷载，"
+                     "非线性阶段显式拒绝；留空不写 *STAGE_ELEMENT_LOAD，既有 .dat 逐位不变。"},
         ],
     ],
     "cable_stayed": [
@@ -2148,6 +2156,7 @@ class ModelDoc:
         raw_releases = str(p.get("releases_json") or "").strip()
         raw_age_creep = str(p.get("age_creep_json") or "").strip()
         raw_unloads = str(p.get("stage_unloads_json") or "").strip()
+        raw_elem_loads = str(p.get("stage_elem_loads_json") or "").strip()
         creep_chi_raw = p.get("creep_chi")
         creep_chi = 0.8 if creep_chi_raw is None else float(creep_chi_raw)
         return build_box_grillage_3d(
@@ -2183,6 +2192,7 @@ class ModelDoc:
             shrinkage_ecs=float(p.get("shrinkage_ecs") or 0.0),
             age_creep=(raw_age_creep or None),
             stage_unloads=(raw_unloads or None),
+            stage_elem_loads=(raw_elem_loads or None),
         )
 
     def _build_cable_stayed(self):
@@ -2530,6 +2540,9 @@ class ModelDoc:
             if early:
                 return early
             early = self._grillage3d_unload_checks()
+            if early:
+                return early
+            early = self._grillage3d_elem_load_checks()
             if early:
                 return early
         # 分项损失 JSON 先给中文诊断：等建造器抛出来，界面只会看到一句
@@ -3116,11 +3129,46 @@ class ModelDoc:
             errs.append(
                 f"3D 阶段卸荷引用了不存在的施工阶段 {bad_stage}"
                 f"（当前可用阶段 1~{max_stage}）")
-        bad_dof = sorted({sid for sid, u in entries if u.dofs[1] > 6})
+        bad_dof = sorted({
+            sid for sid, u in entries
+            if not u.elems and u.dofs is not None and u.dofs[1] > 6})
         if bad_dof:
             errs.append(
                 "3D 梁格阶段卸荷节点均为普通 BEAM，自由度只允许 1~6"
                 f"（涉及阶段 {bad_dof}）")
+        return errs
+
+    def _grillage3d_elem_load_checks(self) -> list[str]:
+        """3D 梁格阶段单元分布荷载 JSON 的界面先验校验（建造器再复核）。"""
+        p = self.params
+        raw = str(p.get("stage_elem_loads_json") or "").strip()
+        if not raw:
+            return []
+        from model_spec_3d import parse_stage_elem_loads_3d
+
+        try:
+            entries = parse_stage_elem_loads_3d(raw)
+        except ValueError as exc:
+            return [str(exc)]
+        errs: list[str] = []
+        if not p.get("staged"):
+            errs.append(
+                "填写 3D 梁格阶段单元分布荷载 JSON 需要开启「逐跨施工（3 阶段）」")
+            return errs
+        max_stage = 3
+        raw_life = str(p.get("stage_lifecycle_json") or "").strip()
+        if raw_life:
+            try:
+                life = parse_stage_lifecycle(raw_life)
+            except StageLifecycleError:
+                life = []
+            if life:
+                max_stage = max(max_stage, max(int(e["stage"]) for e in life))
+        bad_stage = sorted({sid for sid, _ in entries if sid > max_stage})
+        if bad_stage:
+            errs.append(
+                f"3D 阶段单元分布荷载引用了不存在的施工阶段 {bad_stage}"
+                f"（当前可用阶段 1~{max_stage}）")
         return errs
 
     def _bridge_param_checks(self) -> list[str]:

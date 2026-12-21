@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阶段 2 第九十批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度、阶段支座与 2D/3D 阶段卸荷）
+"""阶段 2 第九十二批：施工阶段成桥态（含徐变/收缩/龄期、阶段温度、阶段支座、2D/3D 阶段卸荷与 3D 阶段单元分布荷载）
 接入 2D/3D 命名作用组合守卫。
 
 离线部分用替身静力变体验证：阶段模型的最终累计梁端内力作为永久 G，
 温度/沉降/附加荷载/活载/追加永久分量只在成桥线性零永久模型上增量求解。
 本机有 FEM-Eigen 内核时追加真实 2D/3D 阶段求解、STAGEEVOL+生命周期、
-阶段时变、阶段温度梯度、2D/3D 阶段支座增减与 2D/3D 阶段卸荷成桥基准和直接静力对拍；
+阶段时变、阶段温度梯度、2D/3D 阶段支座增减、2D/3D 阶段卸荷与 3D 阶段单元分布荷载成桥基准和对拍；
 无内核 SKIP。
 """
 from __future__ import annotations
@@ -39,7 +39,8 @@ from load_combination import (CombinationRule, EffectState,  # noqa: E402
 from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D,  # noqa: E402
                            Material3D, ModelSpec3D, NodalLoad3D, Node3D,
                            PrestressLoss3D, RealConst3D, Release3D, Stage3D,
-                           StageBoundary3D, StageUnload3D, TempProfile3D,
+                           StageBoundary3D, StageElemLoad3D, StageUnload3D,
+                           TempProfile3D,
                            validate_model_3d)
 from temperature_gradient import (apply_profile_to_bridge_spec,  # noqa: E402
                                   apply_profile_to_model3d,
@@ -137,6 +138,30 @@ def _staged_3d_unload_model():
             Stage3D(id=1, activate=[1, 2], loads=[
                 NodalLoad3D(node=3, dof=3, value=-5000.0)]),
             Stage3D(id=2, unloads=[StageUnload3D(node=3, dofs=(3, 3))]),
+        ],
+    )
+
+
+def _staged_3d_elem_load_model():
+    """两阶段三节点悬臂：阶段 1 单元 1 分布荷载，阶段 2 按 ELEM 卸除并施加单元 2 分布荷载。"""
+    return ModelSpec3D(
+        title="3D阶段单元分布荷载与卸荷",
+        nodes=[Node3D(id=1, x=0.0, y=0.0, z=0.0),
+               Node3D(id=2, x=5.0, y=0.0, z=0.0),
+               Node3D(id=3, x=10.0, y=0.0, z=0.0)],
+        materials=[Material3D(id=1, E=3.0e10, dens=0.0)],
+        reals=[RealConst3D(id=1, A=0.25, IY=1.0, IZ=1.0, J=0.1,
+                           G=1.25e10, WT=1.0, WB=1.0, AW=0.2)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                  Element3D(id=2, etype=1, n1=2, n2=3)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6))],
+        stages=[
+            Stage3D(id=1, activate=[1], elem_loads=[
+                StageElemLoad3D(elems=[1], dir="GZ", q1=-1000.0, q2=-2000.0)]),
+            Stage3D(id=2, activate=[2], elem_loads=[
+                StageElemLoad3D(elems=[2], dir="GZ", q1=-500.0, q2=-500.0)],
+                unloads=[StageUnload3D(elems=[1])]),
         ],
     )
 
@@ -737,6 +762,70 @@ def group_validation() -> None:
                      A3.ActionCombination3DError, "单阶段")
           and any("上限" in e for e in errs_mu3),
           f"{mu3_audit} / comp_stages={len(comp_mu3.stages)}")
+
+    me3 = _staged_3d_elem_load_model()
+    info_me3 = A3._validate_base_spec(me3)
+    comp_me3 = A3._completion_base_3d(me3)
+    me3_elem_audit = info_me3.get("base_stage_elem_loads") or {}
+    me3_unload_audit = info_me3.get("base_stage_unloads") or {}
+    me3_dat = me3.to_dat()
+    bad_el_inactive = copy.deepcopy(me3)
+    bad_el_inactive.stages[0].elem_loads = [
+        StageElemLoad3D(elems=[2], dir="GZ", q1=-1.0, q2=-1.0)]
+    bad_el_missing = copy.deepcopy(me3)
+    bad_el_missing.stages[1].elem_loads = [
+        StageElemLoad3D(elems=[999], dir="GZ", q1=-1.0, q2=-1.0)]
+    bad_el_dir = copy.deepcopy(me3)
+    bad_el_dir.stages[1].elem_loads[0].dir = "XX"
+    bad_un_elems_inactive = copy.deepcopy(me3)
+    bad_un_elems_inactive.stages[0].unloads = [StageUnload3D(elems=[2])]
+    bad_un_elems_dup = copy.deepcopy(me3)
+    bad_un_elems_dup.stages[1].unloads = [
+        StageUnload3D(elems=[1]), StageUnload3D(elems=[1])]
+    bad_el_single = copy.deepcopy(me3)
+    bad_el_single.stages = [Stage3D(
+        id=1, activate=[1, 2],
+        elem_loads=[StageElemLoad3D(elems=[1], dir="GZ", q1=-1.0, q2=-1.0)])]
+    check("3D 阶段单元分布荷载/ELEM 卸荷审计/.dat 与非法输入拒绝",
+          me3_elem_audit.get("enabled") is True
+          and me3_elem_audit.get("stage_ids") == [1, 2]
+          and me3_elem_audit.get("changes") == [
+              {"stage": 1, "loads": [{"elems": [1], "dir": "GZ",
+                                        "q1": -1000.0, "q2": -2000.0}]},
+              {"stage": 2, "loads": [{"elems": [2], "dir": "GZ",
+                                        "q1": -500.0, "q2": -500.0}]},
+          ]
+          and me3_elem_audit.get("load_entry_count") == 2
+          and me3_elem_audit.get("element_load_count") == 2
+          and me3_elem_audit.get("final_element_load_count") == 1
+          and me3_unload_audit.get("enabled") is True
+          and me3_unload_audit.get("changes") == [{
+              "stage": 2, "unloads": [{"elems": [1]}],
+              "cleared": [{"elems": [1], "load_count": 1}]}]
+          and me3_unload_audit.get("total_unloaded_dofs") == 0
+          and me3_unload_audit.get("total_unloaded_elems") == 1
+          and me3_unload_audit.get("total_cleared_elem_loads") == 1
+          and me3_unload_audit.get("final_elem_load_count") == 1
+          and comp_me3.stages[0].elem_loads == []
+          and comp_me3.stages[0].unloads == []
+          and me3_dat.count("*STAGE_ELEMENT_LOAD") == 1
+          and me3_dat.count("*STAGE_UNLOAD") == 1
+          and "1 ELEM=1 DIR=GZ Q1=-1000 Q2=-2000" in me3_dat
+          and "2 ELEM=2 DIR=GZ Q1=-500 Q2=-500" in me3_dat
+          and "2 ELEM=1" in me3_dat
+          and raises(lambda: A3._validate_base_spec(bad_el_inactive),
+                     A3.ActionCombination3DError, "未激活")
+          and raises(lambda: A3._validate_base_spec(bad_el_missing),
+                     A3.ActionCombination3DError, "不存在")
+          and raises(lambda: A3._validate_base_spec(bad_el_dir),
+                     A3.ActionCombination3DError, "方向")
+          and raises(lambda: A3._validate_base_spec(bad_un_elems_inactive),
+                     A3.ActionCombination3DError, "未激活")
+          and raises(lambda: A3._validate_base_spec(bad_un_elems_dup),
+                     A3.ActionCombination3DError, "重复卸荷单元")
+          and raises(lambda: A3._validate_base_spec(bad_el_single),
+                     A3.ActionCombination3DError, "单阶段"),
+          f"elem={me3_elem_audit} unload={me3_unload_audit}")
 
     bad_3_time_plain = copy.deepcopy(model3)
     bad_3_time_plain.stages[1].time = 28.0
@@ -1988,6 +2077,43 @@ def group_real_kernels() -> None:
                   and "卸除 N3/DOF3" in un_note3
                   and "组合侧不重演阶段卸荷" in un_note3,
                   f"un_diff={un_diff:.3g} un_zero={un_zero:.3g}")
+
+            # 3D 阶段单元分布荷载 + ELEM 卸荷进入永久 G、审计与报告。
+            m3_el = _staged_3d_elem_load_model()
+            m3_el_keep = copy.deepcopy(m3_el)
+            m3_el_keep.stages[1].unloads = []
+            r3_el = fem_eigen_3d.solve_3d(m3_el, tmp / "t3el", "t3el.dat")
+            r3_el_keep = fem_eigen_3d.solve_3d(
+                m3_el_keep, tmp / "t3elkeep", "t3elkeep.dat")
+            el_diff = max(
+                abs(r3_el_keep["final_beam"][s][c]
+                    - r3_el["final_beam"][s][c])
+                for s in r3_el["final_beam"] for c in comps3)
+            act_el = A3.LoadDeltaAction3D("P", (
+                A3.NodalLoadCase3D("P1", (
+                    NodalLoad3D(node=3, dof=3, value=-1000.0),)),))
+            rule_el = CombinationRule(
+                "ULS", "3D阶段单元分布荷载", 1.2, 1.0, {"P": 1.4}, "阶段分布荷载真跑")
+            res_el = A3.solve_action_combinations_3d(
+                m3_el, [act_el], [rule_el], tmp / "combo_el")
+            el_audit = res_el.data.get("base_stage_elem_loads") or {}
+            un_el_audit = res_el.data.get("base_stage_unloads") or {}
+            el_note = ACR.action_combination_tables(res_el)[
+                "action_states_table"]["note"]
+            check("真实 3D 阶段单元分布荷载与 ELEM 卸荷进入永久 G 并写审计/报告",
+                  el_audit.get("enabled") is True
+                  and el_audit.get("stage_ids") == [1, 2]
+                  and el_audit.get("load_entry_count") == 2
+                  and el_audit.get("element_load_count") == 2
+                  and el_audit.get("final_element_load_count") == 1
+                  and un_el_audit.get("enabled") is True
+                  and un_el_audit.get("total_unloaded_elems") == 1
+                  and un_el_audit.get("total_cleared_elem_loads") == 1
+                  and el_diff > 1.0
+                  and "施工阶段单元分布荷载" in el_note
+                  and "组合侧不重演阶段荷载" in el_note
+                  and "阶段 2 卸除 单元 1" in el_note,
+                  f"el_diff={el_diff:.3g} elem={el_audit} unload={un_el_audit}")
 
             # 3D 模型龄期徐变曲线（PHI0 + TIME）真实核：与逐阶段手写 DPHI 对拍。
             m3_age = build_box_grillage_3d(
