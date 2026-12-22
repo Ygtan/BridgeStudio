@@ -360,7 +360,7 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 梁端铰接释放（`*FRAME-RLS`，按单元端部释放指定自由度） | P（三维 `BEAM` 线性静力/阶段、模态/屈曲释放凝聚与自动/显式车道冲击 + grillage3d/ModelDoc 入口；Midas 本体 3D 对拍未做） | `frame_b.mct` 有 4 行 `*FRAME-RLS`。FEM-Eigen 已为三维 `BEAM` 实现 `*RELEASE` 静力凝聚（N/VY/VZ/T/MY/MZ，释放端内力 0，分布/自重/温度/曲率/收缩初应变同凝聚；内铰零刚度转角自动约束）；`ModelSpec3D.Release3D` + `grillage3d`/ModelDoc `releases_json` 可导出 FEM `.dat`，模态/屈曲通过释放变换 `CᵀFC` 凝聚刚度、Guyan 一致质量与几何刚度（第七十八批）；释放模型车道活载留空或 `IMPACT=1.0` 时按释放模态基频自动求冲击，非 1.0 可显式覆盖，均可出内力与完整状态包络；释放模型已进入 2D/3D 命名作用组合（第七十九批，释放端归零审计与自动冲击因子回显）。`beam_release_payload` 已补 3D `/db/FRLS` 7 位标志与同单元两端合并（离线守卫），但 Midas API 当前返回 `client does not exist`，未做本体逐值对拍；BEAM7/非线性/稳定路径/索力优化仍不支持。跳过释放的 `frame_b` 对拍仍只代表"无释放子集"，不能当作 Midas 原始模型已验证 | Midas API 恢复后补 3D `*FRAME-RLS` 本体逐值对拍，再评估非线性/稳定路径释放（模态/屈曲已支持）；当前 `losses` 必须写明 3D 释放未与 Midas 本体对拍 |
+| 梁端铰接释放（`*FRAME-RLS`，按单元端部释放指定自由度） | P（3D 静力/阶段/模态/屈曲与 MCT 导入已接通；Midas 本体 3D 对拍未做） | **第 98 批已补 MCT 导入**：`mct_io._parse_frame_releases()` 解析 `*FRAME-RLS` 两行记录（`ELEM_LIST, FLAG-i...` / `FLAG-j...`），六位旗标按局部 `N/VY/VZ/T/MY/MZ` 映射为 `Release3D` 并写 `*RELEASE`；支持 `1to5` 元素列表、重复声明按自由度并集合并；部分刚接非零数值、非法旗标、未知/非 BEAM 单元与奇数行显式进入 errors，`*FRAME-RLS` 从 losses 移入已消费段。`frame_b.mct` 的 3J/4I MY 铰转为 2 条释放，实跑释放端 My=0。此前 `frame_b.mct` 有 4 行 `*FRAME-RLS`。FEM-Eigen 已为三维 `BEAM` 实现 `*RELEASE` 静力凝聚（N/VY/VZ/T/MY/MZ，释放端内力 0，分布/自重/温度/曲率/收缩初应变同凝聚；内铰零刚度转角自动约束）；`ModelSpec3D.Release3D` + `grillage3d`/ModelDoc `releases_json` 可导出 FEM `.dat`，模态/屈曲通过释放变换 CᵀFC 凝聚刚度、Guyan 一致质量与几何刚度（第七十八批）；释放模型车道活载留空或 `IMPACT=1.0` 时按释放模态基频自动求冲击，非 1.0 可显式覆盖，均可出内力与完整状态包络；释放模型已进入 2D/3D 命名作用组合（第七十九批，释放端归零审计与自动冲击因子回显）。`beam_release_payload` 已补 3D `/db/FRLS` 7 位标志与同单元两端合并（离线守卫），但 Midas API 当前返回 `client does not exist`，未做本体逐值对拍；BEAM7/非线性/稳定路径/索力优化及部分刚接/半刚接仍不支持。新增 `cases/verify_mct_frame_release.py` 本机 **10/10** / 无内核 **7/7**。| Midas API 恢复后补 3D `*FRAME-RLS` 本体逐值对拍；部分刚接/半刚接、非线性/稳定路径释放另立；当前 `losses` 须如实说明边界 |
 
 ### §7.7 对拍范围的判定法：等价子集（方法论，可复用）
 
@@ -400,6 +400,12 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
 > 出现在 losses。上面 §68 的三个逐值数字仍对应“去掉刚性连接后的等价子集”；
 > FEM 新解（本地存档模型 max|displacement|=0.30453 m）尚无 Midas 本体刚接重算
 > 作为对拍证据，不能把两者混写为 Midas 刚接逐值 PASS。
+
+> **2026-12-22 第 98 批更新**：`frame_b.mct` 的 `*FRAME-RLS` 现由
+> `mct_io._parse_frame_releases()` 转为 `*RELEASE`（3 J MY、4 I MY），该段不再
+> 出现在 losses。§68 的 `frame_b` 偏差 1.204e-06 仍是无梁端释放等价子集；
+> FEM 释放模型（本地存档实跑释放端 My=0、max|displacement|=0.00570125 m）
+> 尚无 Midas 本体 `*FRAME-RLS` 重算作对拍，不能写成原始 `frame_b` 逐值 PASS。
 
 ### §7.8 G22 索单元"只受拉"行为（2026-12-10 下午新增）
 

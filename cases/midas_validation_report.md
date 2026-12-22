@@ -3425,3 +3425,33 @@ Midas 官方说明中，Rigid Link 在同时约束平动与转动时满足小位
 随动刚臂、非线性阶段释放或多自由度耦合连接；MCT 只导入 `*RIGIDLINK`，
 不把 `ModelSpec3D.ces` 回写为 MCT `*RIGIDLINK`；Midas API 恢复后仍需用
 `g11zero.mct` 或独立刚臂模型做本体逐值对拍。
+
+## 72. Midas MCT `*FRAME-RLS` 梁端释放进入 `*RELEASE`（2026-12-22，离线与真实内核）
+
+§66~§68 对 `frame_b.mct` 的逐值数字（相对偏差 1.204e-06）对应的是去掉
+`*FRAME-RLS` 后的等价子集：当时 MCT 导入未消费释放段，Midas 侧重算也没有写
+梁端释放，不能当作原始模型已验证。第 98 批补上 MCT 释放段导入。
+
+MCT 中 `*FRAME-RLS` 每组两行：第一行 `ELEM_LIST, FLAG-i, Fxi..Mzi`，第二行
+`FLAG-j, Fxj..Mzj, GROUP`；六位旗标依次是局部 `Fx/Fy/Fz/Mx/My/Mz`，对应 FEM
+`*RELEASE` 的 `N/VY/VZ/T/MY/MZ`，1 表示该端完全释放。`mct_io._parse_frame_releases()`
+将其转成 `ModelSpec3D.releases`（`Release3D`），支持 `1to5` 元素列表与重复声明
+按自由度并集合并；部分刚接/半刚接数值、非法旗标、未知/非 BEAM 单元及奇数行
+均进入 `errors`，不会静默当成全释放。`*FRAME-RLS` 已从“未识别段”移入已消费段。
+
+验证：
+
+* 新增 `cases/verify_mct_frame_release.py` 本机 **10/10** / 无内核 **7/7**：
+  两行解析、六位旗标到 `N/VY/VZ/T/MY/MZ` 的映射、`1to2` 元素列表、重复合并、
+  非零部分刚接/非法输入 errors、无释放零污染。
+* 真实 FEM-Eigen 3D：总长 10 m 的固结梁（两单元各 5 m）在跨中设置
+  1 J MY + 2 I MY 双铰，跨中 `P=-10000 N`；跨中挠度 `-0.0104167 m` 命中铰接闭式解
+  `-P·L³/(6EI)`，无释放对照 `-0.00260417 m` 命中固结闭式解，释放端 My=0，
+  两模型跨中位移差 `-0.007813 m`。
+* 本机存档 `frame_b.mct`：`*FRAME-RLS` 的 3J/4I MY 铰转为 2 条 `*RELEASE`，
+  `*FRAME-RLS` 不再出现在 losses；FEM 3D 求解 max|displacement|=0.00570125 m，
+  3J 与 4I 的 My 均为 0（仅自洽证据，不是 Midas 对拍）。
+
+边界：仅支持 Midas 的全释放旗标；非零部分刚接/半刚接数值显式拒绝；MCT 导入
+不回写为 `*FRAME-RLS`；BEAM7、非线性/稳定路径释放与 Midas 本体 3D `*FRAME-RLS`
+逐值复跑仍留后续。

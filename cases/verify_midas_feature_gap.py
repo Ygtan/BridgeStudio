@@ -120,7 +120,9 @@ def main() -> int:
          and "Midas API 当前不可用" in text),
         ("G21 梁端释放（FRAME-RLS）",
          "#### G21 梁端释放" in text and "*FRAME-RLS" in text
-         and "静力凝聚" in text),
+         and "静力凝聚" in text and "_parse_frame_releases" in text
+         and "frame_b.mct" in text and "部分刚接" in text
+         and "10/10" in text and "7/7" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),

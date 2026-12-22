@@ -39,6 +39,7 @@
     材料   ELAST→E      POISN→G=E/2(1+ν)            DEN/g→dens
     约束   "111100" → 自由度 1..4 的闭区间
     刚接   *RIGIDLINK → *CE 主从刚体约束（含 θ×r 力臂，见 rigid_link_equations）
+    释放   *FRAME-RLS → *RELEASE（局部 N/VY/VZ/T/MY/MZ 全释放）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -55,7 +56,7 @@ from typing import Any, Iterable
 
 from model_spec_3d import (Boundary3D, ElemLoad3D, Element3D, ElemTypeDef3D,
                            Material3D, ModelSpec3D, NodalLoad3D, Node3D,
-                           RealConst3D, Stage3D, validate_model_3d)
+                           RealConst3D, Release3D, Stage3D, validate_model_3d)
 
 __all__ = [
     "GRAVITY", "MctImport", "write_mct", "write_mct_from_canonical",
@@ -94,6 +95,8 @@ _BENIGN = {
     "SELFWEIGHT", "SECT-PSCVALUE",
     # RIGIDLINK 由 _parse_rigidlinks 消费（→ *CE，几何力臂由节点坐标计算）。
     "RIGIDLINK",
+    # FRAME-RLS 由 _parse_frame_releases 消费（→ *RELEASE，仅 BEAM 全释放）。
+    "FRAME-RLS",
     # BEAMLOAD 由 _parse_loads 消费（→ ElemLoad3D → 折算成等效节点力）。
     # 之前从 _LOSSY 移出后忘了登记在这里，导致 losses 里出现
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
@@ -1037,6 +1040,126 @@ def _parse_rigidlinks(
     return LinkTransfer(constraints=tuple(ces)), notes, errors
 
 
+_RELEASE_COMPONENTS = ("N", "VY", "VZ", "T", "MY", "MZ")
+
+
+def _parse_frame_releases(
+    secs: list[_Sec],
+    elements: list[Element3D],
+    etypes: list[ElemTypeDef3D],
+) -> tuple[list[Release3D], list[str], list[str]]:
+    """``*FRAME-RLS`` 两行记录 → ``Release3D``（``*RELEASE``）。
+
+    MCT 每组两行::
+
+        ELEM_LIST, FLAG-i, Fxi, Fyi, Fzi, Mxi, Myi, Mzi
+                  FLAG-j, Fxj, Fyj, Fzj, Mxj, Myj, Mzj, GROUP
+
+    六位旗标依次对应局部 ``Fx/Fy/Fz/Mx/My/Mz``，即 FEM 的
+    ``N/VY/VZ/T/MY/MZ``；1=全释放，0=保持连接。FEM ``*RELEASE`` 只支持
+    全释放，故旗标后任一非零数值（部分刚接/半刚接）都显式进入 errors，
+    不静默当成全释放。元素必须存在且为 ``BEAM``（BEAM7 暂不支持）。
+    """
+    elem_by_id = {int(e.id): e for e in elements}
+    kind_by_id = {int(t.id): str(t.kind).upper() for t in etypes}
+    merged: dict[tuple[int, str], set[str]] = {}
+    order: list[tuple[int, str]] = []
+    notes: list[str] = []
+    errors: list[str] = []
+    n_records = 0
+
+    def parse_flag(raw: str, label: str) -> tuple[bool, ...]:
+        text = str(raw or "").strip().replace(" ", "")
+        if not text:
+            raise ValueError(f"{label} 缺少六位释放旗标")
+        if len(text) > 6 or any(ch not in "01" for ch in text):
+            raise ValueError(f"{label} 必须是 1/0 组成的六位旗标: {raw!r}")
+        text = text.zfill(6)
+        return tuple(ch == "1" for ch in text)
+
+    def has_nonzero_fixity(tokens: list[str], label: str) -> bool:
+        nonzero = False
+        for tok in tokens[:6]:
+            t = tok.strip()
+            if not t:
+                continue
+            try:
+                val = float(t)
+            except ValueError as exc:
+                raise ValueError(f"{label} 的释放数值非法: {t!r}") from exc
+            if not math.isfinite(val):
+                raise ValueError(f"{label} 的释放数值必须有限: {t!r}")
+            if abs(val) > 1e-12:
+                nonzero = True
+        return nonzero
+
+    for sec in secs:
+        if sec.name != "FRAME-RLS":
+            continue
+        lines = sec.lines
+        if len(lines) % 2 != 0:
+            errors.append(
+                f"*FRAME-RLS 数据行必须成对出现（元素行 + 另一端旗标行），"
+                f"当前 {len(lines)} 行")
+        i = 0
+        while i + 1 < len(lines):
+            l1, l2 = lines[i], lines[i + 1]
+            i += 2
+            n_records += 1
+            label = f"*FRAME-RLS #{n_records}"
+            try:
+                p1 = [p.strip() for p in l1.split(",")]
+                p2 = [p.strip() for p in l2.split(",")]
+                if len(p1) < 2 or not p2 or not p2[0]:
+                    raise ValueError(
+                        f"{label} 行格式错误（需元素行 ELEM_LIST, FLAG-i... 与 "
+                        f"第二行 FLAG-j...）: {l1} / {l2}")
+                eids = _expand_nodes(p1[0])
+                if not eids:
+                    raise ValueError(f"{label} 元素列表为空或无法解析: {p1[0]!r}")
+                flags_i = parse_flag(p1[1], f"{label} FLAG-i")
+                flags_j = parse_flag(p2[0], f"{label} FLAG-j")
+                if has_nonzero_fixity(p1[2:8], f"{label} i 端") or \
+                        has_nonzero_fixity(p2[1:7], f"{label} j 端"):
+                    raise ValueError(
+                        f"{label} 含非零部分刚接/半刚接数值；FEM *RELEASE "
+                        "仅支持全释放（旗标后的数值全为 0），拒绝静默按全释放处理")
+                for eid in eids:
+                    e = elem_by_id.get(eid)
+                    if e is None:
+                        raise ValueError(f"{label} 引用了不存在的单元 {eid}")
+                    kind = kind_by_id.get(int(e.etype), "?")
+                    if kind != "BEAM":
+                        raise ValueError(
+                            f"{label} 仅支持 BEAM 单元（BEAM7 暂不支持），"
+                            f"单元 {eid} 是 {kind}")
+                types_i = [c for c, b in zip(_RELEASE_COMPONENTS, flags_i) if b]
+                types_j = [c for c, b in zip(_RELEASE_COMPONENTS, flags_j) if b]
+                for eid in eids:
+                    for end, types in (("I", types_i), ("J", types_j)):
+                        if not types:
+                            continue
+                        key = (eid, end)
+                        if key not in merged:
+                            merged[key] = set()
+                            order.append(key)
+                        merged[key].update(types)
+            except ValueError as exc:
+                errors.append(str(exc))
+
+    releases = [
+        Release3D(
+            elem=eid, end=end,
+            types=[c for c in _RELEASE_COMPONENTS if c in merged[(eid, end)]])
+        for eid, end in order
+    ]
+    if releases:
+        notes.append(
+            f"*FRAME-RLS：{n_records} 组两行定义已转换为 {len(releases)} 条 *RELEASE"
+            "（BEAM 全释放；部分刚接数值不支持）。")
+    return releases, notes, errors
+
+
 def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
                  ) -> tuple[list[NodalLoad3D], list[ElemLoad3D],
                             tuple[float, float, float] | None,
@@ -1392,6 +1515,7 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     rl_transfer, notes_rl, e_rl = _parse_rigidlinks(secs, nodes)
 
     ets, els, e_wire = _wire_types(nodes, rows, reals, mats)
+    releases, notes_rls, e_rls = _parse_frame_releases(secs, els, ets)
     reals, w_apply = _apply_g(reals, ets, mats, poisson)
 
     bad_sec = sorted({t.real for t in ets
@@ -1412,8 +1536,8 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             losses.append(f"*{name}：{msg}")
 
     errors = (list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
-              + list(e_psc) + list(e_rl))
-    notes: list[str] = list(notes_rl)
+              + list(e_psc) + list(e_rl) + list(e_rls))
+    notes: list[str] = list(notes_rl) + list(notes_rls)
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
                      f"（长度 ×{len_to_m:g}、力 ×{force_to_n:g}）")
@@ -1429,7 +1553,7 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             model = ModelSpec3D(
                 title=title or "imported_mct",
                 nodes=nodes, materials=mats, reals=reals, etypes=ets,
-                elements=els, boundaries=bounds, loads=loads,
+                elements=els, boundaries=bounds, releases=releases, loads=loads,
                 elem_loads=elem_loads,
                 gravity=self_grav if self_grav is not None else (0.0, 0.0, 0.0))
             if rl_transfer.constraints:

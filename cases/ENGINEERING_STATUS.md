@@ -7159,3 +7159,32 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：小位移线性罚函数刚接；MCT 只导入 `*RIGIDLINK`，不回写 `*RIGIDLINK`；
      不含大转动/随动刚臂、一般连接或 Midas 本体逐值复跑。
+
+176. **【阶段 2 第九十八批：Midas MCT `*FRAME-RLS` 梁端释放导入闭环（2026-12-22）】**
+
+     第 97 批补齐 `*RIGIDLINK` 后，MCT 外部模型链的下一处结构性丢失是
+     `*FRAME-RLS`：`frame_b.mct` 的 3J/4I 两处 My 铰此前被当作未知段跳过，
+     §68 的 1.204e-06 仅是无释放等价子集。本批复用 FEM-Eigen 既有 3D `*RELEASE`
+     静力凝聚，不改 FEM 源码，把 MCT 释放段接入 `ModelSpec3D.releases`。
+
+     `mct_io.py` 新增 `_parse_frame_releases()`：按两行记录解析
+     `ELEM_LIST, FLAG-i, Fxi..Mzi` 与 `FLAG-j, Fxj..Mzj, GROUP`；六位旗标依次
+     映射局部 `N/VY/VZ/T/MY/MZ`，支持 `1to5` 元素列表，同元素端重复声明按
+     自由度并集合并，最终生成 `Release3D` 并写 `*RELEASE`。`*FRAME-RLS` 移入
+     `_BENIGN`，不再列 losses；部分刚接/半刚接的非零数值、非法旗标、未知或
+     非 BEAM 单元、奇数行全部进入 errors，避免把半刚接静默降成全释放。
+
+     验证：新增 `cases/verify_mct_frame_release.py` 本机 **10/10** / 无内核 **7/7**：
+     六位旗标映射、`1to2` 展开、重复合并、部分刚接与非法输入 errors、无释放
+     零污染；真实 3D 内核总长 10 m 固结梁跨中双 MY 铰的挠度 `-0.0104167 m`
+     命中 `-PL³/(6EI)`，无释放对照 `-0.00260417 m` 命中固结闭式解，释放端
+     My=0，两模型位移差 `-0.007813 m`。本机存档 `frame_b.mct` 解析出 3J MY /
+     4I MY 两条释放，`*FRAME-RLS` 不再列 losses；FEM 3D 求解 max|displacement|=
+     0.00570125 m，3J/4I 的 My=0（仅 FEM 自洽，不是 Midas 本体对拍）。既有
+     `verify_mct_io.py` **91/91**、`verify_midas_links_3d.py` **35/35**、
+     `verify_midas_feature_gap.py` **60/60**、`verify_midas_report.py` **346/346**、
+     能力矩阵 **435/435**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+     边界：仅支持 MCT 全释放旗标；非零部分刚接/半刚接显式拒绝；不回写 MCT
+     `*FRAME-RLS`；BEAM7、非线性/稳定路径释放与 Midas 本体 3D `*FRAME-RLS`
+     逐值复跑仍留后续。
