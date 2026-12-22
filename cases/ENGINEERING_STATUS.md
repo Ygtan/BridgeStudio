@@ -7317,3 +7317,45 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅导出零基准 LINEAR 点弹簧与全释放 `*FRAME-RLS`；其他 MCT 连接/
      质量/偏移只导入不回写，不宣称 Midas 本体逐值复跑。
+
+182. **【阶段 2 第一百零四批：Midas MCT `*STAGE` 施工阶段/结构组/荷载组/边界组导入（2026-12-22）】**
+
+     MCT 导入此前把 `*STAGE` 列入 losses 并把所有荷载合并为单一全激活阶段；
+     本批补齐线性、非时变可表达子集的阶段还原，并修正 BEAMLOAD 单位换算。
+
+     `mct_io.py` 新增 `_parse_stage_blocks()`、`_parse_mct_group_defs()`、
+     `_parse_stage_boundary_tags()`、`_parse_stage_load_defs()` 与
+     `_build_mct_stages()`：解析 `*GROUP`/`*LOAD-GROUP`/`*STAGE` 的
+     `AELEM/DELEM/ABNDR/DBNDR/ALOAD/DLOAD/STEP`，将结构组激活/钝化写入
+     `Stage3D.activate/deactivate`；把边界组持续启停表达为“基础约束全集减去
+     本阶段未激活组”的 `removed_boundaries`；按荷载组维护节点力、梁分布荷载和
+     自重的已施加状态，ALOAD 在当前激活结构上施加增量，DLOAD 仅反号卸除对应
+     组，重叠组互不干扰；后激活单元会自动承接仍激活的荷载组。
+
+     `*SELFWEIGHT` 按群组启停与单元激活时点转成 `q=ρ·A·g·方向系数` 的
+     `Stage3D.elem_loads`（不写全局重力场），因此 DLOAD 可以精确反号卸荷；
+     `*BEAMLOAD` 的分布荷载改为统一乘 `force/length`，N,MM 文件 `-5 N/mm`
+     正确得到 `-5000 N/m`（旧实现漏除 `len_to_m`）。`*CPOSECT4CS`、
+     `*STAGE-CTRL`、`*ANAL-CTRL`、`ABNDR=ORIGINAL`、`DELEM REDIST≠0`、
+     `STEP`/材料非线性增量步显式进入 losses；`LAST`/数值日、未知组、负龄期、
+     空阶段和末阶段无激活单元等有明确 warnings/errors。`*STAGE` 从 `_LOSSY`
+     移入已消费段，无阶段 MCT 仍保持原单阶段契约。
+
+     验证：新增 `cases/verify_mct_stage.py` 本机 **31/31** / 无内核 **22/22**，
+     覆盖 N,M/KN,M/N,MM 三单位、梯形与重叠 BEAMLOAD、P+Q+ρAg 的 ALOAD→DLOAD
+     抵消→重新 ALOAD、延迟激活单元承接、边界组加入/解除、losses/warnings/
+     errors 与无阶段单位回归；真实 FEM-Eigen 3D 阶段前缀求解命中
+     `-0.0190589067 m`、卸荷回零、重加 `-0.0106666667 m`、边界组截断
+     `-0.0106666667 m`、解除后 `-0.0213333333 m` 与重叠组仅卸 Q1 的 `-0.0032 m`
+     闭式解。既有 `verify_mct_io.py` **91/91**、`cases/verify_mct_load_transfer.py`
+     **23/23**、`verify_export_formats.py` **34/34**、近期 MCT 守卫
+     8/8、8/8、9/9、9/9、9/9、10/10、13/13、模型文档 **56/56**、工作台 **83/83**、
+     Midas 差距 **65/65**、对拍报告 **346/346**、能力矩阵 **445/445** 通过。
+     本机归档 `t_composite.mct` / `cfst_2span_A.mct` 还原为 4 阶段并可进入
+     真实 3D 求解（阶段单元荷载 20/20/0/20 与 60/60/60/60）；`*CPOSECT4CS` 仍明确
+     列 losses，仅证明导入主链可执行，不是 Midas 逐值对拍。
+
+     边界：仅线性、非时变 Midas 阶段静力子集；不还原组合截面形成、几何/
+     材料非线性、徐变/收缩/龄期模量、阶段内多步、单元内力重分配、ORIGINAL
+     位置回压、阶段温度/预应力或 Midas 阶段结果逐值对拍；阶段导出仍汇总为单
+     静力工况，不回写 `*STAGE`。

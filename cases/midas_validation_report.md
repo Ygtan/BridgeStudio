@@ -3607,3 +3607,54 @@ errors。导入模型自动分配独立 MASS 类型与单元号，节点质量�
 边界：仅导出零基准 LINEAR 点弹簧与全释放 `*FRAME-RLS`；`*ELASTICLINK`、
 `*RIGIDLINK`、`*OFFSET`、`*NODALMASS` 等其他导入能力尚不反向写回 MCT，
 不宣称 Midas 本体逐值复跑。
+
+## 78. MCT `*STAGE` 施工阶段/结构组/荷载组/边界组导入（2026-12-22）
+
+此前 MCT 导入将 `*STAGE` 整体列为 losses，并把全部静力荷载合并到了单一
+全激活阶段。第 104 批补上线性、非时变可表达子集的阶段还原：
+
+* `_parse_stage_blocks()` 解析 `NAME/AELEM/DELEM/ABNDR/DBNDR/ALOAD/DLOAD/STEP`；
+  `_parse_mct_group_defs()` 解析 `*GROUP`、`*BNDR-GROUP`、`*LOAD-GROUP`，
+  `_parse_stage_boundary_tags()` 从 `*CONSTRAINT`/`*SPRING` 回收边界组成员。
+* `_parse_stage_load_defs()` 按 `*USE-STLD` 与荷载行 GROUP 字段把
+  `*CONLOAD`/`*BEAMLOAD`/`*SELFWEIGHT` 分到各荷载组。`_build_mct_stages()`
+  将 `AELEM/DELEM` 展开为 `Stage3D.activate/deactivate`；边界组启停表达为
+  「全部基础约束 − 当阶段未激活组」的 `removed_boundaries`；`ALOAD` 在当前
+  激活结构上施加增量荷载，`DLOAD` 对相应组反号卸荷，重叠组互不干扰。
+* 已激活荷载组遇到后激活单元时自动补加该单元荷载；`*SELFWEIGHT` 按群组启停
+  和单元激活时点换算为 `q=ρ·A·g·方向系数` 的 `*STAGE_ELEMENT_LOAD`，因此
+  `DLOAD` 可精确反号卸荷而无需依赖不可取消的全局重力场。
+* 同步修复 `BEAMLOAD` 单位换算：分布荷载是 force/length，N,MM 文件中
+  `-5 N/mm` 现在正确换算为 `-5000 N/m`（旧代码只乘 force 换算、漏了
+  `1/len_to_m`）。
+* 无法等价表达的语义不静默吞掉：`*CPOSECT4CS`（组合截面形成）、
+  `*STAGE-CTRL`（非线性/徐变/收缩/龄期模量）、`*ANAL-CTRL`、
+  `ABNDR=ORIGINAL`、`DELEM REDIST≠0`、`STEP`/材料非线性增量步进入 losses；
+  `LAST`/数值加载日、阶段内是否无激活单元、未 ALOAD 激活的荷载组进入 warnings。
+
+验证：
+
+* 新增 `cases/verify_mct_stage.py` 本机 **31/31** / 无内核 **22/22**：覆盖
+  N,M / KN,M / N,MM 三单位、梯形 BEAMLOAD、P+Q+ρAg 同时加载后 DLOAD 全卸、
+  部分重叠荷载组只卸一组、延迟激活单元承接已激活荷载组、边界组阶段 2 加入/
+  阶段 3 解除、CPOSECT/STAGE-CTRL/ANAL-CTRL/ORIGINAL/REDIST/STEP 提示、
+  8 类非法输入 errors，以及无阶段 `BEAMLOAD` 单位回归。
+* 真实 FEM-Eigen 3D 阶段前缀求解：阶段 1 P+Q+自重端挠度
+  `-0.0190589067 m` 命中闭式解；阶段 2 DLOAD 后累计位移回到 0；阶段 3 重加 P
+  为 `-0.0106666667 m`；N,MM 同值；边界组加入后新增位移被截住（累计保持
+  `-0.0106666667 m`），解除后再次加载为 `-0.0213333333 m`；重叠组只卸 Q1 后
+  剩余 `q=-2000 N/m` 端挠度 `-0.0032 m`。
+* 本地真实归档自洽检查：`t_composite.mct` 与 `cfst_2span_A.mct` 均还原为 4 个
+  `Stage3D`（`t_composite` 阶段单元荷载数 20/20/0/20，`cfst_2span_A` 为
+  60/60/60/60），能进入真实 3D 求解并分别得到 max|u|=0.0212737 m、
+  max|My|=2.000e6 N·m 与 max|u|=0.000937546 m、max|My|=4.06122e5 N·m。
+  这两个归档仍因 `*CPOSECT4CS` 明确列 losses（截面刚度不随阶段组合变化），
+  该求解只证明导入—阶段序列—内核主链可执行，不是 Midas 逐值对拍。
+* `verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、
+  `verify_model_doc.py` **56/56**、`verify_workbench_ui.py` **83/83** 保持通过。
+
+边界：只支持线性、非时变的 Midas `*STAGE` 静力子集；不还原组合截面形成、
+几何非线性、徐变/收缩/龄期模量、阶段内多步、单元内力重分配、`ORIGINAL`
+位置重新压回原坐标、阶段温度/预应力和 Midas 阶段结果表逐值对拍；
+`*ELASTICLINK` 转出的 SPRING / `*NODALMASS` 转出的 MASS 不属于原始 AELEM
+结构组时显式列 losses。MCT 导出仍把阶段汇总为单静力工况，不回写 `*STAGE`。

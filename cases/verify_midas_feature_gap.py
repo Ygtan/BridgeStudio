@@ -139,6 +139,10 @@ def main() -> int:
          "第 103 批" in text and "spring_boundaries" in text
          and "verify_mct_export_support_release.py" in text
          and "8/8" in text and "6/6" in text),
+        ("G06 MCT *STAGE 施工阶段/荷载组/边界组导入",
+         "第 104 批" in text and "_build_mct_stages" in text
+         and "verify_mct_stage.py" in text and "31/31" in text
+         and "22/22" in text and "CPOSECT4CS" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),

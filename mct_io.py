@@ -44,6 +44,9 @@
     弹簧   *SPRING LINEAR → *BOUNDARY K= 接地弹性支承（分平动/转动单位）
     刚域   *OFFSET → 偏移端节点 + 刚体 *CE（梁端刚域/节点偏心）
     质量   *NODALMASS → MASS 离散单元（平动 kg / 转动 kg·m²，随单位换算）
+    阶段   *GROUP/*LOAD-GROUP/*STAGE → Stage3D（线性非时变子集：
+           AELEM/DELEM、ABNDR/DBNDR、ALOAD/DLOAD；组合截面与时变控制
+           等不可表达语义显式进入 losses）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -60,7 +63,8 @@ from typing import Any, Iterable
 
 from model_spec_3d import (Boundary3D, ElemLoad3D, Element3D, ElemTypeDef3D,
                            Material3D, ModelSpec3D, NodalLoad3D, Node3D,
-                           RealConst3D, Release3D, Stage3D, validate_model_3d)
+                           RealConst3D, Release3D, Stage3D, StageBoundary3D,
+                           StageElemLoad3D, validate_model_3d)
 
 __all__ = [
     "GRAVITY", "MctImport", "write_mct", "write_mct_from_canonical",
@@ -94,7 +98,8 @@ _SEC_TYPES = {"VALUE", "DBUSER", "DB", "PSC", "SRC", "COMBINED", "TAPERED",
 #: 读到不需要搬运、也不值得告警的段。
 _BENIGN = {
     "VERSION", "UNIT", "STRUCTYPE", "ENDDATA", "STLDCASE", "USE-STLD",
-    "GROUP", "MATL-COLOR", "SECT-COLOR", "VIEW", "POST-SETTING",
+    "GROUP", "BNDR-GROUP", "LOAD-GROUP", "STAGE",
+    "MATL-COLOR", "SECT-COLOR", "VIEW", "POST-SETTING",
     "NODE", "ELEMENT", "MATERIAL", "SECTION", "CONSTRAINT", "CONLOAD",
     "SELFWEIGHT", "SECT-PSCVALUE",
     # RIGIDLINK 由 _parse_rigidlinks 消费（→ *CE，几何力臂由节点坐标计算）。
@@ -119,8 +124,12 @@ _BENIGN = {
 #: 能识别但**搬不动**的段 → 一句话说清丢了什么。
 _LOSSY = {
     "BEAMLOAD-COM": "梁单元组合荷载未还原",
-    "STAGE": "施工阶段未还原：所有阶段被合并为单一荷载工况",
     "STAGEANAL": "施工阶段分析设置未还原",
+    "STAGE-CTRL": "施工阶段分析控制未还原；当前按线性、非时变阶段导入，"
+                  "不还原几何非线性、徐变/收缩、龄期模量或阶段内增量步选项",
+    "ANAL-CTRL": "一般分析迭代控制未还原（自动转动约束与非线性迭代参数不导入）",
+    "CPOSECT4CS": "施工阶段组合截面形成未还原：各阶段沿用同一截面刚度，"
+                  "不还原 Part 随阶段参与或退出组合截面",
     "MOVLOAD": "移动荷载（车道）未还原：本程序的车道需按 LANE_3D 重建",
     "MVLOAD": "移动荷载（车道）未还原：本程序的车道需按 LANE_3D 重建",
     "PRESTRESS": "预应力钢束未还原",
@@ -387,6 +396,22 @@ class _Sec:
 
 
 @dataclass
+class _StageSpec:
+    """Midas ``*STAGE`` 一个阶段块的结构化中间表示。"""
+
+    name: str
+    duration: float = 0.0
+    activate: list[tuple[str, float]] = field(default_factory=list)
+    deactivate: list[tuple[str, float]] = field(default_factory=list)
+    add_bndr: list[tuple[str, str]] = field(default_factory=list)
+    del_bndr: list[str] = field(default_factory=list)
+    add_load: list[tuple[str, str]] = field(default_factory=list)
+    del_load: list[tuple[str, str]] = field(default_factory=list)
+    steps: list[float] = field(default_factory=list)
+    load_steps: bool = False
+
+
+@dataclass
 class MctImport:
     """一次导入的全部结果。
 
@@ -419,6 +444,9 @@ class MctImport:
             "boundaries": len(m.boundaries),
             "loads": len(m.loads),
             "load_sum_z": sum(ld.value for ld in m.loads if ld.dof == 3),
+            "stages": len(m.stages),
+            "stage_loads": sum(len(s.loads) for s in m.stages),
+            "stage_elem_loads": sum(len(s.elem_loads) for s in m.stages),
             "unit": list(self.unit),
             "kinds": m.stats().get("kinds", {}),
             "errors": len(self.errors),
@@ -1036,11 +1064,13 @@ def _parse_constraints(secs: list[_Sec]) -> tuple[list[Boundary3D], list[str]]:
 
 
 def _expand_nodes(token: str) -> list[int]:
-    """``*CONLOAD`` 的节点列表：支持 ``1``、``1 2 5`` 与 MIDAS 的 ``1to5``。"""
+    """Midas 列表：支持 ``1``、``1 2 5`` 与 ``1to5``（大小写不敏感）。"""
     out: list[int] = []
     for part in token.replace(",", " ").split():
-        if "to" in part:
-            a, _, b = part.partition("to")
+        lo = part.lower()
+        if "to" in lo:
+            pos = lo.index("to")
+            a, b = part[:pos], part[pos + 2:]
             try:
                 out.extend(range(int(a), int(b) + 1))
             except ValueError:
@@ -1770,7 +1800,23 @@ def _parse_nodal_masses(
     return out, notes, errors
 
 
-def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
+def _beamload_uniform_q(fields: list[str]) -> tuple[float, float] | None:
+    """``*BEAMLOAD`` UNILOAD：DIR 后找 ``0, v, 1, v`` → ``(v_i, v_j)``。"""
+    nums: list[tuple[int, float]] = []
+    for k, t in enumerate(fields):
+        v = _f(t) if t.strip() else None
+        if v is not None:
+            nums.append((k, v))
+    for a in range(len(nums) - 3):
+        (k0, v0), (k1, v1), (k2, v2), (k3, v3) = nums[a:a + 4]
+        if (abs(v0) < 1e-12 and abs(v2 - 1.0) < 1e-9
+                and k1 == k0 + 1 and k2 == k1 + 1 and k3 == k2 + 1):
+            return v1, v3
+    return None
+
+
+def _parse_loads(secs: list[_Sec], force_to_n: float, len_to_m: float,
+                 gravity: float
                  ) -> tuple[list[NodalLoad3D], list[ElemLoad3D],
                             tuple[float, float, float] | None,
                             list[str], list[str]]:
@@ -1797,19 +1843,6 @@ def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
     has_self = False
     case = used = ""
     has_use = False
-
-    def _dp_after_dir(fields: list[str]) -> tuple[float, float] | None:
-        """UNILOAD：DIR 之后找 ``0, v, 1, v`` → (v_i, v_j)。"""
-        nums: list[tuple[int, float]] = []
-        for k, t in enumerate(fields):
-            v = _f(t) if t.strip() else None
-            if v is not None:
-                nums.append((k, v))
-        for a in range(len(nums) - 3):
-            (k0, v0), (k1, v1), (k2, v2), (k3, v3) = nums[a:a + 4]
-            if abs(v0) < 1e-12 and abs(v2 - 1.0) < 1e-9 and k1 == k0 + 1 and k2 == k1 + 1 and k3 == k2 + 1:
-                return v1, v3
-        return None
 
     for s in secs:
         if s.name == "STLDCASE":
@@ -1856,13 +1889,15 @@ def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
                 if direction not in ("GX", "GY", "GZ", "LX", "LY", "LZ"):
                     losses.append(f"*BEAMLOAD 方向 {direction} 未识别：{ln[:60]}")
                     continue
-                dp = _dp_after_dir(f[4:])
+                dp = _beamload_uniform_q(f[4:])
                 if dp is None:
                     losses.append(
                         f"*BEAMLOAD 的 UNILOAD 没找到 D1/P1/D2/P2（``0,v,1,v``），"
                         f"该行未还原：{ln[:80]}")
                     continue
-                q1, q2 = dp[0] * force_to_n, dp[1] * force_to_n
+                # UNILOAD 是 force/length：N/mm → N/m 还必须乘 1/len_to_m。
+                q_scale = force_to_n / len_to_m
+                q1, q2 = dp[0] * q_scale, dp[1] * q_scale
                 for eid in _expand_nodes(f[0]):
                     elem_loads.append(ElemLoad3D(e_from=eid, dir=direction,
                                                  q1=q1, q2=q2))
@@ -1886,6 +1921,783 @@ def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
     if case and used and case != used:
         warns.append(f"定义的荷载工况 {case} 与当前工况 {used} 不同，已一并导入")
     return loads, elem_loads, self_grav, warns, losses
+
+
+def _strict_number(tok: str) -> float | None:
+    """严格数值：非法或 nan/inf 返回 None（阶段定义不接受静默归零）。"""
+    try:
+        v = float((tok or "").strip())
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _parse_mct_group_defs(
+    secs: list[_Sec], nodes: list[Node3D],
+    rows: list[tuple[int, str, int, int, int, int]],
+) -> tuple[dict[str, list[int]], set[str], set[str], list[str]]:
+    """``*GROUP`` / ``*BNDR-GROUP`` / ``*LOAD-GROUP`` 定义与结构组成员。"""
+    node_ids = {int(n.id) for n in nodes}
+    elem_ids = {int(r[0]) for r in rows}
+    groups: dict[str, list[int]] = {}
+    declared_bndr: set[str] = set()
+    declared_load: set[str] = set()
+    errors: list[str] = []
+
+    for sec in secs:
+        if sec.name == "GROUP":
+            for ln in sec.lines:
+                f = [t.strip() for t in ln.split(",")]
+                if len(f) < 3:
+                    errors.append(f"*GROUP 行字段不足（需要 NAME, NODE_LIST, ELEM_LIST）：{ln[:70]}")
+                    continue
+                name = f[0]
+                if not name:
+                    errors.append(f"*GROUP 缺少组名：{ln[:70]}")
+                    continue
+                nids = _expand_nodes(f[1]) if f[1] else []
+                eids = _expand_nodes(f[2]) if f[2] else []
+                bad_n = sorted(set(nids) - node_ids)
+                bad_e = sorted(set(eids) - elem_ids)
+                if bad_n:
+                    errors.append(f"*GROUP {name} 引用了不存在的节点：{bad_n[:6]}")
+                if bad_e:
+                    errors.append(f"*GROUP {name} 引用了不存在的单元：{bad_e[:6]}")
+                dest = groups.setdefault(name, [])
+                for eid in eids:
+                    if eid not in dest:
+                        dest.append(eid)
+        elif sec.name == "BNDR-GROUP":
+            for ln in sec.lines:
+                name = ln.split(",", 1)[0].strip()
+                if name:
+                    declared_bndr.add(name)
+        elif sec.name == "LOAD-GROUP":
+            for ln in sec.lines:
+                name = ln.split(",", 1)[0].strip()
+                if name:
+                    declared_load.add(name)
+    return groups, declared_bndr, declared_load, errors
+
+
+def _parse_stage_blocks(secs: list[_Sec]
+                        ) -> tuple[list[_StageSpec], list[str]]:
+    """解析 ``*STAGE`` 内 NAME/AELEM/DELEM/ABNDR/DBNDR/ALOAD/DLOAD/STEP。"""
+    specs: list[_StageSpec] = []
+    errors: list[str] = []
+    seen: set[str] = set()
+
+    for sec in secs:
+        if sec.name != "STAGE":
+            continue
+        cur: _StageSpec | None = None
+        for ln in sec.lines:
+            s = ln.strip()
+            if not s:
+                continue
+            key, eq, rest = s.partition("=")
+            key = key.strip().upper()
+            if key == "NAME":
+                if not eq:
+                    errors.append(f"*STAGE NAME 行缺少 '='：{s[:70]}")
+                    cur = None
+                    continue
+                toks = [t.strip() for t in rest.split(",")]
+                name = toks[0] if toks else ""
+                if not name:
+                    errors.append(f"*STAGE NAME 为空：{s[:70]}")
+                    cur = None
+                    continue
+                if name in seen:
+                    errors.append(f"*STAGE 阶段名 {name} 重复")
+                seen.add(name)
+                duration = 0.0
+                if len(toks) > 1 and toks[1]:
+                    dv = _strict_number(toks[1])
+                    if dv is None or dv < 0.0:
+                        errors.append(f"*STAGE {name} 的持续时间非法：{toks[1]!r}")
+                    else:
+                        duration = dv
+                cur = _StageSpec(name=name, duration=duration)
+                if len(toks) > 4 and toks[4].upper() in ("YES", "TRUE", "1"):
+                    cur.load_steps = True
+                specs.append(cur)
+                continue
+            if cur is None:
+                errors.append(f"*STAGE 在 NAME= 之前出现无法归属的行：{s[:70]}")
+                continue
+            if not eq:
+                errors.append(f"*STAGE {cur.name} 存在无法识别的行：{s[:70]}")
+                continue
+            toks = [t.strip() for t in rest.split(",") if t.strip()]
+            if key == "STEP":
+                if not toks:
+                    errors.append(f"*STAGE {cur.name} 的 STEP 为空")
+                for tok in toks:
+                    v = _strict_number(tok)
+                    if v is None:
+                        errors.append(f"*STAGE {cur.name} 的 STEP 非有限数：{tok!r}")
+                    else:
+                        cur.steps.append(v)
+            elif key in ("AELEM", "DELEM"):
+                if not toks:
+                    errors.append(f"*STAGE {cur.name} 的 {key} 为空")
+                    continue
+                i = 0
+                dest = cur.activate if key == "AELEM" else cur.deactivate
+                while i < len(toks):
+                    g = toks[i]
+                    i += 1
+                    val = 0.0
+                    if i < len(toks):
+                        num = _strict_number(toks[i])
+                        if num is not None:
+                            val = num
+                            i += 1
+                    if val < 0.0:
+                        errors.append(
+                            f"*STAGE {cur.name} 的 {key} {g} 附加数值不能为负：{val:g}")
+                    dest.append((g, val))
+            elif key == "ABNDR":
+                if not toks:
+                    errors.append(f"*STAGE {cur.name} 的 ABNDR 为空")
+                    continue
+                i = 0
+                while i < len(toks):
+                    g = toks[i]
+                    i += 1
+                    pos = "DEFORMED"
+                    if i < len(toks):
+                        pos = toks[i].upper()
+                        i += 1
+                    cur.add_bndr.append((g, pos))
+            elif key == "DBNDR":
+                if not toks:
+                    errors.append(f"*STAGE {cur.name} 的 DBNDR 为空")
+                cur.del_bndr.extend(toks)
+            elif key in ("ALOAD", "DLOAD"):
+                if not toks:
+                    errors.append(f"*STAGE {cur.name} 的 {key} 为空")
+                    continue
+                i = 0
+                dest = cur.add_load if key == "ALOAD" else cur.del_load
+                while i < len(toks):
+                    g = toks[i]
+                    i += 1
+                    day = "FIRST"
+                    if i < len(toks):
+                        cand = toks[i]
+                        if (cand.upper() in ("FIRST", "LAST")
+                                or _strict_number(cand) is not None):
+                            day = cand
+                            i += 1
+                    dest.append((g, day))
+            else:
+                errors.append(f"*STAGE {cur.name} 含未知关键字 {key}：{s[:70]}")
+
+    if not specs and not errors:
+        errors.append("*STAGE 段没有 NAME= 阶段定义")
+    return specs, errors
+
+
+def _parse_stage_boundary_tags(
+    secs: list[_Sec], bounds: list[Boundary3D],
+) -> tuple[dict[tuple[int, int], set[str]], set[tuple[int, int]], list[str]]:
+    """从 ``*CONSTRAINT`` / ``*SPRING`` 回收每个支承 DOF 所属边界组。"""
+    base_pairs = {
+        (int(b.node), d)
+        for b in bounds
+        for d in range(int(b.dofs[0]), int(b.dofs[1]) + 1)
+    }
+    tags: dict[tuple[int, int], set[str]] = {p: set() for p in base_pairs}
+    ungrouped: set[tuple[int, int]] = set()
+    warns: list[str] = []
+
+    def _mark(node: int, dof: int, group: str) -> None:
+        p = (node, dof)
+        if p not in tags:
+            return
+        if group:
+            tags[p].add(group)
+        else:
+            ungrouped.add(p)
+
+    for sec in secs:
+        if sec.name == "CONSTRAINT":
+            for ln in sec.lines:
+                f = [t.strip() for t in ln.split(",")]
+                if len(f) < 2:
+                    continue
+                nids = _expand_nodes(f[0])
+                code = f[1].replace(" ", "").ljust(6, "0")[:6]
+                group = f[2].strip() if len(f) > 2 else ""
+                for nid in nids:
+                    for d in range(1, 7):
+                        if code[d - 1] == "1":
+                            _mark(nid, d, group)
+        elif sec.name == "SPRING":
+            for ln in sec.lines:
+                p = [t.strip() for t in ln.split(",")]
+                if len(p) < 7:
+                    continue
+                nids = _expand_nodes(p[0])
+                if len(p) > 1 and _strict_number(p[1]) is None:
+                    if p[1].upper() != "LINEAR":
+                        continue
+                    start = 2
+                else:
+                    start = 1
+                vals_tokens = p[start:start + 6]
+                if len(vals_tokens) < 6:
+                    continue
+                vals = [_strict_number(tok) for tok in vals_tokens]
+                if any(v is None for v in vals):
+                    continue
+                group = p[start + 6].strip() if len(p) > start + 6 else ""
+                for nid in nids:
+                    for i, raw_k in enumerate(vals):
+                        if raw_k is not None and raw_k > 0.0:
+                            _mark(nid, i + 1, group)
+    return tags, ungrouped, warns
+
+
+def _parse_stage_load_defs(
+    secs: list[_Sec], force_to_n: float, len_to_m: float, gravity: float,
+) -> tuple[dict[str, Any], list[str], list[str], list[str]]:
+    """按荷载组解析 ``*CONLOAD`` / ``*BEAMLOAD`` / ``*SELFWEIGHT``。"""
+    declared: set[str] = set()
+    known_names: set[str] = set()
+    for sec in secs:
+        if sec.name == "LOAD-GROUP":
+            for ln in sec.lines:
+                nm = ln.split(",", 1)[0].strip()
+                if nm:
+                    declared.add(nm)
+                    known_names.add(nm)
+        elif sec.name == "STLDCASE":
+            rows = ([sec.arg] if sec.arg.strip() else []) + sec.lines
+            for ln in rows:
+                nm = ln.split(",", 1)[0].strip()
+                if nm and nm.upper() != "LCNAME":
+                    known_names.add(nm)
+
+    nodal: dict[str, dict[tuple[int, int], float]] = {}
+    beam: dict[str, list[tuple[int, str, float, float]]] = {}
+    selfweight: dict[str, list[tuple[float, float, float]]] = {}
+    warns: list[str] = []
+    losses: list[str] = []
+    errors: list[str] = []
+    used = ""
+    q_scale = float(force_to_n) / float(len_to_m)
+
+    def _group_name(raw: str, label: str, line: str) -> str:
+        nm = (raw or "").strip()
+        if nm:
+            known_names.add(nm)
+            return nm
+        if used:
+            return used
+        warns.append(f"{label} 未指定荷载组且当前没有 *USE-STLD，按 DL 荷载组处理：{line[:55]}")
+        known_names.add("DL")
+        return "DL"
+
+    def _beam_group(f: list[str], line: str) -> str:
+        for tok in f[11:]:
+            t = tok.strip()
+            if t and t in known_names:
+                return t
+
+        def _name_like(tok: str) -> bool:
+            t = tok.strip()
+            if not t or _strict_number(t) is not None:
+                return False
+            return t.upper() not in (
+                "YES", "NO", "Y", "N", "TRUE", "FALSE",
+                "GX", "GY", "GZ", "LX", "LY", "LZ")
+
+        if len(f) > 18 and _name_like(f[18]):
+            nm = f[18].strip()
+            known_names.add(nm)
+            return nm
+        if len(f) > 13 and _name_like(f[13]):
+            nm = f[13].strip()
+            known_names.add(nm)
+            return nm
+        return _group_name("", "*BEAMLOAD", line)
+
+    for sec in secs:
+        if sec.name == "USE-STLD":
+            used = sec.arg.split(",", 1)[0].strip()
+            if not used and sec.lines:
+                used = sec.lines[0].split(",", 1)[0].strip()
+            if used:
+                known_names.add(used)
+        elif sec.name == "CONLOAD":
+            for ln in sec.lines:
+                f = [t.strip() for t in ln.split(",")]
+                if len(f) < 2:
+                    continue
+                nids = _expand_nodes(f[0])
+                if not nids:
+                    continue
+                raw_g = f[7] if len(f) > 7 else ""
+                g = _group_name(raw_g, "*CONLOAD", ln)
+                bucket = nodal.setdefault(g, {})
+                for nid in nids:
+                    for d in range(1, 7):
+                        raw = _f(f[d]) if d < len(f) else 0.0
+                        val = raw * force_to_n
+                        if val != 0.0:
+                            key = (nid, d)
+                            bucket[key] = bucket.get(key, 0.0) + val
+        elif sec.name == "BEAMLOAD":
+            for ln in sec.lines:
+                f = [t.strip() for t in ln.split(",")]
+                if len(f) < 4:
+                    continue
+                cmd, typ = f[1].upper(), f[2].upper()
+                if cmd != "BEAM" or typ != "UNILOAD":
+                    losses.append(
+                        f"*BEAMLOAD 的 {cmd}/{typ} 未还原（只接了 BEAM/UNILOAD）：{ln[:60]}")
+                    continue
+                direction = f[3].upper() or "GZ"
+                if direction not in ("GX", "GY", "GZ", "LX", "LY", "LZ"):
+                    losses.append(f"*BEAMLOAD 方向 {direction} 未识别：{ln[:60]}")
+                    continue
+                dp = _beamload_uniform_q(f[4:])
+                if dp is None:
+                    losses.append(
+                        "*BEAMLOAD 的 UNILOAD 没找到 D1/P1/D2/P2（``0,v,1,v``），"
+                        f"该行未还原：{ln[:80]}")
+                    continue
+                g = _beam_group(f, ln)
+                q1, q2 = dp[0] * q_scale, dp[1] * q_scale
+                for eid in _expand_nodes(f[0]):
+                    beam.setdefault(g, []).append((eid, direction, q1, q2))
+        elif sec.name == "SELFWEIGHT":
+            rows = ([sec.arg] if sec.arg.strip() else []) + sec.lines
+            for ln in rows:
+                f = [t.strip() for t in ln.split(",")]
+                if len(f) < 3:
+                    continue
+                raw = [_f(f[0]), _f(f[1]), _f(f[2])]
+                if all(abs(v) < 1e-12 for v in raw):
+                    losses.append(f"*SELFWEIGHT 方向向量全为零，未施加：{ln[:60]}")
+                    continue
+                g = _group_name(f[3] if len(f) > 3 else "", "*SELFWEIGHT", ln)
+                selfweight.setdefault(g, []).append(
+                    (raw[0] * gravity, raw[1] * gravity, raw[2] * gravity))
+
+    load_defs = {
+        "declared": declared,
+        "nodal": nodal,
+        "beam": beam,
+        "selfweight": selfweight,
+    }
+    return load_defs, warns, losses, errors
+
+
+def _build_mct_stages(
+    model: ModelSpec3D,
+    specs: list[_StageSpec],
+    struct_groups: dict[str, list[int]],
+    declared_bndr: set[str],
+    bnd_tags: dict[tuple[int, int], set[str]],
+    ungrouped_bnd: set[tuple[int, int]],
+    load_defs: dict[str, Any],
+    struct_eids: set[int],
+) -> tuple[list[Stage3D], list[str], list[str], list[str], list[str]]:
+    """把 Midas 阶段事件展开为 FEM 3D 增量阶段、荷载和边界启停序列。"""
+    notes: list[str] = []
+    warnings: list[str] = []
+    losses: list[str] = []
+    errors: list[str] = []
+
+    elem_by_id = {int(e.id): e for e in model.elements if int(e.id) in struct_eids}
+    etype_by_id = {int(t.id): t for t in model.etypes}
+    real_by_id = {int(r.id): r for r in model.reals}
+    mat_by_id = {int(m.id): m for m in model.materials}
+    node_ids = {int(n.id) for n in model.nodes}
+
+    for g, eids in struct_groups.items():
+        bad = [eid for eid in eids if eid not in elem_by_id]
+        if bad:
+            errors.append(f"结构组 {g} 含非结构/不存在单元：{bad[:6]}")
+
+    bnd_names = set(declared_bndr)
+    for tags in bnd_tags.values():
+        bnd_names.update(tags)
+    load_names = set(load_defs.get("declared", set()))
+    for key in ("nodal", "beam", "selfweight"):
+        load_names.update(load_defs.get(key, {}).keys())
+
+    for spec in specs:
+        for g, age in spec.activate:
+            if g not in struct_groups:
+                errors.append(f"*STAGE {spec.name} 的 AELEM 引用了未定义结构组 {g}")
+        for g, redist in spec.deactivate:
+            if g not in struct_groups:
+                errors.append(f"*STAGE {spec.name} 的 DELEM 引用了未定义结构组 {g}")
+        for g, pos in spec.add_bndr:
+            if g not in bnd_names:
+                errors.append(f"*STAGE {spec.name} 的 ABNDR 引用了未定义边界组 {g}")
+            if pos not in ("DEFORMED", "ORIGINAL"):
+                errors.append(f"*STAGE {spec.name} 的 ABNDR {g} 位置类型非法：{pos!r}")
+        for g in spec.del_bndr:
+            if g not in bnd_names:
+                errors.append(f"*STAGE {spec.name} 的 DBNDR 引用了未定义边界组 {g}")
+        for g, day in spec.add_load + spec.del_load:
+            if g not in load_names:
+                errors.append(f"*STAGE {spec.name} 引用了未定义荷载组 {g}")
+            if (day.upper() not in ("FIRST", "LAST")
+                    and _strict_number(day) is None):
+                errors.append(f"*STAGE {spec.name} 的荷载组 {g} 时刻非法：{day!r}")
+
+    nodal_defs = {
+        g: dict(targets) for g, targets in load_defs.get("nodal", {}).items()
+    }
+    for g, targets in nodal_defs.items():
+        for (n, _d), _v in targets.items():
+            if n not in node_ids:
+                errors.append(f"*CONLOAD 荷载组 {g} 引用了不存在的节点 {n}")
+
+    beam_defs: dict[str, dict[tuple[int, str], tuple[float, float]]] = {}
+    for g, rows in load_defs.get("beam", {}).items():
+        bucket: dict[tuple[int, str], tuple[float, float]] = {}
+        for eid, direction, q1, q2 in rows:
+            if eid not in elem_by_id:
+                errors.append(f"*BEAMLOAD 荷载组 {g} 引用了不存在的结构单元 {eid}")
+                continue
+            key = (int(eid), str(direction))
+            old = bucket.get(key, (0.0, 0.0))
+            bucket[key] = (old[0] + q1, old[1] + q2)
+        beam_defs[g] = bucket
+
+    self_accel: dict[str, tuple[float, float, float]] = {}
+    for g, vecs in load_defs.get("selfweight", {}).items():
+        self_accel[g] = (
+            sum(v[0] for v in vecs),
+            sum(v[1] for v in vecs),
+            sum(v[2] for v in vecs),
+        )
+
+    weight_per_accel: dict[int, float] = {}
+    for eid, e in elem_by_id.items():
+        et = etype_by_id.get(int(e.etype))
+        if et is None or et.kind not in ("BEAM", "TRUSS", "CABLE"):
+            continue
+        r = real_by_id.get(int(et.real))
+        mat = mat_by_id.get(int(et.mat))
+        if r is not None and mat is not None and r.A > 0.0 and mat.dens > 0.0:
+            weight_per_accel[eid] = float(r.A) * float(mat.dens)
+
+    if errors:
+        return [], notes, warnings, losses, errors
+
+    base_pairs = sorted({
+        (int(b.node), d)
+        for b in model.boundaries
+        for d in range(int(b.dofs[0]), int(b.dofs[1]) + 1)
+    })
+    tags = {p: set(bnd_tags.get(p, set())) for p in base_pairs}
+    always_bnd = set(ungrouped_bnd)
+    for p in base_pairs:
+        if not tags[p]:
+            always_bnd.add(p)
+    bnd_events = any(s.add_bndr or s.del_bndr for s in specs)
+    if bnd_events:
+        active_bnd_groups: set[str] = set()
+    else:
+        active_bnd_groups = {g for p in base_pairs for g in tags[p]}
+
+    ce_adj: dict[int, set[int]] = {}
+    for ce in model.ces:
+        ns = {int(t.node) for t in ce.terms if abs(float(t.coef)) > 0.0}
+        for n in ns:
+            ce_adj.setdefault(n, set()).update(ns)
+
+    extra_spring = [
+        int(e.id) for e in model.elements
+        if int(e.id) not in struct_eids
+        and etype_by_id.get(int(e.etype)) is not None
+        and etype_by_id[int(e.etype)].kind == "SPRING"
+    ]
+    if extra_spring:
+        losses.append(
+            f"*STAGE：{len(extra_spring)} 个由 *ELASTICLINK 转换的 SPRING 单元不在 "
+            "Midas AELEM 结构组内，阶段求解不会激活它们")
+    extra_mass = [
+        int(e.id) for e in model.elements
+        if int(e.id) not in struct_eids
+        and etype_by_id.get(int(e.etype)) is not None
+        and etype_by_id[int(e.etype)].kind == "MASS"
+    ]
+    if extra_mass:
+        losses.append(
+            f"*STAGE：{len(extra_mass)} 个由 *NODALMASS 转换的 MASS 单元不在 AELEM 结构组内；"
+            "阶段静力不消费质量，但阶段末模态可能缺少这些质量")
+
+    stages: list[Stage3D] = []
+    active_elems: set[int] = set()
+    active_load_groups: set[str] = set()
+    applied_nodal: dict[tuple[str, int, int], float] = {}
+    applied_beam: dict[tuple[str, int, str], tuple[float, float]] = {}
+    applied_self: dict[tuple[str, int], tuple[float, float, float]] = {}
+
+    ages_seen: list[str] = []
+    redist_seen: list[str] = []
+    step_seen: list[str] = []
+    day_collapsed: set[str] = set()
+    original_seen: set[str] = set()
+    empty_stages: list[str] = []
+    missing_deact_loads: set[str] = set()
+    missing_deact_bndr: set[str] = set()
+    skipped_nodal: set[tuple[str, str, int]] = set()
+    used_bnd_groups: set[str] = set()
+    ever_added_loads: set[str] = set()
+
+    for idx, spec in enumerate(specs, start=1):
+        act_ids: set[int] = set()
+        for g, age in spec.activate:
+            act_ids.update(struct_groups.get(g, []))
+            if abs(age) > 0.0:
+                ages_seen.append(f"{spec.name}:{g}={age:g}d")
+        deact_ids: set[int] = set()
+        for g, redist in spec.deactivate:
+            deact_ids.update(struct_groups.get(g, []))
+            if abs(redist) > 0.0:
+                redist_seen.append(f"{spec.name}:{g}={redist:g}%")
+
+        overlap = act_ids & deact_ids
+        if overlap:
+            warnings.append(
+                f"*STAGE {spec.name} 同时激活和钝化单元 {sorted(overlap)[:6]}，按钝化优先处理")
+        activate_this = sorted(act_ids - active_elems - deact_ids)
+        deactivate_this = sorted(active_elems & deact_ids)
+        active_elems = (active_elems | act_ids) - deact_ids
+        if not active_elems:
+            empty_stages.append(spec.name)
+
+        for g, pos in spec.add_bndr:
+            used_bnd_groups.add(g)
+            if pos == "ORIGINAL":
+                original_seen.add(g)
+            active_bnd_groups.add(g)
+        for g in spec.del_bndr:
+            used_bnd_groups.add(g)
+            if g not in active_bnd_groups:
+                missing_deact_bndr.add(f"{spec.name}:{g}")
+            active_bnd_groups.discard(g)
+
+        effective_bnd = {
+            p for p in base_pairs
+            if p in always_bnd or bool(tags[p] & active_bnd_groups)
+        }
+        removed_bnd = [
+            StageBoundary3D(node=n, dofs=(d, d))
+            for n, d in sorted(set(base_pairs) - effective_bnd)
+        ]
+
+        active_nodes: set[int] = {n for n, _d in effective_bnd}
+        for eid in active_elems:
+            e = elem_by_id[eid]
+            active_nodes.add(int(e.n1))
+            active_nodes.add(int(e.n2))
+        stack = list(active_nodes)
+        while stack:
+            n = stack.pop()
+            for other in ce_adj.get(n, ()):
+                if other not in active_nodes:
+                    active_nodes.add(other)
+                    stack.append(other)
+
+        for g, day in spec.add_load:
+            ever_added_loads.add(g)
+            active_load_groups.add(g)
+            if day.upper() != "FIRST":
+                day_collapsed.add(day)
+        for g, day in spec.del_load:
+            if g not in active_load_groups:
+                missing_deact_loads.add(f"{spec.name}:{g}")
+            active_load_groups.discard(g)
+            if day.upper() != "FIRST":
+                day_collapsed.add(day)
+
+        raw_stage_loads: list[NodalLoad3D] = []
+        for g, targets in nodal_defs.items():
+            g_on = g in active_load_groups
+            for (n, d), val in targets.items():
+                node_on = n in active_nodes
+                desired = val if g_on and node_on else 0.0
+                if g_on and not node_on:
+                    skipped_nodal.add((spec.name, g, n))
+                key = (g, n, d)
+                cur = applied_nodal.get(key, 0.0)
+                delta = desired - cur
+                if delta != 0.0 and (node_on or desired != 0.0):
+                    raw_stage_loads.append(NodalLoad3D(node=n, dof=d, value=delta))
+                if desired == 0.0:
+                    applied_nodal.pop(key, None)
+                else:
+                    applied_nodal[key] = desired
+
+        load_acc: dict[tuple[int, int], float] = {}
+        load_order: list[tuple[int, int]] = []
+        for ld in raw_stage_loads:
+            k = (ld.node, ld.dof)
+            if k not in load_acc:
+                load_acc[k] = 0.0
+                load_order.append(k)
+            load_acc[k] += ld.value
+        stage_loads = [
+            NodalLoad3D(node=n, dof=d, value=load_acc[(n, d)])
+            for n, d in load_order if load_acc[(n, d)] != 0.0
+        ]
+
+        for key in list(applied_beam):
+            if key[1] not in active_elems:
+                applied_beam.pop(key, None)
+        for key in list(applied_self):
+            if key[1] not in active_elems:
+                applied_self.pop(key, None)
+
+        elem_acc: dict[tuple[int, str], tuple[float, float]] = {}
+
+        def _add_elem(eid: int, direction: str, q1: float, q2: float) -> None:
+            if q1 == 0.0 and q2 == 0.0:
+                return
+            key = (eid, direction)
+            old = elem_acc.get(key, (0.0, 0.0))
+            elem_acc[key] = (old[0] + q1, old[1] + q2)
+
+        for g, defs in beam_defs.items():
+            g_on = g in active_load_groups
+            for (eid, direction), desired in defs.items():
+                key = (g, eid, direction)
+                cur = applied_beam.get(key)
+                if g_on and eid in active_elems:
+                    c0, c1 = cur if cur is not None else (0.0, 0.0)
+                    d0, d1 = desired[0] - c0, desired[1] - c1
+                    _add_elem(eid, direction, d0, d1)
+                    if desired[0] == 0.0 and desired[1] == 0.0:
+                        applied_beam.pop(key, None)
+                    else:
+                        applied_beam[key] = desired
+                elif cur is not None:
+                    if eid in active_elems:
+                        _add_elem(eid, direction, -cur[0], -cur[1])
+                    applied_beam.pop(key, None)
+
+        for g, gvec in self_accel.items():
+            if g in active_load_groups:
+                for eid in sorted(active_elems):
+                    wpa = weight_per_accel.get(eid, 0.0)
+                    desired = (wpa * gvec[0], wpa * gvec[1], wpa * gvec[2])
+                    key = (g, eid)
+                    cur = applied_self.get(key, (0.0, 0.0, 0.0))
+                    diff = (desired[0] - cur[0], desired[1] - cur[1],
+                            desired[2] - cur[2])
+                    for axis, dv in zip(("GX", "GY", "GZ"), diff):
+                        _add_elem(eid, axis, dv, dv)
+                    if all(v == 0.0 for v in desired):
+                        applied_self.pop(key, None)
+                    else:
+                        applied_self[key] = desired
+            else:
+                for key, cur in list(applied_self.items()):
+                    if key[0] != g:
+                        continue
+                    eid = key[1]
+                    if eid in active_elems:
+                        for axis, cv in zip(("GX", "GY", "GZ"), cur):
+                            _add_elem(eid, axis, -cv, -cv)
+                    applied_self.pop(key, None)
+
+        stage_elem_loads = [
+            StageElemLoad3D(elems=[eid], dir=direction, q1=q1, q2=q2)
+            for (eid, direction), (q1, q2) in elem_acc.items()
+            if q1 != 0.0 or q2 != 0.0
+        ]
+
+        if spec.steps:
+            step_seen.append(spec.name)
+        stages.append(Stage3D(
+            id=idx,
+            activate=activate_this,
+            deactivate=deactivate_this,
+            loads=stage_loads,
+            elem_loads=stage_elem_loads,
+            removed_boundaries=removed_bnd,
+        ))
+
+    if not active_elems:
+        errors.append("*STAGE 末阶段没有任何激活单元，模型无法形成刚度（请检查 AELEM/DELEM）")
+
+    if ages_seen:
+        notes.append(
+            f"*STAGE AELEM 龄期未进入线性瞬时阶段求解：{'、'.join(ages_seen[:6])}"
+            f"{'…' if len(ages_seen) > 6 else ''}")
+    if redist_seen:
+        losses.append(
+            f"*STAGE DELEM 的内力重分配 REDIST≠0 未还原，按直接钝化处理："
+            f"{'、'.join(redist_seen[:6])}{'…' if len(redist_seen) > 6 else ''}")
+    if step_seen or any(s.load_steps for s in specs):
+        losses.append(
+            "*STAGE 的阶段内 STEP / 材料非线性增量步未还原：每阶段只保留阶段末一次线性增量")
+    if day_collapsed:
+        warnings.append(
+            "*STAGE ALOAD/DLOAD 的 LAST 或数值时刻在无时间效应线性阶段中并入本阶段一步；"
+            "阶段末刚度不变时结果等价，但不还原阶段内时程")
+    if original_seen:
+        losses.append(
+            "*STAGE ABNDR=ORIGINAL 未还原（" + "、".join(sorted(original_seen))
+            + "）：当前按增量阶段约束，等效于 DEFORMED 位置施加")
+    if empty_stages:
+        warnings.append(
+            f"*STAGE 阶段 {'、'.join(empty_stages[:6])} 末没有激活单元；"
+            "求解该阶段时可能出现零刚度/奇异")
+    if missing_deact_loads:
+        warnings.append(
+            "*STAGE DLOAD 引用了当时未激活的荷载组，按无操作处理："
+            + "、".join(sorted(missing_deact_loads)[:8]))
+    if missing_deact_bndr:
+        warnings.append(
+            "*STAGE DBNDR 引用了当时未激活的边界组，按无操作处理："
+            + "、".join(sorted(missing_deact_bndr)[:8]))
+    if skipped_nodal:
+        sample = "、".join(
+            f"{g}/N{n}" for _st, g, n in sorted(skipped_nodal)[:6])
+        warnings.append(
+            f"*STAGE 有 {len({(g, n) for _st, g, n in skipped_nodal})} 个节点在荷载组激活时"
+            f"尚未接入激活结构（{sample}），后续节点接入时会自动补加")
+
+    member_groups = {g for tags_g in tags.values() for g in tags_g}
+    for g in sorted(used_bnd_groups - member_groups):
+        warnings.append(f"*STAGE 边界组 {g} 没有成员约束，启停不改变支承")
+
+    defined_loads = (
+        {g for g, d in nodal_defs.items() if d}
+        | {g for g, d in beam_defs.items() if d}
+        | {g for g, v in self_accel.items() if any(x != 0.0 for x in v)}
+    )
+    unbounded = sorted(defined_loads - ever_added_loads)
+    if unbounded:
+        warnings.append(
+            "*STAGE 中以下荷载组有定义但从未 ALOAD 激活，未进入阶段求解："
+            + "、".join(unbounded[:8])
+            + ("…" if len(unbounded) > 8 else ""))
+
+    stage_map = "、".join(
+        f"阶段{i}={s.name}({s.duration:g}d)" for i, s in enumerate(specs, start=1))
+    notes.append(f"*STAGE：{len(specs)} 个阶段已还原为 Stage3D 增量序列：{stage_map}")
+    notes.append(
+        "Midas ALOAD/DLOAD 组累计状态已展开为阶段增量节点力/单元分布荷载；"
+        "DLOAD 用反号增量卸除，多个荷载组重叠时互不干扰。")
+    if self_accel:
+        notes.append(
+            "*SELFWEIGHT：按荷载组启停与单元激活时点转为 *STAGE_ELEMENT_LOAD 增量"
+            "（q=ρ·A·g·方向系数）；未写 *STAGE_GRAVITY，以保证 DLOAD 可精确反号卸荷。")
+    return stages, notes, warnings, losses, errors
 
 
 def _wire_types(nodes: list[Node3D], rows: list[tuple[int, str, int, int, int, int]],
@@ -2109,6 +2921,7 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     if not secs:
         return MctImport(model=ModelSpec3D(title=title or "empty_mct"),
                          errors=["文件里没有找到任何 *段（不是 MCT 格式？）"])
+    has_stage = any(s.name == "STAGE" for s in secs)
 
     unit, force_to_n, len_to_m = _parse_unit(secs)
     gravity, w_g = _parse_gravity(secs, len_to_m)
@@ -2123,8 +2936,11 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     spring_bounds, notes_sp, e_sp = _parse_springs(
         secs, nodes, force_to_n, len_to_m)
     bounds = list(bounds) + list(spring_bounds)
-    loads, elem_loads, self_grav, w_ld, l_ld = _parse_loads(secs, force_to_n,
-                                                            gravity)
+    if has_stage:
+        loads, elem_loads, self_grav, w_ld, l_ld = [], [], None, [], []
+    else:
+        loads, elem_loads, self_grav, w_ld, l_ld = _parse_loads(
+            secs, force_to_n, len_to_m, gravity)
     rl_transfer, notes_rl, e_rl = _parse_rigidlinks(secs, nodes)
 
     nodes, rows, offset_transfer, notes_off, e_off = _parse_offsets(
@@ -2224,11 +3040,40 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 losses=losses + l_ld, notes=notes, sections=counts,
                 source=source)
 
-    # MCT 是"单工况"模型：一条荷载工况、全部单元同时激活。第 96 批起内核
-    # 已支持无阶段静态回退，但 MCT 导入仍沿用"全激活单阶段"契约，保持既有
-    # .dat/输出与下游预期不变。阶段求解器在 readModel3D 仍拒顶层
-    # `*GRAVITY` / `*SELF_WEIGHT` / `*ELEMENT_LOAD`，故梁荷载/自重仍须先按
-    # `mct_load_transfer.py` 折算为阶段节点力（与 distributedLoadEquivalent3D 同式）。
+    w_stage: list[str] = []
+    l_stage: list[str] = []
+    if not errors and has_stage:
+        specs, e_spec = _parse_stage_blocks(secs)
+        struct_groups, declared_bndr, _declared_load, e_grp = \
+            _parse_mct_group_defs(secs, nodes, rows)
+        bnd_tags, ungrouped_bnd, w_bg = _parse_stage_boundary_tags(secs, bounds)
+        load_defs, w_sl, l_sl, e_sl = _parse_stage_load_defs(
+            secs, force_to_n, len_to_m, gravity)
+        stage_parse_errors = list(e_spec) + list(e_grp) + list(e_sl)
+        if stage_parse_errors:
+            errors.extend(stage_parse_errors)
+            model = ModelSpec3D(title=title or "imported_mct")
+        else:
+            stages, n_stage, w_stage2, l_stage2, e_stage = _build_mct_stages(
+                model, specs, struct_groups, declared_bndr, bnd_tags,
+                ungrouped_bnd, load_defs, {int(e.id) for e in els})
+            if e_stage:
+                errors.extend(e_stage)
+                model = ModelSpec3D(title=title or "imported_mct")
+            else:
+                model = model.model_copy(update={
+                    "stages": stages,
+                    "loads": [],
+                    "elem_loads": [],
+                    "gravity": (0.0, 0.0, 0.0),
+                })
+                notes.extend(n_stage)
+                w_stage.extend(w_bg + w_sl + w_stage2)
+                l_stage.extend(l_sl + l_stage2)
+
+    # 无 *STAGE 的 MCT 仍沿用「单工况、全激活单阶段」契约（第 96 批内核已
+    # 支持无阶段静态回退，但这里保持既有 .dat/输出与下游预期不变）。
+    # 含 *STAGE 的模型已在上面还原为多阶段 Stage3D，不再走全激活合并。
     heavy = bool(elem_loads) or self_grav is not None
     extra_loads: list[NodalLoad3D] = []
     w_tr: list[str] = []
@@ -2269,12 +3114,12 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 w_ax = [msg_ax]
 
     warnings = (w_g + w_mat + w_sec + w_psc + w_el + w_bc + w_ld + w_apply + w_tr
-                + w_ax)
+                + w_stage + w_ax)
     if any(t.kind == "CABLE" for t in ets):
         warnings.append("TENSTR（只受拉索）→ CABLE。线性内核仍按 TRUSS 处理"
                         "（可压、不计垂度）；要按只受拉算请走斜拉桥内核")
     return MctImport(model=model, unit=unit, gravity=gravity, errors=errors,
-                     warnings=warnings, losses=losses + l_ld + l_tr, notes=notes,
+                     warnings=warnings, losses=losses + l_ld + l_tr + l_stage, notes=notes,
                      sections=counts, source=source)
 
 
@@ -2322,6 +3167,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"节点 {sm['nodes']}  单元 {sm['elements']}  材料 {sm['materials']}  "
               f"截面 {sm['reals']}  约束 {sm['boundaries']}  节点力 {sm['loads']}")
         print(f"单位 {sm['unit']}  竖向合力 {sm['load_sum_z'] / 1e3:,.1f} kN")
+        if sm.get("stages", 0) > 1:
+            print(f"施工阶段 {sm['stages']}  阶段节点力 {sm.get('stage_loads', 0)}  "
+                  f"阶段单元荷载 {sm.get('stage_elem_loads', 0)}")
         for tag, items in (("错误", imp.errors), ("告警", imp.warnings),
                            ("未还原", imp.losses)):
             for one in items:
