@@ -7609,3 +7609,51 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      `*STAGE` 施工阶段强制位移/支座组激活、弹性支承与同自由度强制位移组合、多个
      强制位移工况以及 Midas 支座沉降组 `SM-GROUP`/`SMLDCASE`；不宣称 Midas 本体
      逐值复跑，不自动给出承载力/裂缝合格判定。
+
+189. **【阶段 2 第一百一十一批：MCT *STAGE 施工阶段导出回写（2026-12-23）】**
+
+     第 104 批已能把 Midas `*STAGE` 还原为 `Stage3D`，但导出仍把多阶段折叠成静态
+     单工况汇总（钝化、边界启停和阶段顺序均丢失）。本批把线性非时变可表达子集
+     反向写回 MCT，并对不能等价表达的阶段语义显式回退静态、逐条告警。
+
+     `export_formats.py` 新增 `_collect_stages()`，`to_canonical()` 增加 `stages`：
+     逐阶段保留 id、activate/deactivate、增量节点力、StageElemLoad3D、removed/added
+     boundaries 以及 `has_unloads`/`has_gravity`/`has_temperature`/`has_prestress`/
+     `has_time` 标志；同时把阶段节点力/单元荷载的静态汇总告警明确为供 ANSYS/Abaqus
+     使用，MCT 可表达时另写 `*STAGE`。
+
+     `mct_io.py` 新增 `_mct_stage_export()` 并在 `write_mct_from_canonical()` 接入：
+     - 仅多阶段（≥2）模型尝试 `*STAGE` 回写；单阶段保持原静态导出逐行不变。
+     - 结构组：按累计激活集计算每阶段新增激活/实际钝化，写 AE<k>/DE<k> `*GROUP`，
+       阶段块用 `AELEM=AE<k>, 0` / `DELEM=DE<k>, 0`。
+     - 阶段荷载：每阶段增量节点力按节点聚合为六分量 `*CONLOAD`，增量单元分布荷载
+       按 (方向,q1,q2) 合并为 `*BEAMLOAD` 范围行；每阶段独立 `*LOAD-GROUP`/
+       `*STLDCASE`（S<k>_L, CS）与 `*USE-STLD`，阶段块用 `ALOAD=S<k>_L, FIRST`。
+       各组按阶段增量定义且持续生效，ALOAD 累计恰好复现线性阶段增量（DLOAD 导入后的
+       反号增量也写成新组）。
+     - 边界组：基础刚性约束全零时，按节点统计各 DOF 的逐阶段活跃掩码；同节点全部
+       DOF 排程一致才建 BG<n>，在阶段切换处写 ABNDR/DBNDR；始终活跃的约束保持空白
+       组；同节点不同 DOF 排程不同显式回退。
+     - 不支持特征（`*STAGE_UNLOAD`、阶段重力/自重、阶段温度、龄期/徐变/CE 覆盖、
+       阶段新增支座、支座强制位移/SPDISP、钢束/预应力、非 BEAM 分布荷载、未激活
+       节点荷载、同节点不同 DOF 启停、钝化后再激活单元或节点退出再接入）一律不写
+       `*STAGE`，保留既有静态汇总并追加“MCT 未写 *STAGE（原因）”告警。钝化后再激活
+       的发现来自真实 FEM 3D 对拍：Midas ALOAD 组在新激活/重入节点上会重新施加历史
+       荷载，与 FEM 增量阶段语义不同，故不做静默近似。
+
+     验证：新增 `cases/verify_mct_stage_export.py` 本机 **33/33** / 无内核 **26/26**，
+     覆盖 canonical stages、单阶段零污染、多阶段写出格式、按顺序写 CS1..CSk、钝化、
+     无荷载阶段、13 类回退与真实 MCT 样例导入→回写→再读等价。真实 FEM-Eigen 3D：
+     两阶段线性叠加命中 `-P L³/(3EI)` / `-(P1+P2)L³/(3EI)`，边界组 ABNDR/DBNDR
+     命中 `u_p,u_p,2u_p`，延迟激活/阶段单元分布荷载、单调钝化、综合三阶段模型 MCT
+     往返位移与六分量差均为 0；第 104 批 4 个 MCT 阶段样例（P+Q+自重与 DLOAD、
+     边界组、延迟激活、重叠荷载组）逐阶段等价。`verify_mct_io.py` 阶段回读断言同步
+     更新为真实 `*STAGE` 往返后仍 **91/91**；`verify_export_formats.py` **34/34**、
+     MCT 阶段 **31/31**、离散 **22/22**、梁载 **18/18**、温度 **22/22**、钢束导入
+     **45/45**、钢束导出 **27/27**、SPDISP **31/31**、能力矩阵 **459/459**、
+     Midas 差距 **72/72**、对拍报告 **346/346**、模型文档 **56/56**、工作台
+     **83/83** 保持通过。
+
+     边界：仅多阶段线性非时变子集；不还原 `*CPOSECT4CS` 组合截面形成、时变/非线性
+     阶段、`*STAGE-CTRL`、阶段卸荷/重力/温度/预应力、钝化后再激活或节点重入，不宣称
+     Midas 本体逐值复跑，不自动判定承载力/裂缝。

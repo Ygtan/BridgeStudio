@@ -89,7 +89,7 @@
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 施工阶段激活/钝化、阶段荷载组 | Y | FEM `*STAGE` 已接通；**§44 补最小模型 Midas 本体 LIVE 对拍**：`/db/STAG`+`/db/STCT`+`/db/GRUP`/`/db/BNGR`/`/db/LDGR` 真跑，线性施工阶段工况表 FEM≡Midas 16/16 PASS、worst_rel=8e-7；该 Midas 对照仅取线弹性子集；FEM 自身已支持线性/非线性阶段与 3D 线性龄期徐变/JTG 收缩（2D 梁桥与 3D 梁格/ModelDoc 均已接龄期参数入口），阶段温度梯度在 2D 阶段模型/3D 多阶段已进入命名作用组合永久 G（2D 累计平衡、3D 阶段增量，3D 单阶段仍拒绝）；2D/3D 阶段支座增减（*STAGE_BOUNDARY/*STAGE_UNBOUNDARY）均已进入命名作用组合永久 G，成桥增量沿用最终阶段约束且约束值归零（3D 多阶段正装线性/非线性均支持阶段支座增减，命名组合基准取 3D 线性阶段增量；3D 倒拆拒绝阶段支座变换、单阶段组合拒绝阶段支座增减）；2D/3D 阶段卸荷（*STAGE_UNLOAD；2D/3D 支持节点/单元）已接通 2D 累计/3D 线性与非线性正装、3D 倒拆与屈曲参考荷载，并进入命名组合永久 G 与 base_stage_unloads 审计（2D 记单元/节点清载荷，3D 记节点清载荷），2D/3D 建造器与 ModelDoc stage_unloads/stage_unloads_json 入口已接通；3D 线性阶段重力/自重（*STAGE_GRAVITY / *STAGE_SELF_WEIGHT）已接通线性正装、线性倒拆、屈曲参考荷载、grillage_3d/ModelDoc 与命名组合 base_stage_gravity/base_stage_self_weights 审计（自动密度自重按单元首次计重一次、显式自重按阶段增量叠加，非线性正装/倒拆显式拒绝），并修复阶段分布荷载/自重成桥杆端内力扣固端力；3D 线性阶段均匀/逐单元温度（*STAGE_TEMPERATURE / *STAGE_ELEMENT_TEMPERATURE）已接通线性正装与命名组合 base_stage_temperatures 审计（非线性/倒拆拒绝，屈曲参考荷载不含阶段温度）；**第 104 批已补 MCT `*STAGE` 施工阶段导入**：`mct_io.py` 解析 `*GROUP`/`*LOAD-GROUP`/`*STAGE`，把 `AELEM/DELEM`、`ABNDR/DBNDR`、`ALOAD/DLOAD` 展开为 `Stage3D` 激活/钝化、逐阶段 `removed_boundaries`、增量节点力/单元分布荷载；`*SELFWEIGHT` 按 ρ·A·g 转阶段单元荷载，DLOAD 反号卸荷且重叠组互不干扰；`*CPOSECT4CS`/`*STAGE-CTRL`/`*ANAL-CTRL`/`ABNDR=ORIGINAL`/`DELEM REDIST` 显式进入 losses；同步修正 BEAMLOAD 在 N/MM 等单位下 q 的 force/length 换算；`cases/verify_mct_stage.py` 本机 **31/31** / 无内核 **22/22**；但 Midas 时变阶段结果逐值对拍未取得，阶段累计位移表与正装倒拆亦未逐值对拍，不宣称累计逐值 PASS | 保持对拍边界；时变阶段与 Midas 逐值对拍、几何非线性/索力调整另立 |
+| 施工阶段激活/钝化、阶段荷载组 | Y | FEM `*STAGE` 已接通；**§44 补最小模型 Midas 本体 LIVE 对拍**：`/db/STAG`+`/db/STCT`+`/db/GRUP`/`/db/BNGR`/`/db/LDGR` 真跑，线性施工阶段工况表 FEM≡Midas 16/16 PASS、worst_rel=8e-7；该 Midas 对照仅取线弹性子集；FEM 自身已支持线性/非线性阶段与 3D 线性龄期徐变/JTG 收缩（2D 梁桥与 3D 梁格/ModelDoc 均已接龄期参数入口），阶段温度梯度在 2D 阶段模型/3D 多阶段已进入命名作用组合永久 G（2D 累计平衡、3D 阶段增量，3D 单阶段仍拒绝）；2D/3D 阶段支座增减（*STAGE_BOUNDARY/*STAGE_UNBOUNDARY）均已进入命名作用组合永久 G，成桥增量沿用最终阶段约束且约束值归零（3D 多阶段正装线性/非线性均支持阶段支座增减，命名组合基准取 3D 线性阶段增量；3D 倒拆拒绝阶段支座变换、单阶段组合拒绝阶段支座增减）；2D/3D 阶段卸荷（*STAGE_UNLOAD；2D/3D 支持节点/单元）已接通 2D 累计/3D 线性与非线性正装、3D 倒拆与屈曲参考荷载，并进入命名组合永久 G 与 base_stage_unloads 审计（2D 记单元/节点清载荷，3D 记节点清载荷），2D/3D 建造器与 ModelDoc stage_unloads/stage_unloads_json 入口已接通；3D 线性阶段重力/自重（*STAGE_GRAVITY / *STAGE_SELF_WEIGHT）已接通线性正装、线性倒拆、屈曲参考荷载、grillage_3d/ModelDoc 与命名组合 base_stage_gravity/base_stage_self_weights 审计（自动密度自重按单元首次计重一次、显式自重按阶段增量叠加，非线性正装/倒拆显式拒绝），并修复阶段分布荷载/自重成桥杆端内力扣固端力；3D 线性阶段均匀/逐单元温度（*STAGE_TEMPERATURE / *STAGE_ELEMENT_TEMPERATURE）已接通线性正装与命名组合 base_stage_temperatures 审计（非线性/倒拆拒绝，屈曲参考荷载不含阶段温度）；**第 104 批已补 MCT `*STAGE` 施工阶段导入**：`mct_io.py` 解析 `*GROUP`/`*LOAD-GROUP`/`*STAGE`，把 `AELEM/DELEM`、`ABNDR/DBNDR`、`ALOAD/DLOAD` 展开为 `Stage3D` 激活/钝化、逐阶段 `removed_boundaries`、增量节点力/单元分布荷载；`*SELFWEIGHT` 按 ρ·A·g 转阶段单元荷载，DLOAD 反号卸荷且重叠组互不干扰；`*CPOSECT4CS`/`*STAGE-CTRL`/`*ANAL-CTRL`/`ABNDR=ORIGINAL`/`DELEM REDIST` 显式进入 losses；同步修正 BEAMLOAD 在 N/MM 等单位下 q 的 force/length 换算；`cases/verify_mct_stage.py` 本机 **31/31** / 无内核 **22/22**；但 Midas 时变阶段结果逐值对拍未取得，阶段累计位移表与正装倒拆亦未逐值对拍，不宣称累计逐值 PASS。**第 111 批已补 MCT `*STAGE` 导出回写**：`export_formats._collect_stages()` 与 `mct_io._mct_stage_export()` 将多阶段线性非时变可表达子集写为 `*GROUP`/`*BNDR-GROUP`/`*LOAD-GROUP`/`*STLDCASE`/`*STAGE`，单阶段保持静态零污染；不支持特征及钝化后再激活/节点重入显式回退静态并告警；`verify_mct_stage_export.py` 本机 33/33、无内核 26/26（§85）；仍不宣称 Midas 本体逐值复跑 | 保持对拍边界；时变/组合截面阶段与 Midas 逐值对拍、几何非线性/索力调整另立 |
 | 斜拉/悬索/悬臂浇筑等施工工法向导 | Y（既有阶段序列 opt-in）/ Y | **P1-4 已完成**：`construction_wizard.py` 把 2D 逐跨、2D/3D 斜拉悬臂、3D 拱肋吊装、3D 梁格逐跨的既有建造器参数化成阶段计划表；不等于 Midas ILM/FCM/MSS/FSM，也不自动推断组合截面 | 保持边界；显式 CSCS 转换见 §48 |
 | 组合截面分阶段激活、钢管混凝土阶段 | P（opt-in CSCS 转换） | **§48**：新增 `midas_composite_stage.py`，把 Midas `/db/CSCS`+`/db/STAG` 的 TYPE=USER 部件刚度/参与阶段转成 FEM separate-element 阶段切换；DB 本体回读 15/15 PASS、FEM 换算截面真跑；Midas 组合截面结果表为空，结果表 SKIP，不宣称 FEM≡Midas | 保持 P；GENERAL 自动截面库、tapered、时变/徐变/收缩与板梁耦合仍边界 |
 | 索力调整 / 未知荷载系数约束 | P（opt-in PTNS+ULFC 目标传递 + 多目标闭环 + 自重/解析锚点） | **§49** 新增 `midas_cable_tuning.py`：PTNS 基线 + ULFC 的 TRUSS 等式力约束转 FEM `Stage3D.tensions`，DB 本体 14/14 LIVE + FEM 真跑命中；**§51** 新增 `midas_cable_tuning_closure.py`：3 条 ULFC 目标一次写入、真跑、逐索残差表，DB 本体 8/8 LIVE + FEM 三索残差 0/1.39e-6/5.67e-7；**§53~§55** FEM 自身补强：`cable_self_weight.py`（W→等效节点荷载走 *STAGE_LOAD，16/16）、`cable_l0_anchor.py`（闭式 T→L0 独立真值，9/9）、`cable_stage_audit.py`（三源统一审计表，14/14）；Midas 优化结果表不可读、未知荷载系数组无 API 回读，不反算因子 | 保持 P；BEAM/DISP/REAC、不等式、目标函数/加权/符号、Midas 迭代调谐结果仍边界；等效自重不产生垂度、三种自重口径不互相代替 |
@@ -149,6 +149,22 @@ FLAG 与六个有限位移；平动按长度单位换算、转动保持 rad；�
 边界：仅全局坐标、单荷载工况；不还原 `*LOCALAXIS` 局部方向、`*STAGE` 阶段强制位移/
 支座组激活、弹性支承与同自由度强制位移组合、多强制位移工况或 Midas `SM-GROUP`/
 `SMLDCASE` 支座沉降组，不宣称 Midas 本体逐值复跑。
+
+**第 111 批（MCT `*STAGE` 施工阶段导出回写）**：
+`export_formats._collect_stages()` 把阶段激活/钝化、增量节点/单元荷载、边界启停和
+不支持特征原样带入 canonical `stages`；`mct_io._mct_stage_export()` 仅对多阶段线性
+非时变可表达子集写 `*GROUP`（AE/DE）、`*BNDR-GROUP`/`*CONSTRAINT`、`*LOAD-GROUP`/
+`*STLDCASE`/`*USE-STLD`/`*CONLOAD`/`*BEAMLOAD` 与 `*STAGE`（AELEM/DELEM、ABNDR/
+DBNDR、ALOAD），每阶段增量荷载独立成组；单阶段模型保持旧静态导出不写 `*STAGE`。
+卸荷、重力/自重、温度、龄期/徐变/CE 覆盖、新增支座、支座强制位移、预应力、非 BEAM
+分布荷载、未激活节点荷载、同节点不同 DOF 启停、钝化后再激活单元或节点退出再接入
+均显式回退静态单工况汇总并告警，不猜 Midas 持久荷载组重入语义。真实 FEM-Eigen 3D
+两阶段线性叠加、边界启停（`u_p,u_p,2u_p`）、延迟激活/阶段单元荷载、单调钝化与综合
+三阶段模型经 MCT 往返位移/六分量差均为 0；4 个第 104 批真实 MCT 阶段样例导入→
+回写→再读逐阶段等价。新守卫 `cases/verify_mct_stage_export.py` 本机 **33/33** /
+无内核 **26/26**；`verify_mct_io.py` **91/91** 已把阶段回读断言同步为真实 `*STAGE`
+往返。边界：不还原 `*CPOSECT4CS` 组合截面形成、时变/非线性阶段、`*STAGE-CTRL`、
+阶段卸荷/重力/温度/预应力、钝化后再激活或节点重入，不宣称 Midas 本体逐值复跑。
 
 ### G08 非线性分析产品化
 

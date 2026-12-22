@@ -183,14 +183,16 @@ def _collect_loads(model: ModelSpec3D) -> tuple[list[tuple[int, int, float]],
         warns.append(
             f"模型有 {sum(n for _i, n in dead)} 个单元被钝化（阶段 "
             + "、".join(str(i) for i, _n in dead)
-            + "）。导出的是**单工况全激活**模型：钝化单元依然存在、也参与受力，"
-              "与被钝化后的构型不同。要做施工阶段分析需在目标软件里另建阶段组。")
+            + "）。ANSYS/Abaqus 导出仍是**单工况全激活**模型：钝化单元依然存在、"
+              "也参与受力，与被钝化后的构型不同；MCT 仅在支持的多阶段子集写 "
+              "*STAGE，否则回退静态汇总。")
     result = [(n, d, acc[(n, d)]) for (n, d) in order
               if (n, d) in acc and acc[(n, d)] != 0.0]
     warns.append(
-        f"施工阶段荷载已合并为单一工况：{len(model.stages)} 个阶段、"
+        f"施工阶段节点力已合并为单一静态工况供 ANSYS/Abaqus 使用：{len(model.stages)} 个阶段、"
         f"{sum(len(s.loads) for s in model.stages)} 条节点力 → "
-        f"{len(result)} 个独立自由度。线性叠加；构型相同时与分阶段累加严格相等。")
+        f"{len(result)} 个独立自由度。线性叠加；构型相同时与分阶段累加严格相等；"
+        "MCT 可表达时另写 *STAGE，否则回退该静态汇总。")
     return result, warns
 
 
@@ -253,9 +255,11 @@ def _collect_element_loads(model: ModelSpec3D
             if key in acc and (acc[key][0] != 0.0 or acc[key][1] != 0.0))
         if n_stage_entries or any(u.elems for s in model.stages for u in s.unloads):
             warns.append(
-                f"施工阶段单元分布荷载已合并为单一工况：{len(model.stages)} 个阶段、"
+                f"施工阶段单元分布荷载已合并为单一静态工况供 ANSYS/Abaqus 使用："
+                f"{len(model.stages)} 个阶段、"
                 f"{n_stage_entries} 条阶段单元荷载 → {active_pairs} 个 (单元,方向) 组合。"
-                "线性叠加；构型相同时与分阶段累加严格相等。")
+                "线性叠加；构型相同时与分阶段累加严格相等；"
+                "MCT 可表达时另写 *STAGE，否则回退该静态汇总。")
         if any(s.gravity is not None or s.self_weights for s in model.stages):
             warns.append(
                 "阶段 *STAGE_GRAVITY / *STAGE_SELF_WEIGHT 未折算进静态导出荷载；"
@@ -418,6 +422,62 @@ def _collect_temperatures(model: ModelSpec3D
                 float(real.H) if real is not None else 0.0)
         out.append({"elem": eid, "kind": kind, "dT": dt, "h": h})
     return uniform, out, warns
+
+
+def _collect_stages(model: ModelSpec3D) -> list[dict[str, Any]]:
+    """把施工阶段原样整理为 canonical ``stages``，供 MCT ``*STAGE`` 回写使用。
+
+    字段保持内部单位（N、m、rad、N/m）与阶段增量语义，不做合并；同时记录
+    本程序或 MCT 线性非时变子集不能表达的阶段特征，由目标格式决定显式
+    回退或告警，避免静默降阶。
+    """
+    out: list[dict[str, Any]] = []
+    for s in model.stages:
+        out.append({
+            "id": int(s.id),
+            "activate": [int(e) for e in s.activate],
+            "deactivate": [int(e) for e in s.deactivate],
+            "loads": [
+                {"node": int(ld.node), "dof": int(ld.dof),
+                 "value": float(ld.value)}
+                for ld in s.loads
+            ],
+            "elem_loads": [
+                {"elems": [int(e) for e in el.elems],
+                 "dir": str(el.dir).strip().upper(),
+                 "q1": float(el.q1), "q2": float(el.q2)}
+                for el in s.elem_loads
+            ],
+            "removed_boundaries": [
+                {"node": int(b.node),
+                 "dofs": [int(b.dofs[0]), int(b.dofs[1])],
+                 "value": float(b.value)}
+                for b in s.removed_boundaries
+            ],
+            "added_boundaries": [
+                {"node": int(b.node),
+                 "dofs": [int(b.dofs[0]), int(b.dofs[1])],
+                 "value": float(b.value)}
+                for b in s.added_boundaries
+            ],
+            "has_unloads": bool(s.unloads),
+            "has_gravity": s.gravity is not None or bool(s.self_weights),
+            "has_temperature": (
+                s.uniform_temperature is not None
+                or bool(s.element_temperatures)
+                or bool(s.temp_profiles)
+            ),
+            "has_prestress": (
+                bool(s.prestress) or bool(s.tensions) or bool(s.unstrained)
+                or bool(s.prestress_release) or bool(s.prestress_reactivate)
+            ),
+            "has_time": (
+                float(s.creep_dphi or 0.0) != 0.0
+                or float(s.time or 0.0) != 0.0
+                or bool(s.ce_constants)
+            ),
+        })
+    return out
 
 
 def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
@@ -722,6 +782,7 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "stage_count": len(model.stages),
         "lifecycle_stage_ids": lifecycle_stage_ids,
     }
+    stages_out = _collect_stages(model)
 
     canonical = {
         "bridge": {"name": model.title, "type": "BEAM3D"},
@@ -737,6 +798,7 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "nodal_masses": nodal_masses,
         "tendons": tendons_out,
         "prestress_context": prestress_context,
+        "stages": stages_out,
         "loads": {
             "gravity": None,
             "cloads": cloads,

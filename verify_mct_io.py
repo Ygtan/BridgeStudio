@@ -134,12 +134,15 @@ def main() -> int:
 
     n_load = sum(1 for ln in lines
                  if ln and ln[0].isdigit() and ln.count(",") == 7 and ", 0, 0, 0, " in ln)
-    uniq = {(ld.node, ld.dof) for s in m3.stages for ld in s.loads}
-    check("节点力逐条写出（旧实现在这里一条没写）", n_load == len(uniq),
-          f"{n_load} 条 vs 模型 {len(uniq)} 个独立自由度")
+    total_stage_loads = sum(len(s.loads) for s in m3.stages)
+    check("阶段节点力逐条写出（按 *STAGE 增量组，不丢荷载）",
+          n_load == total_stage_loads and "*STAGE" in lines,
+          f"{n_load} 条 vs 模型 {total_stage_loads} 条阶段节点力")
     check("有 *STLDCASE 与 *USE-STLD（否则 CONLOAD 在 MIDAS 里不生效）",
           "*STLDCASE" in lines and any(ln.startswith("*USE-STLD") for ln in lines))
-    check("工况名一致", any(ln.startswith("*USE-STLD, DL") for ln in lines))
+    check("阶段荷载工况与 *CONLOAD 组名一致",
+          any(ln.startswith("*USE-STLD, S1_L") for ln in lines)
+          and any(ln.startswith("S1_L, CS,") for ln in lines))
     check("默认不写 *SELFWEIGHT（否则与节点力双计）", "*SELFWEIGHT" not in txt)
     check("并明确告知不写自重的原因",
           any("双计" in w for w in warns), str([w for w in warns if "双计" in w])[:50])
@@ -214,20 +217,29 @@ def main() -> int:
 
     def loadset(loads):
         return {(ld.node, ld.dof): ld.value for ld in loads}
-    la = loadset(n3.loads)
-    acc: dict[tuple[int, int], float] = {}
-    for s in m3.stages:
-        for ld in s.loads:
-            acc[(ld.node, ld.dof)] = acc.get((ld.node, ld.dof), 0.0) + ld.value
-    check("节点力逐自由度相同（阶段荷载已求和）",
-          set(la) == set(acc) and all(near(la[k], acc[k], 1e-9) for k in acc),
-          f"{len(la)} 个自由度，竖向合力 "
-          f"{sum(v for (n, d), v in la.items() if d == 3) / 1e3:,.1f} kN")
-    check("MCT 没有施工阶段，导入后补了一个「全激活」阶段",
-          len(n3.stages) == 1 and len(n3.stages[0].activate) == len(n3.elements),
+    lm_src = [loadset(s.loads) for s in m3.stages]
+    lm_dst = [loadset(s.loads) for s in n3.stages]
+    check("各阶段节点力逐自由度相同（保留 *STAGE 增量序列）",
+          len(lm_src) == len(lm_dst) and all(
+              set(a) == set(b) and all(near(a[k], b[k], 1e-9) for k in a)
+              for a, b in zip(lm_src, lm_dst)),
+          f"{len(lm_dst)} 个阶段，节点力条数 {[len(x) for x in lm_dst]}")
+
+    def active_after(stages):
+        cur: set[int] = set()
+        out: list[list[int]] = []
+        for s in stages:
+            cur = (cur | set(s.activate)) - set(s.deactivate)
+            out.append(sorted(cur))
+        return out
+
+    check("MCT *STAGE 回读保持 3 个施工阶段与逐阶段激活集合",
+          len(n3.stages) == 3
+          and active_after(n3.stages) == active_after(m3.stages),
           f"{len(n3.stages)} 个阶段")
-    check("补阶段这件事写进了 notes 而不是悄悄做",
-          any("全激活" in x for x in imp.notes), str(imp.notes)[:60])
+    check("阶段通过 *STAGE 回读并写入 notes，不再合并为静态单工况",
+          any("*STAGE" in x and "3 个阶段" in x for x in imp.notes)
+          and not n3.loads, str(imp.notes)[:80])
 
     # ============================================================ [3] 成桥态累加
     print("\n[3] 成桥态必须逐阶段累加（旧实现只取最后一个阶段）")
