@@ -204,44 +204,62 @@ def rigid_dof_flags(code: int | str) -> tuple[bool, ...]:
 
 
 def elastic_link_to_fem(links: Iterable, *, next_elem_id: int = 1,
-                        next_ce_id: int = 1, unit_scale: float = 1.0) -> LinkTransfer:
+                        next_ce_id: int = 1, unit_scale: float = 1.0,
+                        rot_unit_scale: float | None = None) -> LinkTransfer:
     """把 Midas ``/db/ELNK`` 定义转成 3D SPRING + 主从 CE。
 
-    ``stiffness`` 按 [SDx,SDy,SDz,SRx,SRy,SRz] 顺序；``unit_scale``
-    把 Midas 数值乘以该系数换算成 FEM 单位（N/m、N·m/rad）。
+    ``stiffness`` 按 [SDx,SDy,SDz,SRx,SRy,SRz] 顺序；``unit_scale`` 是平动
+    刚度换算系数，``rot_unit_scale`` 是转动刚度换算系数（缺省沿用
+    ``unit_scale`` 以兼容旧调用）。MCT 导入时平动乘 ``force/length``、转动乘
+    ``force×length``，不能共用一个系数。
 
     * ``kind="GEN"``：刚度>0 的自由度生成 SPRING，``rigid=True`` 的自由度
       生成 ``u_i − u_j = 0`` 的 CE；
+    * ``kind="RIGID"``：六自由度全部生成 ``u_i − u_j = 0`` 的 CE（不得同时
+      给非零刚度）；
     * ``kind="TENS"/"COMP"``：只受拉/只受压是几何非线性，线性 SPRING
       无法等价表达 → 显式拒绝，不静默按 GEN 处理；
     * ``angle != 0``：FEM SPRING 只作用于全局自由度，非零连接角需坐标
       转换 → 显式拒绝，不静默忽略。
     """
+    unit_scale = float(unit_scale)
+    rot_scale = unit_scale if rot_unit_scale is None else float(rot_unit_scale)
     if not isfinite(unit_scale) or unit_scale <= 0.0:
         raise ValueError("unit_scale 必须是正的有限数")
+    if not isfinite(rot_scale) or rot_scale <= 0.0:
+        raise ValueError("rot_unit_scale 必须是正的有限数")
     springs: list[FEMSpring] = []
     ces: list[FEMConstraint] = []
     skipped: list[str] = []
     eid, cid = int(next_elem_id), int(next_ce_id)
     for idx, ln in enumerate(links, start=1):
         kind = str(getattr(ln, "link", "GEN")).upper()
-        if kind != "GEN":
+        if kind in ("TENS", "COMP"):
             raise ValueError(
                 f"ELNK #{idx} 的 link={kind} 是只受拉/受压非线性连接，"
                 "线性 SPRING 不能等价表达，拒绝静默转换")
+        if kind not in ("GEN", "RIGID"):
+            raise ValueError(f"ELNK #{idx} 的 link={kind} 不受支持（仅 GEN/RIGID）")
         angle = float(getattr(ln, "angle", 0.0))
         if abs(angle) > 1e-12:
             raise ValueError(
                 f"ELNK #{idx} 的 angle={angle} 非零，FEM SPRING 只支持全局自由度")
-        stiffness = list(getattr(ln, "stiffness", []))
-        rigid = list(getattr(ln, "rigid", []))
+        stiffness = list(getattr(
+            ln, "stiffness", [0.0] * _NDOF if kind == "RIGID" else []))
         _check_lengths(stiffness, "ELNK stiffness")
-        _check_lengths(rigid, "ELNK rigid")
+        if kind == "RIGID":
+            if any(abs(float(k)) > 1e-12 for k in stiffness):
+                raise ValueError(f"ELNK #{idx} link=RIGID 不能同时给非零刚度")
+            rigid = [True] * _NDOF
+        else:
+            rigid = list(getattr(ln, "rigid", []))
+            _check_lengths(rigid, "ELNK rigid")
         ni, nj = int(ln.node_i), int(ln.node_j)
         if ni == nj:
             raise ValueError(f"ELNK #{idx} 两端节点不能相同")
         for dof0 in range(_NDOF):
-            k = float(stiffness[dof0]) * unit_scale
+            scale = unit_scale if dof0 < 3 else rot_scale
+            k = float(stiffness[dof0]) * scale
             is_rigid = bool(rigid[dof0])
             if not isfinite(k) or k < 0.0:
                 raise ValueError(

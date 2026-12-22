@@ -40,6 +40,7 @@
     约束   "111100" → 自由度 1..4 的闭区间
     刚接   *RIGIDLINK → *CE 主从刚体约束（含 θ×r 力臂，见 rigid_link_equations）
     释放   *FRAME-RLS → *RELEASE（局部 N/VY/VZ/T/MY/MZ 全释放）
+    弹性   *ELASTICLINK GEN/RIGID → SPRING / 等自由度 *CE（单位换算分平动/转动）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -97,6 +98,8 @@ _BENIGN = {
     "RIGIDLINK",
     # FRAME-RLS 由 _parse_frame_releases 消费（→ *RELEASE，仅 BEAM 全释放）。
     "FRAME-RLS",
+    # ELASTICLINK 由 _parse_elasticlinks 消费（→ SPRING / 刚性 CE）。
+    "ELASTICLINK",
     # BEAMLOAD 由 _parse_loads 消费（→ ElemLoad3D → 折算成等效节点力）。
     # 之前从 _LOSSY 移出后忘了登记在这里，导致 losses 里出现
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
@@ -113,7 +116,6 @@ _LOSSY = {
     "MVLOAD": "移动荷载（车道）未还原：本程序的车道需按 LANE_3D 重建",
     "PRESTRESS": "预应力钢束未还原",
     "TDN-PROFILE": "钢束形状未还原",
-    "ELASTICLINK": "弹性连接未还原（本程序只有刚性约束与节点弹性支承）",
     "NODALELASTIC": "节点弹性支承未还原",
     "SPRING": "弹簧单元未还原",
     "TEMP": "温度荷载未还原",
@@ -1160,6 +1162,176 @@ def _parse_frame_releases(
     return releases, notes, errors
 
 
+def _parse_elasticlinks(
+    secs: list[_Sec],
+    nodes: list[Node3D],
+    elements: list[Element3D],
+    etypes: list[ElemTypeDef3D],
+    force_to_n: float,
+    len_to_m: float,
+    *,
+    next_elem_id: int = 1,
+    next_ce_id: int = 1,
+) -> tuple[Any, list[str], list[str]]:
+    """``*ELASTICLINK`` GEN/RIGID → FEM 3D ``SPRING`` / 等自由度 ``*CE``。
+
+    同时兼容 Midas 真实导出带 ``iLINK`` 前缀的格式与旧文档省略 ``iLINK`` 的
+    格式。真实 GEN 行::
+
+        iLINK, N1, N2, GEN, ANGLE, R_SDx..R_SRz, SDx..SRz, bSHEAR, DRy, DRz, GROUP
+
+    平动刚度按 ``force/length``、转动刚度按 ``force×length`` 换算到 N/m、
+    N·m/rad。GEN 的 ``R_SD*=YES`` 按等自由度 CE，非零刚度按 SPRING；RIGID
+    六自由度全部 CE。TENS/COMP 只受拉/受压非线性、非零连接角、``bSHEAR=YES``
+    或未声明 bSHEAR 的非零剪切位置均显式拒绝，不静默退化。
+    """
+    from types import SimpleNamespace
+    from midas_link_transfer import LinkTransfer, elastic_link_to_fem
+
+    node_ids = {int(n.id) for n in nodes}
+    springs: list[Any] = []
+    ces: list[Any] = []
+    skipped: list[str] = []
+    notes: list[str] = []
+    errors: list[str] = []
+    eid, cid = int(next_elem_id), int(next_ce_id)
+    n_records = 0
+
+    def _is_bool_token(tok: str) -> bool:
+        return str(tok).strip().upper() in (
+            "YES", "NO", "Y", "N", "TRUE", "FALSE", "1", "0")
+
+    def _yesno(tok: str, label: str) -> bool:
+        s = str(tok).strip().upper()
+        if s in ("YES", "Y", "TRUE", "1"):
+            return True
+        if s in ("NO", "N", "FALSE", "0"):
+            return False
+        raise ValueError(f"{label} 需要 YES/NO 或 1/0: {tok!r}")
+
+    def _num(tok: str, label: str) -> float:
+        try:
+            v = float(tok)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} 数值非法: {tok!r}") from exc
+        if not math.isfinite(v):
+            raise ValueError(f"{label} 数值必须有限: {tok!r}")
+        return v
+
+    for sec in secs:
+        if sec.name != "ELASTICLINK":
+            continue
+        for ln in sec.lines:
+            n_records += 1
+            label = f"*ELASTICLINK #{n_records}"
+            try:
+                p = [x.strip() for x in ln.split(",")]
+                if len(p) < 5:
+                    raise ValueError(f"{label} 行字段不足: {ln}")
+                # 真实 Midas 导出 : iLINK, iNODE1, iNODE2, LINK, ANGLE, ...
+                # 旧参考写法省略 iLINK : iNODE1, iNODE2, LINK, ANGLE, ...
+                if len(p) > 3 and p[3].upper() in ("GEN", "RIGID", "TENS", "COMP"):
+                    ni, nj = int(p[1]), int(p[2])
+                    kind, angle_idx, tail = p[3].upper(), 4, p[5:]
+                else:
+                    ni, nj = int(p[0]), int(p[1])
+                    kind, angle_idx, tail = p[2].upper(), 3, p[4:]
+                if kind not in ("GEN", "RIGID", "TENS", "COMP"):
+                    raise ValueError(f"{label} LINK 类型不支持: {kind}")
+                if ni not in node_ids or nj not in node_ids:
+                    raise ValueError(
+                        f"{label} 引用了不存在的节点 {ni}/{nj}")
+                if angle_idx >= len(p):
+                    raise ValueError(f"{label} 缺少 ANGLE")
+                angle = _num(p[angle_idx], f"{label} ANGLE")
+                if abs(angle) > 1e-12:
+                    raise ValueError(
+                        f"{label} ANGLE={angle:g} 非零，FEM SPRING/CE 只支持"
+                        "全局自由度，拒绝静默忽略连接角")
+                if kind in ("TENS", "COMP"):
+                    raise ValueError(
+                        f"{label} LINK={kind} 是只受拉/受压非线性连接，"
+                        "线性 SPRING/CE 不能等价表达，拒绝静默转换")
+
+                if kind == "GEN":
+                    has_rigid_flags = (
+                        len(tail) >= 14
+                        and all(_is_bool_token(t) for t in tail[:6]))
+                    if has_rigid_flags:
+                        rigid = [_yesno(t, f"{label} R_SD") for t in tail[:6]]
+                        val_tokens, rest = tail[6:12], tail[12:]
+                    else:
+                        rigid = [False] * 6
+                        val_tokens, rest = tail[:6], tail[6:]
+                    if len(val_tokens) < 6:
+                        raise ValueError(
+                            f"{label} GEN 需要 6 个刚度 SDx..SRz，实际 "
+                            f"{len(val_tokens)} 个")
+                    stiffness = [
+                        _num(t, f"{label} 刚度[{i}]") for i, t in enumerate(val_tokens)
+                    ]
+                    explicit_bshear = bool(rest and _is_bool_token(rest[0]))
+                    bshear = (_yesno(rest[0], f"{label} bSHEAR")
+                              if explicit_bshear else False)
+                    dr_tokens = rest[1:3] if explicit_bshear else rest[:2]
+                    dr_vals = [
+                        _num(t, f"{label} DR") for t in dr_tokens if t.strip()
+                    ]
+                    if bshear:
+                        raise ValueError(
+                            f"{label} bSHEAR=YES 的剪切弹簧位置耦合未支持，"
+                            "拒绝静默忽略 DRy/DRz")
+                    if not explicit_bshear and any(abs(v) > 1e-12 for v in dr_vals):
+                        raise ValueError(
+                            f"{label} 含非零剪切位置 DRy/DRz 但无 bSHEAR 标志，"
+                            "拒绝静默忽略")
+                    obj = SimpleNamespace(
+                        node_i=ni, node_j=nj, link="GEN", angle=angle,
+                        stiffness=stiffness, rigid=rigid)
+                else:  # RIGID
+                    explicit_bshear = bool(tail and _is_bool_token(tail[0]))
+                    bshear = (_yesno(tail[0], f"{label} bSHEAR")
+                              if explicit_bshear else False)
+                    dr_tokens = tail[1:3] if explicit_bshear else tail[:2]
+                    dr_vals = [
+                        _num(t, f"{label} DR") for t in dr_tokens if t.strip()
+                    ]
+                    if bshear:
+                        raise ValueError(
+                            f"{label} bSHEAR=YES 的剪切弹簧位置耦合未支持，"
+                            "拒绝静默忽略 DRy/DRz")
+                    if not explicit_bshear and any(abs(v) > 1e-12 for v in dr_vals):
+                        raise ValueError(
+                            f"{label} 含非零剪切位置 DRy/DRz 但无 bSHEAR 标志，"
+                            "拒绝静默忽略")
+                    obj = SimpleNamespace(
+                        node_i=ni, node_j=nj, link="RIGID", angle=angle,
+                        stiffness=[0.0] * 6, rigid=[True] * 6)
+
+                tr = elastic_link_to_fem(
+                    [obj], next_elem_id=eid, next_ce_id=cid,
+                    unit_scale=force_to_n / len_to_m,
+                    rot_unit_scale=force_to_n * len_to_m)
+                springs.extend(tr.springs)
+                ces.extend(tr.constraints)
+                skipped.extend(tr.skipped)
+                eid += len(tr.springs)
+                cid += len(tr.constraints)
+            except (TypeError, ValueError) as exc:
+                msg = str(exc)
+                errors.append(msg if msg.startswith("*ELASTICLINK") else f"{label}: {msg}")
+
+    if springs or ces:
+        notes.append(
+            f"*ELASTICLINK：{n_records} 条定义已转换为 {len(springs)} 个 SPRING"
+            f" 与 {len(ces)} 条 *CE（GEN/RIGID；平动/转动单位分开换算）。")
+    if skipped:
+        notes.append(
+            f"*ELASTICLINK：{len(skipped)} 个未设刚度/刚性的自由度按自由处理"
+            f"（{skipped[0]}{'…' if len(skipped) > 1 else ''}）。")
+    return LinkTransfer(tuple(springs), tuple(ces), tuple(skipped)), notes, errors
+
+
 def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
                  ) -> tuple[list[NodalLoad3D], list[ElemLoad3D],
                             tuple[float, float, float] | None,
@@ -1516,6 +1688,10 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
 
     ets, els, e_wire = _wire_types(nodes, rows, reals, mats)
     releases, notes_rls, e_rls = _parse_frame_releases(secs, els, ets)
+    el_transfer, notes_el, e_el = _parse_elasticlinks(
+        secs, nodes, els, ets, force_to_n, len_to_m,
+        next_elem_id=max((int(e.id) for e in els), default=0) + 1,
+        next_ce_id=max((int(c.id) for c in rl_transfer.constraints), default=0) + 1)
     reals, w_apply = _apply_g(reals, ets, mats, poisson)
 
     bad_sec = sorted({t.real for t in ets
@@ -1536,8 +1712,8 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             losses.append(f"*{name}：{msg}")
 
     errors = (list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
-              + list(e_psc) + list(e_rl) + list(e_rls))
-    notes: list[str] = list(notes_rl) + list(notes_rls)
+              + list(e_psc) + list(e_rl) + list(e_rls) + list(e_el))
+    notes: list[str] = list(notes_rl) + list(notes_rls) + list(notes_el)
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
                      f"（长度 ×{len_to_m:g}、力 ×{force_to_n:g}）")
@@ -1556,8 +1732,19 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 elements=els, boundaries=bounds, releases=releases, loads=loads,
                 elem_loads=elem_loads,
                 gravity=self_grav if self_grav is not None else (0.0, 0.0, 0.0))
-            if rl_transfer.constraints:
-                model = rl_transfer.apply(model)
+            from midas_link_transfer import combine
+            tr_all = combine(rl_transfer, el_transfer)
+            if tr_all.springs or tr_all.constraints:
+                spring_etype = 91
+                if tr_all.springs:
+                    spring_etype = max((int(t.id) for t in model.etypes), default=0) + 1
+                    mat_id = min((int(m.id) for m in model.materials), default=1)
+                    real_id = min((int(r.id) for r in model.reals), default=1)
+                    model = model.model_copy(update={
+                        "etypes": list(model.etypes) + [ElemTypeDef3D(
+                            id=spring_etype, kind="SPRING",
+                            mat=mat_id, real=real_id)]})
+                model = tr_all.apply(model, spring_etype=spring_etype)
         except Exception as exc:                        # noqa: BLE001
             # pydantic 的校验失败（梁缺 J、索缺 IW…）也当错误返回，不往外抛
             return MctImport(

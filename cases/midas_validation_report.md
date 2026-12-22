@@ -3455,3 +3455,39 @@ MCT 中 `*FRAME-RLS` 每组两行：第一行 `ELEM_LIST, FLAG-i, Fxi..Mzi`，�
 边界：仅支持 Midas 的全释放旗标；非零部分刚接/半刚接数值显式拒绝；MCT 导入
 不回写为 `*FRAME-RLS`；BEAM7、非线性/稳定路径释放与 Midas 本体 3D `*FRAME-RLS`
 逐值复跑仍留后续。
+
+## 73. Midas MCT `*ELASTICLINK` GEN/RIGID 进入 SPRING / 等自由度 CE（2026-12-22）
+
+MCT 真实导出（例如 `suspension_demo.mct`）的 `*ELASTICLINK` GEN 行含首列
+`iLINK`、两节点、类型、`ANGLE`、六个 `R_SD` 旗标（YES/NO）、六个刚度
+`SDx..SRz`、`bSHEAR`、`DRy/DRz` 与 `GROUP`；旧文档格式省略首列 `iLINK`。
+`mct_io._parse_elasticlinks()` 同时兼容两种写法，GEN 的非零刚度生成 FEM
+`SPRING`、`R_SD*=YES` 生成等自由度 `*CE`；`Link=RIGID` 生成六自由度全等
+`*CE`。
+
+单位不能共用一个系数：平动 `SDx/SDy/SDz` 是 force/length，换算系数
+`force_to_n/len_to_m`；转动 `SRx/SRy/SRz` 是 force×length/rad，系数
+`force_to_n×len_to_m`。例如 `KN, MM` 中 `SDx=2000 kN/mm` 得 `2e9 N/m`，
+`SRx=3e9 kN·mm` 得 `3e9 N·m/rad`。
+
+`TENS/COMP` 只受拉/受压非线性连接、非零 `ANGLE`、`bSHEAR=YES`、未声明
+`bSHEAR` 的非零 `DRy/DRz`、负刚度或未知节点均显式进入 errors，不会静默
+按 GEN 线性弹簧或忽略方向/偏心。`*ELASTICLINK` 已从未知段移入已消费段。
+
+验证：
+
+* 新增 `cases/verify_mct_elasticlink.py` 本机 **9/9** / 无内核 **6/6**：
+  真实 21 字段 GEN 解析为 SDx/SRx 两个 SPRING、`KN,MM` 与 `N,M` 物理刚度一致、
+  RIGID 六自由度 CE、GEN `R_SDx=YES` 单自由度 CE、TENS/COMP/角度/负刚度/
+  bSHEAR/未知节点负例与无连接零污染。
+* 真实 FEM-Eigen 3D：TRUSS（EA/L=2e9 N/m）与 GEN 轴簧（k=2e9 N/m）并联，
+  `P=1000 N` 时 `u=2.5e-7 m` 命中 `P/(EA/L+k)`；RIGID ELNK 悬臂
+  `P=-1000 N` 时主节点位移 `-0.0166667 m` 命中 `-PL³/(3EI)`，主从节点 6 DOF
+  位移全部一致（罚函数 CE 误差在 1e-5 相对容差内）。
+* 本机 `suspension_demo.mct` 的 `*ELASTICLINK` 段：4 条 GEN 定义解析为
+  10 个 SPRING、14 个未设刚度自由 DOF，`*ELASTICLINK` 不再列 losses；该
+  归档文件另有缺失材料/截面，仍按既有 errors 拒绝整模型，未据此声称全模型可算。
+
+边界：仅 GEN/RIGID 的全局自由度线性弹簧/等自由度刚接；不覆盖 TENS/COMP
+非线性、非零 ANGLE、bSHEAR=YES 剪切位置耦合、`/db` 与 MCT 回写或 Midas
+本体逐值复跑。

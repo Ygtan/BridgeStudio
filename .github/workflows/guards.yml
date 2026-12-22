@@ -254,6 +254,9 @@ jobs:
       - name: 8dga/9 Midas MCT *FRAME-RLS 梁端释放导入守卫（无内核时 SKIP 真跑）
         run: python cases/verify_mct_frame_release.py
 
+      - name: 8dgb/9 Midas MCT *ELASTICLINK GEN/RIGID 弹簧与刚接守卫（无内核时 SKIP 真跑）
+        run: python cases/verify_mct_elasticlink.py
+
       - name: 8dh/9 阶段预应力 PROFILE/生命周期/STAGEEVOL 联动、ACTIVE=0 审计与非线性守卫（2D/3D；无内核时 SKIP 真跑）
         run: python cases/verify_stage_prestress_lifecycle.py
 

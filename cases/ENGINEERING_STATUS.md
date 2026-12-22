@@ -7188,3 +7188,36 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仅支持 MCT 全释放旗标；非零部分刚接/半刚接显式拒绝；不回写 MCT
      `*FRAME-RLS`；BEAM7、非线性/稳定路径释放与 Midas 本体 3D `*FRAME-RLS`
      逐值复跑仍留后续。
+
+177. **【阶段 2 第九十九批：Midas MCT `*ELASTICLINK` GEN/RIGID 导入闭环（2026-12-22）】**
+
+     第 97/98 批补齐 `*RIGIDLINK` 与 `*FRAME-RLS` 后，连接链的剩余缺口是 MCT
+     `*ELASTICLINK`：此前只列 losses；且 `elastic_link_to_fem()` 只处理 GEN，
+     一个 ``unit_scale`` 同时缩放平动/转动，未体现 `force/length` 与
+     `force×length` 的量纲差。G02 中的 ELNK 刚度仍未在 Midas 本体逐值复跑，
+     但 FEM 侧可先把 MCT 导入主线补齐。
+
+     `midas_link_transfer.py`：`elastic_link_to_fem()` 支持 `kind=RIGID`（六
+     自由度等值 CE，禁止同时给非零刚度），新增 `rot_unit_scale` 让平动与转动
+     刚度分别换算，缺省沿用 `unit_scale` 保持旧调用兼容；TENS/COMP 非线性仍
+     显式拒绝。`mct_io.py` 新增 `_parse_elasticlinks()`：同时兼容真实 Midas
+     导出（首列 iLINK + 六个 R_SD 旗标 + SDx..SRz + bSHEAR/DR/GROUP）与旧
+     省略 iLINK 的格式；GEN 非零刚度→SPRING、R_SD*=YES→等值 CE，RIGID→6 条
+     等值 CE；平动乘 `force/length`、转动乘 `force×length`。TENS/COMP、非零
+     ANGLE、bSHEAR=YES、未声明 bSHEAR 的非零 DRy/DRz、负刚度或未知节点均
+     进入 errors。`*ELASTICLINK` 从 `_LOSSY` 移入 `_BENIGN`；模型构建时自动
+     分配独立 SPRING 类型/单元号并与 `*RIGIDLINK` CE 合并后应用。
+
+     验证：新增 `cases/verify_mct_elasticlink.py` 本机 **9/9** / 无内核 **6/6**：
+     N,M 与 KN,MM 平动/转动刚度均换算为 `2e9 N/m`、`3e9 N·m/rad`；GEN
+     R_SDx=YES 单自由度 CE；RIGID 6 条 CE；负例与零污染。真实 FEM 3D：
+     TRUSS(EA/L=2e9)+GEN 轴簧(2e9) 并联，P=1000 N 得 u=2.5e-7 m 命中闭式解；
+     RIGID ELNK 悬臂 P=-1000 N 得 -0.0166667 m 命中 -PL³/(3EI)，主从 6 DOF
+     位移一致。本机 `suspension_demo.mct` 的 4 条 ELASTICLINK 解析为 10 个
+     SPRING、14 个自由 DOF 且不再列 losses（该归档另缺材料/截面，整模型仍按
+     既有 errors 拒绝）。既有 `verify_mct_io.py` **91/91**、`verify_midas_links_3d.py`
+     **35/35**、`verify_midas_feature_gap.py` **60/60**、能力矩阵 **435/435**、
+     模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+     边界：仅 GEN/RIGID 全局自由度线性弹簧/等值刚接；不覆盖 TENS/COMP 非线性、
+     非零 ANGLE、bSHEAR=YES 剪切位置耦合、MCT 回写或 Midas 本体逐值复跑。

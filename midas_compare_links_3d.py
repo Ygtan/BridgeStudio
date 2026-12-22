@@ -4,7 +4,8 @@
 
 Midas 独有连接用 FEM-Eigen 3D 已有能力对标：
 
-* ``ELNK`` 刚度 → ``SPRING`` 离散单元（``SK=`` / ``SD=``）；
+* ``ELNK`` GEN 刚度 → ``SPRING`` 离散单元（``SK=`` / ``SD=``），Link=RIGID →
+  六自由度等值 ``*CE``；
 * ``RIGD`` 主从 → ``*CE`` 约束方程（罚函数）；同时约束平动/转动时按节点
   坐标加入主节点转角力臂 ``θ×r``，仅约束单一平动分量时退化为等自由度；
 * ``OFFS`` 刚域 → 含转动耦合的刚体 ``*CE``。
@@ -298,6 +299,7 @@ def main() -> int:
         "mapping": {
             "ELNK": "stiffness[dof]>0 → Element3D(kind=SPRING, SK=, SD=dof+1)",
             "ELNK_rigid": "rigid[dof] → *CE u_i-u_j=0",
+            "ELNK_RIGID": "Link=RIGID → 6 条 u_i-u_j=0 CE",
             "RIGD": "六位编码 → *CE；平动按 u_s=u_m+θ×r 耦合，转动 θ_s=θ_m",
             "OFFS": "刚体 CE（含 ω×r 平动耦合）",
             "unit": "FEM 权威：平动 N/m、转动 N·m/rad；需显式 unit_scale",
