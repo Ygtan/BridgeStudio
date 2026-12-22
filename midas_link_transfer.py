@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import Iterable, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 DOF_NAMES = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 """FEM 3D 自由度序（与 Midas RIGD 六位编码位序一致）。"""
@@ -61,6 +61,7 @@ class FEMConstraint:
     id: int
     constant: float
     terms: tuple[tuple[int, int, float], ...]   # (node, dof1..6, coef)
+    source: dict[str, Any] | None = None        # 来源元数据（如 MCT *RIGIDLINK），不写文件
 
     def __post_init__(self) -> None:
         if not self.terms:
@@ -154,6 +155,7 @@ class LinkTransfer:
                 constant=ce.constant,
                 terms=[ConstraintEquationTerm3D(node=n, dof=d, coef=c)
                        for n, d, c in ce.terms],
+                source=dict(ce.source) if ce.source else None,
             )
             for ce in self.constraints
         )
@@ -309,6 +311,7 @@ def rigid_link_equations(
     node_coords: Mapping[int, tuple[float, float, float]] | None = None,
     next_ce_id: int = 1,
     label: str = "RIGIDLINK",
+    source: Mapping[str, Any] | None = None,
 ) -> tuple[FEMConstraint, ...]:
     """Midas 刚性主从约束 → FEM 3D 罚函数 CE。
 
@@ -349,6 +352,7 @@ def rigid_link_equations(
     xyz_m = _node_xyz(m, node_coords, label)
     ces: list[FEMConstraint] = []
     cid = int(next_ce_id)
+    meta = dict(source) if source is not None else None
     for slave in ss:
         xyz_s = _node_xyz(slave, node_coords, label)
         if xyz_m is not None and xyz_s is not None:
@@ -378,8 +382,9 @@ def rigid_link_equations(
                     terms.append((m, 5, rx))
             else:               # RX / RY / RZ
                 terms = [(slave, dof0 + 1, 1.0), (m, dof0 + 1, -1.0)]
-            ces.append(FEMConstraint(id=cid, constant=0.0,
-                                     terms=tuple(terms)))
+            ces.append(FEMConstraint(
+                id=cid, constant=0.0, terms=tuple(terms),
+                source=dict(meta) if meta is not None else None))
             cid += 1
     return tuple(ces)
 

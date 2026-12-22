@@ -38,7 +38,8 @@
     惯矩   Iyy→IY       Izz→IZ        Ixx→J        （按「绕哪根轴」，同名）
     材料   ELAST→E      POISN→G=E/2(1+ν)            DEN/g→dens
     约束   "111100" → 自由度 1..4 的闭区间
-    刚接   *RIGIDLINK → *CE 主从刚体约束（含 θ×r 力臂，见 rigid_link_equations）
+    刚接   *RIGIDLINK ↔ *CE 主从刚体约束（含 θ×r 力臂；导入保留仅内存
+           来源元数据，导出校验 CE/坐标仍一致后回写 *RIGIDLINK）
     释放   *FRAME-RLS → *RELEASE（局部 N/VY/VZ/T/MY/MZ 全释放）
     弹性   *ELASTICLINK GEN/RIGID → SPRING / 等自由度 *CE（单位换算分平动/转动）
     弹簧   *SPRING LINEAR → *BOUNDARY K= 接地弹性支承（分平动/转动单位）
@@ -1249,6 +1250,33 @@ def write_mct_from_canonical(canonical: dict[str, Any],
         for node, code in zero_constraint_lines:
             A(f"{node}, {code}, ")
 
+    rigid_rows: list[tuple[int, str, list[int], str]] = []
+    from midas_link_transfer import rigid_dof_flags
+    for idx, rl in enumerate(canonical.get("rigid_links") or [], start=1):
+        try:
+            master = int(rl["master"])
+            raw_dof = str(rl["dof"]).replace(" ", "")
+            flags = rigid_dof_flags(raw_dof)
+            dof = "".join("1" if f else "0" for f in flags)
+            slaves = [int(s) for s in rl["slaves"]]
+            group = str(rl.get("group") or "").strip()
+            if master <= 0 or master not in node_ids or not slaves:
+                raise ValueError("主/从节点非法")
+            if len(set(slaves)) != len(slaves) or master in slaves:
+                raise ValueError("从节点重复或与主节点相同")
+            if any(s <= 0 or s not in node_ids for s in slaves):
+                raise ValueError("从节点不存在")
+        except (KeyError, TypeError, ValueError) as exc:
+            warns.append(
+                f"*RIGIDLINK 条目 #{idx} 格式非法，未导出：{rl!r}（{exc}）")
+            continue
+        rigid_rows.append((master, dof, slaves, group))
+    if rigid_rows:
+        A("*RIGIDLINK")
+        A("; M-NODE, DOF, S-NODE LIST, GROUP")
+        for master, dof, slaves, group in rigid_rows:
+            A(f"{master}, {dof}, {_mct_elem_ranges(slaves)}, {group}")
+
     spring_by_node: dict[int, list[float]] = {}
     for sp in canonical.get("spring_boundaries", []):
         try:
@@ -2414,10 +2442,16 @@ def _parse_rigidlinks(
     直接是米制系数；平动列同时写入 Midas 的刚体转角耦合项，而非把分离
     节点错误地退化成 ``u_s=u_m``。
 
+    每条生成的 CE 附带 Python-only ``source`` 元数据（主节点/DOF/从节点/
+    组名），供 MCT 导出校验 CE 与坐标仍一致后回写 ``*RIGIDLINK``；元数据
+    不写 ``.dat``、不进 JSON，也不会让任意 CE/刚域被误判为刚接。
+
     返回 ``(LinkTransfer, notes, errors)``；结构数据非法进 ``errors``，
     由 ``read_mct_text`` 保持「不抛异常、失败给中文清单」的契约。
     """
-    from midas_link_transfer import LinkTransfer, rigid_link_equations
+    from midas_link_transfer import (
+        LinkTransfer, rigid_dof_flags, rigid_link_equations,
+    )
 
     coords = {int(n.id): (float(n.x), float(n.y), float(n.z)) for n in nodes}
     ces: list[Any] = []
@@ -2439,11 +2473,24 @@ def _parse_rigidlinks(
                 errors.append(
                     f"*RIGIDLINK #{idx} 主节点必须是整数: {parts[0]!r}")
                 continue
+            master = int(parts[0])
+            raw_dof = parts[1].replace(" ", "")
+            group = parts[3].strip() if len(parts) > 3 else ""
             slaves = _expand_nodes(parts[2])
             try:
+                flags = rigid_dof_flags(raw_dof)
+            except ValueError as exc:
+                errors.append(f"*RIGIDLINK #{idx} {exc}")
+                continue
+            dof_norm = "".join("1" if f else "0" for f in flags)
+            try:
                 rows = rigid_link_equations(
-                    int(parts[0]), slaves, parts[1], node_coords=coords,
-                    next_ce_id=cid, label=f"*RIGIDLINK #{idx}")
+                    master, slaves, dof_norm, node_coords=coords,
+                    next_ce_id=cid, label=f"*RIGIDLINK #{idx}",
+                    source={"kind": "mct_rigidlink", "row": idx,
+                            "master": master, "dof": dof_norm,
+                            "slaves": [int(s) for s in slaves],
+                            "group": group})
             except ValueError as exc:
                 errors.append(str(exc))
                 continue

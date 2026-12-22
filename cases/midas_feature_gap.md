@@ -166,6 +166,22 @@ DBNDR、ALOAD），每阶段增量荷载独立成组；单阶段模型保持旧�
 往返。边界：不还原 `*CPOSECT4CS` 组合截面形成、时变/非线性阶段、`*STAGE-CTRL`、
 阶段卸荷/重力/温度/预应力、钝化后再激活或节点重入，不宣称 Midas 本体逐值复跑。
 
+**第 112 批（MCT `*RIGIDLINK` 主从刚体约束导出回写）**：
+`ConstraintEquation3D` 新增仅内存 `source` 元数据（`exclude=True`，不写 `.dat`/不进
+JSON），`mct_io._parse_rigidlinks()` 为每条刚接生成的 `*CE` 记录主节点、规范化六位
+DOF、从节点列表与组名。`export_formats._collect_rigid_links()` 只接受带
+`mct_rigidlink` 来源的 CE，用当前节点坐标经 `rigid_link_equations()` 重算后逐项比对
+系数/常数，一致才输出 `canonical.rigid_links`；改坐标、改/删 CE、来源不一致均拒绝
+回写并告警，`*OFFSET`/`*ELASTICLINK RIGID`/一般 CE 不误判为刚接。
+`write_mct_from_canonical()` 校验 `master/dof/slaves/group` 后写 `*RIGIDLINK`；
+`export_all()`、ANSYS/Abaqus 文件明确不生成刚体主从约束。真实 FEM-Eigen 3D 悬臂+
+1 m 刚臂闭式解 `u=-0.0191667 m`、`ry=0.003 rad`，MCT 往返位移/六分量差 0；修正第 97
+批 KN,MM 夹具 E 量纲为 `200 kN/mm² = 2e11 Pa`。新守卫
+`cases/verify_mct_rigidlink_export.py` 本机 **23/23** / 无内核 **20/20**；第 97 批导入
+守卫 **13/13**、`*OFFSET` **9/9**、`*ELASTICLINK` **9/9** 保持通过。边界：仅 MCT
+导入来源或显式同格式来源元数据、来源仅驻内存（JSON 序列化后丢失）；不回写大转动/
+随动刚臂、`*OFFSET`、`*ELASTICLINK RIGID` 或一般 CE，不宣称 Midas 本体逐值复跑。
+
 ### G08 非线性分析产品化
 
 **§38 已补（2026-12-05，Python 侧口径层）**：`g08_nonlinear.py` 提供
@@ -414,7 +430,7 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 刚性连接 / 主从节点（`*RIGIDLINK`，一主多从） | P（3D 经 `*CE` 罚函数；MCT 导入已接通，Midas 本体未复验） | **第 97 批已补 3D 刚体主从约束与 MCT 导入**：FEM-Eigen/AI 侧 `midas_link_transfer.rigid_link_equations()` 按 Midas 刚体关系 `u_s = u_m + θ×r`、`θ_s = θ_m` 将选中的 DOF 转为罚函数 `*CE`，同时选平动与转动时必须使用按 `*UNIT` 换算后的米制节点坐标（仅选单向平动可退化为等自由度）；`rigid_link_to_fem()` 再批量转换 `/db/RIGD`。`mct_io._parse_rigidlinks()` 解析 `*RIGIDLINK` 的六位 DOF 编码与 `S-NODE LIST`（支持 `1to5`、`7to33`），将其从 losses 移入已消费段，并在模型构建后写入 `ModelSpec3D.ces`；`g11zero.mct` 的平面刚接 `110001`（DX/DY/RZ）生成 96 条 `*CE`、不再报“刚性连接未还原”。同时修复 `model_spec_3d.validate_model_3d()`：`edof>3` 的离散占位节点也按 6 DOF 校验，与内核 `buildDofMap3D()` 同口径。历史背景：`g11zero.mct` 把 32 个节点刚接于节点 6（`*RIGIDLINK` 是当时 12 条 losses 里唯一的结构性项）；早期本程序既不能表达从属节点位移 = 主节点位移 + 角速度×力臂，也没有约束方程通道，本轮由 `*CE` 补齐。新增守卫 `cases/verify_mct_rigidlink.py` 本机 **13/13** / 无内核 **11/11**：覆盖 XY 平面刚接与全 3D 刚接符号、单位换算、非法输入 errors、无刚接零污染，并用真实内核悬臂末端刚臂闭式解验证主节点位移/转角与从节点刚体位移。边界：小位移线性罚函数刚接；MCT 只导入不回写 `*RIGIDLINK`；大转动/随动刚臂另立；Midas API 当前不可用，`g11zero` 未做本体逐值复跑，不宣称 FEM≡Midas。 | Midas API 恢复后补 `g11zero`/自建刚臂模型本体逐值对拍；大转动/随动刚臂另立 |
+| 刚性连接 / 主从节点（`*RIGIDLINK`，一主多从） | P（3D 经 `*CE` 罚函数；MCT 导入/导出往返已接通，Midas 本体未复验） | **第 97 批已补 3D 刚体主从约束与 MCT 导入**：FEM-Eigen/AI 侧 `midas_link_transfer.rigid_link_equations()` 按 Midas 刚体关系 `u_s = u_m + θ×r`、`θ_s = θ_m` 将选中的 DOF 转为罚函数 `*CE`，同时选平动与转动时必须使用按 `*UNIT` 换算后的米制节点坐标（仅选单向平动可退化为等自由度）；`rigid_link_to_fem()` 再批量转换 `/db/RIGD`。`mct_io._parse_rigidlinks()` 解析 `*RIGIDLINK` 的六位 DOF 编码与 `S-NODE LIST`（支持 `1to5`、`7to33`），将其从 losses 移入已消费段，并在模型构建后写入 `ModelSpec3D.ces`；`g11zero.mct` 的平面刚接 `110001`（DX/DY/RZ）生成 96 条 `*CE`、不再报“刚性连接未还原”。同时修复 `model_spec_3d.validate_model_3d()`：`edof>3` 的离散占位节点也按 6 DOF 校验，与内核 `buildDofMap3D()` 同口径。历史背景：`g11zero.mct` 把 32 个节点刚接于节点 6（`*RIGIDLINK` 是当时 12 条 losses 里唯一的结构性项）；早期本程序既不能表达从属节点位移 = 主节点位移 + 角速度×力臂，也没有约束方程通道，本轮由 `*CE` 补齐。新增守卫 `cases/verify_mct_rigidlink.py` 本机 **13/13** / 无内核 **11/11**：覆盖 XY 平面刚接与全 3D 刚接符号、单位换算、非法输入 errors、无刚接零污染，并用真实内核悬臂末端刚臂闭式解验证主节点位移/转角与从节点刚体位移。边界：小位移线性罚函数刚接；MCT 导入→导出来源元数据回写已接通（第 112 批），任意 CE/刚域不误判；大转动/随动刚臂另立；Midas API 当前不可用，`g11zero` 未做本体逐值复跑，不宣称 FEM≡Midas。**第 112 批已补 MCT 导出回写**：`ConstraintEquation3D.source` 仅内存保存 `*RIGIDLINK` 来源（不写 `.dat`/JSON）；`export_formats._collect_rigid_links()` 用当前节点坐标重算 CE 校验一致后输出 `canonical.rigid_links`，`mct_io.write_mct_from_canonical()` 写回 `*RIGIDLINK`；改坐标/改删 CE/非法条目拒写并告警，`*OFFSET`/`*ELASTICLINK RIGID`/一般 CE 不误判；`verify_mct_rigidlink_export.py` 本机 23/23、无内核 20/20（§86），真实 FEM 3D 悬臂+刚臂往返差 0；仍不宣称 Midas 本体逐值复跑 | Midas API 恢复后补 `g11zero`/自建刚臂模型本体逐值对拍；大转动/随动刚臂另立 |
 
 #### G21 梁端释放（`*FRAME-RLS`）
 

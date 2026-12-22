@@ -60,7 +60,8 @@ def _close(a: float, b: float, rel: float = 1e-5, abs_tol: float = 1e-8) -> bool
 def _rigid_mct(*, mm: bool = False, with_rigid: bool = True) -> str:
     """一根 10 m 悬臂梁 + 末端 1 m 刚臂的 MCT；mm=True 用 KN/MM 口径。"""
     if mm:
-        E, A, I, J = 2.0e5, 1.0e4, 1.0e8, 2.0e8
+        # KN, MM：E 单位 kN/mm²，200 kN/mm² = 2e11 Pa（与 N, M 的 2e11 Pa 同材）
+        E, A, I, J = 200.0, 1.0e4, 1.0e8, 2.0e8
         x1, x2, x3 = 0.0, 10000.0, 11000.0
         pz = -1.0                 # kN
     else:

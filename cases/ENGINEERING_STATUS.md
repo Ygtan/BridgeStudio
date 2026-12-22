@@ -7657,3 +7657,44 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仅多阶段线性非时变子集；不还原 `*CPOSECT4CS` 组合截面形成、时变/非线性
      阶段、`*STAGE-CTRL`、阶段卸荷/重力/温度/预应力、钝化后再激活或节点重入，不宣称
      Midas 本体逐值复跑，不自动判定承载力/裂缝。
+
+190. **【阶段 2 第一百一十二批：MCT *RIGIDLINK 主从刚体约束导出回写（2026-12-23）】**
+
+     第 97 批已把 MCT `*RIGIDLINK` 转为 `*CE`，但导出时仍只提示“不还原 `*CE`”，
+     刚接连同刚臂模型无法回到 Midas。本批在 CE 上保留 Python-only 来源元数据，
+     校验当前 CE 与节点坐标一致后回写 `*RIGIDLINK`；不以几何/方程猜测，避免把
+     `*OFFSET` 刚域、`*ELASTICLINK RIGID` 或一般 CE 误判成刚接。
+
+     `model_spec_3d.ConstraintEquation3D` 新增 `source: dict | None`（`exclude=True`，
+     `repr=False`），不写 `.dat`、不进 `model_dump_json`；
+     `midas_link_transfer.FEMConstraint` 增加可选 `source`，`LinkTransfer.apply()` 透传到
+     `ConstraintEquation3D`。`mct_io._parse_rigidlinks()` 记录每行
+     `source={"kind":"mct_rigidlink","row":..., "master":..., "dof":规范化六位,
+     "slaves":[...], "group":...}`，保留原行序和组名；DOF 支持 `110001`/`1000`
+     等写法并统一 6 位。
+
+     `export_formats._collect_rigid_links()` 按 `row` 分组，使用当前节点坐标调用
+     `rigid_link_equations()` 重算期望 CE，按项集合/系数/常量容差比对现有 CE；仅完全
+     一致时写入 `canonical["rigid_links"]`。改 CE 系数、改节点坐标、删 CE、元数据
+     不一致或不完整均不输出该行并给出中文告警，未映射 CE 仍按“无法映射为 Midas
+     *RIGIDLINK”告警。`write_mct_from_canonical()` 校验 `master/dof/slaves/group`
+     后写 `*RIGIDLINK`（`M-NODE, DOF, S-NODE LIST, GROUP`）；非法 canonical 条目
+     逐条告警不写出。`export_all()`、ANSYS/Abaqus 文件显式标注刚接不导出到 APDL/Abaqus。
+     同时修正第 97 批 KN,MM 夹具的 E 量纲（`200 kN/mm² = 2e11 Pa`，原 2e5 使材料
+     刚度放大 1000 倍），真实求解按同一闭式解校核。
+
+     验证：新增 `cases/verify_mct_rigidlink_export.py` 本机 **23/23** / 无内核 **20/20**：
+     全 3D/平面 110001/仅平动 1000→001000/仅转动/多从节点 3to4/组名，N,M 与 KN,MM
+     往返，来源元数据不泄漏 `.dat`/JSON、`model_copy` 保留，零污染，`*OFFSET`/
+     `*ELASTICLINK RIGID`/去标记 CE 不误判，改坐标/改 CE/删 CE/非法 canonical 拒写，
+     `export_all` 与 ANSYS/Abaqus 告警；真实 FEM-Eigen 3D 悬臂+1 m 刚臂闭式解
+     `u=-0.0191667 m`、`ry=0.003 rad`，原模型与 MCT 往返位移/六分量差 0。
+     `cases/verify_mct_rigidlink.py` **13/13**、`cases/verify_mct_offset.py` **9/9**、
+     `cases/verify_mct_elasticlink.py` **9/9**、`verify_mct_discrete_roundtrip.py`
+     **22/22**、`verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、
+     3D 键位 **45/45**、能力矩阵 **461/461**、Midas 差距 **73/73**、对拍报告
+     **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+     边界：仅 MCT 导入来源或显式带同格式 `source` 元数据的刚接；来源元数据仅驻内存，
+     经 JSON 序列化后丢失；不回写大转动/随动刚臂、`*OFFSET`、`*ELASTICLINK RIGID`
+     或一般 CE，不宣称 Midas 本体逐值复跑。

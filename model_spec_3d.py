@@ -1800,6 +1800,9 @@ class ConstraintEquation3D(BaseModel):
     id: int
     constant: float = 0.0
     terms: list[ConstraintEquationTerm3D] = Field(default_factory=list)
+    # Python-only 来源元数据（如 MCT *RIGIDLINK），不写 .dat 也不进 JSON；
+    # 导出器仅在重新校验 CE/坐标一致后据此回写，防止把一般 CE/刚域误判成刚接。
+    source: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)
 
 
 #: 3D 顶层温度段在**阶段模型**上仍不可用（内核阶段求解读取阶段增量，顶层段会被

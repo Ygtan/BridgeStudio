@@ -480,6 +480,115 @@ def _collect_stages(model: ModelSpec3D) -> list[dict[str, Any]]:
     return out
 
 
+def _ce_terms_map(ce: Any) -> dict[tuple[int, int], float]:
+    """CE 项合并为 ``{(node, dof): coef}``（忽略数值零项）。"""
+    out: dict[tuple[int, int], float] = {}
+    for t in getattr(ce, "terms", ()) or ():
+        if hasattr(t, "node"):
+            node, dof, coef = int(t.node), int(t.dof), float(t.coef)
+        else:
+            node, dof, coef = int(t[0]), int(t[1]), float(t[2])
+        out[(node, dof)] = out.get((node, dof), 0.0) + coef
+    return {k: v for k, v in out.items() if abs(v) > 1e-15}
+
+
+def _ce_matches(expected: Any, actual: Any, tol: float = 1e-12) -> bool:
+    """按项集合与系数比较两条 CE（忽略编号与项顺序）。"""
+    if abs(float(expected.constant) - float(actual.constant)) > tol:
+        return False
+    a, b = _ce_terms_map(expected), _ce_terms_map(actual)
+    if set(a) != set(b):
+        return False
+    for k, va in a.items():
+        vb = b[k]
+        if abs(va - vb) > max(tol, tol * max(abs(va), abs(vb))):
+            return False
+    return True
+
+
+def _collect_rigid_links(model: ModelSpec3D
+                         ) -> tuple[list[dict[str, Any]], int, list[str]]:
+    """从带 MCT ``*RIGIDLINK`` 来源元数据的 CE 复原主从刚接定义。
+
+    返回 ``(rigid_links, represented_ce_count, warnings)``。只接受导入时由
+    ``_parse_rigidlinks`` 明确标记的 CE；导出前用当前节点坐标重算并逐条比对
+    CE，若用户改过坐标或 CE 导致不一致则拒绝回写并告警。刚域/一般 CE 没有
+    该来源标记，不会被误判成 *RIGIDLINK。
+    """
+    from midas_link_transfer import rigid_link_equations
+
+    coords = {int(n.id): (float(n.x), float(n.y), float(n.z))
+              for n in model.nodes}
+    groups: dict[Any, list[Any]] = {}
+    order: list[Any] = []
+    for ce in model.ces:
+        meta = getattr(ce, "source", None)
+        if not isinstance(meta, dict) or meta.get("kind") != "mct_rigidlink":
+            continue
+        key = meta.get("row")
+        if key is None:
+            continue
+        if key not in groups:
+            groups[key] = []
+            order.append(key)
+        groups[key].append(ce)
+
+    out: list[dict[str, Any]] = []
+    represented = 0
+    warns: list[str] = []
+    for key in order:
+        ces = groups[key]
+        metas = [getattr(c, "source", None) for c in ces]
+        first = metas[0]
+        if any(m != first for m in metas[1:]):
+            warns.append(
+                f"Midas *RIGIDLINK 行 #{key} 的 *CE 来源元数据不一致，未回写")
+            continue
+        try:
+            master = int(first["master"])
+            dof = str(first["dof"]).strip()
+            slaves = [int(s) for s in first["slaves"]]
+            group = str(first.get("group") or "")
+            if (len(dof) != 6 or any(ch not in "01" for ch in dof)
+                    or "1" not in dof):
+                raise ValueError(f"DOF={dof!r} 非法")
+            if not slaves or len(set(slaves)) != len(slaves) or master in slaves:
+                raise ValueError("主从节点非法")
+            expected = rigid_link_equations(
+                master, slaves, dof, node_coords=coords, next_ce_id=1,
+                label=f"*RIGIDLINK #{key}")
+        except (KeyError, TypeError, ValueError) as exc:
+            warns.append(
+                f"Midas *RIGIDLINK 行 #{key} 元数据/节点坐标无法复原（{exc}），未回写")
+            continue
+        if len(expected) != len(ces):
+            warns.append(
+                f"Midas *RIGIDLINK 行 #{key} 应有 {len(expected)} 条 *CE，"
+                f"当前 {len(ces)} 条不一致，未回写")
+            continue
+        used = [False] * len(ces)
+        matched = True
+        for exp in expected:
+            hit = False
+            for i, ce in enumerate(ces):
+                if not used[i] and _ce_matches(exp, ce):
+                    used[i] = True
+                    hit = True
+                    break
+            if not hit:
+                matched = False
+                break
+        if not matched:
+            warns.append(
+                f"Midas *RIGIDLINK 行 #{key} 与当前 *CE/节点坐标不一致，"
+                "未回写 *RIGIDLINK")
+            continue
+        out.append({"master": master, "dof": dof,
+                    "slaves": slaves, "group": group})
+        represented += len(ces)
+    return out, represented, warns
+
+
 def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     """``ModelSpec3D`` → X20 canonical dict。
 
@@ -702,10 +811,13 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         warnings.append(
             f"模型含 {detail} 离散单元（DAMP/INERTER）：MCT/ANSYS/Abaqus 导出器"
             "当前只支持 MASS/SPRING，这些单元未导出")
-    if model.ces:
+    rigid_links_out, rigid_ce_count, rigid_warns = _collect_rigid_links(model)
+    warnings.extend(rigid_warns)
+    remaining_ces = len(model.ces) - rigid_ce_count
+    if remaining_ces > 0:
         warnings.append(
-            f"模型含 {len(model.ces)} 条约束方程 *CE（刚接/刚域等），"
-            "MCT/ANSYS/Abaqus 导出当前不还原 *CE；导出模型不含这些刚体约束")
+            f"模型含 {remaining_ces} 条无法映射为 Midas *RIGIDLINK 的约束方程 *CE"
+            "（刚域/一般 CE 等），MCT/ANSYS/Abaqus 导出不还原；导出模型不含这些约束")
 
     # ---- 边界条件：ModelSpec3D 用闭区间 [a, b]，canonical 用自由度名列表
     bc_out: list[dict[str, Any]] = []
@@ -793,6 +905,7 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "elements": elements_out,
         "boundary_conditions": bc_out,
         "spring_boundaries": spring_out,
+        "rigid_links": rigid_links_out,
         "releases": releases_out,
         "elastic_links": elastic_links,
         "nodal_masses": nodal_masses,
@@ -930,6 +1043,10 @@ def write_ansys_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"\n! WARNING: {len(model['spring_boundaries'])} elastic support "
                 "group(s) not exported to APDL; use MCT *SPRING.\n")
+        if model.get("rigid_links"):
+            f.write(
+                f"! WARNING: {len(model['rigid_links'])} Midas *RIGIDLINK rigid "
+                "link(s) not exported to APDL; use MCT *RIGIDLINK.\n")
         if model.get("releases"):
             f.write(
                 f"! WARNING: {len(model['releases'])} beam release entry(ies) "
@@ -1033,6 +1150,10 @@ def write_abaqus_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"** WARNING: {len(model['spring_boundaries'])} elastic support "
                 "group(s) not exported to Abaqus; use MCT *SPRING.\n")
+        if model.get("rigid_links"):
+            f.write(
+                f"** WARNING: {len(model['rigid_links'])} Midas *RIGIDLINK rigid "
+                "link(s) not exported to Abaqus; use MCT *RIGIDLINK.\n")
         if model.get("releases"):
             f.write(
                 f"** WARNING: {len(model['releases'])} beam release entry(ies) "
@@ -1119,6 +1240,10 @@ def export_all(model: ModelSpec3D, out_dir: str, stem: str = "model") -> dict[st
         warnings.append(
             f"{len(canonical['spring_boundaries'])} 条弹性支承已写入 MCT *SPRING；"
             "ANSYS/Abaqus 当前不生成弹簧单元")
+    if canonical.get("rigid_links"):
+        warnings.append(
+            f"{len(canonical['rigid_links'])} 条 Midas *RIGIDLINK 主从刚体连接已写入 "
+            "MCT；ANSYS/Abaqus 当前不生成刚体主从约束")
     if canonical.get("releases"):
         warnings.append(
             f"{len(canonical['releases'])} 条梁端释放已写入 MCT *FRAME-RLS；"
