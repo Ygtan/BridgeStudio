@@ -2886,6 +2886,16 @@ FEM-Eigen 3D 内核里**两条路都堵死**：
 > 写错。最后用"16 段分段均布网格"仲裁——细分收敛值与单单元梯形完全一致
 > （−2.370370e-03），才定案是闭式解错。判据的价值就在这里。
 
+**2026-12-22 第 96 批后续更新（上述 §66.3 保留为当时实测快照）**：FEM-Eigen
+`solveModel3DStages()` 已在 `m.stages.empty()` 时回退静态 `solveModel3D()` 并把结果包装为
+单阶段 `StageResult3D`，`example_3d_grillage` 与 BridgeStudio `solver_3d.solve()` 因此能对
+无 `*STAGE` 模型消费顶层 `*CLOAD` / `*ELEMENT_LOAD` / `*GRAVITY` / `*SELF_WEIGHT` /
+温度并输出成桥位移、六分量杆端力、阶段/梁包络和活载；与等价 `*STAGE_*` 模型对拍
+`beam_diff=0`、`disp_diff=0`。新增守卫 `cases/verify_nonstage_static_3d.py` 本机 **7/7** /
+无内核 **2/2**。含 `*STAGE` 模型混用顶层分布/重力/自重仍在 BridgeStudio `LOAD3D_STAGE_REJECT`
+预检和内核 `readModel3D()` 显式拒绝；`mct_load_transfer.py` 仍作为阶段模型与 Midas 导入的
+折算通道保留。此处“无阶段摘要整段为 0”的缺口已闭环，§66.3 的公式与历史踩坑记录保留。
+
 ### 66.4 竖向构件的轴系约定差（本轮最重要的功能差异）
 
 沿全局 Z 的梁是局部轴定义的**退化情形**，两个程序各自选了一套：

@@ -3,21 +3,23 @@
 为什么需要这一层
 ----------------
 Midas 把梁上均布荷载（``*BEAMLOAD``）和自重（``*SELFWEIGHT``）当**单元对象**，
-任何分析里都生效。FEM-Eigen 3D 内核（``fem_3d.hpp``）却分两条路：
+任何分析里都生效。FEM-Eigen 3D 内核（``fem_3d.hpp``）的通道边界是：
 
-* 非阶段静力装配里，``elementEquivalentLoad3D()`` 会算 ``*ELEMENT_LOAD`` +
-  ``*GRAVITY`` + ``*SELF_WEIGHT`` 的一致节点荷载——**但这条路不出结果**：
-  ``example_3d_grillage`` 的摘要里 ``stage displacement envelope`` 是唯一出口，
-  没有 ``*STAGE`` 时整段为空（实测：带 ``*ELEMENT_LOAD``、带 ``*GRAVITY`` 的
-  两节点悬臂，位移一律 0，且不报错）。
-* 阶段求解器（唯一能出结果的那条）在 ``readModel3D`` 就硬拒
-  ``*ELEMENT_LOAD`` / ``*GRAVITY`` / ``*SELF_WEIGHT``（``fem_3d.hpp:4093``），
-  只认阶段节点力 ``*STAGE_LOAD``。
+* 非阶段静力装配由 ``elementEquivalentLoad3D()`` 消费顶层 ``*ELEMENT_LOAD`` +
+  ``*GRAVITY`` + ``*SELF_WEIGHT`` 的一致节点荷载。第 96 批起
+  ``example_3d_grillage`` 在无 ``*STAGE`` 时自动回退调用 ``solveModel3D()``
+  并写成单阶段摘要，因此这条非阶段主链已经能直接输出成桥位移、杆端力与包络。
+* 含 ``*STAGE`` 的阶段求解器仍在 ``readModel3D`` 显式拒绝顶层
+  ``*ELEMENT_LOAD`` / ``*GRAVITY`` / ``*SELF_WEIGHT``，只认逐阶段
+  ``*STAGE_ELEMENT_LOAD`` / ``*STAGE_GRAVITY`` / ``*STAGE_SELF_WEIGHT`` 或阶段节点力
+  ``*STAGE_LOAD``。
 
-所以导入侧只有一条可行路：**在这里把分布荷载折算成等效节点力**，挂进
-``Stage3D.loads``。这不是近似——公式与内核 ``distributedLoadEquivalent3D``
+因此本模块保留为**阶段模型与 Midas 导入通道的显式折算层**：把分布荷载折算成等效
+节点力挂进 ``Stage3D.loads``。这不是近似——公式与内核 ``distributedLoadEquivalent3D``
 逐行同式（见 ``_equivalent_global``），局部轴也与 ``beam3DTransformation``
-同源（见 ``_local_axes``），因此折算后的节点力与内核自己算出的完全一致。
+同源（见 ``_local_axes``），因此折算后的节点力与内核自己算出的完全一致。无阶段
+模型现在也可直接导出顶层 ``*ELEMENT_LOAD`` / ``*GRAVITY``，本层用于需要阶段语义、
+历史兼容或显式检查节点力等效性的路径。
 
 口径对照
 --------

@@ -7079,3 +7079,47 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      非线性正装/倒拆拒绝阶段温度（既有非线性 `*STAGE_TEMP_PROFILE` 边界不变）；屈曲参考荷载不含
      阶段温度（与既有 `*STAGE_TEMP_PROFILE` 一致）；2D 阶段均匀/线性温度另立；顶层温度在含阶段
      模型仍拒绝；不含非线性命名组合、索承/板壳、承载力/裂缝自动判定或 Midas 阶段温度逐值对拍。
+
+174. **【阶段 2 第九十六批：3D 非阶段静力模型顶层荷载经主链输出闭环（2026-12-22）】**
+
+     第 95 批补齐阶段温度后，复核 G17 剩余缺口：`example_3d_grillage` 始终调用
+     `solveModel3DStages()`，无 `*STAGE` 时阶段列表为空，导致可被静态装配消费的顶层
+     `*CLOAD` / `*ELEMENT_LOAD` / `*GRAVITY` / `*SELF_WEIGHT` / 温度在摘要里静默输出空或 0。
+     本批在不改变含阶段模型语义的前提下，补齐无阶段静力模型的主链输出与 BridgeStudio
+     对拍守卫。
+
+     FEM-Eigen `fem_3d.hpp`：新增 `solveModel3DStaticAsStages3D()`，在
+     `solveModel3DStages()` 检测到 `m.stages.empty()` 时调用真实静态 `solveModel3D(m)`，
+     并把 `dm`/`U`/顶层 `elemLoads`/`tempProfiles`/`uniformTemp`/`elemTemps` 与全单元
+     `activeElems` 包装为 `stage=1`、`staticFallback=true` 的 `StageResult3D`（新增字段
+     追加在结构体末尾，保持既有成员顺序）。`compute3DStageEnvelope()`、
+     `compute3DBeamEnvelope()`、`compute3DFinalStageBeamForces()` 对 `staticFallback` 保留
+     `m` 的顶层 `g`/`selfWeights`/`gravityLoads`/`elemLoads`/温度上下文，并按 `activeElems`
+     跳过本阶段未激活单元；正常阶段结果也填 `hasActiveElems/activeElems`。
+     `compute3DStageLiveEnvelope()` 对无阶段模型以全模型计算一次并返回 `STAGE1`；
+     `compute3DLiveBeamEnvelope()` 与 `compute3DLiveBeamStateInfluences()` 取消
+     `m.stages.empty()` 早退，活载梁包络/完整状态影响线对非阶段模型也可用。含 `*STAGE`
+     模型混用顶层分布/重力/自重/温度仍在 `readModel3D()` 显式拒绝；顶层 `*CLOAD` 保留
+     单阶段一次成桥模型的线性报告双写通道，不被阶段求解重复叠加。
+
+     BridgeStudio：`model_spec_3d.py` 新增 `LOAD3D_STAGE_REJECT`，在 `validate_model_3d()`
+     与 `to_dat()` 同口径拦截含 `*STAGE` 模型混用顶层 `*ELEMENT_LOAD`/`*GRAVITY`/
+     `*SELF_WEIGHT`（在启动内核前给出中文错误，避免 Windows 未捕获异常导致超时）；
+     `mct_load_transfer.py` 说明同步更新：无阶段主链现已可直接消费顶层荷载，折算层保留
+     作为阶段模型/Midas 导入通道。新增 `cases/verify_nonstage_static_3d.py`：离线校验无阶段/
+     等价阶段 `.dat` 荷载段与导出契约；真实内核校验 `solver_3d.solve()` 产出
+     `final_beam/final_disp/beam/disp`、无阶段顶层荷载与等价 `*STAGE_*` 模型成桥位移/六分量
+     内力/阶段梁包络一致（`beam_diff=0`/`disp_diff=0`）、相对零载模型非零，且三类顶层混用
+     在预检/导出被拒绝。
+
+     验证：FEM `test_3d` **285/285**（新增 5 项）、`test_3d_nl` **140/140**；BridgeStudio
+     新守卫本机 **7/7** / 无内核 **2/2**；`verify_truss_dual_load.py` **10/10**、
+     `verify_stage_gravity.py` **16/16**、`verify_stage_temperature.py` **17/17**、
+     `verify_staged_action_combinations.py` **70/70**、`verify_action_combination_report.py`
+     **21/21**、`verify_3d_key_parity.py` **45/45**、`verify_capability_matrix.py` **433/433**
+     （`grillage3d` 26/35/0）、`verify_midas_feature_gap.py` **60/60**、`verify_model_doc.py`
+     **56/56**、`verify_workbench_ui.py` **83/83**、`verify_optin_reachability.py` **155/155**、
+     `verify_temperature_gradient.py` **54/54**、`verify_grillage_multilane.py` **17/17** 通过。
+
+     边界：静态回退仅在 `m.stages.empty()` 生效；含阶段模型的顶层分布/重力/自重/温度仍拒绝；
+     不改变 3D 非线性、索承/板壳、承载力/裂缝自动判定或 Midas 阶段加载逐值对拍边界。

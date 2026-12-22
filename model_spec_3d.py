@@ -1807,6 +1807,14 @@ TEMP3D_STAGE_REJECT = (
     "内核会写成 *STAGE_TEMPERATURE / *STAGE_ELEMENT_TEMPERATURE 按阶段增量施加；"
     "规范折线温度梯度请写入 Stage3D.temp_profiles。")
 
+#: 3D 阶段模型不接受顶层分布荷载、重力与自重（与 FEM-Eigen readModel3D 同口径）。
+#: 顶层 *CLOAD 仍保留给单阶段一次成桥模型的报告双写通道；这里只拦内核明确
+#: 拒绝的段，并在导出阶段就地报错，避免启动内核后才触发未捕获异常/超时。
+LOAD3D_STAGE_REJECT = (
+    "3D 阶段模型不支持顶层 *ELEMENT_LOAD / *GRAVITY / *SELF_WEIGHT："
+    "请改用 Stage3D.elem_loads / Stage3D.gravity / Stage3D.self_weights，"
+    "内核会写成 *STAGE_ELEMENT_LOAD / *STAGE_GRAVITY / *STAGE_SELF_WEIGHT。")
+
 #: 索承非线性内核（cable_solver）**不消费** `*TEMPERATURE`：实测同一悬索模型
 #: 开/关 20 ℃，位移逐位相同（比值 1.0），即段写进去了但没有效应。静默当成
 #: "已加温度"比报错更危险（结果看着正常、其实少了一个工况），所以显式拒绝。
@@ -2808,6 +2816,8 @@ class ModelSpec3D(BaseModel):
         "紧凑输出"一节。`compact=False` 逐行输出，用于排查——两种写法必须
         解析出同一个模型，这是 test_3d [18] 的对拍内容。
         """
+        if self.stages and (self.elem_loads or self.self_weights or any(self.gravity)):
+            raise ValueError(LOAD3D_STAGE_REJECT)
         L: list[str] = []
         nonlinear = self.cable_bridge is not None
         L.append(f"# {self.title}")
@@ -3496,6 +3506,9 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
         if not (1 <= ld.dof <= _max):
             errors.append(
                 f"节点 {ld.node} 的荷载自由度 {ld.dof} 越界（应为 1~{_max}）")
+
+    if model.stages and (model.elem_loads or model.self_weights or any(model.gravity)):
+        errors.append(LOAD3D_STAGE_REJECT)
 
     # 车道定义：显式多车道依赖每条 *LANE_3D 的节点链与正系数；非正系数
     # 或未知 CODE 会让荷载静默归零/反号，必须在写出 .dat 前拦住。
