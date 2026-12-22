@@ -157,6 +157,11 @@ def main() -> int:
          and "_collect_temperatures" in text
          and "verify_mct_temperature.py" in text and "22/22" in text
          and "19/19" in text and "BSTEMPER" in text),
+        ("G07 MCT 钢束 *TDN-PROPERTY/*TDN-PROFILE/*TDN-PRESTRESS 直线束导入",
+         "第 108 批" in text and "_parse_mct_tendons" in text
+         and "verify_mct_tendon.py" in text and "45/45" in text
+         and "40/40" in text and "TDN-PRESTRESS" in text
+         and "t_beam_30m.mct" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),

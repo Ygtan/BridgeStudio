@@ -106,6 +106,19 @@
 | PSC 箱梁桥向导、PSC 组合桥向导、钢束应力限值/伸长量检查 | N/P | **P1-5 信息性辅助表已出**：`psc_check_table` 取同批 Pe 算 σpe=Pe/Ap 与平均力弹性伸长量粗估；不做 Midas PSC 向导，也不构成规范合格判定 | P1/P2 |
 | 预应力损失时变图、钢束布置图 | P | FEM 可输出沿程分布与钢束中心线采样辅助，但不是 Midas 图形/结果体系 | P2 |
 
+**第 108 批（MCT 钢束 `*TDN-PROPERTY`/`*TDN-PROFILE`/`*TDN-PRESTRESS` 导入）**：
+`mct_io._parse_mct_tendons()` 补齐非施工阶段 MCT 的直线内部钢束导入：区分旧版
+13 列与 Civil NX 25 列（含 RM/FPK，兼容省略行尾默认）的 `*TDN-PROPERTY`，按
+`AREA→m²`、`US/YS/FPK→Pa`、材料表取腱材 E；`*TDN-PROFILE` 支持 STRAIGHT 3D、
+AXIS=X、零旋转、IP 平移与共线 SPLINE 点列，转 `TendonDef(POLYLINE)`；
+`*TDN-PRESTRESS` 两端相等时按 STRESS/FORCE 换算恒定 P，并由 `Stage3D.prestress`
+逐节点 PROFILE 进入真实 3D 求解，与静态荷载/温度共用单阶段。曲线/2D/ROUND、
+非共线、旋转、典型束复制、脱粘、传递长度、固定切线、横桥向变化、两端不等/单端
+张拉及 `*STAGE`+`*TDN-*` 均显式进入 losses，坏引用与非法数值进入 errors；MCT
+回写仍显式 warning。案例 `t_beam_30m.mct` 还原 25 束（P=1,757,700 N/束），
+`cases/verify_mct_tendon.py` 本机 **45/45** / 无内核 **40/40**；仍不含孔道摩阻、
+锚固回缩/松弛沿程分布、注浆阶段、阶段张拉或 Midas 本体逐值复跑。
+
 ### G08 非线性分析产品化
 
 **§38 已补（2026-12-05，Python 侧口径层）**：`g08_nonlinear.py` 提供

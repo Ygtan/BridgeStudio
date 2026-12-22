@@ -7480,3 +7480,50 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仅无阶段单温度工况的均匀/逐单元均匀与 BEAM 局部 z 向线性梯度；
      不还原 MCT 阶段温度组激活、NDTEMPER/BSTEMPER、非零 TY 或规范多折线
      `*TEMP_PROFILE` 降阶；不宣称 Midas 本体逐值复跑。
+
+186. **【阶段 2 第一百零八批：MCT 钢束 *TDN-PROPERTY / *TDN-PROFILE / *TDN-PRESTRESS 导入（2026-12-22）】**
+
+     MCT 导入此前把钢束属性列入未识别、钢束形状列入 losses，Midas 的直线
+     预应力束无法进入已验证的 FEM-Eigen 3D 等效荷载链。本批接通可核验的
+     非施工阶段直线内部钢束；曲线、旋转、复制束、脱粘与不等端张拉均显式
+     进入 losses，不拍平、不猜 P。
+
+     `mct_io.py` 新增 `_mct_elem_token_ids()`、`_tdn_opt_float()`、
+     `_parse_mct_tdn_properties()`、`_parse_mct_tdn_profiles()`、
+     `_parse_mct_tdn_prestress()` 与 `_parse_mct_tendons()`。
+     `*TDN-PROPERTY` 区分旧版 13 列与 Civil NX 25 列（DIA 与 RC 间多 RM，
+     行尾 FPK 在第 20 列；兼容省略行尾默认的 14 列新行），AREA×L²→m²、
+     US/YS/FPK×F/L²→Pa，优先 FPK、其次 US、再 YS；Ep 取 MATL 指向的 MCT
+     材料 E。缺材料、非正 AREA、非法/负值或重复属性名进入 errors。
+
+     `*TDN-PROFILE` 按 NAME= 分块，接受 STRAIGHT 参考轴、AXIS=X、零旋转角、
+     任意 IP 平移、y 恒定且 x 严格递增的 3D 共线 SPLINE 点列（2 点或共线
+     多点），写为 `TendonDef(POLYLINE)`。SHAPE=CURVE、INPUT=2D、CURVE=ROUND、
+     非共线 SPLINE、x 非递增、横桥向 y 变化、非零 XAR_ANGLE/GR_ANGLE、
+     BEGIN/END 非零、LENGOPT=AUTO、传递长度、bTP/rNUM 典型束复制、脱粘段、
+     固定切线/半径及非 INTERNAL 属性逐束进入 losses，不降阶成直束。
+
+     `*TDN-PRESTRESS` 解析 STRESS/FORCE、JACKING、BEGIN/END、注浆阶段与组：
+     两端相等时 STRESS 按 P=σ·Ap、FORCE 按文件力单位直接转 N；两端不等或
+     单端张拉显式 loss（等效荷载只支持恒定 P）。钢束与 `TendonDef` 同序生成
+     单阶段 `Stage3D.prestress` 逐节点 PROFILE，并与顶层静态节点力/梁载/自重/
+     温度共用自动补建的全激活 Stage3D；`*STAGE` 与 `*TDN-*` 同文件时显式 loss，
+     不把张拉顺序错误并入单阶段。MctImport.summary 增加 tendons/stage_prestress；
+     `export_formats.to_canonical()` 对尚未写出的钢束/预应力显式 warning。
+
+     验证：新增 `cases/verify_mct_tendon.py` 本机 **45/45** / 无内核 **40/40**，
+     覆盖旧/新属性列、N,M/KN,M/N,MM 换算、IP 平移、多点共线、STRESS/FORCE、
+     静态荷载与温度共存、CURVE/2D/ROUND/非共线/旋转/复制/脱粘/传递长度/
+     固定切线/不等与单端张拉/STAGE+TDN 负例、坏引用 errors 及零污染。
+     真实 FEM-Eigen 3D 直线束 P=1e6 N、e=-0.2 m、L=10 m 得端部
+     `N=-1e6 N`、`My=+2e5 N·m`、跨中上拱 `P|e|L²/(8EI)=0.00125 m`、
+     轴缩 `-PL/(2EA)=-0.00025 m`，KN,M 单位同解，CONLOAD 与钢束位移严格叠加；
+     本地归档 `t_beam_30m.mct` 还原 25 束（每束 P=1,757,700 N），真实 3D
+     轴力 -8,788,500 N、跨中上拱增量 +0.032871 m，PSC 信息表 25 行。
+     `verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、
+     `cases/verify_midas_feature_gap.py` **69/69**、能力矩阵 **453/453**、
+     对拍报告 **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+     边界：只支持无施工阶段的直线内部钢束；恒定 P 等效荷载不还原孔道摩阻、
+     锚具回缩、松弛、张拉顺序/沿程应力分布或注浆阶段，不建立真实钢束单元；
+     暂不回写 MCT `*TDN-*`，不自动判定承载力/裂缝，也不宣称 Midas 本体逐值对拍。

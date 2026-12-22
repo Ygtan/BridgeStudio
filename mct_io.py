@@ -51,6 +51,8 @@
            （离散单元不进 *ELEMENT；任意 *CE 不导出时显式 warning）
     梁载   *BEAMLOAD UNILOAD ↔ ElemLoad3D / Stage3D.elem_loads
            （保留原生上下文以扣固端力；静态导出汇总为 *BEAMLOAD）
+    钢束   *TDN-PROPERTY/*TDN-PROFILE（STRAIGHT、3D、共线 SPLINE）→ TendonDef；
+           *TDN-PRESTRESS（两端相等 STRESS/FORCE）→ Stage3D.prestress 等效荷载
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -67,9 +69,11 @@ from typing import Any, Iterable
 
 from model_spec_3d import (Boundary3D, ElemLoad3D, Element3D, ElementTemp3D,
                            ElemTypeDef3D, Material3D, ModelSpec3D,
-                           NodalLoad3D, Node3D, RealConst3D, Release3D,
-                           Stage3D, StageBoundary3D, StageElemLoad3D,
-                           StageElemTemp3D, StageGravity3D, validate_model_3d)
+                           NodalLoad3D, Node3D, Prestress3D, RealConst3D,
+                           Release3D, Stage3D, StageBoundary3D,
+                           StageElemLoad3D, StageElemTemp3D, StageGravity3D,
+                           validate_model_3d)
+from tendon_geometry import TendonDef, TendonPoint3D
 
 __all__ = [
     "GRAVITY", "MctImport", "write_mct", "write_mct_from_canonical",
@@ -126,6 +130,8 @@ _BENIGN = {
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
     # 但告警会让人以为整段丢了。凡是 _parse_* 消费掉的段都必须列入本集合。
     "BEAMLOAD",
+    # TDN-PROPERTY / TDN-PROFILE / TDN-PRESTRESS 由 _parse_mct_tendons 消费。
+    "TDN-PROPERTY", "TDN-PROFILE", "TDN-PRESTRESS",
 }
 
 #: 能识别但**搬不动**的段 → 一句话说清丢了什么。
@@ -140,7 +146,6 @@ _LOSSY = {
     "MOVLOAD": "移动荷载（车道）未还原：本程序的车道需按 LANE_3D 重建",
     "MVLOAD": "移动荷载（车道）未还原：本程序的车道需按 LANE_3D 重建",
     "PRESTRESS": "预应力钢束未还原",
-    "TDN-PROFILE": "钢束形状未还原",
     "NODALELASTIC": "节点弹性支承未还原",
     "NDTEMPER": "节点温度荷载未还原（FEM 3D 只支持均匀/逐单元温度）",
     "BSTEMPER": "梁截面多点温度分布未还原（FEM 3D 仅支持上下缘线性梯度）",
@@ -666,6 +671,8 @@ class MctImport:
             "stages": len(m.stages),
             "stage_loads": sum(len(s.loads) for s in m.stages),
             "stage_elem_loads": sum(len(s.elem_loads) for s in m.stages),
+            "tendons": len(m.tendons),
+            "stage_prestress": sum(len(s.prestress) for s in m.stages),
             "unit": list(self.unit),
             "kinds": m.stats().get("kinds", {}),
             "errors": len(self.errors),
@@ -3522,6 +3529,603 @@ def _parse_mct_temperatures(
     return uniform_dT, records, h_overrides, notes, losses, errors
 
 
+def _mct_elem_token_ids(token: str) -> tuple[list[int], str | None]:
+    """严格解析 MCT 单元列表（1to16 / 1-5 / 逗号或空格列表）。"""
+    raw = (token or "").strip()
+    if not raw:
+        return [], "单元列表为空"
+    ids: list[int] = []
+    for part in raw.replace(",", " ").split():
+        low = part.lower()
+        try:
+            if "to" in low:
+                p = low.index("to")
+                a, b = int(part[:p]), int(part[p + 2:])
+            elif "-" in part:
+                a, b = (int(v) for v in part.split("-", 1))
+            else:
+                a = b = int(part)
+        except ValueError:
+            return [], f"非法单元编号 {part!r}"
+        if a <= 0 or b < a:
+            return [], f"非法单元区间 {part!r}"
+        ids.extend(range(a, b + 1))
+    return sorted(set(ids)), None
+
+
+def _tdn_opt_float(tok: str, label: str, errors: list[str]) -> float | None:
+    """MCT 可选数值：空字段按 0，非法/非有限记错误并返回 None。"""
+    if not (tok or "").strip():
+        return 0.0
+    v = _strict_number(tok)
+    if v is None:
+        errors.append(f"{label} 非有限数值：{tok!r}")
+    return v
+
+
+def _parse_mct_tdn_properties(
+    secs: list[_Sec], mats: list[Material3D], force_to_n: float,
+    len_to_m: float,
+) -> tuple[dict[str, dict[str, Any]], list[str], list[str]]:
+    """解析 *TDN-PROPERTY（旧版 13 列与 Civil NX 25 列）。
+
+    Civil NX 25 列在 DIA 与 RC 之间多了 RM，且行尾增加 FPK；
+    旧版 13 列没有 RM/FPK。两者列位不同，必须按列数/列位分派，不能硬套同一组下标。
+    """
+    props: dict[str, dict[str, Any]] = {}
+    notes: list[str] = []
+    errors: list[str] = []
+    mat_by_id = {int(m.id): m for m in mats}
+    area_scale = len_to_m ** 2
+    stress_scale = force_to_n / area_scale
+
+    for sec in secs:
+        if sec.name != "TDN-PROPERTY":
+            continue
+        for ln in sec.lines:
+            f = [t.strip() for t in ln.split(",")]
+            if not f or not f[0]:
+                continue
+            name = f[0]
+            if name in props:
+                errors.append(f"*TDN-PROPERTY 名称重复：{name}")
+                continue
+            if len(f) >= 20:
+                # Civil NX：NAME, TYPE, MATL, AREA, DIA, RM, RC, FF, WF,
+                #            US, YS, LT, ASB, ASE, ..., FPK, ...
+                idx = dict(typ=1, mat=2, area=3, rc=6, ff=7, wf=8,
+                           us=9, ys=10, lt=11, asb=12, ase=13, fpk=19)
+            elif len(f) == 13 or (len(f) == 14 and not f[13]):
+                # 旧版：NAME, TYPE, MATL, AREA, DIA, RC, FF, WF, US, YS,
+                #       LT, ASB, ASE
+                idx = dict(typ=1, mat=2, area=3, rc=5, ff=6, wf=7,
+                           us=8, ys=9, lt=10, asb=11, ase=12, fpk=None)
+            elif (len(f) >= 14 and bool(f[11])
+                  and _strict_number(f[11]) is None):
+                # Civil NX 省略行尾默认：RC/FF/.../ASE 已齐，FPK 缺省为 0。
+                idx = dict(typ=1, mat=2, area=3, rc=6, ff=7, wf=8,
+                           us=9, ys=10, lt=11, asb=12, ase=13, fpk=None)
+            else:
+                errors.append(
+                    f"*TDN-PROPERTY {name} 列数 {len(f)} 不受支持"
+                    "（支持旧版 13 列与 Civil NX 25 列/省略行尾默认）")
+                continue
+            if not _is_int(f[idx["mat"]]):
+                errors.append(f"*TDN-PROPERTY {name} 的 MATL 非整数：{f[idx['mat']]!r}")
+                continue
+            matl = int(f[idx["mat"]])
+            if matl not in mat_by_id:
+                errors.append(f"*TDN-PROPERTY {name} 引用了不存在的材料 {matl}")
+                continue
+            area_raw = _strict_number(f[idx["area"]])
+            if area_raw is None or area_raw <= 0.0:
+                errors.append(
+                    f"*TDN-PROPERTY {name} 的 AREA 必须为正有限数，实测 {f[idx['area']]!r}")
+                continue
+            vals: dict[str, float] = {}
+            bad = False
+            for key in ("rc", "ff", "wf", "us", "ys", "asb", "ase"):
+                v = _tdn_opt_float(f[idx[key]], f"*TDN-PROPERTY {name} {key.upper()}",
+                                   errors)
+                if v is None:
+                    bad = True
+                    break
+                vals[key] = float(v)
+            if bad:
+                continue
+            fpk_raw = 0.0
+            if idx["fpk"] is not None and idx["fpk"] < len(f):
+                v = _tdn_opt_float(
+                    f[idx["fpk"]], f"*TDN-PROPERTY {name} FPK", errors)
+                if v is None:
+                    continue
+                fpk_raw = float(v)
+            if any(v < 0.0 for v in vals.values()) or fpk_raw < 0.0:
+                errors.append(f"*TDN-PROPERTY {name} 的强度/损失系数不得为负")
+                continue
+            us_pa = vals["us"] * stress_scale
+            ys_pa = vals["ys"] * stress_scale
+            fpk_pa = fpk_raw * stress_scale
+            fpk_eff = fpk_pa if fpk_pa > 0.0 else (
+                us_pa if us_pa > 0.0 else (ys_pa if ys_pa > 0.0 else 0.0))
+            props[name] = {
+                "name": name,
+                "type": f[idx["typ"]].upper(),
+                "mat": matl,
+                "mat_E": float(mat_by_id[matl].E),
+                "area": float(area_raw) * area_scale,
+                "rc": vals["rc"],
+                "ff": vals["ff"],
+                "wf": vals["wf"],
+                "us": us_pa,
+                "ys": ys_pa,
+                "fpk_raw": fpk_pa,
+                "fpk": fpk_eff,
+                "lt": f[idx["lt"]].upper(),
+                "asb": vals["asb"] * len_to_m,
+                "ase": vals["ase"] * len_to_m,
+                "columns": len(f),
+            }
+    if props:
+        notes.append(
+            f"*TDN-PROPERTY：{len(props)} 项（AREA×{area_scale:g}→m²，"
+            f"US/YS/FPK×{stress_scale:g}→Pa）")
+    return props, notes, errors
+
+
+def _parse_mct_tdn_profiles(
+    secs: list[_Sec], props: dict[str, dict[str, Any]], len_to_m: float,
+    elem_ids: set[int],
+) -> tuple[list[dict[str, Any]], set[str], list[str], list[str], list[str]]:
+    """解析 *TDN-PROFILE 中可核验的 STRAIGHT 3D 直线束。
+
+    支持：参考轴 STRAIGHT/AXIS=X、显式或零旋转角、3D 共线 SPLINE 点列、
+    IP 平移、无固定切线/半径/传递长度/脱粘/典型束复制。每个定义块可以
+    独占多行；不支持语义整束进入 losses，绝不拍平高阶曲线。
+    """
+    profiles: list[dict[str, Any]] = []
+    known: set[str] = set()
+    notes: list[str] = []
+    losses: list[str] = []
+    errors: list[str] = []
+
+    for sec in secs:
+        if sec.name != "TDN-PROFILE":
+            continue
+        blocks: list[list[str]] = []
+        cur: list[str] | None = None
+        for ln in sec.lines:
+            s = ln.strip()
+            if "=" in s and s.split("=", 1)[0].strip().upper() == "NAME":
+                if cur is not None:
+                    blocks.append(cur)
+                cur = [s]
+            elif cur is not None:
+                cur.append(s)
+        if cur is not None:
+            blocks.append(cur)
+        if not blocks and sec.lines:
+            errors.append("*TDN-PROFILE 缺少 NAME= 定义块")
+            continue
+
+        for block in blocks:
+            head = block[0]
+            val = head.split("=", 1)[1].strip()
+            parts = [t.strip() for t in val.split(",")]
+            name = parts[0] if parts else ""
+            if not name:
+                errors.append("*TDN-PROFILE 的 NAME 为空")
+                continue
+            if name in known:
+                errors.append(f"*TDN-PROFILE 名称重复：{name}")
+                continue
+            known.add(name)
+            if len(parts) < 6:
+                errors.append(
+                    f"*TDN-PROFILE {name} 首行字段不足（需要 NAME, PROP, ELEM_LIST, "
+                    "BEGIN, END, CURVE, INPUT）")
+                continue
+            prop_name = parts[1]
+            elems_tok = parts[2]
+            if not prop_name:
+                errors.append(f"*TDN-PROFILE {name} 缺少 TDN-PROPERTY")
+                continue
+
+            reasons: list[str] = []
+            begin = _tdn_opt_float(parts[3], f"*TDN-PROFILE {name} BEGIN", errors)
+            end = _tdn_opt_float(parts[4], f"*TDN-PROFILE {name} END", errors)
+            if begin is None or end is None:
+                continue
+            if abs(begin) > 1e-12 or abs(end) > 1e-12:
+                reasons.append(f"BEGIN/END 非零（{begin:g}/{end:g}）")
+            curve = parts[5].upper()
+            if curve != "SPLINE":
+                reasons.append(f"CURVE={curve or '空'}")
+            input_type = parts[6].upper() if len(parts) > 6 and parts[6] else ""
+            if input_type != "3D":
+                reasons.append(f"INPUT={input_type or '空'}")
+            if len(block) < 6:
+                errors.append(
+                    f"*TDN-PROFILE {name} 定义块行数不足（需要 4 行头 + 至少 2 点）")
+                continue
+
+            # line 2: GROUP, LENGOPT, BLEN, ELEN, bTP, rNUM, [DeBondBLEN, DeBondELEN]
+            l2 = [t.strip() for t in block[1].split(",")]
+            if len(l2) < 6:
+                errors.append(f"*TDN-PROFILE {name} 第 2 行字段不足（{len(l2)} < 6）")
+                continue
+            lengopt = l2[1].upper()
+            blen = _tdn_opt_float(l2[2], f"*TDN-PROFILE {name} BLEN", errors)
+            elen = _tdn_opt_float(l2[3], f"*TDN-PROFILE {name} ELEN", errors)
+            btp_tok = l2[4]
+            btp = False if not btp_tok else _mct_yesno(btp_tok)
+            if btp is None:
+                errors.append(f"*TDN-PROFILE {name} bTP 非法：{btp_tok!r}")
+                continue
+            rnum = _tdn_opt_float(l2[5], f"*TDN-PROFILE {name} rNUM", errors)
+            debond_b = debond_e = 0.0
+            if len(l2) > 6:
+                v = _tdn_opt_float(l2[6], f"*TDN-PROFILE {name} DeBondBLEN", errors)
+                if v is None:
+                    continue
+                debond_b = v
+            if len(l2) > 7:
+                v = _tdn_opt_float(l2[7], f"*TDN-PROFILE {name} DeBondELEN", errors)
+                if v is None:
+                    continue
+                debond_e = v
+            if blen is None or elen is None or rnum is None:
+                continue
+            if lengopt not in ("", "USER"):
+                reasons.append(f"LENGOPT={lengopt}")
+            if abs(blen) > 1e-12 or abs(elen) > 1e-12:
+                reasons.append(f"传递长度 BLEN/ELEN={blen:g}/{elen:g}")
+            if btp:
+                reasons.append("bTP=YES 典型束复制")
+            if abs(rnum) > 1e-12:
+                reasons.append(f"rNUM={rnum:g} 典型束复制")
+            if abs(debond_b) > 1e-12 or abs(debond_e) > 1e-12:
+                reasons.append(f"脱粘长度={debond_b:g}/{debond_e:g}")
+
+            # line 3: SHAPE, IP_X, IP_Y, IP_Z, AXIS, VX, VY
+            l3 = [t.strip() for t in block[2].split(",")]
+            if len(l3) < 5:
+                errors.append(f"*TDN-PROFILE {name} 第 3 行字段不足（{len(l3)} < 5）")
+                continue
+            shape = l3[0].upper()
+            ipx = _tdn_opt_float(l3[1], f"*TDN-PROFILE {name} IP_X", errors)
+            ipy = _tdn_opt_float(l3[2], f"*TDN-PROFILE {name} IP_Y", errors)
+            ipz = _tdn_opt_float(l3[3], f"*TDN-PROFILE {name} IP_Z", errors)
+            axis = l3[4].upper()
+            vx = _tdn_opt_float(l3[5] if len(l3) > 5 else "",
+                                f"*TDN-PROFILE {name} VX", errors)
+            vy = _tdn_opt_float(l3[6] if len(l3) > 6 else "",
+                                f"*TDN-PROFILE {name} VY", errors)
+            if any(v is None for v in (ipx, ipy, ipz, vx, vy)):
+                continue
+            if shape != "STRAIGHT":
+                reasons.append(f"SHAPE={shape or '空'}")
+            if axis != "X":
+                reasons.append(f"AXIS={axis or '空'}")
+            if abs(vx) > 1e-12 or abs(vy) > 1e-12:
+                reasons.append(f"参考轴方向向量 VX/VY={vx:g}/{vy:g}")
+
+            # line 4: XAR_ANGLE, bPROJECTION, GR_AXIS, GR_ANGLE
+            l4 = [t.strip() for t in block[3].split(",")]
+            if len(l4) < 2:
+                errors.append(f"*TDN-PROFILE {name} 第 4 行字段不足（{len(l4)} < 2）")
+                continue
+            xar = _tdn_opt_float(l4[0], f"*TDN-PROFILE {name} XAR_ANGLE", errors)
+            bproj = l4[1].upper()
+            if bproj and _mct_yesno(bproj) is None:
+                errors.append(f"*TDN-PROFILE {name} bPROJECTION 非法：{l4[1]!r}")
+                continue
+            gr_angle = _tdn_opt_float(
+                l4[3] if len(l4) > 3 else "",
+                f"*TDN-PROFILE {name} GR_ANGLE", errors)
+            if xar is None or gr_angle is None:
+                continue
+            if abs(xar) > 1e-12 or abs(gr_angle) > 1e-12:
+                reasons.append(
+                    f"旋转角 XAR_ANGLE/GR_ANGLE={xar:g}/{gr_angle:g}")
+
+            # line 5+: X, Y, Z, bFIX, RY, RZ, [RADIUS]
+            pts_file: list[tuple[float, float, float]] = []
+            point_bad = False
+            for pln in block[4:]:
+                pf = [t.strip() for t in pln.split(",")]
+                if len(pf) < 3:
+                    errors.append(
+                        f"*TDN-PROFILE {name} 坐标行字段不足：{pln[:60]!r}")
+                    point_bad = True
+                    break
+                px = _strict_number(pf[0])
+                py = _strict_number(pf[1])
+                pz = _strict_number(pf[2])
+                if px is None or py is None or pz is None:
+                    errors.append(
+                        f"*TDN-PROFILE {name} 坐标非有限数值：{pln[:60]!r}")
+                    point_bad = True
+                    break
+                bfix = False
+                if len(pf) > 3 and pf[3]:
+                    bfix = _mct_yesno(pf[3])
+                    if bfix is None:
+                        errors.append(
+                            f"*TDN-PROFILE {name} bFIX 非法：{pf[3]!r}")
+                        point_bad = True
+                        break
+                ry = _tdn_opt_float(
+                    pf[4] if len(pf) > 4 else "",
+                    f"*TDN-PROFILE {name} RY", errors)
+                rz = _tdn_opt_float(
+                    pf[5] if len(pf) > 5 else "",
+                    f"*TDN-PROFILE {name} RZ", errors)
+                radius = _tdn_opt_float(
+                    pf[6] if len(pf) > 6 else "",
+                    f"*TDN-PROFILE {name} RADIUS", errors)
+                if ry is None or rz is None or radius is None:
+                    point_bad = True
+                    break
+                if bfix or abs(ry) > 1e-12 or abs(rz) > 1e-12 or abs(radius) > 1e-12:
+                    reasons.append(
+                        f"切线/半径约束 bFIX={bfix} RY/RZ/R={ry:g}/{rz:g}/{radius:g}")
+                pts_file.append((float(px), float(py), float(pz)))
+            if point_bad:
+                continue
+            if len(pts_file) < 2:
+                errors.append(f"*TDN-PROFILE {name} 控制点少于 2 个")
+                continue
+
+            pts_g = [
+                ((x + ipx) * len_to_m, (y + ipy) * len_to_m,
+                 (z + ipz) * len_to_m)
+                for x, y, z in pts_file
+            ]
+            xs = [p[0] for p in pts_g]
+            ys = [p[1] for p in pts_g]
+            zs = [p[2] for p in pts_g]
+            if any(b <= a + 1e-12 for a, b in zip(xs, xs[1:])):
+                reasons.append("全局 x 非严格递增")
+            else:
+                y_tol = max(1e-6, 1e-6 * max(1.0, abs(ys[0]),
+                                           max(abs(v) for v in ys)))
+                if max(abs(v - ys[0]) for v in ys) > y_tol:
+                    reasons.append("横桥向 y 沿束变化")
+                xlen = xs[-1] - xs[0]
+                z_tol = max(1e-6, 1e-6 * max(1.0, xlen))
+                max_dev = 0.0
+                for x, z in zip(xs[1:-1], zs[1:-1]):
+                    z_line = zs[0] + (zs[-1] - zs[0]) * (x - xs[0]) / xlen
+                    max_dev = max(max_dev, abs(z - z_line))
+                if max_dev > z_tol:
+                    reasons.append(
+                        f"SPLINE 控制点非共线（最大偏离 {max_dev:.6g} m）")
+
+            if reasons:
+                losses.append(
+                    f"*TDN-PROFILE {name}：" + "；".join(dict.fromkeys(reasons))
+                    + "，未导入")
+                continue
+            if prop_name not in props:
+                errors.append(
+                    f"*TDN-PROFILE {name} 引用了不存在的 *TDN-PROPERTY {prop_name}")
+                continue
+            eids, emsg = _mct_elem_token_ids(elems_tok)
+            if emsg:
+                errors.append(f"*TDN-PROFILE {name} 的 ELEM_LIST {emsg}")
+                continue
+            missing = sorted(set(eids) - elem_ids)
+            if missing:
+                errors.append(
+                    f"*TDN-PROFILE {name} 引用了不存在的单元 {missing[:8]}")
+                continue
+            profiles.append({
+                "name": name,
+                "prop": prop_name,
+                "elems": eids,
+                "points": [(x, ys[0], z) for x, _y, z in pts_g],
+                "y": ys[0],
+                "x0": xs[0],
+                "x1": xs[-1],
+                "z0": zs[0],
+                "z1": zs[-1],
+            })
+    if profiles:
+        notes.append(
+            f"*TDN-PROFILE：{len(profiles)} 条 STRAIGHT 3D 共线束可映射为 "
+            "TendonDef(POLYLINE)")
+    return profiles, known, notes, losses, errors
+
+
+def _parse_mct_tdn_prestress(
+    secs: list[_Sec], known_profiles: set[str],
+) -> tuple[dict[str, dict[str, Any]], set[str], list[str], list[str], list[str]]:
+    """解析 *TDN-PRESTRESS 一行一束的张拉定义。"""
+    rows: dict[str, dict[str, Any]] = {}
+    cases: set[str] = set()
+    notes: list[str] = []
+    losses: list[str] = []
+    errors: list[str] = []
+    used = ""
+    for sec in secs:
+        if sec.name == "USE-STLD":
+            used = sec.arg.split(",", 1)[0].strip()
+            if not used and sec.lines:
+                used = sec.lines[0].split(",", 1)[0].strip()
+            continue
+        if sec.name != "TDN-PRESTRESS":
+            continue
+        for ln in sec.lines:
+            f = [t.strip() for t in ln.split(",")]
+            if len(f) < 5:
+                errors.append(f"*TDN-PRESTRESS 行字段不足：{ln[:70]}")
+                continue
+            name = f[0]
+            if not name:
+                errors.append(f"*TDN-PRESTRESS 缺少钢束名：{ln[:70]}")
+                continue
+            if name not in known_profiles:
+                errors.append(f"*TDN-PRESTRESS 引用了不存在的钢束 {name}")
+                continue
+            if name in rows:
+                errors.append(f"*TDN-PRESTRESS 重复定义钢束 {name}")
+                continue
+            mode = f[1].upper()
+            if mode not in ("FORCE", "STRESS"):
+                errors.append(
+                    f"*TDN-PRESTRESS {name} 的 FORCE/STRESS 非法：{f[1]!r}")
+                continue
+            jacking = f[2].upper()
+            if jacking not in ("BEGIN", "END", "BOTH"):
+                errors.append(
+                    f"*TDN-PRESTRESS {name} 的 JACKING 非法：{f[2]!r}")
+                continue
+            begin = _tdn_opt_float(
+                f[3], f"*TDN-PRESTRESS {name} BEGIN", errors)
+            end = _tdn_opt_float(
+                f[4], f"*TDN-PRESTRESS {name} END", errors)
+            if begin is None or end is None:
+                continue
+            if begin < 0.0 or end < 0.0:
+                errors.append(
+                    f"*TDN-PRESTRESS {name} 的张拉力/应力不得为负：{begin:g}/{end:g}")
+                continue
+            if begin == 0.0 and end == 0.0:
+                errors.append(f"*TDN-PRESTRESS {name} 的 BEGIN/END 同时为 0")
+                continue
+            group = f[6] if len(f) > 6 else ""
+            case = used or group
+            if case:
+                cases.add(case)
+            rows[name] = {
+                "name": name,
+                "mode": mode,
+                "jacking": jacking,
+                "begin": float(begin),
+                "end": float(end),
+                "igrouting": f[5] if len(f) > 5 else "",
+                "group": group,
+                "case": case,
+            }
+    if rows:
+        notes.append(f"*TDN-PRESTRESS：{len(rows)} 条张拉定义")
+        if len(cases) > 1:
+            notes.append(
+                "多个钢束预应力工况（" + "、".join(sorted(cases))
+                + "）按线性叠加并入单阶段")
+    return rows, cases, notes, losses, errors
+
+
+def _parse_mct_tendons(
+    secs: list[_Sec], model: ModelSpec3D, force_to_n: float, len_to_m: float,
+    has_stage: bool,
+) -> tuple[list[TendonDef], list[Prestress3D], list[str], list[str], list[str]]:
+    """把 MCT 钢束段转换为 TendonDef 与 Stage3D.prestress。"""
+    present = {s.name for s in secs} & {"TDN-PROPERTY", "TDN-PROFILE",
+                                        "TDN-PRESTRESS"}
+    if not present:
+        return [], [], [], [], []
+    if has_stage:
+        return [], [], [], [
+            "MCT 同时含 *STAGE 与 *TDN-* 钢束：施工阶段张拉时序/荷载组激活"
+            "尚未还原，钢束未导入"], []
+
+    props, n_prop, e_prop = _parse_mct_tdn_properties(
+        secs, list(model.materials), force_to_n, len_to_m)
+    elem_ids = {int(e.id) for e in model.elements}
+    profiles, known, n_prof, l_prof, e_prof = _parse_mct_tdn_profiles(
+        secs, props, len_to_m, elem_ids)
+    pre_rows, _cases, n_pre, l_pre, e_pre = _parse_mct_tdn_prestress(
+        secs, known)
+    notes = n_prop + n_prof + n_pre
+    losses = l_prof + l_pre
+    errors = e_prop + e_prof + e_pre
+    if errors:
+        return [], [], notes, losses, errors
+
+    stress_scale = force_to_n / (len_to_m ** 2)
+    tendons: list[TendonDef] = []
+    prestresses: list[Prestress3D] = []
+    used_props: dict[str, dict[str, Any]] = {}
+    missing_fpk: set[str] = set()
+    for pr in profiles:
+        name = pr["name"]
+        prop = props[pr["prop"]]
+        if prop["type"] != "INTERNAL":
+            losses.append(
+                f"*TDN-PROFILE {name} 的属性类型为 {prop['type'] or '空'}"
+                "（当前仅支持 INTERNAL），未导入")
+            continue
+        row = pre_rows.get(name)
+        if row is None:
+            losses.append(
+                f"*TDN-PROFILE {name} 缺少 *TDN-PRESTRESS 张拉荷载"
+                "（TendonDef 需要正张拉力），未导入")
+            continue
+        bval, eval_ = float(row["begin"]), float(row["end"])
+        if abs(bval - eval_) > max(1e-9, 1e-6 * max(abs(bval), abs(eval_))):
+            losses.append(
+                f"*TDN-PRESTRESS {name} 的 BEGIN/END 张拉值不相等"
+                f"（{bval:g}/{eval_:g}）：等效荷载仅支持恒定 P，未导入该束")
+            continue
+        if row["mode"] == "STRESS":
+            P = bval * stress_scale * float(prop["area"])
+        else:
+            P = bval * force_to_n
+        if not math.isfinite(P) or P <= 0.0:
+            errors.append(f"*TDN-PRESTRESS {name} 换算后的张拉力非法：{P!r}")
+            continue
+        pts = [TendonPoint3D(x=float(x), y=float(y), z=float(z))
+               for x, y, z in pr["points"]]
+        try:
+            td = TendonDef(
+                id=name, label=name, profile="POLYLINE",
+                x0=float(pr["x0"]), x1=float(pr["x1"]), y=float(pr["y"]),
+                z0=float(pr["z0"]), z1=float(pr["z1"]), points=pts,
+                elems=list(pr["elems"]), stage=1, ordinal=0,
+                P=float(P), Ap=float(prop["area"]), fpk=float(prop["fpk"]),
+                Ep=float(prop["mat_E"]), loss=1.0, loss_ref=0)
+            kw = td.prestress_profile_kwargs(model)
+            ps = Prestress3D(**kw)
+        except (TypeError, ValueError) as exc:
+            losses.append(
+                f"*TDN-PROFILE {name} 无法映射为 3D 梁链 PROFILE：{exc}，未导入")
+            continue
+        td = td.model_copy(update={"ordinal": len(tendons) + 1})
+        tendons.append(td)
+        prestresses.append(ps)
+        used_props[prop["name"]] = prop
+        if float(prop["fpk"]) <= 0.0:
+            missing_fpk.add(prop["name"])
+
+    if tendons:
+        notes.append(
+            f"已导入 {len(tendons)} 条 MCT 直线钢束：TendonDef 与单阶段 "
+            "Stage3D.prestress 逐束对应（P=σ·Ap 或直接 FORCE，恒定 P）。")
+        details: list[str] = []
+        for p in sorted(used_props.values(), key=lambda v: v["name"]):
+            bits: list[str] = []
+            if p["ff"] or p["wf"]:
+                bits.append(f"摩阻 FF/WF={p['ff']:g}/{p['wf']:g}")
+            if p["asb"] or p["ase"]:
+                bits.append(f"锚具回缩 ASB/ASE={p['asb']:g}/{p['ase']:g} m")
+            if p["rc"]:
+                bits.append(f"松弛系数 RC={p['rc']:g}")
+            if bits:
+                details.append(f"{p['name']}（" + "，".join(bits) + "）")
+        tail = ("；文件属性含 " + "；".join(details)) if details else ""
+        losses.append(
+            "*TDN-PRESTRESS：已按恒定张拉力等效荷载导入，未还原孔道摩阻/"
+            "锚具回缩/松弛/两端不等应力沿程分布/张拉顺序/注浆阶段" + tail)
+    if missing_fpk:
+        losses.append(
+            "*TDN-PROPERTY 缺少 US/YS/FPK 极限强度："
+            + "、".join(sorted(missing_fpk))
+            + " 的 fpk=0，PSC 信息表将按默认口径提示，不据此判合格")
+    return tendons, prestresses, notes, losses, errors
+
+
 def read_mct_text(text: str, *, title: str = "", source: str = "",
                   align_vertical_axes: bool = False) -> MctImport:
     """解析 MCT 文本。**不抛异常**：问题都进 errors / warnings / losses。
@@ -3671,6 +4275,18 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 losses=losses + l_ld, notes=notes, sections=counts,
                 source=source)
 
+    tendons_imported: list[TendonDef] = []
+    prestress_imported: list[Prestress3D] = []
+    if not errors:
+        (tendons_imported, prestress_imported, notes_tdn,
+         losses_tdn, errors_tdn) = _parse_mct_tendons(
+            secs, model, force_to_n, len_to_m, has_stage)
+        notes.extend(notes_tdn)
+        losses.extend(losses_tdn)
+        if errors_tdn:
+            errors.extend(errors_tdn)
+            model = ModelSpec3D(title=title or "imported_mct")
+
     w_stage: list[str] = []
     l_stage: list[str] = []
     if not errors and has_stage:
@@ -3705,7 +4321,9 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     # 无 *STAGE 的 MCT 仍补一个全激活单阶段，但梁分布荷载/自重保留原生
     # StageElemLoad3D / StageGravity3D：若先折算成等效节点力，位移虽对，杆端
     # 内力会少扣固端力（K·u 直接当内力，节点等效弯矩污染结果）。
-    if not errors and (loads or elem_loads or self_grav is not None) and not model.stages:
+    if (not errors and not model.stages
+            and (loads or elem_loads or self_grav is not None
+                 or tendons_imported)):
         stage_elem_loads: list[StageElemLoad3D] = []
         for el in elem_loads:
             hi = el.e_to if el.e_to is not None else el.e_from
@@ -3729,7 +4347,10 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 loads=list(loads), elem_loads=stage_elem_loads,
                 gravity=stage_gravity,
                 uniform_temperature=temp_uniform,
-                element_temperatures=stage_elem_temps)]
+                element_temperatures=stage_elem_temps,
+                prestress=list(prestress_imported))]
+            if tendons_imported:
+                model.tendons = list(tendons_imported)
             model.loads = list(loads)
             # 阶段求解器拒绝顶层 *ELEMENT_LOAD / *GRAVITY；数据已进入 Stage3D。
             model.elem_loads = []
@@ -3737,9 +4358,10 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             notes.append(
                 f"已补一个「全激活」施工阶段（{len(model.elements)} 个单元、"
                 f"{len(loads)} 条节点力、{len(stage_elem_loads)} 组单元分布荷载"
-                f"{'、全局自重场' if stage_gravity is not None else ''}）："
-                "MCT 没有施工阶段，导入沿用单阶段契约；分布荷载/自重保留原生"
-                "StageElemLoad3D/StageGravity3D 上下文，杆端内力可正确扣固端力。")
+                f"{'、全局自重场' if stage_gravity is not None else ''}"
+                f"{'、' + str(len(prestress_imported)) + ' 条预应力束' if prestress_imported else ''}）："
+                "MCT 没有施工阶段，导入沿用单阶段契约；分布荷载/自重/预应力保留原生"
+                "StageElemLoad3D/StageGravity3D/prestress 上下文，杆端内力可正确扣固端力。")
 
     # 纯温度 MCT（无节点/分布/自重荷载）不造阶段，保留顶层温度段。
     if (not errors and not model.stages

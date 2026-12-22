@@ -3800,3 +3800,52 @@ BEAM3D。实测导入点质量后再次 `write_mct()` 会生成 `2, BEAM, 1, 1, 
 不还原 `*STAGE` 内温度组激活、节点温度、多点梁截面温度或规范多折线 `*TEMP_PROFILE`
 到 Midas 的降阶；Midas 本体温度工况仍以既有 `/db/ETMP`/`/db/GTMP` 证据为准，
 本批 MCT 输出不宣称未经 Midas 本体复跑逐值一致。
+
+## 82. MCT 钢束 `*TDN-PROPERTY` / `*TDN-PROFILE` / `*TDN-PRESTRESS` 直线束导入（2026-12-22）
+
+第 108 批将 Midas MCT 的钢束属性、线形与张拉荷载接入 FEM-Eigen 3D 等效预应力链。
+字段口径按 Midas MCT Quick Reference / Civil NX 实际导出核对，不外推未确认语义：
+
+* `*TDN-PROPERTY` 同时存在旧版 13 列与 Civil NX 25 列：25 列在 DIA 与 RC 之间多出
+  RM，并在后部给出 FPK；两者 RC/FF/WF/US/YS/LT/ASB/ASE 下标不同，必须按列位分流，
+  同时兼容省略行尾默认的 14 列 Civil NX 行。AREA×L²→m²，US/YS/FPK×F/L²→Pa，
+  fpk 优先取 FPK、其次 US、再 YS；腱材弹模 Ep 取 MATL 指向的 MCT 材料 E。
+* `*TDN-PROFILE` 按 `NAME=` 分块：本批只接收 STRAIGHT 参考轴、AXIS=X、XAR_ANGLE=0、
+  GR_ANGLE=0、IP 任意平移、y 恒定且 x 严格递增的 3D 共线 SPLINE（2 点或共线多点），
+  经 `TendonDef(POLYLINE)` + `prestress_profile_kwargs()` 采样为逐梁节点 PROFILE。
+  CURVE、2D、ROUND、非共线 SPLINE、x 非递增、横桥向变位、非零旋转、BEGIN/END 非零、
+  LENGOPT=AUTO、传递长度、bTP/rNUM 典型束复制、脱粘段、固定切线/半径等均逐束进入
+  losses，不静默拍平或丢几何。
+* `*TDN-PRESTRESS` 解析 STRESS/FORCE、JACKING、BEGIN/END、注浆阶段与组。两端数值
+  相等时分别按 `P=σ·Ap` 或文件力单位直接转 N；两端不等或单端张拉显式 loss（FEM
+  等效荷载只有一个恒定 P，不能表达沿程摩擦衰减）。施工阶段 MCT 与 `*TDN-*` 同文件
+  时显式 loss，避免把张拉荷载错误并入单阶段。
+* 可导入钢束同时生成 Python 侧 `TendonDef` 与 `Stage3D.prestress`，与顶层静态荷载
+  （节点力/梁载/自重）或温度共用自动补建的全激活单阶段；`MctImport.summary()` 增加
+  tendons/stage_prestress 计数。`export_formats.to_canonical()` 对当前尚未写出的
+  钢束/预应力显式 warning，防止 MCT 往返静默丢预加力。
+
+验证：
+
+* 新增 `cases/verify_mct_tendon.py` 本机 **45/45** / 无内核 **40/40**：旧 13 列与
+  Civil NX 25 列（含显式 FPK、省略行尾 14 列）、N/M/KN,M/N,MM 单位换算、IP 平移、
+  多点共线、STRESS/FORCE、静态荷载与温度共存、13 类不可表达 profile、两端不等/单端
+  张拉、混入不支持束时的 ordinal 连续性、STAGE+TDN、坏引用/非法数值 errors 及零污染。
+* 真实 FEM-Eigen 3D 直线束（P=1e6 N、e=-0.2 m、L=10 m、EI=2e9 N·m²）：
+  端部 `N=-1e6 N`、全梁 `My=+2e5 N·m`、跨中上拱 `P|e|L²/(8EI)=0.00125 m`、
+  中点轴缩 `-PL/(2EA)=-0.00025 m`、`Pe=1e6 N`；KN,M 同解；CONLOAD -1000 N 与
+  钢束位移严格叠加为 `0.00123958333 m`；同批 PSC 信息表给出 Ap=1000 mm²、
+  Pe=1000 kN、σpe=1000 MPa、0.75fpk=1395 MPa。
+* 本地归档 `out/midas_ext/t_beam_30m.mct` 实测导入无错：25 条 `TendonDef` + 25 条
+  `Prestress3D`，每束 P=1,757,700 N（1395 MPa × 1260 mm²）；真实 3D 求解相对
+  无钢束模型轴力从 0 变为 -8,788,500 N、跨中竖向位移增量 +0.032871 m，
+  `validate_model_3d()` 无错，PSC 表 25 行。原 MCT 的唯一 TDN loss 为明确声明的
+  孔道摩阻/锚固回缩/松弛/注浆边界，不再出现未识别段或“钢束形状未还原”。
+* `verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、
+  `cases/verify_midas_feature_gap.py` **69/69**、能力矩阵 **453/453**、
+  对拍报告 **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+边界：本批仅覆盖非施工阶段直线内部钢束，采用恒定 P 等效荷载；不还原孔道摩阻、
+锚具回缩、松弛、张拉顺序/沿程应力分布、注浆阶段、典型束复制、脱粘或非共线曲线束；
+暂不支持 MCT `*TDN-*` 导出和阶段张拉映射，不建立真实钢束单元，不自动判定承载力/
+裂缝，也不宣称与 Midas 本体逐值复跑一致。

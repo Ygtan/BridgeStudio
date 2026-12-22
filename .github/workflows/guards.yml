@@ -281,6 +281,9 @@ jobs:
       - name: 8dgj/9 MCT 温度荷载 *SYSTEMPER/*ELTEMPER/*THERGRAD 导入导出守卫（无内核时 SKIP 真跑）
         run: python cases/verify_mct_temperature.py
 
+      - name: 8dgk/9 MCT 钢束 *TDN-PROPERTY/*TDN-PROFILE/*TDN-PRESTRESS 导入守卫（无内核时 SKIP 真跑）
+        run: python cases/verify_mct_tendon.py
+
       - name: 8dh/9 阶段预应力 PROFILE/生命周期/STAGEEVOL 联动、ACTIVE=0 审计与非线性守卫（2D/3D；无内核时 SKIP 真跑）
         run: python cases/verify_stage_prestress_lifecycle.py
 

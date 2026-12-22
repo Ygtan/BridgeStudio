@@ -711,6 +711,12 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     }
 
     has_temp = uniform_temp is not None or bool(elem_temps)
+    n_stage_prestress = sum(len(s.prestress) for s in model.stages)
+    if n_stage_prestress or model.tendons:
+        warnings.append(
+            f"模型含 {n_stage_prestress} 条阶段预应力束、{len(model.tendons)} 条"
+            "钢束几何：当前 MCT/ANSYS/Abaqus 导出不写 *TDN-* 或等效预应力荷载，"
+            "导出模型不含预应力")
     if not cloads and not elem_loads and not has_temp:
         warnings.append(
             "模型没有任何节点力可选：导出的是纯结构（无荷载）。若原模型的恒载"
