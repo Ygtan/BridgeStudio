@@ -14,12 +14,14 @@ Midas 把梁上均布荷载（``*BEAMLOAD``）和自重（``*SELFWEIGHT``）当*
   ``*STAGE_ELEMENT_LOAD`` / ``*STAGE_GRAVITY`` / ``*STAGE_SELF_WEIGHT`` 或阶段节点力
   ``*STAGE_LOAD``。
 
-因此本模块保留为**阶段模型与 Midas 导入通道的显式折算层**：把分布荷载折算成等效
-节点力挂进 ``Stage3D.loads``。这不是近似——公式与内核 ``distributedLoadEquivalent3D``
-逐行同式（见 ``_equivalent_global``），局部轴也与 ``beam3DTransformation``
-同源（见 ``_local_axes``），因此折算后的节点力与内核自己算出的完全一致。无阶段
-模型现在也可直接导出顶层 ``*ELEMENT_LOAD`` / ``*GRAVITY``，本层用于需要阶段语义、
-历史兼容或显式检查节点力等效性的路径。
+第 106 批起，``mct_io.read_mct_text()`` 默认把无阶段 MCT 的 ``*BEAMLOAD`` /
+``*SELFWEIGHT`` 保留为 ``StageElemLoad3D`` / ``StageGravity3D`` 原生上下文，
+不再自动调用本模块折算成等效节点力：节点力只有位移正确，若求解器不知道它来自
+分布荷载，杆端内力会把 ``K·u`` 当成实际内力、少扣固端力。因此本模块保留为
+**独立纯 Python 折算工具**，供需要等效节点荷载、历史兼容或显式检查节点力
+等效性的调用方使用。公式与内核 ``distributedLoadEquivalent3D`` 逐行同式（见
+``_equivalent_global``），局部轴也与 ``beam3DTransformation`` 同源（见
+``_local_axes``）。无阶段模型也可直接导出顶层 ``*ELEMENT_LOAD`` / ``*GRAVITY``。
 
 口径对照
 --------
@@ -29,7 +31,8 @@ Midas 把梁上均布荷载（``*BEAMLOAD``）和自重（``*SELFWEIGHT``）当*
 * 换算到全局后用 FEM 的 6 自由度（1..3 平动、4..6 转动）写节点力。
 
 边界：只处理 BEAM（12 自由度）与轴向单元（TRUSS/CABLE，6 平动）；
-BEAM7 的 14 自由度暂不折算（显式拒绝，不静默少一项）。
+BEAM7 的 14 自由度暂不折算（显式拒绝，不静默少一项）；不带 BEAM 端部释放
+凝聚，带释放梁的分布荷载应使用内核原生 ``*ELEMENT_LOAD`` / ``*STAGE_ELEMENT_LOAD``。
 """
 
 from __future__ import annotations

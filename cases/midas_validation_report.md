@@ -3708,3 +3708,53 @@ BEAM3D。实测导入点质量后再次 `write_mct()` 会生成 `2, BEAM, 1, 1, 
 非线性 TENS/COMP、RIGID ELNK、`*RIGIDLINK`、`*OFFSET` 或任意 `*CE`；
 `DAMP`/`INERTER` 仍只支持 FEM 内部模型。NODALMASS/ELASTICLINK 回读会重新分配
 内部离散单元号，物理质量/刚度与模态结果保持等价；不宣称 Midas 本体逐值复跑。
+
+## 80. MCT `*BEAMLOAD` 导出与阶段分布荷载/卸荷汇总（2026-12-22）
+
+第 106 批补齐两条此前静默丢失的通道：
+
+* `export_formats.to_canonical()` 的 `loads.element_loads` 此前永远为空，顶层
+  `ElemLoad3D` 和逐阶段 `Stage3D.elem_loads` 都不会写进 MCT，含分布荷载的模型
+  导出后变成无载模型。现新增 `_collect_element_loads()`：顶层区间
+  `1-2 q1 q2` 按内核语义展开到逐单元（每个单元各自 q1→q2，而非整段插值）；
+  阶段按先后累加 q1/q2；`StageUnload3D.elems` 先清除该单元全部累计分布荷载；
+  非 BEAM/BEAM7 或不存在的单元显式告警。
+* `export_formats._collect_loads()` 同步处理 `StageUnload3D` 的节点/自由度清累计，
+  并修复“卸荷后再加载”会在 `order` 中重复登记同一节点自由度、导致 `*CONLOAD`
+  重复两遍的缺陷。
+* `mct_io.write_mct_from_canonical()` 在有梁分布荷载时写 `*LOAD-GROUP`、
+  `*STLDCASE`、`*USE-STLD` 与 `*BEAMLOAD` UNILOAD（保留 GX/GY/GZ/LX/LY/LZ
+  方向和梯形 q1/q2）。ANSYS/Abaqus 文件头与 `export_all()` warnings 明示
+  MCT 已写 `*BEAMLOAD`、ANSYS/Abaqus 当前不生成分布单元荷载。
+* `mct_io.read_mct_text()` 对无 `*STAGE` 的 MCT 不再把 `*BEAMLOAD`/
+  `*SELFWEIGHT` 折算为等效节点力，而是保留 `StageElemLoad3D` /
+  `StageGravity3D` 原生上下文。旧折算路径位移虽对，但求解器不知道节点力来自
+  分布荷载，杆端内力会把 `K·u` 当实际内力、少扣固端力：实测梯形两单元悬臂
+  端位移相同 `-0.00258 m`，杆端剪力/弯矩却相差 1700 N·m 量级。保留原生上下文
+  后位移与六分量同时正确；独立工具 `mct_load_transfer.py` 保留给显式折算调用。
+
+验证：
+
+* 新增 `cases/verify_mct_beamload_export.py` 本机 **18/18** / 无内核 **13/13**：
+  覆盖顶层区间+梯形 `ElemLoad3D`、局部方向 LY、`write_mct` 与
+  `write_midas_file(canonical)`、阶段 `elem_loads` 累加与节点/单元 `unloads`、
+  阶段重力/自重告警、TRUSS 分布荷载拒绝、ANSYS/Abaqus 注释/warnings 与零污染。
+* 真实 FEM-Eigen 3D：两单元 4 m 悬臂每单元 GZ/LY 分别 `-1000→-2000 N/m`，
+  原模型与 MCT 往返模型端挠度均 `-0.00258 m`，与虚功分段梯形闭式解一致；
+  MY 释放梁往返位移与六分量差异均为 0；阶段分布荷载累加/卸荷后原阶段模型与
+  静态 MCT 往返 `disp_diff=0`、`beam_diff=3.64e-12`。
+* 本地真实归档回写：`t_composite.mct` 导入后再导出得到 20 条净 `-40000 N/m`
+  `*BEAMLOAD`（SW+WET1+DL2 合计），`cfst_2span_A.mct` 得到 60 条；重读后与原
+  阶段模型求解对比分别 `disp_diff=0/beam_diff=0` 与
+  `disp_diff=4.05e-18/beam_diff=0`。该检查只证明静态汇总导出与 FEM 自洽，
+  不替代 Midas 本体分析。
+* `verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、
+  `cases/verify_mct_load_transfer.py` **23/23**、`cases/verify_mct_stage.py` **31/31**、
+  `cases/verify_mct_discrete_roundtrip.py` **22/22**、
+  `cases/verify_mct_export_support_release.py` **8/8**、
+  `cases/verify_nonstage_static_3d.py` **7/7** 保持通过。
+
+边界：导出仍是**静态单工况汇总**，不回写完整 `*STAGE` 序列；阶段重力/自重
+`*STAGE_GRAVITY`/`*STAGE_SELF_WEIGHT` 未折算进静态导出，显式 warning；
+`*BEAMLOAD` 只导出 BEAM/BEAM7，TRUSS/CABLE 分布荷载不入文件；
+不宣称 Midas 本体逐值复跑。

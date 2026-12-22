@@ -49,6 +49,8 @@
            等不可表达语义显式进入 losses）
     回写   MASS → *NODALMASS；两节点 SPRING → *ELASTICLINK GEN
            （离散单元不进 *ELEMENT；任意 *CE 不导出时显式 warning）
+    梁载   *BEAMLOAD UNILOAD ↔ ElemLoad3D / Stage3D.elem_loads
+           （保留原生上下文以扣固端力；静态导出汇总为 *BEAMLOAD）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -66,7 +68,7 @@ from typing import Any, Iterable
 from model_spec_3d import (Boundary3D, ElemLoad3D, Element3D, ElemTypeDef3D,
                            Material3D, ModelSpec3D, NodalLoad3D, Node3D,
                            RealConst3D, Release3D, Stage3D, StageBoundary3D,
-                           StageElemLoad3D, validate_model_3d)
+                           StageElemLoad3D, StageGravity3D, validate_model_3d)
 
 __all__ = [
     "GRAVITY", "MctImport", "write_mct", "write_mct_from_canonical",
@@ -225,6 +227,37 @@ def write_mct_from_canonical(canonical: dict[str, Any],
     ets = {t["id"]: t for t in canonical["element_types"]}
     node_ids = {int(n["id"]) for n in nodes}
     cl = canonical["loads"]["cloads"]
+    elem_loads_in = canonical["loads"].get("element_loads") or []
+    elem_kind = {
+        int(e["id"]): str(ets.get(e.get("element_type_id"), {}).get("kind", ""))
+        for e in elems
+    }
+    beam_loads: list[tuple[int, str, float, float]] = []
+    for idx, el in enumerate(elem_loads_in, start=1):
+        try:
+            eid = int(el["elem"])
+            direction = str(el["dir"]).strip().upper()
+            q1, q2 = float(el["q1"]), float(el["q2"])
+        except (KeyError, TypeError, ValueError) as exc:
+            warns.append(f"单元分布荷载条目 #{idx} 格式非法，未导出：{el!r}（{exc}）")
+            continue
+        if eid not in elem_kind:
+            warns.append(f"单元分布荷载条目 #{idx} 引用了不存在的单元 {eid}，未导出")
+            continue
+        if elem_kind[eid] != "BEAM3D":
+            warns.append(
+                f"单元分布荷载条目 #{idx} 指向 {elem_kind[eid] or '未知类型'} 单元 {eid}："
+                "Midas *BEAMLOAD 仅导出 BEAM 单元，未导出")
+            continue
+        if direction not in ("GX", "GY", "GZ", "LX", "LY", "LZ"):
+            warns.append(f"单元分布荷载条目 #{idx} 方向 {direction!r} 非法，未导出")
+            continue
+        if not math.isfinite(q1) or not math.isfinite(q2):
+            warns.append(f"单元分布荷载条目 #{idx} q1/q2 非有限，未导出：{q1}, {q2}")
+            continue
+        if q1 == 0.0 and q2 == 0.0:
+            continue
+        beam_loads.append((eid, direction, q1, q2))
 
     L: list[str] = []
     A = L.append
@@ -417,7 +450,10 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             A(f"{node}, " + ", ".join(_num(v) for v in mass_by_node[node]))
 
     # ---- 荷载：没有 *STLDCASE + *USE-STLD，*CONLOAD 会被 MIDAS 静默忽略
-    if cl or include_selfweight:
+    if cl or beam_loads or include_selfweight:
+        if beam_loads:
+            A("*LOAD-GROUP")
+            A(load_case)
         A("*STLDCASE")
         A("; LCNAME, LCTYPE, DESC")
         A(f"{load_case}, D, BridgeStudio 导出的荷载工况")
@@ -434,14 +470,25 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             if 1 <= d <= 6:
                 comps[d - 1] = _num(ld["value"])
             A(f"{ld['node_id']}, " + ", ".join(comps) + ", ")
+    if beam_loads:
+        warns.append(
+            f"梁分布荷载已写入荷载工况 {load_case}（{len(beam_loads)} 条 *BEAMLOAD）。"
+            "MIDAS 侧需确认该工况参与分析。")
+        A("*BEAMLOAD")
+        A("; ELEM, BEAM, UNILOAD, DIR, bPROJ, ..., Q1, Q2, GROUP")
+        for eid, direction, q1, q2 in beam_loads:
+            A(f"{eid}, BEAM, UNILOAD, {direction}, NO, NO, LY, , , , "
+              f"0, {_num(q1)}, 1, {_num(q2)}, 0, 0, 0, 0, {load_case}, NO, 0, 0, NO,")
     if include_selfweight:
         A("*SELFWEIGHT")
         A("; X, Y, Z, GROUP")
         A("0, 0, -1, ")
-    elif cl:
+    elif cl or beam_loads:
+        what = ("节点力与梁分布荷载" if cl and beam_loads
+                else "节点力" if cl else "梁分布荷载")
         warns.append(
-            "未写 *SELFWEIGHT：本程序的恒载已换算成节点力，再加重力会双计。"
-            "若要在 MIDAS 里用自重，请删掉 *CONLOAD 的竖向分量。")
+            f"未写 *SELFWEIGHT：模型已含{what}，再加重力会双计。"
+            "若要在 MIDAS 里用自重，请删掉相应重力分量或梁载。")
 
     A("*ENDDATA")
     p.write_text("\n".join(L) + "\n", encoding="utf-8", newline="\n")
@@ -2979,8 +3026,6 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     ``align_vertical_axes=True`` 见 :func:`align_vertical_axes`：默认关闭，
     只在"要与 Midas 逐值对拍"时打开。
     """
-    from mct_load_transfer import beam_load_nodal_forces, merge_nodal_loads
-
     secs = _split(_decode(text))
     if not secs:
         return MctImport(model=ModelSpec3D(title=title or "empty_mct"),
@@ -3135,35 +3180,38 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 w_stage.extend(w_bg + w_sl + w_stage2)
                 l_stage.extend(l_sl + l_stage2)
 
-    # 无 *STAGE 的 MCT 仍沿用「单工况、全激活单阶段」契约（第 96 批内核已
-    # 支持无阶段静态回退，但这里保持既有 .dat/输出与下游预期不变）。
-    # 含 *STAGE 的模型已在上面还原为多阶段 Stage3D，不再走全激活合并。
-    heavy = bool(elem_loads) or self_grav is not None
-    extra_loads: list[NodalLoad3D] = []
-    w_tr: list[str] = []
-    l_tr: list[str] = []
-    if not errors and heavy:
-        extra_loads, w_tr, l_tr = beam_load_nodal_forces(model)
-
-    if not errors and (loads or extra_loads) and not model.stages:
-        merged = merge_nodal_loads(loads, extra_loads)
-        model.stages = [Stage3D(id=1, activate=[e.id for e in model.elements],
-                                loads=merged)]
-        model.loads = merged
-        if heavy:
-            # 折算完成后必须清掉这两组：内核看到 *GRAVITY / *ELEMENT_LOAD 会直接
-            # 拒绝整个模型（比"荷载不准"更糟——那是"根本算不了"）。
+    # 无 *STAGE 的 MCT 仍补一个全激活单阶段，但梁分布荷载/自重保留原生
+    # StageElemLoad3D / StageGravity3D：若先折算成等效节点力，位移虽对，杆端
+    # 内力会少扣固端力（K·u 直接当内力，节点等效弯矩污染结果）。
+    if not errors and (loads or elem_loads or self_grav is not None) and not model.stages:
+        stage_elem_loads: list[StageElemLoad3D] = []
+        for el in elem_loads:
+            hi = el.e_to if el.e_to is not None else el.e_from
+            elems = list(range(int(el.e_from), int(hi) + 1))
+            try:
+                stage_elem_loads.append(StageElemLoad3D(
+                    elems=elems, dir=el.dir, q1=el.q1, q2=el.q2))
+            except ValueError as exc:
+                errors.append(f"*BEAMLOAD 无法写入阶段单元荷载：{exc}")
+        stage_gravity = None
+        if self_grav is not None:
+            stage_gravity = StageGravity3D(
+                gx=self_grav[0], gy=self_grav[1], gz=self_grav[2])
+        if not errors:
+            model.stages = [Stage3D(
+                id=1, activate=[e.id for e in model.elements],
+                loads=list(loads), elem_loads=stage_elem_loads,
+                gravity=stage_gravity)]
+            model.loads = list(loads)
+            # 阶段求解器拒绝顶层 *ELEMENT_LOAD / *GRAVITY；数据已进入 Stage3D。
             model.elem_loads = []
             model.gravity = (0.0, 0.0, 0.0)
             notes.append(
-                f"已把 {len(elem_loads)} 条梁单元荷载"
-                f"{'、自重' if self_grav is not None else ''}折算成等效节点力"
-                f"（{len(extra_loads)} 条，含固端弯矩），并入「全激活」阶段的"
-                f"*STAGE_LOAD。原 *GRAVITY/*ELEMENT_LOAD 已清除：3D 阶段求解器"
-                f"拒绝这两段，留着会整模型不可解。")
-        notes.append(f"已补一个「全激活」施工阶段（{len(model.elements)} 个单元、"
-                     f"{len(merged)} 条节点力）：MCT 没有施工阶段，导入沿用"
-                     f"既有单阶段契约以保持输出与下游一致。结果等价于一次静力求解。")
+                f"已补一个「全激活」施工阶段（{len(model.elements)} 个单元、"
+                f"{len(loads)} 条节点力、{len(stage_elem_loads)} 组单元分布荷载"
+                f"{'、全局自重场' if stage_gravity is not None else ''}）："
+                "MCT 没有施工阶段，导入沿用单阶段契约；分布荷载/自重保留原生"
+                "StageElemLoad3D/StageGravity3D 上下文，杆端内力可正确扣固端力。")
 
     # 竖向构件的局部轴：与 Midas 相差绕杆轴 −90°（见 _axis_convention_warning）。
     # 默认**只报不改**；align_vertical_axes=True 才复制实常数做互换。
@@ -3177,13 +3225,13 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             if msg_ax:
                 w_ax = [msg_ax]
 
-    warnings = (w_g + w_mat + w_sec + w_psc + w_el + w_bc + w_ld + w_apply + w_tr
+    warnings = (w_g + w_mat + w_sec + w_psc + w_el + w_bc + w_ld + w_apply
                 + w_stage + w_ax)
     if any(t.kind == "CABLE" for t in ets):
         warnings.append("TENSTR（只受拉索）→ CABLE。线性内核仍按 TRUSS 处理"
                         "（可压、不计垂度）；要按只受拉算请走斜拉桥内核")
     return MctImport(model=model, unit=unit, gravity=gravity, errors=errors,
-                     warnings=warnings, losses=losses + l_ld + l_tr + l_stage, notes=notes,
+                     warnings=warnings, losses=losses + l_ld + l_stage, notes=notes,
                      sections=counts, source=source)
 
 
@@ -3231,7 +3279,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"节点 {sm['nodes']}  单元 {sm['elements']}  材料 {sm['materials']}  "
               f"截面 {sm['reals']}  约束 {sm['boundaries']}  节点力 {sm['loads']}")
         print(f"单位 {sm['unit']}  竖向合力 {sm['load_sum_z'] / 1e3:,.1f} kN")
-        if sm.get("stages", 0) > 1:
+        if sm.get("stages", 0) > 1 or sm.get("stage_elem_loads", 0):
             print(f"施工阶段 {sm['stages']}  阶段节点力 {sm.get('stage_loads', 0)}  "
                   f"阶段单元荷载 {sm.get('stage_elem_loads', 0)}")
         for tag, items in (("错误", imp.errors), ("告警", imp.warnings),

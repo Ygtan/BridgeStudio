@@ -7399,3 +7399,49 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      TENS/COMP、RIGID ELNK、`*RIGIDLINK`、`*OFFSET` 或任意 `*CE`；DAMP/INERTER
      仅保留 FEM 内部模型。回读会重新分配离散单元号，物理质量/刚度与模态等价；
      不宣称 Midas 本体逐值复跑。
+
+184. **【阶段 2 第一百零六批：MCT `*BEAMLOAD` 导出与阶段分布荷载/卸荷汇总（2026-12-22）】**
+
+     发现两条静默数据损失：`export_formats.to_canonical()` 的
+     `loads.element_loads` 永远为空，顶层 `ElemLoad3D`/逐阶段 `Stage3D.elem_loads`
+     导出后全丢；同时 `read_mct_text()` 把无阶段 MCT 的 `*BEAMLOAD`/`*SELFWEIGHT`
+     折算成等效节点力，位移正确但杆端内力把 `K·u` 当实际内力、少扣固端力。
+     本批两条一起收口。
+
+     `export_formats.py` 新增 `_collect_element_loads()`：顶层区间 `1-2 q1 q2`
+     按内核语义展开到逐单元（每单元各自 q1→q2）；逐阶段
+     `Stage3D.elem_loads` 线性累加，`StageUnload3D.elems` 先清除累计分布荷载；
+     非 BEAM/BEAM7 与不存在单元显式告警。`_collect_loads()` 同步处理
+     `StageUnload3D` 节点/自由度清累计，并修复卸荷后重加时 `order` 重复导致
+     `*CONLOAD` 双写。canonical `loads.element_loads` → MCT
+     `*LOAD-GROUP`/`*STLDCASE`/`*USE-STLD`/`*BEAMLOAD UNILOAD`，保留
+     GX..LZ 与梯形 q1/q2；ANSYS/Abaqus 文件头与 `export_all()` 明示未导出。
+
+     `mct_io.read_mct_text()` 对无 `*STAGE` MCT 改为保留 `StageElemLoad3D` /
+     `StageGravity3D` 原生上下文（不再调用等效节点力折算），确保阶段求解器
+     正确扣固端力；`mct_load_transfer.py` 保留为独立显式折算工具（并注明
+     不含 BEAM 端部释放凝聚）。`verify_mct_io.py` 中旧“折算成节点力”断言同步
+     改为验证原生字段与节点力零污染。
+
+     验证：新增 `cases/verify_mct_beamload_export.py` 本机 **18/18** /
+     无内核 **13/13**：顶层区间+梯形、局部 LY、两条导出路径、阶段累加+
+     节点/单元卸荷、阶段自重/重力告警、TRUSS 拒绝、ANSYS/Abaqus 边界与零污染。
+     真实 FEM 3D：两单元悬臂 GZ/LY 梯形端挠度均 `-0.00258 m` 命中分段虚功
+     闭式解，原模型/往返位移与六分量一致；带 MY 释放梁 `disp_diff=0`、
+     `beam_diff=0`；阶段分布载荷累加/卸荷原阶段模型与静态 MCT 往返
+     `disp_diff=0`、`beam_diff=3.64e-12`。`verify_mct_io.py` **91/91**、
+     `verify_export_formats.py` **34/34**、`cases/verify_mct_load_transfer.py`
+     **23/23**、`cases/verify_mct_stage.py` **31/31**、
+     `cases/verify_mct_discrete_roundtrip.py` **22/22**、
+     `cases/verify_mct_export_support_release.py` **8/8**、
+     `cases/verify_nonstage_static_3d.py` **7/7**、模型文档 **56/56**、
+     工作台 **83/83**、Midas 差距 **67/67**、对拍报告 **346/346**、
+     能力矩阵 **449/449** 通过。
+
+     本机归档回写自洽：`t_composite.mct` 净 20 条 `-40000 N/m` BEAMLOAD、
+     `cfst_2span_A.mct` 60 条；重读并对原阶段模型求解分别为
+     `dd=0/bd=0` 与 `dd=4.05e-18/bd=0`。
+
+     边界：导出仍为静态单工况汇总，不回写完整 `*STAGE`；阶段重力/自重不折算，
+     显式 warning；`*BEAMLOAD` 只写 BEAM/BEAM7，TRUSS/CABLE 分布荷载拒绝；
+     不宣称 Midas 本体逐值复跑。

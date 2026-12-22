@@ -275,6 +275,9 @@ jobs:
       - name: 8dgh/9 MCT 离散单元 *NODALMASS/*ELASTICLINK GEN 导出往返守卫（无内核时 SKIP 真跑）
         run: python cases/verify_mct_discrete_roundtrip.py
 
+      - name: 8dgi/9 MCT *BEAMLOAD 导出与阶段分布荷载/卸荷汇总守卫（无内核时 SKIP 真跑）
+        run: python cases/verify_mct_beamload_export.py
+
       - name: 8dh/9 阶段预应力 PROFILE/生命周期/STAGEEVOL 联动、ACTIVE=0 审计与非线性守卫（2D/3D；无内核时 SKIP 真跑）
         run: python cases/verify_stage_prestress_lifecycle.py
 

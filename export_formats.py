@@ -162,13 +162,20 @@ def _collect_loads(model: ModelSpec3D) -> tuple[list[tuple[int, int, float]],
 
     acc: dict[tuple[int, int], float] = {}
     order: list[tuple[int, int]] = []
+    seen_order: set[tuple[int, int]] = set()
     for s in model.stages:
+        # 内核每阶段先执行 *STAGE_UNLOAD（节点/自由度），再加本阶段 *STAGE_LOAD。
+        for u in s.unloads:
+            if u.elems or u.node is None or u.dofs is None:
+                continue
+            for d in range(int(u.dofs[0]), int(u.dofs[1]) + 1):
+                acc.pop((int(u.node), d), None)
         for ld in s.loads:
             key = (ld.node, ld.dof)
-            if key not in acc:
+            if key not in seen_order:
+                seen_order.add(key)
                 order.append(key)
-                acc[key] = 0.0
-            acc[key] += ld.value
+            acc[key] = acc.get(key, 0.0) + ld.value
 
     dead = [(s.id, len(s.deactivate)) for s in model.stages if s.deactivate]
     if dead:
@@ -177,11 +184,116 @@ def _collect_loads(model: ModelSpec3D) -> tuple[list[tuple[int, int, float]],
             + "、".join(str(i) for i, _n in dead)
             + "）。导出的是**单工况全激活**模型：钝化单元依然存在、也参与受力，"
               "与被钝化后的构型不同。要做施工阶段分析需在目标软件里另建阶段组。")
+    result = [(n, d, acc[(n, d)]) for (n, d) in order
+              if (n, d) in acc and acc[(n, d)] != 0.0]
     warns.append(
         f"施工阶段荷载已合并为单一工况：{len(model.stages)} 个阶段、"
         f"{sum(len(s.loads) for s in model.stages)} 条节点力 → "
-        f"{len(order)} 个独立自由度。线性叠加；构型相同时与分阶段累加严格相等。")
-    return [(n, d, acc[(n, d)]) for (n, d) in order], warns
+        f"{len(result)} 个独立自由度。线性叠加；构型相同时与分阶段累加严格相等。")
+    return result, warns
+
+
+def _collect_element_loads(model: ModelSpec3D
+                           ) -> tuple[list[dict[str, Any]], list[str]]:
+    """把顶层/逐阶段单元分布荷载折算成单工况 ``element_loads``。
+
+    每阶段先按 ``StageUnload3D.elems`` 清除累计分布荷载，再加本阶段
+    ``StageElemLoad3D``；同一 ``(elem, dir)`` 的 q1/q2 线性相加。这样
+    MCT 导入的 ALOAD/DLOAD 增量序列回写为静态 *BEAMLOAD 时仍得到正确终态。
+    """
+    warns: list[str] = []
+    acc: dict[tuple[int, str], list[float]] = {}
+    order: list[tuple[int, str]] = []
+    etype_by_id = {t.id: t for t in model.etypes}
+    elem_by_id = {e.id: e for e in model.elements}
+    missing_eids: set[int] = set()
+    nonbeam: dict[int, str] = {}
+
+    def add(eid: int, direction: str, q1: float, q2: float) -> None:
+        elem = elem_by_id.get(eid)
+        if elem is None:
+            missing_eids.add(eid)
+            return
+        et = etype_by_id.get(elem.etype)
+        kind = et.kind if et is not None else "?"
+        if kind not in ("BEAM", "BEAM7"):
+            nonbeam[eid] = kind
+            return
+        key = (int(eid), direction)
+        if key not in acc:
+            order.append(key)
+            acc[key] = [0.0, 0.0]
+        acc[key][0] += q1
+        acc[key][1] += q2
+
+    if model.stages:
+        n_stage_entries = 0
+        for s in model.stages:
+            for u in s.unloads:
+                for eid in u.elems:
+                    for key in [k for k in acc if k[0] == int(eid)]:
+                        acc.pop(key, None)
+            for el in s.elem_loads:
+                n_stage_entries += 1
+                direction = str(el.dir).strip().upper()
+                if direction not in ("GX", "GY", "GZ", "LX", "LY", "LZ"):
+                    warns.append(
+                        f"阶段 {s.id} 的单元分布荷载方向 {el.dir!r} 非法，未导出")
+                    continue
+                if not all(math.isfinite(float(q))
+                           for q in (el.q1, el.q2)):
+                    warns.append(
+                        f"阶段 {s.id} 的单元分布荷载 q1/q2 非有限，未导出")
+                    continue
+                for eid in el.elems:
+                    add(int(eid), direction, float(el.q1), float(el.q2))
+        active_pairs = sum(
+            1 for key in order
+            if key in acc and (acc[key][0] != 0.0 or acc[key][1] != 0.0))
+        if n_stage_entries or any(u.elems for s in model.stages for u in s.unloads):
+            warns.append(
+                f"施工阶段单元分布荷载已合并为单一工况：{len(model.stages)} 个阶段、"
+                f"{n_stage_entries} 条阶段单元荷载 → {active_pairs} 个 (单元,方向) 组合。"
+                "线性叠加；构型相同时与分阶段累加严格相等。")
+        if any(s.gravity is not None or s.self_weights for s in model.stages):
+            warns.append(
+                "阶段 *STAGE_GRAVITY / *STAGE_SELF_WEIGHT 未折算进静态导出荷载；"
+                "导出文件只含阶段节点力与显式单元分布荷载合计")
+    else:
+        for el in model.elem_loads:
+            direction = str(el.dir).strip().upper()
+            if direction not in ("GX", "GY", "GZ", "LX", "LY", "LZ"):
+                warns.append(f"单元分布荷载方向 {el.dir!r} 非法，未导出")
+                continue
+            if not all(math.isfinite(float(q)) for q in (el.q1, el.q2)):
+                warns.append("单元分布荷载 q1/q2 非有限，未导出")
+                continue
+            hi = int(el.e_to if el.e_to is not None else el.e_from)
+            if int(el.e_from) <= 0 or hi < int(el.e_from):
+                warns.append(
+                    f"单元分布荷载区间 {el.e_from}-{hi} 非法，未导出")
+                continue
+            for eid in range(int(el.e_from), hi + 1):
+                add(eid, direction, float(el.q1), float(el.q2))
+
+    if missing_eids:
+        warns.append(
+            f"单元分布荷载引用了不存在的单元 {sorted(missing_eids)[:8]}，未导出")
+    if nonbeam:
+        detail = "、".join(f"{eid}:{kind}" for eid, kind in sorted(nonbeam.items())[:8])
+        warns.append(
+            f"单元分布荷载位于非 BEAM 单元（{detail}）："
+            "Midas *BEAMLOAD 仅支持 BEAM/BEAM7，未导出")
+
+    out = [
+        {"elem": eid, "dir": direction,
+         "q1": acc[(eid, direction)][0], "q2": acc[(eid, direction)][1]}
+        for eid, direction in order
+        if (eid, direction) in acc
+        and (acc[(eid, direction)][0] != 0.0
+             or acc[(eid, direction)][1] != 0.0)
+    ]
+    return out, warns
 
 
 def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
@@ -428,7 +540,8 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
 
     # ---- 荷载：单工况节点力（阶段荷载求和，见 _collect_loads）
     node_loads, w_load = _collect_loads(model)
-    warnings += w_load
+    elem_loads, w_elem_load = _collect_element_loads(model)
+    warnings += w_load + w_elem_load
     cloads = [{"id": i, "node_id": n, "dof": d, "value": v}
               for i, (n, d, v) in enumerate(node_loads, start=1)]
 
@@ -447,17 +560,21 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "loads": {
             "gravity": None,
             "cloads": cloads,
-            "element_loads": [],
+            "element_loads": elem_loads,
             "uniform_temperature": None,
             "element_temperatures": [],
             "self_weight": False,
         },
     }
 
-    if not cloads:
+    if not cloads and not elem_loads:
         warnings.append(
             "模型没有任何节点力可选：导出的是纯结构（无荷载）。若原模型的恒载"
             "由自重施加，三种格式都不会带上它——本程序没有重力对象")
+    elif not cloads:
+        warnings.append(
+            f"模型没有节点力、但有 {len(elem_loads)} 条单元分布荷载："
+            "MCT 将写入 *BEAMLOAD；ANSYS/Abaqus 当前不生成分布单元荷载")
     return canonical, warnings
 
 
@@ -558,6 +675,11 @@ def write_ansys_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"! WARNING: {len(model['nodal_masses'])} nodal mass entries "
                 "not exported to APDL; use MCT *NODALMASS.\n")
+        el_loads = model.get("loads", {}).get("element_loads") or []
+        if el_loads:
+            f.write(
+                f"! WARNING: {len(el_loads)} distributed element load entries "
+                "not exported to APDL; use MCT *BEAMLOAD.\n")
 
         cl = model["loads"]["cloads"]
         if cl:
@@ -650,6 +772,11 @@ def write_abaqus_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"** WARNING: {len(model['nodal_masses'])} nodal mass entries "
                 "not exported to Abaqus; use MCT *NODALMASS.\n")
+        el_loads = model.get("loads", {}).get("element_loads") or []
+        if el_loads:
+            f.write(
+                f"** WARNING: {len(el_loads)} distributed element load entries "
+                "not exported to Abaqus; use MCT *BEAMLOAD.\n")
 
         g = model["loads"].get("gravity")
         if g:
@@ -726,4 +853,9 @@ def export_all(model: ModelSpec3D, out_dir: str, stem: str = "model") -> dict[st
         warnings.append(
             f"{len(canonical['nodal_masses'])} 个节点质量条目已写入 MCT *NODALMASS；"
             "ANSYS/Abaqus 当前不生成节点质量")
+    el_loads = canonical.get("loads", {}).get("element_loads") or []
+    if el_loads:
+        warnings.append(
+            f"{len(el_loads)} 条单元分布荷载已写入 MCT *BEAMLOAD；"
+            "ANSYS/Abaqus 当前不生成分布单元荷载")
     return {"paths": paths, "warnings": warnings, "canonical": canonical}

@@ -254,12 +254,17 @@ def group_offline() -> None:
     # 非阶段路径的 BEAMLOAD 单位修复：N/mm → N/m 必须乘 1/len_to_m。
     plain = _stage_load_mct("N, MM").split("*STAGE", 1)[0] + "*ENDDATA\n"
     pl = mct_io.read_mct_text(plain, title="plain_mm_beamload")
-    qz = sum(ld.value for ld in pl.model.stages[0].loads if ld.dof == 3)
-    want_z = -10000.0 - 5000.0 * 4.0 - 0.01 * 2500.0 * 9.806 * 4.0
+    pst = pl.model.stages[0]
+    pe = _elemq(pst)
+    pn = _load3(pst)
     check(
         "无阶段 MCT 的 N,MM BEAMLOAD(-5 N/mm) 修正为 -5000 N/m",
-        pl.ok and near(qz, want_z, 1e-8, 1e-6),
-        f"Fz={qz:.9g} want={want_z:.9g}",
+        pl.ok and len(pe) == 2
+        and all(near(q[0], -5000.0, 1e-12) and near(q[1], -5000.0, 1e-12)
+                for q in pe.values())
+        and pst.gravity is not None and near(pst.gravity.gz, -9.806, 1e-12)
+        and pn == {(3, 3): -10000.0},
+        f"elem={pe} gravity={pst.gravity} nodal={pn}",
     )
 
     print("\n[2] 延迟激活单元、边界组启停与旧荷载承接（离线）")

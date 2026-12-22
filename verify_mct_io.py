@@ -346,29 +346,39 @@ def main() -> int:
           f"A={getattr(rc, 'A', None)} IY={getattr(rc, 'IY', None)} "
           f"IZ={getattr(rc, 'IZ', None)}")
     i5 = mct_io.read_mct_text(tiny_mct(selfweight=True))
-    sw_fz = sum(ld.value for st in i5.model.stages for ld in st.loads if ld.dof == 3)
-    # tiny_mct：2 个 BEAM（各 L=10，A=0.5）、DEN=24517 N/m³、g=9.806；
-    # 夹具里另有一条 *CONLOAD 节点 2 FZ=-10000，先扣掉才只剩自重。
-    rho = 24517.0 / 9.806
-    check("*SELFWEIGHT → 折算成阶段节点力，合力 = -ρ·A·L·g（2 个单元）",
-          near(sw_fz + 10000.0, -rho * 0.5 * 10.0 * 9.806 * 2, rel=1e-6),
-          f"{sw_fz + 10000.0:.6e}")
-    check("折算后清空 gravity（否则内核拒收整模型）",
-          i5.model.gravity == (0.0, 0.0, 0.0), str(i5.model.gravity))
+    g5 = i5.model.stages[0].gravity
+    check("*SELFWEIGHT → Stage3D.gravity（保留原生自重场，不再折算节点力）",
+          i5.ok and g5 is not None and near(g5.gz, -9.806)
+          and g5.gx == 0.0 and g5.gy == 0.0,
+          str(g5))
+    check("顶层 gravity 清空，阶段节点力只保留原 *CONLOAD（不混入等效自重）",
+          i5.model.gravity == (0.0, 0.0, 0.0)
+          and sum(ld.value for st in i5.model.stages for ld in st.loads
+                  if ld.dof == 3) == -10000.0,
+          str([(ld.node, ld.dof, ld.value) for st in i5.model.stages for ld in st.loads]))
     i6 = mct_io.read_mct_text(tiny_mct(beamload=True))
-    bl_fz = sum(ld.value for st in i6.model.stages for ld in st.loads if ld.dof == 3)
-    check("*BEAMLOAD UNILOAD → 等效节点力合力 = -qL（扣掉夹具的 -10000）",
-          near(bl_fz + 10000.0, -30000.0 * 10.0, rel=1e-12), f"{bl_fz + 10000.0:.6e}")
-    check("折算后清空 elem_loads（*ELEMENT_LOAD 阶段求解器不认）",
-          len(i6.model.elem_loads) == 0, str(i6.model.elem_loads))
-    check("自重/梁荷载模型仍要补阶段（无阶段内核不输出位移）",
+    el6 = i6.model.stages[0].elem_loads
+    check("*BEAMLOAD UNILOAD → Stage3D.elem_loads（单元 1，GZ -30000 N/m）",
+          i6.ok and len(el6) == 1
+          and all(x.dir == "GZ" and near(x.q1, -30000.0)
+                  and near(x.q2, -30000.0) for x in el6)
+          and [x.elems for x in el6] == [[1]],
+          str([(x.elems, x.dir, x.q1, x.q2) for x in el6]))
+    check("顶层 elem_loads 清空，且节点力不被梁荷载伪造成等效节点力",
+          len(i6.model.elem_loads) == 0
+          and sum(ld.value for st in i6.model.stages for ld in st.loads
+                  if ld.dof == 3) == -10000.0,
+          str(i6.model.elem_loads))
+    check("自重/梁荷载模型仍补一个全激活阶段",
           len(i5.model.stages) == 1 and len(i6.model.stages) == 1,
           f"sw={len(i5.model.stages)} bl={len(i6.model.stages)}")
-    i6b = mct_io.read_mct_text(tiny_mct(beamload=True))
-    check("梁荷载折算含固端弯矩（不只是两端剪力）",
-          any(abs(ld.value) > 0 for ld in i6b.model.stages[0].loads
-              if ld.dof in (5, 6)),
-          str([(ld.dof, round(ld.value, 1)) for ld in i6b.model.stages[0].loads]))
+    # 分布荷载保留原生上下文后，求解器才能用 elemLoads 扣固端力；若再偷偷
+    # 折算成节点力，位移对但杆端内力会把 K·u 当成实际内力。
+    check("Stage3D.elem_loads 保留 q1/q2（非节点力替代），供杆端内力扣固端力",
+          all(x.q1 == x.q2 == -30000.0 for x in el6)
+          and not any(abs(ld.value) > 15000.0 for st in i6.model.stages
+                      for ld in st.loads),
+          str([(ld.dof, round(ld.value, 1)) for ld in i6.model.stages[0].loads]))
     # 回归：*BEAMLOAD 曾被从 _LOSSY 移出却忘了登记进 _BENIGN，于是 losses 里
     # 出现「未识别的段 *BEAMLOAD 已跳过」——荷载其实已经折算进模型了，纯误报。
     # 误报比漏报更容易骗人：看到"已跳过"会直接认为荷载丢了。
