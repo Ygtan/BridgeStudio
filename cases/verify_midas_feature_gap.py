@@ -166,6 +166,11 @@ def main() -> int:
          "第 109 批" in text and "_mct_tendon_export" in text
          and "verify_mct_tendon_export.py" in text and "27/27" in text
          and "24/24" in text and "export_all" in text),
+        ("G03 MCT *SPDISP 支座强制位移导入导出",
+         "第 110 批" in text and "_parse_mct_spdisp" in text
+         and "_mct_rigid_boundaries" in text
+         and "verify_mct_spdisp.py" in text and "31/31" in text
+         and "27/27" in text and "*SPDISP" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),

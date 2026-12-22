@@ -750,10 +750,20 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
 
     has_temp = uniform_temp is not None or bool(elem_temps)
     has_prestress = bool(prestress_out)
-    if not cloads and not elem_loads and not has_temp and not has_prestress:
+    settlement_dofs = sum(
+        1 for bc in bc_out for _d in bc.get("dofs", [])
+        if abs(float(bc.get("value") or 0.0)) > 0.0)
+    has_settlement = settlement_dofs > 0
+    if (not cloads and not elem_loads and not has_temp and not has_prestress
+            and not has_settlement):
         warnings.append(
             "模型没有任何节点力可选：导出的是纯结构（无荷载）。若原模型的恒载"
             "由自重施加，三种格式都不会带上它——本程序没有重力对象")
+    elif (not cloads and not elem_loads and has_settlement
+          and not has_temp and not has_prestress):
+        warnings.append(
+            f"模型只有 {settlement_dofs} 个自由度的支座强制位移：MCT 写入 "
+            "*CONSTRAINT/*SPDISP；ANSYS/Abaqus 按 D/*Boundary 写出边界位移")
     elif not cloads and not elem_loads and has_temp:
         warnings.append(
             "模型只有温度荷载，没有节点力/单元分布荷载：MCT 写入 "
@@ -766,6 +776,10 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         warnings.append(
             f"模型没有节点力、但有 {len(elem_loads)} 条单元分布荷载："
             "MCT 将写入 *BEAMLOAD；ANSYS/Abaqus 当前不生成分布单元荷载")
+    if (has_settlement and (cloads or elem_loads or has_temp or has_prestress)):
+        warnings.append(
+            f"模型有 {settlement_dofs} 个自由度的支座强制位移：MCT 写入 "
+            "*CONSTRAINT/*SPDISP；ANSYS/Abaqus 按 D/*Boundary 写出边界位移")
     return canonical, warnings
 
 

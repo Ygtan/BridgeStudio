@@ -55,6 +55,7 @@
            *TDN-PRESTRESS（两端相等 STRESS/FORCE）→ Stage3D.prestress 等效荷载
     钢束写 STRAIGHT POLYLINE TendonDef + 单阶段 Prestress3D ↔ *TDN-PROPERTY/
            *TDN-PROFILE/*TDN-PRESTRESS（无匹配腱材补 MCT 腱材；不支持项 warning）
+    支座位移 *SPDISP ↔ Boundary3D.value（GCS；平动按长度单位、转动保持 rad）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -132,6 +133,8 @@ _BENIGN = {
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
     # 但告警会让人以为整段丢了。凡是 _parse_* 消费掉的段都必须列入本集合。
     "BEAMLOAD",
+    # SPDISP 由 _parse_mct_spdisp 消费（→ Boundary3D.value）。
+    "SPDISP",
     # TDN-PROPERTY / TDN-PROFILE / TDN-PRESTRESS 由 _parse_mct_tendons 消费。
     "TDN-PROPERTY", "TDN-PROFILE", "TDN-PRESTRESS",
 }
@@ -154,6 +157,7 @@ _LOSSY = {
     "TEMP": "温度荷载未还原",
     "TEMPERATURE": "温度荷载未还原",
     "STLDCASE-STAGE": "施工阶段荷载工况未还原",
+    "LOCALAXIS": "节点局部坐标系未还原（NCS 边界、强制位移与结果方向可能不一致）",
 }
 
 
@@ -244,6 +248,95 @@ def _mct_unique_name(base: str, reserved: set[str]) -> str:
     while f"{base}{i}" in reserved:
         i += 1
     return f"{base}{i}"
+
+
+def _mct_rigid_boundaries(
+    canonical: dict[str, Any],
+) -> tuple[list[tuple[int, str]], list[tuple[int, str, list[float]]], list[str]]:
+    """把 canonical 刚性边界分成零位移 *CONSTRAINT 行与含位移的 *SPDISP 行。
+
+    无强制位移时零位移行与旧写出顺序逐行一致，保证既有 MCT 零污染；含任意非零
+    位移的节点把其全部刚性自由度写进一条 *SPDISP（0/非零同列），因为 Midas 对
+    FLAG 置 1 的自由度自动形成支承，避免 *CONSTRAINT 与 *SPDISP 重复约束。
+    """
+    bcs = list(canonical.get("boundary_conditions") or [])
+    warns: list[str] = []
+    by_node: dict[int, dict[int, float]] = {}
+    node_order: list[int] = []
+    dof_names = {"UX": 1, "UY": 2, "UZ": 3, "ROTX": 4, "ROTY": 5, "ROTZ": 6}
+
+    def _dof_no(raw: Any) -> int | None:
+        if isinstance(raw, str):
+            s = raw.strip().upper()
+            if s in dof_names:
+                return dof_names[s]
+            if s.isdigit():
+                return int(s)
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            return None
+
+    for idx, bc in enumerate(bcs, start=1):
+        try:
+            node = int(bc["node_id"])
+            val = float(bc.get("value") or 0.0)
+            raw_dofs = list(bc.get("dofs", []))
+        except (KeyError, TypeError, ValueError):
+            warns.append(f"边界条件条目 #{idx} 格式非法，未导出：{bc!r}")
+            continue
+        dofs = [n for n in (_dof_no(d) for d in raw_dofs) if n is not None]
+        if len(dofs) != len(raw_dofs):
+            warns.append(
+                f"边界条件节点 {node} 含无法识别的自由度 {raw_dofs!r}，"
+                "仅导出可识别项")
+        if not dofs:
+            continue
+        if not math.isfinite(val):
+            warns.append(f"边界条件节点 {node} 的位移非有限，未导出")
+            continue
+        if node not in by_node:
+            by_node[node] = {}
+            node_order.append(node)
+        for d in dofs:
+            if not 1 <= d <= 6:
+                warns.append(f"边界条件节点 {node} DOF{d} 越界，未导出")
+                continue
+            old = by_node[node].get(d)
+            if old is not None and abs(old - val) > max(
+                    1e-12, 1e-12 * max(abs(old), abs(val))):
+                warns.append(
+                    f"节点 {node} DOF{d} 重复约束值不同（{old:g} vs {val:g}），"
+                    "仅保留首值")
+                continue
+            by_node[node][d] = val
+    settle_nodes = {
+        n for n, dm in by_node.items() if any(abs(v) > 0.0 for v in dm.values())
+    }
+    zero_lines: list[tuple[int, str]] = []
+    for bc in bcs:
+        try:
+            node = int(bc["node_id"])
+            raw_dofs = list(bc.get("dofs", []))
+            dofs = [n for n in (_dof_no(d) for d in raw_dofs) if n is not None]
+            val = float(bc.get("value") or 0.0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if node in settle_nodes or not math.isfinite(val):
+            continue
+        code = "".join("1" if d in dofs else "0" for d in range(1, 7))
+        if "1" in code:
+            zero_lines.append((node, code))
+    spdisp_rows: list[tuple[int, str, list[float]]] = []
+    for node in node_order:
+        if node not in settle_nodes:
+            continue
+        dm = by_node[node]
+        flag = "".join("1" if d in dm else "0" for d in range(1, 7))
+        vals = [float(dm.get(d, 0.0)) for d in range(1, 7)]
+        spdisp_rows.append((node, flag, vals))
+    return zero_lines, spdisp_rows, warns
 
 
 def _mct_tendon_straight_export(
@@ -751,7 +844,11 @@ def write_mct_from_canonical(canonical: dict[str, Any],
     ]
     has_temp = emit_systemper or bool(eltemper_lines) or bool(thergrad_lines)
     temp_case = "TEMP" if load_case != "TEMP" else "TEMP_T"
-    has_static = bool(cl or beam_loads or include_selfweight)
+    zero_constraint_lines, spdisp_rows, w_bc_mct = _mct_rigid_boundaries(
+        canonical)
+    warns.extend(w_bc_mct)
+    has_spdisp = bool(spdisp_rows)
+    has_static = bool(cl or beam_loads or include_selfweight or has_spdisp)
     reserved_cases: set[str] = set()
     if has_static:
         reserved_cases.add(load_case)
@@ -836,17 +933,10 @@ def write_mct_from_canonical(canonical: dict[str, Any],
         A(f"{e['id']}, {kind}, {et['material_id']}, {et['real_id']}, "
           f"{e['start_node']}, {e['end_node']}, 0, 0, 0")
 
-    if canonical["boundary_conditions"]:
+    if zero_constraint_lines:
         A("*CONSTRAINT")
-        for bc in canonical["boundary_conditions"]:
-            code = "".join("1" if d in bc["dofs"] else "0"
-                           for d in ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ"))
-            A(f"{bc['node_id']}, {code}, ")
-            if abs(bc.get("value") or 0.0) > 0:
-                warns.append(
-                    f"节点 {bc['node_id']} 的支座沉降 {bc['value']:g} m 未导出："
-                    f"MIDAS 的强制位移走 *SPECIFIED-DISPLACEMENT，与本文件的"
-                    f"约束段不是同一类数据")
+        for node, code in zero_constraint_lines:
+            A(f"{node}, {code}, ")
 
     spring_by_node: dict[int, list[float]] = {}
     for sp in canonical.get("spring_boundaries", []):
@@ -1018,6 +1108,16 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             warns.append(
                 f"未写 *SELFWEIGHT：模型已含{what}，再加重力会双计。"
                 "若要在 MIDAS 里用自重，请删掉相应重力分量或梁载。")
+        if spdisp_rows:
+            A("*SPDISP")
+            A("; NODE_LIST, FLAG, Dx, Dy, Dz, Rx, Ry, Rz, GROUP")
+            sp_group = load_case if beam_loads else ""
+            for node, flag, vals in spdisp_rows:
+                A(f"{node}, {flag}, "
+                  + ", ".join(_num(v) for v in vals) + f", {sp_group}")
+            warns.append(
+                f"{len(spdisp_rows)} 个节点的支座强制位移写入 *SPDISP"
+                f"（荷载工况 {load_case}）")
     if has_temp:
         A(f"*USE-STLD, {temp_case}")
         if emit_systemper and uniform_global is not None:
@@ -1747,6 +1847,176 @@ def _parse_constraints(secs: list[_Sec]) -> tuple[list[Boundary3D], list[str]]:
             f"{len(moved)} 个节点的强制位移无法完整表达（``Boundary3D.value`` "
             f"只能取单个标量）：{'；'.join(moved[:4])}")
     return out, warns
+
+
+def _parse_mct_spdisp(
+    secs: list[_Sec], nodes: list[Node3D], rigid_bounds: list[Boundary3D],
+    spring_bounds: list[Boundary3D], len_to_m: float, has_stage: bool,
+) -> tuple[list[Boundary3D], list[str], list[str], list[str]]:
+    """解析 *SPDISP 支座强制位移 → Boundary3D.value（仅全局坐标、单工况）。
+
+    行格式 NODE_LIST, FLAG, Dx, Dy, Dz, Rx, Ry, Rz, GROUP；FLAG 六位 1/0。
+    Midas 规定被指定的自由度会自动成为支承，因此未在 *CONSTRAINT 出现的 DOF
+    也补成刚性约束；已在 *CONSTRAINT 的 DOF 在原区间内按值拆分。与弹簧重叠、
+    LOCALAXIS、*STAGE、多工况或重复冲突均显式 losses/errors，不静默套用。
+    """
+    if not any(s.name == "SPDISP" for s in secs):
+        return list(rigid_bounds), [], [], []
+    if has_stage:
+        return list(rigid_bounds), [], [
+            "MCT 同时含 *STAGE 与 *SPDISP：施工阶段强制位移/支座组激活尚未还原，"
+            "*SPDISP 未导入"], []
+    if any(s.name == "LOCALAXIS" for s in secs):
+        return list(rigid_bounds), [], [
+            "MCT 含 *LOCALAXIS（节点局部坐标系）：*SPDISP 可能按局部方向给出，"
+            "当前只支持全局方向，*SPDISP 未导入"], []
+
+    node_ids = {int(n.id) for n in nodes}
+    used = ""
+    cases: set[str] = set()
+    records: list[tuple[list[int], str, list[float]]] = []
+    notes: list[str] = []
+    losses: list[str] = []
+    errors: list[str] = []
+
+    for sec in secs:
+        if sec.name == "USE-STLD":
+            used = sec.arg.split(",", 1)[0].strip()
+            if not used and sec.lines:
+                used = sec.lines[0].split(",", 1)[0].strip()
+            continue
+        if sec.name != "SPDISP":
+            continue
+        rows = ([sec.arg] if sec.arg.strip() else []) + sec.lines
+        for ln in rows:
+            f = [t.strip() for t in ln.split(",")]
+            if len(f) < 8:
+                errors.append(
+                    f"*SPDISP 行字段不足（需节点、FLAG、6 个位移）：{ln[:70]}")
+                continue
+            nids = _expand_nodes(f[0])
+            if not nids:
+                errors.append(f"*SPDISP 节点列表为空/非法：{f[0]!r}")
+                continue
+            bad_n = sorted(set(nids) - node_ids)
+            if bad_n:
+                errors.append(f"*SPDISP 引用了不存在的节点 {bad_n[:8]}")
+                continue
+            flag = f[1].replace(" ", "").upper()
+            if len(flag) != 6 or any(ch not in "01" for ch in flag):
+                errors.append(f"*SPDISP FLAG 必须是 6 位 0/1：{f[1]!r}")
+                continue
+            vals: list[float] = []
+            row_bad = False
+            for i in range(6):
+                tok = f[2 + i]
+                if not tok:
+                    v = 0.0
+                else:
+                    v = _strict_number(tok)
+                    if v is None:
+                        errors.append(f"*SPDISP 位移非有限数值：{tok!r}")
+                        row_bad = True
+                        break
+                vals.append(float(v))
+            if row_bad:
+                continue
+            nonzero_unflagged = [i + 1 for i, ch in enumerate(flag)
+                                 if ch == "0" and abs(vals[i]) > 1e-12]
+            if nonzero_unflagged:
+                losses.append(
+                    f"*SPDISP 节点 {nids[:6]} 的 FLAG 未启用自由度 "
+                    f"{nonzero_unflagged} 却输入非零位移，该行未导入")
+                continue
+            if flag == "000000":
+                continue
+            vals_m = [v * len_to_m if i < 3 else v
+                      for i, v in enumerate(vals)]
+            if used:
+                cases.add(used)
+            records.append((nids, flag, vals_m))
+
+    if errors:
+        return list(rigid_bounds), [], losses, errors
+    if not records:
+        return list(rigid_bounds), [], losses, []
+    if len(cases) > 1:
+        losses.append(
+            "MCT 含多个带 *SPDISP 的荷载工况（" + "、".join(sorted(cases))
+            + "）：当前边界只能保留一组强制位移，*SPDISP 未导入")
+        return list(rigid_bounds), [], losses, []
+
+    sp_map: dict[tuple[int, int], float] = {}
+    for nids, flag, vals_m in records:
+        for nid in nids:
+            for i, ch in enumerate(flag, start=1):
+                if ch != "1":
+                    continue
+                key = (int(nid), i)
+                v = float(vals_m[i - 1])
+                if key in sp_map:
+                    if abs(sp_map[key] - v) > max(
+                            1e-12, 1e-12 * max(abs(sp_map[key]), abs(v))):
+                        errors.append(
+                            f"*SPDISP 节点 {nid} DOF{i} 重复定义不同强制位移"
+                            f"（{sp_map[key]:g} vs {v:g}）")
+                    continue
+                sp_map[key] = v
+    if errors:
+        return list(rigid_bounds), [], losses, errors
+    if not sp_map:
+        return list(rigid_bounds), [], losses, []
+
+    spring_pairs = {
+        (int(b.node), d) for b in spring_bounds
+        for d in range(int(b.dofs[0]), int(b.dofs[1]) + 1)
+    }
+    for nid, d in sorted(k for k in sp_map if k in spring_pairs):
+        losses.append(
+            f"*SPDISP 节点 {nid} DOF{d} 与弹性支承重叠：当前边界不支持"
+            "弹性支承与强制位移组合，该自由度未导入")
+        sp_map.pop((nid, d), None)
+    if not sp_map:
+        return list(rigid_bounds), [], losses, []
+
+    touched = sorted({nid for nid, _d in sp_map})
+    node_map: dict[int, dict[int, float]] = {nid: {} for nid in touched}
+    for b in rigid_bounds:
+        nid = int(b.node)
+        if nid not in node_map:
+            continue
+        for d in range(int(b.dofs[0]), int(b.dofs[1]) + 1):
+            old = node_map[nid].get(d)
+            v = float(b.value)
+            if old is not None and abs(old - v) > max(
+                    1e-12, 1e-12 * max(abs(old), abs(v))):
+                errors.append(
+                    f"基础约束节点 {nid} DOF{d} 重复且值不同（{old:g} vs {v:g}）")
+            node_map[nid][d] = v
+    if errors:
+        return list(rigid_bounds), [], losses, errors
+    for (nid, d), v in sp_map.items():
+        node_map[nid][d] = float(v)
+
+    out = [b for b in rigid_bounds if int(b.node) not in node_map]
+    for nid in touched:
+        dm = node_map[nid]
+        runs: list[list[float]] = []
+        for d in sorted(dm):
+            v = float(dm[d])
+            if (runs and d == int(runs[-1][1]) + 1
+                    and abs(v - runs[-1][2]) <= max(
+                        1e-12, 1e-12 * max(abs(v), abs(runs[-1][2])))):
+                runs[-1][1] = float(d)
+            else:
+                runs.append([float(d), float(d), v])
+        for a, b, v in runs:
+            out.append(Boundary3D(node=int(nid), dofs=(int(a), int(b)),
+                                  value=float(v)))
+    notes.append(
+        f"*SPDISP：{len(sp_map)} 个节点自由度强制位移已写入 Boundary3D.value"
+        f"（平动 ×{len_to_m:g}，转动保持 rad）")
+    return out, notes, losses, errors
 
 
 def _expand_nodes(token: str) -> list[int]:
@@ -4608,6 +4878,8 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     bounds, w_bc = _parse_constraints(secs)
     spring_bounds, notes_sp, e_sp = _parse_springs(
         secs, nodes, force_to_n, len_to_m)
+    bounds, notes_spd, losses_spd, errors_spd = _parse_mct_spdisp(
+        secs, nodes, bounds, spring_bounds, len_to_m, has_stage)
     bounds = list(bounds) + list(spring_bounds)
     if has_stage:
         loads, elem_loads, self_grav, w_ld, l_ld = [], [], None, [], []
@@ -4668,13 +4940,16 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
         if counts.get(name):
             losses.append(f"*{name}：{msg}")
     losses.extend(losses_temp)
+    losses.extend(losses_spd)
 
     errors = (list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
               + list(e_psc) + list(e_rl) + list(e_rls) + list(e_el)
-              + list(e_sp) + list(e_off) + list(e_mass) + list(errors_temp))
+              + list(e_sp) + list(e_off) + list(e_mass) + list(errors_temp)
+              + list(errors_spd))
     notes: list[str] = (list(notes_rl) + list(notes_rls)
                         + list(notes_el) + list(notes_sp) + list(notes_off)
-                        + list(notes_mass) + list(notes_temp))
+                        + list(notes_mass) + list(notes_temp)
+                        + list(notes_spd))
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
                      f"（长度 ×{len_to_m:g}、力 ×{force_to_n:g}）")

@@ -61,7 +61,7 @@
 | 温度荷载 / 非线性温度梯度 | 2D Y / 3D Y（杆系梁单元） | **P0-1 + §30 + 规范折线完成**：2D/3D 无阶段均匀/线性梯度导出与解析锚点已通；3D 线性施工阶段新增 *STAGE_TEMPERATURE / *STAGE_ELEMENT_TEMPERATURE 阶段增量（BridgeStudio Stage3D.uniform_temperature/element_temperatures 与 base_stage_temperatures 审计，FEM test_3d 280/280、verify_stage_temperature.py 17/17）；新增 JTG D60-2015 §4.3.12 双折线 `*TEMP_PROFILE` / `*STAGE_TEMP_PROFILE`，2D/3D 共转与阶段梁单元均消费，`*TEMP_SECTION` 按真实箱形/工形宽度剖面精确积分（矩形回退 A_sec/H），`cases/verify_temperature_gradient.py` 54/54 + 内核 CTest 解析锚点；阶段 2 第八十五批已将阶段温度梯度纳入 2D/3D 命名作用组合永久 G（`base_temperature_effects` 审计，可变温度仍在清阶段温度后的成桥弹性结构独立增量）。**边界**：Midas `/db/GTMP` 现有 11/11 只验证线性梯度，双折线逐值对拍尚未补齐；不含板壳温度场、纤维级自应力与 BEAM7 **第 107 批已补 MCT 温度荷载导入导出**：`mct_io._parse_mct_temperatures()` 解析 `*SYSTEMPER`（最终温度−STRUCTYPE 初始温度）、`*ELTEMPER`（逐单元最终温度）、`*THERGRAD`（BEAM 局部 z 线性梯度，bUSEHZ=NO/YES）；材料 THERMAL→`RealConst3D.ALPHA`，梯度梁高写入 `Element3D.H`/`h`；`export_formats._collect_temperatures()` 与 MCT 写出器生成独立 TEMP 型工况下的 `*SYSTEMPER/*ELTEMPER/*THERGRAD`，并消解全局均温+单元覆盖的 Midas 覆盖歧义；`*NDTEMPER/*BSTEMPER`、多温度工况、SYSTEMPER+ELTEMPER 混用、板/TY 梯度、未知截面高与 `*STAGE`+温度显式 losses；`cases/verify_mct_temperature.py` 本机 **22/22** / 无内核 **19/19**，真实内核闭式解 −EAαΔT=−480000 N、−EIαΔT/H=−4800 N·m 往返一致 | 保持线性/折线均可用；MCT 阶段温度组激活、NDTEMPER/BSTEMPER 与 Midas 本体双折线对拍另立 |
 | 压力荷载、平面荷载、楼面荷载 | N | 主要服务板/实体模型 | 与板单元一起评估 |
 | 流体荷载、波浪荷载、疲劳荷载 | N | 无对应对象 | P2/场景驱动 |
-| 强制位移、支座沉降组 | 2D/3D Y（单工况）+ 组合链 Y（叠加层） | **单工况已完成**：`BoundaryDef.value` / `Boundary3D.value` → FEM `*BOUNDARY` 第三列 ↔ Midas `/db/SDSP` 真跑，两端固结梁单端沉降各 15/15 PASS、worst_rel=3e-9（§26/§27）。**组合链已补**：opt-in `settlement_combo.py` 按 `U_comb=Σc_i·U_i` 叠加多沉降工况，23/23 PASS、worst_rel=0（§28）；只在线弹性静力成立，Midas 组合真跑为可选证据未取得，施工阶段时变沉降仍 N | 保持直梁边界；Midas 组合真跑通道与时变沉降另立 |
+| 强制位移、支座沉降组 | 2D/3D Y（单工况）+ 组合链 Y（叠加层） | **单工况已完成**：`BoundaryDef.value` / `Boundary3D.value` → FEM `*BOUNDARY` 第三列 ↔ Midas `/db/SDSP` 真跑，两端固结梁单端沉降各 15/15 PASS、worst_rel=3e-9（§26/§27）。**组合链已补**：opt-in `settlement_combo.py` 按 `U_comb=Σc_i·U_i` 叠加多沉降工况，23/23 PASS、worst_rel=0（§28）；只在线弹性静力成立，Midas 组合真跑为可选证据未取得，施工阶段时变沉降仍 N。**第 110 批已补 MCT 导入导出**：`_parse_mct_spdisp()` 解析 `*SPDISP`（未在 `*CONSTRAINT` 出现的指定 DOF 自动补刚性支承，与既有约束按值拆合为 `Boundary3D.value`），`_mct_rigid_boundaries()` 将含非零位移节点整体写 `*SPDISP`、全零保持旧 `*CONSTRAINT`，纯沉降模型也声明 `*STLDCASE`/`*USE-STLD`；新守卫本机 31/31、无内核 27/27（§84）；仅全局坐标/单工况，`*LOCALAXIS`、`*STAGE`、弹性支承重叠、多强制位移工况与 Midas 支座沉降组 `SM-GROUP`/`SMLDCASE` 显式 losses/边界 | 保持直梁边界；Midas 组合真跑通道、支座沉降组 `SM-GROUP`/`SMLDCASE` 与时变沉降另立 |
 | 节点动力荷载、时变静力荷载 | P/Y | 离散机构有正弦动力时程；桥梁主链已 opt-in 接地面加速度时程（模态后处理，不写进 `.dat`，不是节点动力荷载对象） | 已完成 MVP；节点动力荷载对象仍 P |
 
 ### G04 动力与抗震分析
@@ -132,6 +132,23 @@ AXIS=X、零旋转、IP 平移与共线 SPLINE 点列，转 `TendonDef(POLYLINE)
 新守卫 `cases/verify_mct_tendon_export.py` 本机 **27/27** / 无内核 **24/24**。
 边界：仅单阶段直线内部钢束与恒定 FORCE 等效张拉，不含孔道摩阻/锚固回缩/松弛、
 生命周期/阶段张拉或曲线束回写，不宣称 Midas 本体逐值复跑。
+
+**第 110 批（MCT 支座强制位移 `*SPDISP` 导入导出）**：
+`mct_io._parse_mct_spdisp()` 解析 `NODE_LIST, FLAG, Dx..Rz, GROUP`，校验节点、六位
+FLAG 与六个有限位移；平动按长度单位换算、转动保持 rad；未在 `*CONSTRAINT` 出现的
+指定 DOF 按 Midas 语义自动补刚性支承，与既有约束按值拆成连续同值 `Boundary3D.value`。
+`mct_io._mct_rigid_boundaries()` 与 `write_mct_from_canonical()` 导出时保持全零边界
+旧 `*CONSTRAINT` 逐行不变；某节点含任意非零位移时将其全部刚性自由度合并写一条
+`*SPDISP`，避免重复约束；纯沉降模型声明 `*STLDCASE`/`*USE-STLD`。
+`export_formats.to_canonical()` 不再把纯沉降模型误报为“无荷载”，并明示 ANSYS/Abaqus 按 `D/*Boundary`
+写出边界位移。多强制位移工况、`*STAGE`+`*SPDISP`、`*LOCALAXIS`+`*SPDISP`、与
+`*SPRING` 同自由度重叠均显式进入 losses，冲突重复进入 errors，完全相同可合并。
+真实 FEM-Eigen 3D 悬臂端强制 `Uz=-0.005 m` 的端/中位移、端转角、固定端剪力与弯矩
+均命中闭式解，原模型与 MCT 往返及 `CLOAD+SPDISP` 往返位移/六分量差为 0；新守卫
+`cases/verify_mct_spdisp.py` 本机 **31/31** / 无内核 **27/27**。
+边界：仅全局坐标、单荷载工况；不还原 `*LOCALAXIS` 局部方向、`*STAGE` 阶段强制位移/
+支座组激活、弹性支承与同自由度强制位移组合、多强制位移工况或 Midas `SM-GROUP`/
+`SMLDCASE` 支座沉降组，不宣称 Midas 本体逐值复跑。
 
 ### G08 非线性分析产品化
 

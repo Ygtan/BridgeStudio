@@ -7569,3 +7569,43 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仅支持单阶段直线内部钢束与恒定 FORCE 等效张拉；不导出孔道摩阻/锚固回缩/
      松弛、生命周期/阶段张拉、曲线束、真实钢束单元或规范合格判定，也不宣称 Midas
      本体逐值复跑。
+
+188. **【阶段 2 第一百一十批：MCT 支座强制位移 *SPDISP 导入导出（2026-12-23）】**
+
+     支座沉降/强制位移在 FEM-Eigen 已由 `Boundary3D.value` → `*BOUNDARY` 支持，但 MCT
+     导入此前只读 `*CONSTRAINT` 的标志位、把 `*SPDISP` 当未识别段，导出则直接告警
+     不写沉降。本批接通全局坐标、单荷载工况的 MCT `*SPDISP` 往返，仍不静默降阶。
+
+     `mct_io.py` 新增 `_parse_mct_spdisp()`、`_mct_rigid_boundaries()`；`_BENIGN` 登记
+     `SPDISP`，`_LOSSY` 登记 `LOCALAXIS`。导入按 `NODE_LIST, FLAG, Dx, Dy, Dz, Rx,
+     Ry, Rz, GROUP` 解析：校验节点、六位 FLAG、六个有限位移；平动按文件长度单位换算
+     到 m，转动保持 rad；FLAG 未启用却给非零位移、多 `*USE-STLD` 工况含 `*SPDISP`、
+     `*STAGE`+`*SPDISP`、`*LOCALAXIS`+`*SPDISP` 以及和 `*SPRING` 同节点同 DOF 重叠
+     逐条进入 losses；同节点同 DOF 不同值进入 errors、完全相同可合并。按 Midas 语义，
+     被 `FLAG` 指定的自由度即使未出现在 `*CONSTRAINT` 也自动成为刚性支承；既有约束
+     与强制位移按值拆分为连续同值区间并写 `Boundary3D.value`。
+
+     导出侧 `write_mct_from_canonical()` 通过 `_mct_rigid_boundaries()` 把刚性边界拆分：
+     无任何非零位移时保持旧 `*CONSTRAINT` 输出逐行不变（零污染）；某节点含任意非零
+     位移时，把该节点全部刚性自由度（含同列 0 值）合并写成一条 `*SPDISP`，避免在
+     `*CONSTRAINT` 与 `*SPDISP` 重复约束。`has_static` 纳入强制位移，纯沉降模型也会
+     声明 `*STLDCASE`/`*USE-STLD`；与 `*CONLOAD`/`*BEAMLOAD`/自重/温度/预应力共存时
+     沿用单静态工况。`export_formats.to_canonical()` 统计非零刚性边界，不再把纯沉降
+     模型误报为“无荷载”，并说明 MCT 写 `*CONSTRAINT/*SPDISP`、ANSYS/Abaqus 按
+     `D/*Boundary` 写出边界位移。
+
+     验证：新增 `cases/verify_mct_spdisp.py` 本机 **31/31** / 无内核 **27/27**，覆盖
+     自动补支承、区间拆合、N/M 与 N/MM 平移/转动单位、FLAG 误用、多工况、冲突重复、
+     `*STAGE`/`*LOCALAXIS`/弹簧重叠、零污染、纯沉降/CLOAD 导出与回读。真实 FEM-Eigen
+     3D 两单元 10 m 悬臂端强制 `Uz=-0.005 m`：端/中位移 `-0.005/-0.0015625 m`、
+     端转角 `+0.00075 rad`、固定端 `Vz=+30000 N`、`My=+300000 N·m` 均命中闭式解；
+     原模型与 MCT 往返模型、`CLOAD+SPDISP` 同工况往返位移与六分量差均为 0。
+     `verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、MCT 阶段
+     **31/31**、离散单元 **22/22**、梁载往返 **18/18**、温度 **22/22**、钢束导入
+     **45/45**、钢束导出 **27/27**、能力矩阵 **457/457**、Midas 差距 **71/71**、
+     对拍报告 **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+     边界：仅支持全局坐标、单个荷载工况的 `*SPDISP`；不还原 `*LOCALAXIS` 局部方向、
+     `*STAGE` 施工阶段强制位移/支座组激活、弹性支承与同自由度强制位移组合、多个
+     强制位移工况以及 Midas 支座沉降组 `SM-GROUP`/`SMLDCASE`；不宣称 Midas 本体
+     逐值复跑，不自动给出承载力/裂缝合格判定。
