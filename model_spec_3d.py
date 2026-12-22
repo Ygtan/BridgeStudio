@@ -3538,16 +3538,21 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
         if not lane.code and lane.q == 0.0 and lane.p == 0.0:
             warnings.append(f"车道 L{i} 未给 CODE 且 Q=P=0：车道荷载恒为零")
 
-    # 约束方程（索鞍顶推等）：引用节点必须存在；自由度须该节点实际拥有
-    # （内核 buildDofMap3D：梁节点 1~6，纯桁架/索节点只有 1~3）；每条至少一项。
+    # 约束方程（索鞍顶推/刚接等）：引用节点必须存在；自由度须该节点实际拥有
+    # （内核 buildDofMap3D：梁与 edof>3 的离散节点 1~6，纯桁架/索节点只有 1~3）；
+    # 每条至少一项。
     # 空 ces 时本段零开销，默认零污染。
     if model.ces:
-        _beam_nodes: set[int] = set()
+        _six_dof_nodes: set[int] = set()
         for e in model.elements:
             t = et_by_id.get(e.etype)
-            if t is not None and t.kind in ("BEAM", "BEAM7"):
-                _beam_nodes.add(e.n1)
-                _beam_nodes.add(e.n2)
+            if t is not None and (
+                t.kind in ("BEAM", "BEAM7")
+                or (t.kind in ("SPRING", "MASS", "DAMP", "INERTER")
+                    and e.edof > 3)
+            ):
+                _six_dof_nodes.add(e.n1)
+                _six_dof_nodes.add(e.n2)
         _ce_ids: set[int] = set()
         for ce in model.ces:
             if ce.id in _ce_ids:
@@ -3558,7 +3563,7 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
             for t in ce.terms:
                 if t.node not in node_ids:
                     errors.append(f"约束方程 {ce.id} 引用了不存在的节点 {t.node}")
-                max_dof = 6 if t.node in _beam_nodes else 3
+                max_dof = 6 if t.node in _six_dof_nodes else 3
                 if not (1 <= t.dof <= max_dof):
                     errors.append(
                         f"约束方程 {ce.id} 引用节点 {t.node} 的自由度 {t.dof} 越界"

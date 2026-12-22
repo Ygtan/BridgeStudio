@@ -114,7 +114,10 @@ def main() -> int:
          and "正好 8 位" in text and "SECT_BEFORE" in text),
         ("G20 刚性连接（RIGIDLINK）",
          "#### G20 刚性连接" in text and "*RIGIDLINK" in text
-         and "唯一的结构性项" in text and "约束方程" in text),
+         and "唯一的结构性项" in text and "约束方程" in text
+         and "rigid_link_equations" in text and "θ×r" in text
+         and "96 条 `*CE`" in text and "13/13" in text
+         and "Midas API 当前不可用" in text),
         ("G21 梁端释放（FRAME-RLS）",
          "#### G21 梁端释放" in text and "*FRAME-RLS" in text
          and "静力凝聚" in text),

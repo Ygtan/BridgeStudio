@@ -354,7 +354,7 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 刚性连接 / 主从节点（`*RIGIDLINK`，一主多从） | N（未支持，导入时登记为 losses） | `g11zero.mct` 把 32 个节点刚接于节点 6（`*RIGIDLINK` 是 12 条 losses 里**唯一的结构性项**）。本程序既不能表达"从属节点位移 = 主节点位移 + 角速度×力臂"，也没有约束方程通道，导入时只能整段跳过 → 模型少 32 条刚性约束，刚度与荷载分配都变 | 短期：`losses` 里按"结构性 vs 非结构性"分级提示（本轮已能在报告里手工区分，但 `losses` 文本没有分级）。中期：需要内核支持约束方程（或罚函数刚接），属内核改动 |
+| 刚性连接 / 主从节点（`*RIGIDLINK`，一主多从） | P（3D 经 `*CE` 罚函数；MCT 导入已接通，Midas 本体未复验） | **第 97 批已补 3D 刚体主从约束与 MCT 导入**：FEM-Eigen/AI 侧 `midas_link_transfer.rigid_link_equations()` 按 Midas 刚体关系 `u_s = u_m + θ×r`、`θ_s = θ_m` 将选中的 DOF 转为罚函数 `*CE`，同时选平动与转动时必须使用按 `*UNIT` 换算后的米制节点坐标（仅选单向平动可退化为等自由度）；`rigid_link_to_fem()` 再批量转换 `/db/RIGD`。`mct_io._parse_rigidlinks()` 解析 `*RIGIDLINK` 的六位 DOF 编码与 `S-NODE LIST`（支持 `1to5`、`7to33`），将其从 losses 移入已消费段，并在模型构建后写入 `ModelSpec3D.ces`；`g11zero.mct` 的平面刚接 `110001`（DX/DY/RZ）生成 96 条 `*CE`、不再报“刚性连接未还原”。同时修复 `model_spec_3d.validate_model_3d()`：`edof>3` 的离散占位节点也按 6 DOF 校验，与内核 `buildDofMap3D()` 同口径。历史背景：`g11zero.mct` 把 32 个节点刚接于节点 6（`*RIGIDLINK` 是当时 12 条 losses 里唯一的结构性项）；早期本程序既不能表达从属节点位移 = 主节点位移 + 角速度×力臂，也没有约束方程通道，本轮由 `*CE` 补齐。新增守卫 `cases/verify_mct_rigidlink.py` 本机 **13/13** / 无内核 **11/11**：覆盖 XY 平面刚接与全 3D 刚接符号、单位换算、非法输入 errors、无刚接零污染，并用真实内核悬臂末端刚臂闭式解验证主节点位移/转角与从节点刚体位移。边界：小位移线性罚函数刚接；MCT 只导入不回写 `*RIGIDLINK`；大转动/随动刚臂另立；Midas API 当前不可用，`g11zero` 未做本体逐值复跑，不宣称 FEM≡Midas。 | Midas API 恢复后补 `g11zero`/自建刚臂模型本体逐值对拍；大转动/随动刚臂另立 |
 
 #### G21 梁端释放（`*FRAME-RLS`）
 
@@ -394,6 +394,12 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
 | `t_composite` / `t_beam_30m` / `cfst_2span_A` / `cfst_2span_B` | 非矩形截面（T 梁/CFST/组合），Midas API 侧无法重建等价截面（§7.5 补充） | **工具限制**，不是能力差距 |
 | `beam_bridge` | 原始文件只约束平动，本身是机构 | 文件本身不可解 |
 | `suspension_demo` | 无 `MATERIAL`/`SECTION` 段（几何生成器产物） | 文件本身不完整 |
+
+> **2026-12-22 第 97 批更新**：`g11zero.mct` 的 `*RIGIDLINK` 现已由
+> `mct_io._parse_rigidlinks()` 转为 `*CE`（含 `θ×r` 力臂），`*RIGIDLINK` 不再
+> 出现在 losses。上面 §68 的三个逐值数字仍对应“去掉刚性连接后的等价子集”；
+> FEM 新解（本地存档模型 max|displacement|=0.30453 m）尚无 Midas 本体刚接重算
+> 作为对拍证据，不能把两者混写为 Midas 刚接逐值 PASS。
 
 ### §7.8 G22 索单元"只受拉"行为（2026-12-10 下午新增）
 

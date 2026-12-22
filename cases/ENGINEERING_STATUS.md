@@ -7123,3 +7123,39 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：静态回退仅在 `m.stages.empty()` 生效；含阶段模型的顶层分布/重力/自重/温度仍拒绝；
      不改变 3D 非线性、索承/板壳、承载力/裂缝自动判定或 Midas 阶段加载逐值对拍边界。
+
+175. **【阶段 2 第九十七批：Midas `*RIGIDLINK` 主从刚体约束与 MCT 导入闭环（2026-12-22）】**
+
+     12 月 19 日四次 Actions 失败的根因已查明：`88964cf` 起新增的 2D 车辆状态组合
+     守卫在无 `example_mixed.exe` 的 CI 环境里，从“非法截面的负例”误入真实 2D 求解，
+     抛出 `SolverUnavailable2D` 而非预期的 `ActionCombinationError`；后续 `33fe7e7`
+     改为先校验车辆截面再求解，其 Actions run `50504270281` 及当前 `HEAD` 均成功。
+
+     本批继续补 Midas 功能差距 G20：`mct_io.py` 此前把 `*RIGIDLINK` 列为
+     “刚性连接未还原”，`midas_link_transfer.rigid_link_to_fem()` 仅生成等自由度
+     `u_s−u_m=0`，没有使用主从坐标与主节点转角力臂，无法保证真实几何下的刚体约束。
+     `midas_link_transfer.py` 新增 `rigid_link_equations()`：按 Midas 六位编码
+     `DX DY DZ RX RY RZ` 将选中自由度转为罚函数 `*CE`，同时约束平动与转动时使用
+     `u_s = u_m + θ_m×r`、`θ_s = θ_m`；仅选单向平动时无需坐标并退化为等自由度，
+     同时选平动/转动却缺坐标时显式拒绝。`rigid_link_to_fem()` 扩展可选
+     `node_coords`，保留既有 DOF-only 调用兼容。
+
+     `mct_io.py` 新增 `_parse_rigidlinks()`：解析 `*RIGIDLINK` 的
+     `M-NODE, DOF, S-NODE LIST, GROUP`（支持 `1to5`/`7to33` 与多从节点），按已换算为
+     米的节点坐标生成 CE，经 `LinkTransfer.apply()` 写入 `ModelSpec3D.ces`；
+     `*RIGIDLINK` 从 `_LOSSY` 移入 `_BENIGN`，非法行/未知节点/主从相同/从节点重复
+     进入 `errors` 而不静默少约束。同步修复 `model_spec_3d.validate_model_3d()` 的 CE
+     自由度校验：`edof>3` 的离散占位节点与内核 `buildDofMap3D()` 同口径拥有 6 DOF，
+     解决刚接转动自由度被误报越界的真实缺陷。
+
+     验证：新增 `cases/verify_mct_rigidlink.py` 本机 **13/13** / 无内核 **11/11**；
+     XY 平面 `110001`、全三维 `111111` 的力臂符号、`N,M` 与 `KN,MM` 单位换算、
+     非法输入 errors、无刚接零污染全部通过；真实 3D 内核 10 m 悬臂 + 1 m 末端刚臂的
+     主节点位移/转角命中闭式解，从节点满足 `u_s=u_m+θ×r`、`θ_s=θ_m`。既有
+     `verify_mct_io.py` **91/91**、`verify_midas_links_3d.py` **35/35**、
+     `verify_midas_feature_gap.py` **60/60** 保持通过；能力矩阵随新增能力行变为
+     **435/435**。本机存档 `g11zero.mct` 实测 96 条 CE、52 单元、198 DOF，可求解
+     （仅 FEM 自洽，不作 Midas 本体对拍）。
+
+     边界：小位移线性罚函数刚接；MCT 只导入 `*RIGIDLINK`，不回写 `*RIGIDLINK`；
+     不含大转动/随动刚臂、一般连接或 Midas 本体逐值复跑。

@@ -6,7 +6,9 @@ Midas 的弹性连接 / 刚性连接 / 梁端刚域在 FEM-Eigen 2D 没有对等
 但 3D 内核已有两种现成能力：
 
 * ``SPRING`` 离散单元（``*EN,id,n1,n2 SK=<k> SD=<dof>``）；
-* 约束方程（``*CE``，罚函数实现 ``Σ coef·u = constant``）。
+* 约束方程（``*CE``，罚函数实现 ``Σ coef·u = constant``）。主从刚性连接在
+  同时约束平动与转动时按 Midas 刚体关系加入 ``θ×r`` 转角力臂项，而不是把
+  相距较远的主从节点错误地当成简单等自由度。
 
 本模块只做**字段与口径转换**，不宣称 FEM 与 Midas 的解逐值相同；
 是否一致由专项对拍脚本用解析锚点 / 等效建模交叉验证。
@@ -25,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import Iterable, Sequence
+from typing import Iterable, Mapping, Sequence
 
 DOF_NAMES = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 """FEM 3D 自由度序（与 Midas RIGD 六位编码位序一致）。"""
@@ -130,8 +132,10 @@ class LinkTransfer:
                             if str(t.kind).upper() == "MASS"), None)
             if mass_id is None:
                 mass_id = max((t.id for t in etypes), default=0) + 1
+                mat_id = min((m.id for m in model.materials), default=1)
+                real_id = min((r.id for r in model.reals), default=1)
                 etypes.append(ElemTypeDef3D(id=mass_id, kind="MASS",
-                                            mat=1, real=1))
+                                            mat=mat_id, real=real_id))
             next_eid = max(used, default=0) + 1
             for node in missing:
                 if node not in {n.id for n in model.nodes}:
@@ -259,26 +263,127 @@ def elastic_link_to_fem(links: Iterable, *, next_elem_id: int = 1,
     return LinkTransfer(tuple(springs), tuple(ces), tuple(skipped))
 
 
-def rigid_link_to_fem(links: Iterable, *, next_ce_id: int = 1) -> LinkTransfer:
-    """把 Midas ``/db/RIGD`` 主从约束转成 ``u_s − u_m = 0`` 的 CE。"""
+def _node_xyz(
+    node: int,
+    node_coords: Mapping[int, tuple[float, float, float]] | None,
+    label: str,
+) -> tuple[float, float, float] | None:
+    if node_coords is None:
+        return None
+    if node not in node_coords:
+        raise ValueError(f"{label} 引用了节点表中不存在的节点 {node}")
+    try:
+        xyz = tuple(float(v) for v in node_coords[node])
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} 节点 {node} 坐标必须是 3 个有限数") from exc
+    if len(xyz) != 3 or not all(isfinite(v) for v in xyz):
+        raise ValueError(f"{label} 节点 {node} 坐标必须是 3 个有限数")
+    return xyz  # type: ignore[return-value]
+
+
+def rigid_link_equations(
+    master: int,
+    slaves: Sequence[int],
+    dof: int | str,
+    *,
+    node_coords: Mapping[int, tuple[float, float, float]] | None = None,
+    next_ce_id: int = 1,
+    label: str = "RIGIDLINK",
+) -> tuple[FEMConstraint, ...]:
+    """Midas 刚性主从约束 → FEM 3D 罚函数 CE。
+
+    Midas Rigid Link 的 DOF 六位编码依次为 ``DX DY DZ RX RY RZ``。被选中的
+    平动自由度按小位移刚体关系从主节点传递::
+
+        u_s = u_m + θ_m × r,   r = (Xs-Xm, Ys-Ym, Zs-Zm)
+        θ_s = θ_m（仅对选中的转动分量）
+
+    展开后（仅取编码选中的主节点转角项）::
+
+        u_sx − u_mx = θy·rz − θz·ry
+        u_sy − u_my = θz·rx − θx·rz
+        u_sz − u_mz = θx·ry − θy·rx
+
+    同时选平动与转动时必须给 ``node_coords``（米制坐标）；仅有平动或仅有
+    转动时无需坐标，退化为对应自由度的等式约束。
+    """
+    try:
+        flags = rigid_dof_flags(dof)
+    except ValueError as exc:
+        raise ValueError(f"{label} {exc}") from None
+    if not any(flags):
+        raise ValueError(f"{label} 自由度编码不能全为 0")
+    m = int(master)
+    ss = [int(s) for s in slaves]
+    if not ss:
+        raise ValueError(f"{label} 没有从节点")
+    if len(set(ss)) != len(ss):
+        raise ValueError(f"{label} 从节点列表存在重复")
+    if m in ss:
+        raise ValueError(f"{label} 主从节点相同 ({m})")
+    need_coords = any(flags[:3]) and any(flags[3:])
+    if need_coords and node_coords is None:
+        raise ValueError(
+            f"{label} 同时约束平动与转动，必须提供主从节点坐标以计算刚体力臂")
+
+    xyz_m = _node_xyz(m, node_coords, label)
+    ces: list[FEMConstraint] = []
+    cid = int(next_ce_id)
+    for slave in ss:
+        xyz_s = _node_xyz(slave, node_coords, label)
+        if xyz_m is not None and xyz_s is not None:
+            rx, ry, rz = (xyz_s[i] - xyz_m[i] for i in range(3))
+        else:
+            rx = ry = rz = 0.0
+        for dof0, active in enumerate(flags):
+            if not active:
+                continue
+            if dof0 == 0:       # DX
+                terms = [(slave, 1, 1.0), (m, 1, -1.0)]
+                if flags[4] and abs(rz) > 0.0:
+                    terms.append((m, 5, -rz))
+                if flags[5] and abs(ry) > 0.0:
+                    terms.append((m, 6, ry))
+            elif dof0 == 1:     # DY
+                terms = [(slave, 2, 1.0), (m, 2, -1.0)]
+                if flags[5] and abs(rx) > 0.0:
+                    terms.append((m, 6, -rx))
+                if flags[3] and abs(rz) > 0.0:
+                    terms.append((m, 4, rz))
+            elif dof0 == 2:     # DZ
+                terms = [(slave, 3, 1.0), (m, 3, -1.0)]
+                if flags[3] and abs(ry) > 0.0:
+                    terms.append((m, 4, -ry))
+                if flags[4] and abs(rx) > 0.0:
+                    terms.append((m, 5, rx))
+            else:               # RX / RY / RZ
+                terms = [(slave, dof0 + 1, 1.0), (m, dof0 + 1, -1.0)]
+            ces.append(FEMConstraint(id=cid, constant=0.0,
+                                     terms=tuple(terms)))
+            cid += 1
+    return tuple(ces)
+
+
+def rigid_link_to_fem(
+    links: Iterable,
+    *,
+    next_ce_id: int = 1,
+    node_coords: Mapping[int, tuple[float, float, float]] | None = None,
+) -> LinkTransfer:
+    """把一批 Midas ``/db/RIGD`` 转成刚体/等自由度 CE。
+
+    ``node_coords`` 为米制 ``{node: (x, y, z)}``。仅约束平动（如 ``DOF=1000``
+    只约束 DZ）或仅约束转动时可不传；同时选择平动与转动时必须提供，否则
+    计算不出主节点转角对从节点的刚体力臂。
+    """
     ces: list[FEMConstraint] = []
     cid = int(next_ce_id)
     for idx, ln in enumerate(links, start=1):
-        flags = rigid_dof_flags(ln.dof)
-        master = int(ln.master)
-        slaves = [int(n) for n in ln.slaves]
-        if not slaves:
-            raise ValueError(f"RIGD #{idx} 没有从节点")
-        for slave in slaves:
-            if slave == master:
-                raise ValueError(f"RIGD #{idx} 主从节点相同 ({slave})")
-            for dof0, flag in enumerate(flags):
-                if flag:
-                    ces.append(FEMConstraint(
-                        id=cid, constant=0.0,
-                        terms=((slave, dof0 + 1, 1.0),
-                               (master, dof0 + 1, -1.0))))
-                    cid += 1
+        rows = rigid_link_equations(
+            int(ln.master), [int(n) for n in ln.slaves], ln.dof,
+            node_coords=node_coords, next_ce_id=cid, label=f"RIGD #{idx}")
+        ces.extend(rows)
+        cid += len(rows)
     return LinkTransfer((), tuple(ces), ())
 
 

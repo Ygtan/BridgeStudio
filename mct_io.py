@@ -38,6 +38,7 @@
     惯矩   Iyy→IY       Izz→IZ        Ixx→J        （按「绕哪根轴」，同名）
     材料   ELAST→E      POISN→G=E/2(1+ν)            DEN/g→dens
     约束   "111100" → 自由度 1..4 的闭区间
+    刚接   *RIGIDLINK → *CE 主从刚体约束（含 θ×r 力臂，见 rigid_link_equations）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -91,6 +92,8 @@ _BENIGN = {
     "GROUP", "MATL-COLOR", "SECT-COLOR", "VIEW", "POST-SETTING",
     "NODE", "ELEMENT", "MATERIAL", "SECTION", "CONSTRAINT", "CONLOAD",
     "SELFWEIGHT", "SECT-PSCVALUE",
+    # RIGIDLINK 由 _parse_rigidlinks 消费（→ *CE，几何力臂由节点坐标计算）。
+    "RIGIDLINK",
     # BEAMLOAD 由 _parse_loads 消费（→ ElemLoad3D → 折算成等效节点力）。
     # 之前从 _LOSSY 移出后忘了登记在这里，导致 losses 里出现
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
@@ -108,7 +111,6 @@ _LOSSY = {
     "PRESTRESS": "预应力钢束未还原",
     "TDN-PROFILE": "钢束形状未还原",
     "ELASTICLINK": "弹性连接未还原（本程序只有刚性约束与节点弹性支承）",
-    "RIGIDLINK": "刚性连接未还原",
     "NODALELASTIC": "节点弹性支承未还原",
     "SPRING": "弹簧单元未还原",
     "TEMP": "温度荷载未还原",
@@ -981,6 +983,60 @@ def _expand_nodes(token: str) -> list[int]:
     return out
 
 
+def _parse_rigidlinks(
+    secs: list[_Sec],
+    nodes: list[Node3D],
+) -> tuple[Any, list[str], list[str]]:
+    """``*RIGIDLINK`` 主从刚体约束 → ``*CE``。
+
+    行格式 ``M-NODE, DOF, S-NODE LIST, GROUP``；``DOF`` 为六位编码
+    ``DX DY DZ RX RY RZ``（1=约束），从节点列表支持单号、空格列表与
+    ``1to5``。节点坐标已按 ``*UNIT`` 换算为米，故 CE 中的 ``θ×r`` 力臂
+    直接是米制系数；平动列同时写入 Midas 的刚体转角耦合项，而非把分离
+    节点错误地退化成 ``u_s=u_m``。
+
+    返回 ``(LinkTransfer, notes, errors)``；结构数据非法进 ``errors``，
+    由 ``read_mct_text`` 保持「不抛异常、失败给中文清单」的契约。
+    """
+    from midas_link_transfer import LinkTransfer, rigid_link_equations
+
+    coords = {int(n.id): (float(n.x), float(n.y), float(n.z)) for n in nodes}
+    ces: list[Any] = []
+    notes: list[str] = []
+    errors: list[str] = []
+    cid = 1
+    idx = 0
+    for sec in secs:
+        if sec.name != "RIGIDLINK":
+            continue
+        for ln in sec.lines:
+            idx += 1
+            parts = [p.strip() for p in ln.split(",", 3)]
+            if len(parts) < 3:
+                errors.append(
+                    f"*RIGIDLINK #{idx} 行格式错误（需 M-NODE, DOF, S-NODE LIST）: {ln}")
+                continue
+            if not _is_int(parts[0]):
+                errors.append(
+                    f"*RIGIDLINK #{idx} 主节点必须是整数: {parts[0]!r}")
+                continue
+            slaves = _expand_nodes(parts[2])
+            try:
+                rows = rigid_link_equations(
+                    int(parts[0]), slaves, parts[1], node_coords=coords,
+                    next_ce_id=cid, label=f"*RIGIDLINK #{idx}")
+            except ValueError as exc:
+                errors.append(str(exc))
+                continue
+            ces.extend(rows)
+            cid += len(rows)
+    if ces:
+        notes.append(
+            f"*RIGIDLINK：{idx} 条主从定义已转换为 {len(ces)} 条 *CE"
+            "（含主节点转角对从节点的刚体力臂；小位移罚函数口径）。")
+    return LinkTransfer(constraints=tuple(ces)), notes, errors
+
+
 def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
                  ) -> tuple[list[NodalLoad3D], list[ElemLoad3D],
                             tuple[float, float, float] | None,
@@ -1333,6 +1389,7 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     bounds, w_bc = _parse_constraints(secs)
     loads, elem_loads, self_grav, w_ld, l_ld = _parse_loads(secs, force_to_n,
                                                             gravity)
+    rl_transfer, notes_rl, e_rl = _parse_rigidlinks(secs, nodes)
 
     ets, els, e_wire = _wire_types(nodes, rows, reals, mats)
     reals, w_apply = _apply_g(reals, ets, mats, poisson)
@@ -1354,8 +1411,9 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
         if counts.get(name):
             losses.append(f"*{name}：{msg}")
 
-    errors = list(e_node) + list(e_sec) + list(e_el) + list(e_wire) + list(e_psc)
-    notes: list[str] = []
+    errors = (list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
+              + list(e_psc) + list(e_rl))
+    notes: list[str] = list(notes_rl)
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
                      f"（长度 ×{len_to_m:g}、力 ×{force_to_n:g}）")
@@ -1374,6 +1432,8 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 elements=els, boundaries=bounds, loads=loads,
                 elem_loads=elem_loads,
                 gravity=self_grav if self_grav is not None else (0.0, 0.0, 0.0))
+            if rl_transfer.constraints:
+                model = rl_transfer.apply(model)
         except Exception as exc:                        # noqa: BLE001
             # pydantic 的校验失败（梁缺 J、索缺 IW…）也当错误返回，不往外抛
             return MctImport(
@@ -1384,15 +1444,11 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 losses=losses + l_ld, notes=notes, sections=counts,
                 source=source)
 
-    # MCT 是"单工况"模型：一条荷载工况、全部单元同时激活。本内核的成桥态与
-    # 活载段只在**有施工阶段**时输出（fem_3d.hpp：stages.empty() 直接返回），
-    # 所以补一个"全激活"阶段，而不是让结果里那几段凭空消失。
-    #
-    # **但阶段求解器在 readModel3D 就拒 `*GRAVITY` / `*SELF_WEIGHT` /
-    # `*ELEMENT_LOAD`**（§52 已确认，`fem_3d.hpp:4093`），而**没有阶段的静力
-    # 路径又不输出位移**（实测：带这两种荷载的两节点悬臂，摘要里全是 0 且不报错）。
-    # 两头堵死，唯一的路是先把分布荷载折算成等效节点力再补阶段——公式与内核
-    # `distributedLoadEquivalent3D` 逐行同式，见 `mct_load_transfer.py`。
+    # MCT 是"单工况"模型：一条荷载工况、全部单元同时激活。第 96 批起内核
+    # 已支持无阶段静态回退，但 MCT 导入仍沿用"全激活单阶段"契约，保持既有
+    # .dat/输出与下游预期不变。阶段求解器在 readModel3D 仍拒顶层
+    # `*GRAVITY` / `*SELF_WEIGHT` / `*ELEMENT_LOAD`，故梁荷载/自重仍须先按
+    # `mct_load_transfer.py` 折算为阶段节点力（与 distributedLoadEquivalent3D 同式）。
     heavy = bool(elem_loads) or self_grav is not None
     extra_loads: list[NodalLoad3D] = []
     w_tr: list[str] = []
@@ -1417,8 +1473,8 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 f"*STAGE_LOAD。原 *GRAVITY/*ELEMENT_LOAD 已清除：3D 阶段求解器"
                 f"拒绝这两段，留着会整模型不可解。")
         notes.append(f"已补一个「全激活」施工阶段（{len(model.elements)} 个单元、"
-                     f"{len(merged)} 条节点力）：MCT 没有施工阶段，而本内核的"
-                     f"成桥态/活载段只在有阶段时输出。结果等价于一次静力求解。")
+                     f"{len(merged)} 条节点力）：MCT 没有施工阶段，导入沿用"
+                     f"既有单阶段契约以保持输出与下游一致。结果等价于一次静力求解。")
 
     # 竖向构件的局部轴：与 Midas 相差绕杆轴 −90°（见 _axis_convention_warning）。
     # 默认**只报不改**；align_vertical_axes=True 才复制实常数做互换。

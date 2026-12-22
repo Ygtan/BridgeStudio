@@ -3385,3 +3385,43 @@ BEAM 路径数值逐位不变（`OPTIMIZE=0` 与本改动无交集）。
 "同会话第 6~7 个文档后读表恒坏"的坑）；守卫 `cases/verify_midas_report.py`
 新增 6 条断言（最优是 T\* / 候选齐全 / 标定残差 / 降幅 >40% / 均匀索力明显
 更差 / FEM 侧峰值真下降）。
+
+## 71. Midas `*RIGIDLINK` 主从刚体约束进入 MCT 导入与 FEM 3D（2026-12-22，离线/解析验证）
+
+§66/§67/§68 把 `g11zero.mct` 的 `*RIGIDLINK` 作为「未还原的结构性项」登记，
+当时两侧都省略它，只能按无刚接等价子集对拍。本节补齐 MCT 导入与 FEM 3D
+约束方程通道，但**不宣称已与 Midas 本体复跑逐值对拍**（云端 API 当前不可用）。
+
+Midas 官方说明中，Rigid Link 在同时约束平动与转动时满足小位移刚体关系：
+`u_s = u_m + θ_m × r`、`θ_s = θ_m`，其中 `r = (X_s-X_m, Y_s-Y_m, Z_s-Z_m)`；
+仅选任一平动分量且不选转动时退化为对应自由度等值。实现落在
+`midas_link_transfer.rigid_link_equations()`：六位 DOF 编码按
+`DX DY DZ RX RY RZ` 展开，选中的平动方程加入主节点转角与米制力臂项，
+选中的转动方程做等值约束；同时选平动与转动而缺坐标时显式拒绝，避免
+把相距较远的节点静默折算成错误等自由度。
+
+`mct_io._parse_rigidlinks()` 解析 `*RIGIDLINK` 的 `M-NODE, DOF, S-NODE LIST, GROUP`
+并在模型构建后写入 `ModelSpec3D.ces`；`*UNIT` 为 `KN, MM` 时节点坐标先换算为
+米再计算力臂。`*RIGIDLINK` 从 `_LOSSY` 移入已消费段，非法 DOF/未知节点/
+主从相同/从节点重复均进入 `errors`。`validate_model_3d()` 同步修复 CE 的节点
+自由度判定：`edof>3` 的离散占位节点与 `buildDofMap3D()` 一样拥有 6 DOF，
+不再误报刚接转动自由度越界。
+
+验证：
+
+* 新增 `cases/verify_mct_rigidlink.py` 本机 **13/13** / 无内核 **11/11**。
+* 纯公式：XY 平面 `110001`（DX/DY/RZ）和全三维 `111111` 的 `θ×r` 各项符号、
+  仅 DZ 旧调用兼容、缺坐标/重复节点/非法 DOF 负例、无 `*RIGIDLINK` 时零污染。
+* MCT 解析：`N, M` 与 `KN, MM` 两种单位生成的 CE 力臂均为米制；非法
+  `*RIGIDLINK` 不静默丢约束。
+* 真实 FEM-Eigen 3D：10 m 悬臂 + 1 m 末端刚臂、端力 `P=-1000 N` 的闭式解
+  `u_m=-0.0191667 m`、`ry_m=0.003 rad`；从节点 `u_sz=-0.0221667 m` 满足
+  `u_sz = u_mz - ry_m·H`，转动与主节点一致（罚函数 CE 误差在容差内）。
+* 本机存档 `g11zero.mct`：原 1 条 `*RIGIDLINK`（32 主从、`110001`）解析为
+  96 条 `*CE`，`*RIGIDLINK` 不再出现在 losses；导入模型为 52 单元 / 198 DOF，
+  FEM 3D 可求解（max|displacement|=0.30453 m，仅作自洽证据，不是 Midas 对拍）。
+
+边界：本轮只做小位移线性罚函数刚接（与现有 `*CE` 相同），不覆盖大转角/
+随动刚臂、非线性阶段释放或多自由度耦合连接；MCT 只导入 `*RIGIDLINK`，
+不把 `ModelSpec3D.ces` 回写为 MCT `*RIGIDLINK`；Midas API 恢复后仍需用
+`g11zero.mct` 或独立刚臂模型做本体逐值对拍。
