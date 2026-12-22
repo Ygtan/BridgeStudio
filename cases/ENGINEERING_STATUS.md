@@ -7445,3 +7445,38 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：导出仍为静态单工况汇总，不回写完整 `*STAGE`；阶段重力/自重不折算，
      显式 warning；`*BEAMLOAD` 只写 BEAM/BEAM7，TRUSS/CABLE 分布荷载拒绝；
      不宣称 Midas 本体逐值复跑。
+
+185. **【阶段 2 第一百零七批：MCT 温度荷载 `*SYSTEMPER` / `*ELTEMPER` / `*THERGRAD` 导入导出（2026-12-22）】**
+
+     MCT 温度段此前未识别/列入 losses，Midas 温度荷载无法进入已完成验证的
+     FEM-Eigen 3D 温度求解；导出侧 `loads.uniform_temperature` 固定 None、
+     `materials.thermal_expansion` 固定 0。本批闭合该链路。
+
+     `mct_io.py` 新增 `_parse_initial_temperature()`（兼容新旧 STRUCTYPE 位置）、
+     `_mct_section_heights()`（VALUE/PSC 纤维线与 DBUSER SB）、
+     `_parse_mct_temperatures()`。材料 `THERMAL` 由 `_parse_materials()` 返回，
+     经 `_apply_thermal_alpha()` 写 `RealConst3D.ALPHA`（多 α 共用同一实常数时
+     改逐单元 `Element3D.alpha`）。`*SYSTEMPER`/`*ELTEMPER` 最终温度减初始温度
+     得温差；`*THERGRAD` TZ 直接作 BEAM 局部 z 向 GRADIENT，bUSEHZ=NO 用 HZ，
+     YES 从截面恢复 H 并写 `Element3D.h`，无法恢复时显式 loss。纯温度模型保留
+     顶层温度字段；静态荷载+温度写入单阶段 Stage3D 原生温度增量，避免顶层温度
+     与阶段互斥。
+
+     `export_formats.py` 新增 `_collect_temperatures()` 汇总顶层/阶段温度，
+     材料 thermal_expansion 从 ALPHA 导出；MCT 写独立 `TEMP, T` 工况与
+     `*SYSTEMPER`/`*ELTEMPER`/`*THERGRAD`。全局均温+逐单元覆盖时归一化为全连续
+     单元 `*ELTEMPER`，避免 SYSTEMPER/ELTEMPER 覆盖语义歧义。`*NDTEMPER`、
+     `*BSTEMPER`、多温度工况、SYSTEMPER+ELTEMPER 同工况混用、THERGRAD 板/TY、
+     未知截面高、`*STAGE`+温度组均进入 losses，不静默降阶或猜测。
+
+     验证：新增 `cases/verify_mct_temperature.py` 本机 **22/22** / 无内核 **19/19**；
+     真实 FEM-Eigen 3D 固定梁均匀升温 `N=-EAαΔT=-480000 N`、梯度端矩
+     `My=-EIyαΔT/H=-4800 N·m`、组合同时命中，原 MCT 与导出→回读 MCT 结果一致。
+     `verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、
+     `cases/verify_midas_temp_3d.py` **19/19**、近期 MCT 守卫
+     31/31、22/22、18/18、8/8 等保持通过，模型文档 **56/56**、工作台 **83/83**、
+     Midas 差距 **68/68**、对拍报告 **346/346**、能力矩阵 **451/451** 通过。
+
+     边界：仅无阶段单温度工况的均匀/逐单元均匀与 BEAM 局部 z 向线性梯度；
+     不还原 MCT 阶段温度组激活、NDTEMPER/BSTEMPER、非零 TY 或规范多折线
+     `*TEMP_PROFILE` 降阶；不宣称 Midas 本体逐值复跑。

@@ -65,10 +65,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
-from model_spec_3d import (Boundary3D, ElemLoad3D, Element3D, ElemTypeDef3D,
-                           Material3D, ModelSpec3D, NodalLoad3D, Node3D,
-                           RealConst3D, Release3D, Stage3D, StageBoundary3D,
-                           StageElemLoad3D, StageGravity3D, validate_model_3d)
+from model_spec_3d import (Boundary3D, ElemLoad3D, Element3D, ElementTemp3D,
+                           ElemTypeDef3D, Material3D, ModelSpec3D,
+                           NodalLoad3D, Node3D, RealConst3D, Release3D,
+                           Stage3D, StageBoundary3D, StageElemLoad3D,
+                           StageElemTemp3D, StageGravity3D, validate_model_3d)
 
 __all__ = [
     "GRAVITY", "MctImport", "write_mct", "write_mct_from_canonical",
@@ -118,6 +119,8 @@ _BENIGN = {
     "OFFSET",
     # NODALMASS 节点质量由 _parse_nodal_masses 消费（→ MASS 离散单元）。
     "NODALMASS",
+    # SYSTEMPER / ELTEMPER / THERGRAD 由温度荷载解析消费。
+    "SYSTEMPER", "ELTEMPER", "THERGRAD",
     # BEAMLOAD 由 _parse_loads 消费（→ ElemLoad3D → 折算成等效节点力）。
     # 之前从 _LOSSY 移出后忘了登记在这里，导致 losses 里出现
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
@@ -139,6 +142,8 @@ _LOSSY = {
     "PRESTRESS": "预应力钢束未还原",
     "TDN-PROFILE": "钢束形状未还原",
     "NODALELASTIC": "节点弹性支承未还原",
+    "NDTEMPER": "节点温度荷载未还原（FEM 3D 只支持均匀/逐单元温度）",
+    "BSTEMPER": "梁截面多点温度分布未还原（FEM 3D 仅支持上下缘线性梯度）",
     "TEMP": "温度荷载未还原",
     "TEMPERATURE": "温度荷载未还原",
     "STLDCASE-STAGE": "施工阶段荷载工况未还原",
@@ -258,6 +263,83 @@ def write_mct_from_canonical(canonical: dict[str, Any],
         if q1 == 0.0 and q2 == 0.0:
             continue
         beam_loads.append((eid, direction, q1, q2))
+
+    uniform_global: float | None = None
+    raw_uniform = canonical["loads"].get("uniform_temperature")
+    if raw_uniform is not None:
+        try:
+            v = float(raw_uniform)
+            if math.isfinite(v):
+                uniform_global = v
+            else:
+                warns.append(f"均匀温度 {raw_uniform!r} 非有限，未导出")
+        except (TypeError, ValueError):
+            warns.append(f"均匀温度 {raw_uniform!r} 非法，未导出")
+
+    elem_uniform: dict[int, float] = {}
+    grad_by_elem: dict[int, tuple[float, float]] = {}
+    for idx, t in enumerate(canonical["loads"].get("element_temperatures") or [],
+                            start=1):
+        try:
+            eid = int(t["elem"])
+            kind = str(t["kind"]).strip().upper()
+            dt = float(t["dT"])
+            h = float(t.get("h", 0.0))
+        except (KeyError, TypeError, ValueError) as exc:
+            warns.append(f"单元温度条目 #{idx} 格式非法，未导出：{t!r}（{exc}）")
+            continue
+        if eid not in elem_kind:
+            warns.append(f"单元温度条目 #{idx} 引用了不存在的单元 {eid}，未导出")
+            continue
+        if kind not in ("UNIFORM", "GRADIENT"):
+            warns.append(f"单元温度条目 #{idx} kind={kind!r} 非法，未导出")
+            continue
+        if not math.isfinite(dt) or not math.isfinite(h):
+            warns.append(f"单元温度条目 #{idx} dT/h 非有限，未导出")
+            continue
+        if kind == "UNIFORM":
+            if elem_kind[eid] not in ("BEAM3D", "TRUSS3D", "CABLE3D"):
+                warns.append(f"单元 {eid}（{elem_kind[eid]}）不支持 *ELTEMPER，未导出")
+                continue
+            elem_uniform[eid] = elem_uniform.get(eid, 0.0) + dt
+        else:
+            if elem_kind[eid] != "BEAM3D":
+                warns.append(
+                    f"单元 {eid}（{elem_kind[eid]}）不是 BEAM，梯度温度未导出")
+                continue
+            if h <= 0.0:
+                warns.append(
+                    f"单元 {eid} 梯度温度缺少梁高 H（*R H= / *EN H=），未导出 *THERGRAD")
+                continue
+            if eid in grad_by_elem:
+                old_dt, old_h = grad_by_elem[eid]
+                if abs(old_h - h) > 1e-9 * max(1.0, abs(old_h), abs(h)):
+                    warns.append(
+                        f"单元 {eid} 多条梯度温度梁高不一致（{old_h:g} vs {h:g}），"
+                        "仅导出首条")
+                    continue
+                grad_by_elem[eid] = (old_dt + dt, old_h)
+            else:
+                grad_by_elem[eid] = (dt, h)
+
+    emit_systemper = False
+    eltemper_lines: list[tuple[int, float]] = []
+    if elem_uniform:
+        base = uniform_global if uniform_global is not None else 0.0
+        for eid in sorted(elem_kind):
+            if elem_kind[eid] not in ("BEAM3D", "TRUSS3D", "CABLE3D"):
+                continue
+            total = base + elem_uniform.get(eid, 0.0)
+            if total != 0.0:
+                eltemper_lines.append((eid, total))
+    elif uniform_global is not None:
+        emit_systemper = True
+    thergrad_lines = [
+        (eid, dt, h) for eid, (dt, h) in sorted(grad_by_elem.items())
+        if dt != 0.0
+    ]
+    has_temp = emit_systemper or bool(eltemper_lines) or bool(thergrad_lines)
+    temp_case = "TEMP" if load_case != "TEMP" else "TEMP_T"
 
     L: list[str] = []
     A = L.append
@@ -450,45 +532,71 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             A(f"{node}, " + ", ".join(_num(v) for v in mass_by_node[node]))
 
     # ---- 荷载：没有 *STLDCASE + *USE-STLD，*CONLOAD 会被 MIDAS 静默忽略
-    if cl or beam_loads or include_selfweight:
+    has_static = bool(cl or beam_loads or include_selfweight)
+    if beam_loads or has_temp:
+        groups: list[str] = []
         if beam_loads:
+            groups.append(load_case)
+        if has_temp and temp_case not in groups:
+            groups.append(temp_case)
+        if groups:
             A("*LOAD-GROUP")
-            A(load_case)
+            for g in groups:
+                A(g)
+    if has_static or has_temp:
         A("*STLDCASE")
         A("; LCNAME, LCTYPE, DESC")
-        A(f"{load_case}, D, BridgeStudio 导出的荷载工况")
+        if has_static:
+            A(f"{load_case}, D, BridgeStudio 导出的荷载工况")
+        if has_temp:
+            A(f"{temp_case}, T, 温度荷载（最终温度；初始温度 0）")
+    if has_static:
         A(f"*USE-STLD, {load_case}")
-    if cl:
-        warns.append(
-            f"节点力已写入荷载工况 {load_case}（{len(cl)} 条）。"
-            "MIDAS 侧需确认该工况参与分析。")
-        A("*CONLOAD")
-        A("; NODE, FX, FY, FZ, MX, MY, MZ, GROUP")
-        for ld in cl:
-            comps = ["0", "0", "0", "0", "0", "0"]
-            d = int(ld["dof"])
-            if 1 <= d <= 6:
-                comps[d - 1] = _num(ld["value"])
-            A(f"{ld['node_id']}, " + ", ".join(comps) + ", ")
-    if beam_loads:
-        warns.append(
-            f"梁分布荷载已写入荷载工况 {load_case}（{len(beam_loads)} 条 *BEAMLOAD）。"
-            "MIDAS 侧需确认该工况参与分析。")
-        A("*BEAMLOAD")
-        A("; ELEM, BEAM, UNILOAD, DIR, bPROJ, ..., Q1, Q2, GROUP")
-        for eid, direction, q1, q2 in beam_loads:
-            A(f"{eid}, BEAM, UNILOAD, {direction}, NO, NO, LY, , , , "
-              f"0, {_num(q1)}, 1, {_num(q2)}, 0, 0, 0, 0, {load_case}, NO, 0, 0, NO,")
-    if include_selfweight:
-        A("*SELFWEIGHT")
-        A("; X, Y, Z, GROUP")
-        A("0, 0, -1, ")
-    elif cl or beam_loads:
-        what = ("节点力与梁分布荷载" if cl and beam_loads
-                else "节点力" if cl else "梁分布荷载")
-        warns.append(
-            f"未写 *SELFWEIGHT：模型已含{what}，再加重力会双计。"
-            "若要在 MIDAS 里用自重，请删掉相应重力分量或梁载。")
+        if cl:
+            warns.append(
+                f"节点力已写入荷载工况 {load_case}（{len(cl)} 条）。"
+                "MIDAS 侧需确认该工况参与分析。")
+            A("*CONLOAD")
+            A("; NODE, FX, FY, FZ, MX, MY, MZ, GROUP")
+            for ld in cl:
+                comps = ["0", "0", "0", "0", "0", "0"]
+                d = int(ld["dof"])
+                if 1 <= d <= 6:
+                    comps[d - 1] = _num(ld["value"])
+                A(f"{ld['node_id']}, " + ", ".join(comps) + ", ")
+        if beam_loads:
+            warns.append(
+                f"梁分布荷载已写入荷载工况 {load_case}（{len(beam_loads)} 条 *BEAMLOAD）。"
+                "MIDAS 侧需确认该工况参与分析。")
+            A("*BEAMLOAD")
+            A("; ELEM, BEAM, UNILOAD, DIR, bPROJ, ..., Q1, Q2, GROUP")
+            for eid, direction, q1, q2 in beam_loads:
+                A(f"{eid}, BEAM, UNILOAD, {direction}, NO, NO, LY, , , , "
+                  f"0, {_num(q1)}, 1, {_num(q2)}, 0, 0, 0, 0, {load_case}, NO, 0, 0, NO,")
+        if include_selfweight:
+            A("*SELFWEIGHT")
+            A("; X, Y, Z, GROUP")
+            A("0, 0, -1, ")
+        elif cl or beam_loads:
+            what = ("节点力与梁分布荷载" if cl and beam_loads
+                    else "节点力" if cl else "梁分布荷载")
+            warns.append(
+                f"未写 *SELFWEIGHT：模型已含{what}，再加重力会双计。"
+                "若要在 MIDAS 里用自重，请删掉相应重力分量或梁载。")
+    if has_temp:
+        A(f"*USE-STLD, {temp_case}")
+        if emit_systemper and uniform_global is not None:
+            A(f"*SYSTEMPER, {_num(uniform_global)}, {temp_case}")
+        if eltemper_lines:
+            A("*ELTEMPER")
+            A("; ELEM, TEMPER, GROUP")
+            for eid, temp in eltemper_lines:
+                A(f"{eid}, {_num(temp)}, {temp_case}")
+        if thergrad_lines:
+            A("*THERGRAD")
+            A("; ELEM, iETYP, TZ, bUSEHZ, HZ, TY, bUSEHY, HY, GROUP")
+            for eid, tz, h in thergrad_lines:
+                A(f"{eid}, 1, {_num(tz)}, NO, {_num(h)}, 0, NO, 0, {temp_case}")
 
     A("*ENDDATA")
     p.write_text("\n".join(L) + "\n", encoding="utf-8", newline="\n")
@@ -710,8 +818,9 @@ def _lib_E(typ: str, grade: str) -> tuple[float, float, float, float] | None:
 
 def _parse_materials(secs: list[_Sec], force_to_n: float, len_to_m: float,
                      gravity: float
-                     ) -> tuple[list[Material3D], dict[int, float], list[str]]:
-    """``*MATERIAL`` → (材料, 泊松比旁路表, 告警)。
+                     ) -> tuple[list[Material3D], dict[int, float],
+                                dict[int, float], list[str]]:
+    """``*MATERIAL`` → (材料, 泊松比旁路表, 热膨胀系数表, 告警)。
 
     ``Material3D`` 没有 ν 字段（内核只用 G），所以 ν 单独返回，由 ``_apply_g``
     反算 G。两种写法都认：
@@ -723,6 +832,7 @@ def _parse_materials(secs: list[_Sec], force_to_n: float, len_to_m: float,
     """
     mats: list[Material3D] = []
     poisson: dict[int, float] = {}
+    thermal: dict[int, float] = {}
     warns: list[str] = []
     for s in secs:
         if s.name != "MATERIAL":
@@ -789,8 +899,10 @@ def _parse_materials(secs: list[_Sec], force_to_n: float, len_to_m: float,
                 mats.append(Material3D(id=mid, E=E_si, dens=dens))
             if 0.0 < nu < 0.5:
                 poisson[mid] = nu
+            if math.isfinite(alpha) and alpha > 0.0:
+                thermal[mid] = float(alpha)
         break
-    return mats, poisson, warns
+    return mats, poisson, thermal, warns
 
 
 def _real_from_vals(sid: int, vals: list[float], fib: list[float],
@@ -2878,6 +2990,55 @@ def _apply_g(reals: list[RealConst3D], ets: list[ElemTypeDef3D],
     return out, warns
 
 
+def _apply_thermal_alpha(
+    reals: list[RealConst3D], els: list[Element3D],
+    ets: list[ElemTypeDef3D], thermal_alpha: dict[int, float],
+) -> tuple[list[RealConst3D], list[Element3D], list[str]]:
+    """把 Midas 材料 THERMAL 系数写到 ``RealConst3D.ALPHA``。
+
+    同一实常数只挂一个材料时直接写截面；若多种不同 α 共用同一实常数，
+    则保留实常数 ALPHA=0、改写到各单元 ``Element3D.alpha``（逐单元覆盖），
+    避免后一种材料的温度作用覆盖前一种。
+    """
+    warns: list[str] = []
+    mats_by_real: dict[int, set[int]] = {}
+    et_by_id = {int(t.id): t for t in ets}
+    for t in ets:
+        mats_by_real.setdefault(int(t.real), set()).add(int(t.mat))
+
+    alpha_by_real: dict[int, float] = {}
+    mixed_reals: set[int] = set()
+    out_reals: list[RealConst3D] = []
+    for r in reals:
+        mids = mats_by_real.get(int(r.id), set())
+        alphas = {float(thermal_alpha.get(m, 0.0)) for m in mids}
+        if len(alphas) == 1:
+            a = next(iter(alphas))
+            if a > 0.0:
+                alpha_by_real[int(r.id)] = a
+                out_reals.append(r.model_copy(update={"ALPHA": a}))
+            else:
+                out_reals.append(r)
+        elif len(alphas) > 1:
+            mixed_reals.add(int(r.id))
+            out_reals.append(r)
+            warns.append(
+                f"实常数 {r.id} 被热膨胀系数不同的材料共用"
+                f"（材料 {sorted(mids)}），ALPHA 改为逐单元覆盖")
+        else:
+            out_reals.append(r)
+
+    out_els: list[Element3D] = []
+    for e in els:
+        et = et_by_id.get(int(e.etype))
+        if et is not None and int(et.real) in mixed_reals:
+            a = float(thermal_alpha.get(int(et.mat), 0.0))
+            out_els.append(e.model_copy(update={"alpha": a}) if a > 0.0 else e)
+        else:
+            out_els.append(e)
+    return out_reals, out_els, warns
+
+
 #: 「沿全局 Z 的梁」判据：|ex·ẑ| > 0.999 即视作与 Z 平行。阈值与内核
 #: ``beam3DTransformation`` 判定退化时的取值同值（见 fem_3d.hpp），不是另立一套。
 _VERTICAL_COS = 0.999
@@ -3019,6 +3180,348 @@ def align_vertical_axes(model: ModelSpec3D) -> tuple[ModelSpec3D, list[str]]:
 _ALIGN_VERTICAL_AXES = align_vertical_axes
 
 
+def _expand_mct_elements(token: str) -> list[int]:
+    """MCT 单元集合：单号、空格列表、逗号、``1to5`` 或 ``1-5``。"""
+    out: list[int] = []
+    for part in token.replace(",", " ").split():
+        p = part.strip()
+        if not p:
+            continue
+        low = p.lower()
+        try:
+            if "to" in low:
+                i = low.index("to")
+                a, b = int(p[:i]), int(p[i + 2:])
+            elif "-" in p:
+                a, b = (int(v) for v in p.split("-", 1))
+            else:
+                a = b = int(p)
+        except ValueError:
+            continue
+        if a > 0 and b >= a:
+            out.extend(range(a, b + 1))
+    return sorted(set(out))
+
+
+def _parse_initial_temperature(secs: list[_Sec]) -> float:
+    """从 ``*STRUCTYPE`` 读初始温度（旧格式 f[3]，新格式 f[6]）。"""
+    for s in secs:
+        if s.name != "STRUCTYPE":
+            continue
+        for ln in s.lines:
+            f = [t.strip() for t in ln.split(",")]
+            if len(f) < 3:
+                continue
+            gidx = None
+            for i, tok in enumerate(f[1:], start=1):
+                g = _f(tok)
+                if 8.5 <= g <= 11.0 or 8500.0 <= g <= 10100.0:
+                    gidx = i
+                    break
+            if gidx is not None:
+                if gidx == 5 and len(f) > 6:
+                    tidx = 6
+                elif gidx == 2 and len(f) > 3:
+                    tidx = 3
+                else:
+                    tidx = gidx + 1
+                if tidx < len(f) and f[tidx]:
+                    v = _strict_number(f[tidx])
+                    if v is not None:
+                        return float(v)
+                return 0.0
+        break
+    return 0.0
+
+
+def _mct_section_heights(secs: list[_Sec], len_to_m: float) -> dict[int, float]:
+    """从 MCT 截面段尽力恢复截面高度 m（供 ``*THERGRAD bUSEHZ=YES``）。"""
+    heights: dict[int, float] = {}
+    for sec in secs:
+        if sec.name == "SECTION":
+            lines = sec.lines
+            i = 0
+            while i < len(lines):
+                if not _is_sec_header(lines[i]):
+                    i += 1
+                    continue
+                head = [t.strip() for t in lines[i].split(",")]
+                try:
+                    sid = int(head[0])
+                except (ValueError, IndexError):
+                    i += 1
+                    continue
+                typ = head[1].upper() if len(head) > 1 else ""
+                j = _skip_to_header(lines, i + 1)
+                if typ == "DBUSER":
+                    shape_idx = next(
+                        (k for k, t in enumerate(head)
+                         if k >= 3 and t.upper() == _SHAPE_SB), None)
+                    if shape_idx is not None:
+                        nz = [v for v in (_f(t) for t in head[shape_idx + 1:])
+                              if abs(v) > 1e-12]
+                        if len(nz) >= 3 and nz[1] > 0:
+                            heights[sid] = nz[1] * len_to_m
+                elif typ == "VALUE" and i + 2 < len(lines):
+                    cand = [_f(t) for t in lines[i + 2].split(",")]
+                    if len(cand) >= 4 and any(abs(x) > 1e-12 for x in cand[:4]):
+                        h = (abs(cand[2]) + abs(cand[3])) * len_to_m
+                        if h > 0:
+                            heights[sid] = h
+                i = j if j > i else i + 1
+        elif sec.name == "SECT-PSCVALUE":
+            lines = sec.lines
+            i = 0
+            while i < len(lines):
+                if "SECT=" not in lines[i].upper():
+                    i += 1
+                    continue
+                head = [t.strip() for t in lines[i].split("SECT=", 1)[1].split(",")]
+                if not head or not _is_int(head[0]):
+                    i += 1
+                    continue
+                sid = int(head[0])
+                i += 1
+                if i < len(lines):       # AREA, ASy, ASz, Ixx, Iyy, Izz
+                    i += 1
+                if i < len(lines):       # CyP, CyM, CzP, CzM, ...
+                    cand = [_f(t) for t in lines[i].split(",")]
+                    if len(cand) >= 4 and any(abs(x) > 1e-12 for x in cand[:4]):
+                        h = (abs(cand[2]) + abs(cand[3])) * len_to_m
+                        if h > 0:
+                            heights[sid] = h
+                    i += 1
+                while i < len(lines) and "SECT=" not in lines[i].upper():
+                    i += 1
+    return heights
+
+
+def _mct_yesno(tok: str) -> bool | None:
+    s = (tok or "").strip().upper()
+    if s in ("YES", "Y", "TRUE", "1"):
+        return True
+    if s in ("NO", "N", "FALSE", "0"):
+        return False
+    return None
+
+
+def _parse_mct_temperatures(
+    secs: list[_Sec], els: list[Element3D], ets: list[ElemTypeDef3D],
+    initial_temp: float, section_heights: dict[int, float],
+    len_to_m: float, has_stage: bool,
+) -> tuple[float | None, list[tuple[int, str, float]], dict[int, float],
+           list[str], list[str], list[str]]:
+    """解析 ``*SYSTEMPER`` / ``*ELTEMPER`` / ``*THERGRAD``。
+
+    返回 ``(uniform_dT, [(elem, kind, dT)], elem_h_overrides, notes, losses, errors)``。
+    Midas 的最终温度按 ``final - initial`` 转为温差；``*THERGRAD`` TZ 本身就是
+    上下缘温差。仅支持单温度工况与非阶段模型，混合/多工况/未确认语义明确不导入。
+    """
+    notes: list[str] = []
+    losses: list[str] = []
+    errors: list[str] = []
+    elem_by_id = {int(e.id): e for e in els}
+    et_by_id = {int(t.id): t for t in ets}
+    used = ""
+    cases: set[str] = set()
+    sys_values: list[float] = []
+    el_uniform: dict[int, float] = {}
+    el_grad: dict[int, tuple[float, float]] = {}
+    found = False
+
+    for sec in secs:
+        if sec.name == "USE-STLD":
+            used = sec.arg.split(",", 1)[0].strip()
+            if not used and sec.lines:
+                used = sec.lines[0].split(",", 1)[0].strip()
+            continue
+        if sec.name == "SYSTEMPER":
+            found = True
+            rows = ([sec.arg] if sec.arg.strip() else []) + sec.lines
+            if not rows:
+                errors.append("*SYSTEMPER 缺少温度值")
+                continue
+            for ln in rows:
+                f = [t.strip() for t in ln.split(",")]
+                if not f or not f[0]:
+                    continue
+                val = _strict_number(f[0])
+                if val is None:
+                    errors.append(f"*SYSTEMPER 温度非法：{ln[:60]}")
+                    continue
+                group = f[1] if len(f) > 1 else ""
+                case = used or group
+                if case:
+                    cases.add(case)
+                sys_values.append(val)
+        elif sec.name == "ELTEMPER":
+            found = True
+            rows = ([sec.arg] if sec.arg.strip() else []) + sec.lines
+            if not rows:
+                errors.append("*ELTEMPER 缺少单元温度行")
+                continue
+            for ln in rows:
+                f = [t.strip() for t in ln.split(",")]
+                if len(f) < 2:
+                    errors.append(f"*ELTEMPER 行字段不足：{ln[:60]}")
+                    continue
+                ids = _expand_mct_elements(f[0])
+                if not ids:
+                    errors.append(f"*ELTEMPER 单元列表为空/非法：{f[0]!r}")
+                    continue
+                temp = _strict_number(f[1])
+                if temp is None:
+                    errors.append(f"*ELTEMPER 温度非法：{f[1]!r}")
+                    continue
+                group = f[2] if len(f) > 2 else ""
+                case = used or group
+                if case:
+                    cases.add(case)
+                dT = float(temp) - float(initial_temp)
+                for eid in ids:
+                    e = elem_by_id.get(eid)
+                    if e is None:
+                        errors.append(f"*ELTEMPER 引用了不存在的单元 {eid}")
+                        continue
+                    et = et_by_id.get(int(e.etype))
+                    if et is None or et.kind not in ("BEAM", "TRUSS", "CABLE"):
+                        losses.append(
+                            f"*ELTEMPER 单元 {eid} 类型 {getattr(et, 'kind', '?')} "
+                            "不支持温度荷载，未导入")
+                        continue
+                    if eid in el_uniform and abs(el_uniform[eid] - dT) > 1e-12:
+                        errors.append(
+                            f"*ELTEMPER 单元 {eid} 重复定义不同温度"
+                            f"（dT={el_uniform[eid]:g} vs {dT:g}）")
+                    else:
+                        el_uniform[eid] = dT
+        elif sec.name == "THERGRAD":
+            found = True
+            rows = ([sec.arg] if sec.arg.strip() else []) + sec.lines
+            if not rows:
+                errors.append("*THERGRAD 缺少温度梯度行")
+                continue
+            for ln in rows:
+                f = [t.strip() for t in ln.split(",")]
+                if len(f) < 5:
+                    errors.append(f"*THERGRAD 行字段不足：{ln[:70]}")
+                    continue
+                ids = _expand_mct_elements(f[0])
+                if not ids:
+                    errors.append(f"*THERGRAD 单元列表为空/非法：{f[0]!r}")
+                    continue
+                ityp = _strict_number(f[1])
+                tz = _strict_number(f[2])
+                if ityp is None or tz is None:
+                    errors.append(f"*THERGRAD iETYP/TZ 非法：{ln[:70]}")
+                    continue
+                use_hz = True if not f[3] else _mct_yesno(f[3])
+                if use_hz is None:
+                    errors.append(f"*THERGRAD bUSEHZ 非法：{f[3]!r}")
+                    continue
+                hz = _strict_number(f[4]) or 0.0
+                rest = f[5:]
+                ty = 0.0
+                group = ""
+                if (len(rest) >= 3
+                        and _strict_number(rest[0]) is not None
+                        and _mct_yesno(rest[1]) is not None
+                        and _strict_number(rest[2]) is not None):
+                    ty = float(_strict_number(rest[0]) or 0.0)
+                    group = rest[3] if len(rest) > 3 else ""
+                elif rest:
+                    group = rest[0]
+                case = used or group
+                if case:
+                    cases.add(case)
+                if int(round(ityp)) != 1:
+                    losses.append(
+                        f"*THERGRAD iETYP={ityp:g} 非梁单元梯度未还原：{ln[:60]}")
+                    continue
+                if abs(ty) > 1e-12:
+                    losses.append(
+                        f"*THERGRAD TY={ty:g} 非零：FEM 3D 仅支持局部 z 向线性梯度，未还原")
+                    continue
+                for eid in ids:
+                    e = elem_by_id.get(eid)
+                    if e is None:
+                        errors.append(f"*THERGRAD 引用了不存在的单元 {eid}")
+                        continue
+                    et = et_by_id.get(int(e.etype))
+                    if et is None or et.kind != "BEAM":
+                        losses.append(
+                            f"*THERGRAD 单元 {eid} 类型 {getattr(et, 'kind', '?')} "
+                            "不是 BEAM，未还原")
+                        continue
+                    if use_hz:
+                        h = section_heights.get(int(et.real), 0.0)
+                        if h <= 0.0:
+                            losses.append(
+                                f"*THERGRAD 单元 {eid} bUSEHZ=YES，但截面 {et.real} "
+                                "高度无法从 MCT 截面恢复，未导入该梯度")
+                            continue
+                    else:
+                        h = float(hz) * len_to_m
+                        if h <= 0.0:
+                            errors.append(
+                                f"*THERGRAD 单元 {eid} bUSEHZ=NO 需要正 HZ，实测 {hz:g}")
+                            continue
+                    if eid in el_grad:
+                        old_tz, old_h = el_grad[eid]
+                        if (abs(old_tz - float(tz)) > 1e-12
+                                or abs(old_h - float(h)) > 1e-12 * max(1.0, old_h, h)):
+                            errors.append(
+                                f"*THERGRAD 单元 {eid} 重复定义不同梯度/梁高"
+                                f"（{old_tz:g}/{old_h:g} vs {tz:g}/{h:g}）")
+                        continue
+                    el_grad[eid] = (float(tz), float(h))
+
+    if not found:
+        return None, [], {}, notes, losses, errors
+    if has_stage:
+        losses.append(
+            "MCT 同时含 *STAGE 与温度荷载（*SYSTEMPER/*ELTEMPER/*THERGRAD）："
+            "阶段温度组激活尚未还原，温度荷载未导入")
+        return None, [], {}, notes, losses, errors
+    if len(cases) > 1:
+        losses.append(
+            "MCT 含多个温度荷载工况（" + "、".join(sorted(cases))
+            + "）：ModelSpec3D 只承载一组顶层温度，温度荷载未导入")
+        return None, [], {}, notes, losses, errors
+    if sys_values:
+        v0 = sys_values[0]
+        if any(abs(v - v0) > 1e-12 * max(1.0, abs(v), abs(v0))
+               for v in sys_values[1:]):
+            losses.append(
+                "*SYSTEMPER 出现多个不同最终温度：无法映射为单一均匀温度，未导入")
+            return None, [], {}, notes, losses, errors
+    if sys_values and el_uniform:
+        losses.append(
+            "同工况混用 *SYSTEMPER 与 *ELTEMPER：Midas 的覆盖/叠加语义未做本体确认，"
+            "为避免错误温度场，温度荷载未导入")
+        return None, [], {}, notes, losses, errors
+
+    uniform_dT = (float(sys_values[0]) - float(initial_temp)
+                  if sys_values else None)
+    records: list[tuple[int, str, float]] = []
+    h_overrides: dict[int, float] = {}
+    for eid in sorted(el_uniform):
+        records.append((eid, "UNIFORM", float(el_uniform[eid])))
+    for eid in sorted(el_grad):
+        tz, h = el_grad[eid]
+        records.append((eid, "GRADIENT", float(tz)))
+        h_overrides[eid] = float(h)
+    if abs(initial_temp) > 1e-12:
+        notes.append(
+            f"MCT 初始温度 {initial_temp:g}℃：*SYSTEMPER/*ELTEMPER 已换算为"
+            " final−initial 温差；*THERGRAD TZ 直接作为上下缘温差")
+    if uniform_dT is not None or records:
+        notes.append(
+            f"温度荷载：均匀温差 {uniform_dT if uniform_dT is not None else '无'}、"
+            f"逐单元温度 {len(records)} 条（UNIFORM/GRADIENT）")
+    return uniform_dT, records, h_overrides, notes, losses, errors
+
+
 def read_mct_text(text: str, *, title: str = "", source: str = "",
                   align_vertical_axes: bool = False) -> MctImport:
     """解析 MCT 文本。**不抛异常**：问题都进 errors / warnings / losses。
@@ -3034,7 +3537,8 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
 
     unit, force_to_n, len_to_m = _parse_unit(secs)
     gravity, w_g = _parse_gravity(secs, len_to_m)
-    mats, poisson, w_mat = _parse_materials(secs, force_to_n, len_to_m, gravity)
+    mats, poisson, thermal_alpha, w_mat = _parse_materials(
+        secs, force_to_n, len_to_m, gravity)
     reals, e_sec, w_sec, zero_i = _parse_sections(secs, len_to_m)
     psc_reals, e_psc, w_psc, zero_psc = _parse_pscvalue(secs, len_to_m)
     reals = reals + psc_reals
@@ -3069,6 +3573,23 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
         next_elem_id=max((int(e.id) for e in els), default=0) + 1,
         next_ce_id=prior_ce + 1)
     reals, w_apply = _apply_g(reals, ets, mats, poisson)
+    reals, els, w_alpha = _apply_thermal_alpha(
+        reals, els, ets, thermal_alpha)
+    initial_temp = _parse_initial_temperature(secs)
+    section_heights = _mct_section_heights(secs, len_to_m)
+    (temp_uniform, temp_records, temp_h, notes_temp,
+     losses_temp, errors_temp) = _parse_mct_temperatures(
+        secs, els, ets, initial_temp, section_heights,
+        len_to_m, has_stage)
+    if temp_h:
+        els = [e.model_copy(update={"h": temp_h[e.id]})
+               if e.id in temp_h else e for e in els]
+    w_temp: list[str] = []
+    if (temp_uniform is not None or temp_records) and not (
+            any(r.ALPHA > 0.0 for r in reals)
+            or any(e.alpha > 0.0 for e in els)):
+        w_temp.append(
+            "MCT 含温度荷载，但材料 THERMAL/ALPHA 均为 0：FEM 热应变将为 0")
 
     bad_sec = sorted({t.real for t in ets
                       if t.kind in ("BEAM", "BEAM7") and t.real in zero_i})
@@ -3086,13 +3607,14 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     for name, msg in _LOSSY.items():
         if counts.get(name):
             losses.append(f"*{name}：{msg}")
+    losses.extend(losses_temp)
 
     errors = (list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
               + list(e_psc) + list(e_rl) + list(e_rls) + list(e_el)
-              + list(e_sp) + list(e_off) + list(e_mass))
+              + list(e_sp) + list(e_off) + list(e_mass) + list(errors_temp))
     notes: list[str] = (list(notes_rl) + list(notes_rls)
                         + list(notes_el) + list(notes_sp) + list(notes_off)
-                        + list(notes_mass))
+                        + list(notes_mass) + list(notes_temp))
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
                      f"（长度 ×{len_to_m:g}、力 ×{force_to_n:g}）")
@@ -3198,10 +3720,16 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             stage_gravity = StageGravity3D(
                 gx=self_grav[0], gy=self_grav[1], gz=self_grav[2])
         if not errors:
+            stage_elem_temps = [
+                StageElemTemp3D(elems=[int(eid)], kind=kind, dt=float(dt))
+                for eid, kind, dt in temp_records
+            ]
             model.stages = [Stage3D(
                 id=1, activate=[e.id for e in model.elements],
                 loads=list(loads), elem_loads=stage_elem_loads,
-                gravity=stage_gravity)]
+                gravity=stage_gravity,
+                uniform_temperature=temp_uniform,
+                element_temperatures=stage_elem_temps)]
             model.loads = list(loads)
             # 阶段求解器拒绝顶层 *ELEMENT_LOAD / *GRAVITY；数据已进入 Stage3D。
             model.elem_loads = []
@@ -3212,6 +3740,18 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 f"{'、全局自重场' if stage_gravity is not None else ''}）："
                 "MCT 没有施工阶段，导入沿用单阶段契约；分布荷载/自重保留原生"
                 "StageElemLoad3D/StageGravity3D 上下文，杆端内力可正确扣固端力。")
+
+    # 纯温度 MCT（无节点/分布/自重荷载）不造阶段，保留顶层温度段。
+    if (not errors and not model.stages
+            and (temp_uniform is not None or temp_records)):
+        top_elem_temps = [
+            ElementTemp3D(elements=str(int(eid)), kind=kind, dT=float(dt))
+            for eid, kind, dt in temp_records
+        ]
+        model = model.model_copy(update={
+            "uniform_temperature": temp_uniform,
+            "element_temperatures": top_elem_temps,
+        })
 
     # 竖向构件的局部轴：与 Midas 相差绕杆轴 −90°（见 _axis_convention_warning）。
     # 默认**只报不改**；align_vertical_axes=True 才复制实常数做互换。
@@ -3225,8 +3765,8 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             if msg_ax:
                 w_ax = [msg_ax]
 
-    warnings = (w_g + w_mat + w_sec + w_psc + w_el + w_bc + w_ld + w_apply
-                + w_stage + w_ax)
+    warnings = (w_g + w_mat + w_sec + w_psc + w_el + w_bc + w_ld + w_apply + w_alpha
+                + w_temp + w_stage + w_ax)
     if any(t.kind == "CABLE" for t in ets):
         warnings.append("TENSTR（只受拉索）→ CABLE。线性内核仍按 TRUSS 处理"
                         "（可压、不计垂度）；要按只受拉算请走斜拉桥内核")

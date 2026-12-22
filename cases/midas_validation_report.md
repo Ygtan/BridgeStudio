@@ -3758,3 +3758,45 @@ BEAM3D。实测导入点质量后再次 `write_mct()` 会生成 `2, BEAM, 1, 1, 
 `*STAGE_GRAVITY`/`*STAGE_SELF_WEIGHT` 未折算进静态导出，显式 warning；
 `*BEAMLOAD` 只导出 BEAM/BEAM7，TRUSS/CABLE 分布荷载不入文件；
 不宣称 Midas 本体逐值复跑。
+
+## 81. MCT 温度荷载 `*SYSTEMPER` / `*ELTEMPER` / `*THERGRAD` 导入导出（2026-12-22）
+
+第 107 批把已有 FEM-Eigen 3D 温度求解与 Midas MCT 温度荷载接通：
+
+* `mct_io._parse_materials()` 现返回材料 `THERMAL`（热膨胀系数 α），
+  `_apply_thermal_alpha()` 将其写入 `RealConst3D.ALPHA`；同一实常数被不同 α
+  材料共用时改为逐单元 `Element3D.alpha`，避免静默覆盖。
+* `_parse_initial_temperature()` 按实测新旧两种 `*STRUCTYPE` 位置读取初始温度；
+  `*SYSTEMPER` / `*ELTEMPER` 的最终温度按 `final − initial` 转为 FEM 温差。
+  `*THERGRAD` 的 TZ 本身就是上下缘温差，直接映射为 BEAM 的 GRADIENT；
+  `bUSEHZ=NO` 使用显式 HZ，`bUSEHZ=YES` 从 VALUE 纤维线/PSC 线或 DBUSER SB
+  尺寸恢复截面高度并写入 `Element3D.h`；恢复不出时显式 loss，不猜 H。
+* 纯温度 MCT 保留顶层 `uniform_temperature` / `element_temperatures`；静态
+  CONLOAD/BEAMLOAD/自重与温度同时存在时，温度写入单阶段原生
+  `Stage3D.uniform_temperature` / `element_temperatures`，避免与顶层温度段互斥。
+* `export_formats._collect_temperatures()` 从顶层或阶段增量汇总均匀/逐单元温度；
+  材料 `thermal_expansion` 从 `RealConst3D.ALPHA`（及单元覆盖）导出。MCT 写出器
+  使用独立 `TEMP, T` 工况及 `*SYSTEMPER` / `*ELTEMPER` / `*THERGRAD`；当全局
+  均温与逐单元 UNIFORM 同时存在时，归一化为全连续单元的 `*ELTEMPER`，避免
+  Midas 对 SYSTEMPER/ELTEMPER 的覆盖歧义。
+* 显式边界：`*NDTEMPER`（节点温度）、`*BSTEMPER`（多点截面温度）、多温度工况、
+  `SYSTEMPER+ELTEMPER` 同工况混用、THERGRAD 板单元/非零 TY/未知截面高度、
+  `*STAGE`+温度组激活均进入 losses，不静默降阶或猜 Midas 语义。
+
+验证：
+
+* 新增 `cases/verify_mct_temperature.py` 本机 **22/22** / 无内核 **19/19**：
+  SYSTEMPER/初始温度换算、ELTEMPER、THERGRAD bUSEHZ=NO/YES、SYSTEMPER+THERGRAD、
+  独立 TEMP 工况与材料 THERMAL、全局均温+单元覆盖导出消歧、静态荷载+温度混合、
+  多工况/混用/NDTEMPER/BSTEMPER/板/TY/未知 H/STAGE 负例与零污染。
+* 真实 FEM-Eigen 3D 固定梁（E=2e11、A=0.01、α=1.2e-5、ΔT=20℃、H=1m）：
+  均匀升温轴力 `N=-EAαΔT=-480000 N`；梯度端矩 `My=-EIyαΔT/H=-4800 N·m`；
+  两者组合同时命中；原 MCT 与导出→回读 MCT 求解结果一致。
+* `verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、
+  `cases/verify_midas_temp_3d.py` **19/19**、模型文档 **56/56**、
+  工作台 **83/83** 保持通过。
+
+边界：MCT 温度仅覆盖无阶段单工况的均匀/逐单元均匀与 BEAM 局部 z 向线性梯度；
+不还原 `*STAGE` 内温度组激活、节点温度、多点梁截面温度或规范多折线 `*TEMP_PROFILE`
+到 Midas 的降阶；Midas 本体温度工况仍以既有 `/db/ETMP`/`/db/GTMP` 证据为准，
+本批 MCT 输出不宣称未经 Midas 本体复跑逐值一致。

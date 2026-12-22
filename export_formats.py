@@ -28,9 +28,10 @@
    反算，才能保证导出的剪切刚度与原模型一致；随手填 0.3 会让 G 变成 E/2.6，
    混凝土的 G 差 20% 以上。
 
-3) **线膨胀系数**。``ModelSpec3D`` 没有这个字段（FEM-Eigen 的温度荷载走
-   ``*TEMPERATURE`` 直接给温变，不走 α）。导出填 0——这会让想「用 α 复核温度
-   次内力」的人得不到原模型的温度效应。这是已知限制，不装作有。
+3) **线膨胀系数**。``ModelSpec3D`` 把 α 存在 ``RealConst3D.ALPHA``（逐截面），
+   材料行只能带一个 ``THERMAL``。同一材料关联截面 α 一致时照搬；缺失时填 0，
+   冲突时取首个并警告。温度场则映射为 ``*SYSTEMPER`` / ``*ELTEMPER`` /
+   ``*THERGRAD``（Midas 初始温度写 0，最终温度即温差）。
 
 另外，X20 原版三处明确缺陷在此修正（详见各函数内的「X20 原版」注释）：
     · ANSYS 节点力 dof 3 被映射成 MZ（弯矩），应为 FZ；
@@ -296,6 +297,129 @@ def _collect_element_loads(model: ModelSpec3D
     return out, warns
 
 
+def _expand_temp_selector(selector: str) -> list[int] | None:
+    """展开 ModelSpec3D 单元温度选择器（单号/逗号/``a-b``/``atoB``）。"""
+    raw = str(selector or "").strip()
+    if not raw or raw.upper() == "ALL":
+        return None
+    out: list[int] = []
+    for part in raw.replace(";", ",").split(","):
+        p = part.strip().lower()
+        if not p:
+            continue
+        try:
+            if "-" in p:
+                a, b = p.split("-", 1)
+                lo, hi = int(a), int(b)
+            elif "to" in p:
+                a, b = p.split("to", 1)
+                lo, hi = int(a), int(b)
+            else:
+                lo = hi = int(p)
+        except ValueError:
+            return None
+        if lo <= 0 or hi < lo:
+            return None
+        out.extend(range(lo, hi + 1))
+    return sorted(set(out)) or None
+
+
+def _collect_temperatures(model: ModelSpec3D
+                          ) -> tuple[float | None, list[dict[str, Any]], list[str]]:
+    """把顶层/阶段温度增量汇总为静态导出的均温与逐单元线形温度。"""
+    warns: list[str] = []
+    uniform: float | None = None
+    acc: dict[tuple[int, str], float] = {}
+    order: list[tuple[int, str]] = []
+
+    def add(eid: int, kind: str, dt: float) -> None:
+        key = (int(eid), kind)
+        if key not in acc:
+            order.append(key)
+            acc[key] = 0.0
+        acc[key] += dt
+
+    if model.stages:
+        uparts: list[float] = []
+        n_elem_parts = 0
+        for s in model.stages:
+            if s.uniform_temperature is not None:
+                v = float(s.uniform_temperature)
+                if math.isfinite(v):
+                    uparts.append(v)
+                else:
+                    warns.append(f"阶段 {s.id} 均匀温度非有限，未导出")
+            for st in s.element_temperatures:
+                n_elem_parts += 1
+                kind = str(st.kind).upper()
+                dt = float(st.dt)
+                if kind not in ("UNIFORM", "GRADIENT") or not math.isfinite(dt):
+                    warns.append(f"阶段 {s.id} 单元温度条目非法，未导出")
+                    continue
+                for eid in st.elems:
+                    add(int(eid), kind, dt)
+        if uparts:
+            uniform = sum(uparts)
+        if uparts or n_elem_parts:
+            warns.append(
+                f"施工阶段温度荷载已合并为单一静态工况：{len(model.stages)} 个阶段、"
+                f"{len(uparts)} 个均匀温度、{n_elem_parts} 条单元温度 → "
+                f"均温 {'有' if uniform is not None else '无'}、{len(acc)} 个 (单元,类型)。")
+    else:
+        if model.uniform_temperature is not None:
+            uniform = float(model.uniform_temperature)
+        for t in model.element_temperatures:
+            ids = _expand_temp_selector(t.elements)
+            if ids is None:
+                warns.append(
+                    f"单元温度选择器 {t.elements!r} 非法或为 ALL，未导出")
+                continue
+            kind = str(t.kind).upper()
+            dt = float(t.dT)
+            if kind not in ("UNIFORM", "GRADIENT") or not math.isfinite(dt):
+                warns.append(f"单元温度 kind={t.kind!r}/dT={t.dT!r} 非法，未导出")
+                continue
+            for eid in ids:
+                add(eid, kind, dt)
+
+    if model.temp_profiles or any(s.temp_profiles for s in model.stages):
+        warns.append(
+            "规范折线温度梯度 *TEMP_PROFILE / *STAGE_TEMP_PROFILE 未导出为 MCT "
+            "*THERGRAD（多折线/规范剖面不能降为上下缘线性梯度）")
+
+    etype_by_id = {t.id: t for t in model.etypes}
+    elem_by_id = {e.id: e for e in model.elements}
+    real_by_id = {r.id: r for r in model.reals}
+    out: list[dict[str, Any]] = []
+    for eid, kind in order:
+        dt = acc[(eid, kind)]
+        if dt == 0.0:
+            continue
+        elem = elem_by_id.get(eid)
+        if elem is None:
+            warns.append(f"单元温度引用了不存在的单元 {eid}，未导出")
+            continue
+        et = etype_by_id.get(elem.etype)
+        if et is None:
+            warns.append(f"单元 {eid} 缺少单元类型，温度未导出")
+            continue
+        if kind == "UNIFORM" and et.kind not in ("BEAM", "TRUSS", "CABLE"):
+            warns.append(
+                f"单元 {eid}（{et.kind}）不支持 MCT 均匀温度导出，未导出")
+            continue
+        if kind == "GRADIENT" and et.kind != "BEAM":
+            warns.append(
+                f"单元 {eid}（{et.kind}）不是 BEAM，梯度温度 *THERGRAD 未导出")
+            continue
+        h = 0.0
+        if kind == "GRADIENT":
+            real = real_by_id.get(et.real)
+            h = float(elem.h) if elem.h > 0.0 else (
+                float(real.H) if real is not None else 0.0)
+        out.append({"elem": eid, "kind": kind, "dT": dt, "h": h})
+    return uniform, out, warns
+
+
 def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     """``ModelSpec3D`` → X20 canonical dict。
 
@@ -341,12 +465,30 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
             warnings.append(
                 f"材料 {m.id} 的 G 缺失或异常，泊松比按 0.3 导出——"
                 f"导出模型的剪切刚度将与原模型不一致")
+        alphas: list[float] = []
+        for t in continuous_etypes:
+            if t.mat != m.id:
+                continue
+            rc = reals_by_id.get(t.real)
+            if rc is not None and rc.ALPHA > 0.0:
+                alphas.append(float(rc.ALPHA))
+        for e in model.elements:
+            et = etype_by_id.get(e.etype)
+            if (et is not None and et.mat == m.id
+                    and et.kind in _CONTINUOUS_KINDS and e.alpha > 0.0):
+                alphas.append(float(e.alpha))
+        alpha = alphas[0] if alphas else 0.0
+        if any(abs(a - alpha) > 1e-12 * max(1.0, abs(a)) for a in alphas):
+            vals = "、".join(f"{v:.6g}" for v in sorted(set(alphas)))
+            warnings.append(
+                f"材料 {m.id} 关联多个热膨胀系数（{vals}），MCT/ANSYS/Abaqus "
+                f"材料行只能写一个，取 {alpha:.6g} /℃")
         materials_out.append({
             "id": m.id,
             "name": f"MAT{m.id}",
             "elastic_modulus": m.E,
             "poisson_ratio": nu,
-            "thermal_expansion": 0.0,   # 见 docstring 第 3 条
+            "thermal_expansion": alpha,
             "density": m.dens,
         })
 
@@ -541,7 +683,8 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     # ---- 荷载：单工况节点力（阶段荷载求和，见 _collect_loads）
     node_loads, w_load = _collect_loads(model)
     elem_loads, w_elem_load = _collect_element_loads(model)
-    warnings += w_load + w_elem_load
+    uniform_temp, elem_temps, w_temp = _collect_temperatures(model)
+    warnings += w_load + w_elem_load + w_temp
     cloads = [{"id": i, "node_id": n, "dof": d, "value": v}
               for i, (n, d, v) in enumerate(node_loads, start=1)]
 
@@ -561,16 +704,21 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
             "gravity": None,
             "cloads": cloads,
             "element_loads": elem_loads,
-            "uniform_temperature": None,
-            "element_temperatures": [],
+            "uniform_temperature": uniform_temp,
+            "element_temperatures": elem_temps,
             "self_weight": False,
         },
     }
 
-    if not cloads and not elem_loads:
+    has_temp = uniform_temp is not None or bool(elem_temps)
+    if not cloads and not elem_loads and not has_temp:
         warnings.append(
             "模型没有任何节点力可选：导出的是纯结构（无荷载）。若原模型的恒载"
             "由自重施加，三种格式都不会带上它——本程序没有重力对象")
+    elif not cloads and not elem_loads:
+        warnings.append(
+            "模型只有温度荷载，没有节点力/单元分布荷载：MCT 写入 "
+            "*SYSTEMPER/*ELTEMPER/*THERGRAD；ANSYS/Abaqus 温度导出不完整")
     elif not cloads:
         warnings.append(
             f"模型没有节点力、但有 {len(elem_loads)} 条单元分布荷载："
@@ -680,6 +828,12 @@ def write_ansys_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"! WARNING: {len(el_loads)} distributed element load entries "
                 "not exported to APDL; use MCT *BEAMLOAD.\n")
+        lds = model.get("loads", {})
+        if (lds.get("uniform_temperature") is not None
+                or lds.get("element_temperatures")):
+            f.write(
+                "! WARNING: temperature loads not exported to APDL; use MCT "
+                "*SYSTEMPER/*ELTEMPER/*THERGRAD.\n")
 
         cl = model["loads"]["cloads"]
         if cl:
@@ -777,6 +931,11 @@ def write_abaqus_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"** WARNING: {len(el_loads)} distributed element load entries "
                 "not exported to Abaqus; use MCT *BEAMLOAD.\n")
+        elem_temps = model.get("loads", {}).get("element_temperatures") or []
+        if elem_temps:
+            f.write(
+                f"** WARNING: {len(elem_temps)} element temperature entries "
+                "not exported to Abaqus; use MCT *ELTEMPER/*THERGRAD.\n")
 
         g = model["loads"].get("gravity")
         if g:
@@ -858,4 +1017,9 @@ def export_all(model: ModelSpec3D, out_dir: str, stem: str = "model") -> dict[st
         warnings.append(
             f"{len(el_loads)} 条单元分布荷载已写入 MCT *BEAMLOAD；"
             "ANSYS/Abaqus 当前不生成分布单元荷载")
+    lds = canonical.get("loads", {})
+    if lds.get("uniform_temperature") is not None or lds.get("element_temperatures"):
+        warnings.append(
+            "温度荷载已写入 MCT *SYSTEMPER/*ELTEMPER/*THERGRAD；"
+            "ANSYS 当前不写温度，Abaqus 仅写均匀温度")
     return {"paths": paths, "warnings": warnings, "canonical": canonical}

@@ -152,6 +152,11 @@ def main() -> int:
          "第 106 批" in text and "_collect_element_loads" in text
          and "verify_mct_beamload_export.py" in text and "18/18" in text
          and "13/13" in text and "StageGravity3D" in text),
+        ("G02 MCT *SYSTEMPER/*ELTEMPER/*THERGRAD 温度导入导出",
+         "第 107 批" in text and "_parse_mct_temperatures" in text
+         and "_collect_temperatures" in text
+         and "verify_mct_temperature.py" in text and "22/22" in text
+         and "19/19" in text and "BSTEMPER" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),
