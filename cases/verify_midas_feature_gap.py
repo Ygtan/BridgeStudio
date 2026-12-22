@@ -127,6 +127,10 @@ def main() -> int:
          "第 100 批" in text and "_parse_springs" in text
          and "verify_mct_spring.py" in text and "9/9" in text
          and "8/8" in text),
+        ("G21 MCT *OFFSET 梁端刚域导入",
+         "第 101 批" in text and "_parse_offsets" in text
+         and "verify_mct_offset.py" in text and "9/9" in text
+         and "7/7" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),

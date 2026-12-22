@@ -3523,3 +3523,31 @@ EFFAREA/Kx..Kz、带 `F_SD` 旗标/阻尼的新版扩展格式以及同节点同
 
 边界：仅 `*SPRING LINEAR` 点弹簧（六自由度接地刚度），不含 TENS/COMP/MULTI
 非线性、阻尼/新版 F_SD 扩展、面分布弹簧或 Midas 本体逐值复跑。
+
+## 75. Midas MCT `*OFFSET` 梁端刚域/节点偏心进入 FEM 3D（2026-12-22）
+
+[Midas 官方 Beam End Offsets](https://manual.midasuser.com/EN_Common/Civil/865/Start/04_Model/06_Boundaries/Beam_End_Offsets.htm#1)
+定义 GLOBAL（节点到偏移点的全局向量）与 ELEMENT（沿单元局部 `+x/-x` 的标量，
+`L=L0-RGDi-RGDj`）两种梁端偏移；偏移后单元局部轴、长度与刚度按偏移点调整，
+且仅可用于 BEAM。
+
+`mct_io._parse_offsets()` 把该语义落到 FEM 几何：原节点保留为主节点（其上
+荷载/支座不变），每个非零偏移端创建新从节点，原节点与新端点之间生成 6 条
+刚体 `*CE`（复用 `beam_offset_to_fem()`），BEAM 单元端点改接偏移新节点；
+GLOBAL/ELEMENT/LOCAL、`*UNIT` 换算、两端同时偏移与 `*FRAME-RLS` 共存均支持。
+TRUSS/CABLE、负偏移、偏移后长度 ≤0、未知单元、坏类型与冲突重复定义进入
+errors；偏移处理在任何 `_wire_types`/释放/连接解析之前完成，后续单元/荷载/
+释放编号保持稳定。
+
+验证：
+
+* 新增 `cases/verify_mct_offset.py` 本机 **9/9** / 无内核 **7/7**：
+  ELEMENT RGDi=2 与 GLOBAL (2,0,0) 均创建 x=2 偏移节点、梁 `(3→2)`、6 CE；
+  两端 RGDi=1/RGDj=2 得 x=1/x=8、梁长 7、12 CE；KN/MM RGDi=2000 得 2 m；
+  `*OFFSET` 与 `*FRAME-RLS` 共存、负例和零污染均通过。
+* 真实 FEM-Eigen 3D：固定端内移 2 m 后悬臂梁长 8 m，ELEMENT 与 GLOBAL 两种
+  输入端挠度均 `-0.0085334 m`，命中 `-P(L−2)³/(3EI)`（`-0.0085333333 m`）；
+  释放自由端 My≈0、固定端 My=8000 N·m。
+
+边界：小位移线性刚体 CE 等价；不回写 MCT `*OFFSET`，不含截面形心偏置
+（section offset）、变截面特殊处理、大转动/随动刚臂或 Midas 本体逐值复跑。

@@ -7247,3 +7247,29 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅 LINEAR 点弹簧六自由度接地刚度；不含 TENS/COMP/MULTI 非线性、
      阻尼/F_SD 新扩展、面分布弹簧、MCT 回写或 Midas 本体逐值复跑。
+
+179. **【阶段 2 第一百零一批：Midas MCT `*OFFSET` 梁端刚域/节点偏心导入（2026-12-22）】**
+
+     MCT `*OFFSET` 此前未识别；本批按 Midas Beam End Offsets 定义把 GLOBAL 六分量
+     与 ELEMENT/LOCAL 标量偏移接入 FEM 3D。原节点保留为主节点（荷载/支座不变），
+     每个非零偏移端新增从节点，并用 `beam_offset_to_fem()` 生成 6 条刚体 `*CE`，
+     BEAM 单元端点改接新偏移节点；ELEMENT 型按局部 +x/-x 内移并满足
+     `L=L0-RGDi-RGDj`，KN/MM 等单位按米换算。
+
+     `mct_io.py` 新增 `_parse_offsets()`，在任何 `_wire_types`/释放/连接解析前
+     创建新节点并改接 rows；TRUSS/CABLE、负偏移、零长度、未知单元、坏类型和
+     冲突重复定义进入 errors，`*OFFSET` 移入 `_BENIGN`。偏移刚体 CE 与
+     `*RIGIDLINK`/`*ELASTICLINK`/`*SPRING`/`*FRAME-RLS` 共存并统一编号。
+
+     验证：新增 `cases/verify_mct_offset.py` 本机 **9/9** / 无内核 **7/7**：
+     ELEMENT RGDi=2 与 GLOBAL (2,0,0) 均新增 x=2 节点、梁 `(3→2)`、6 CE；
+     两端偏移得 x=1/x=8、梁长 7、12 CE；KN/MM RGDi=2000→2 m；与 `*FRAME-RLS`
+     共存；真实内核 8 m 悬臂 ELEMENT/GLOBAL 两种输入挠度均 `-0.0085334 m`
+     命中 `-P(L−2)³/(3EI)`，固定端 My=8000 N·m、自由端 My≈0。既有
+     `verify_mct_io.py` **91/91**、`verify_mct_spring.py` **9/9**、
+     `verify_mct_elasticlink.py` **9/9**、`verify_mct_frame_release.py` **10/10**、
+     `verify_mct_rigidlink.py` **13/13**、`verify_midas_feature_gap.py` **62/62**、
+     能力矩阵 **439/439**、模型文档 **56/56**、工作台 **83/83** 通过。
+
+     边界：小位移线性刚体 CE 等价；不回写 MCT `*OFFSET`，不含截面形心偏置、
+     变截面特殊处理、大转动随动刚臂或 Midas 本体逐值复跑。

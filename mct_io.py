@@ -42,6 +42,7 @@
     释放   *FRAME-RLS → *RELEASE（局部 N/VY/VZ/T/MY/MZ 全释放）
     弹性   *ELASTICLINK GEN/RIGID → SPRING / 等自由度 *CE（单位换算分平动/转动）
     弹簧   *SPRING LINEAR → *BOUNDARY K= 接地弹性支承（分平动/转动单位）
+    刚域   *OFFSET → 偏移端节点 + 刚体 *CE（梁端刚域/节点偏心）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -103,6 +104,8 @@ _BENIGN = {
     "ELASTICLINK",
     # SPRING 点弹簧由 _parse_springs 消费（→ 弹性 *BOUNDARY）。
     "SPRING",
+    # OFFSET 梁端刚域由 _parse_offsets 消费（→ 新端点节点 + 刚体 CE）。
+    "OFFSET",
     # BEAMLOAD 由 _parse_loads 消费（→ ElemLoad3D → 折算成等效节点力）。
     # 之前从 _LOSSY 移出后忘了登记在这里，导致 losses 里出现
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
@@ -1453,6 +1456,184 @@ def _parse_springs(
     return out, notes, errors
 
 
+def _parse_offsets(
+    secs: list[_Sec],
+    nodes: list[Node3D],
+    rows: list[tuple[int, str, int, int, int, int]],
+    len_to_m: float,
+    *,
+    next_node_id: int,
+    next_ce_id: int = 1,
+) -> tuple[list[Node3D], list[tuple[int, str, int, int, int, int]],
+           Any, list[str], list[str]]:
+    """``*OFFSET`` 梁端刚域 → 偏移端节点 + 刚体 ``*CE``。
+
+    GLOBAL: ``ELEM_LIST, GLOBAL, RGDXi, RGDYi, RGDZi, RGDXj, RGDYj, RGDZj``；
+    ELEMENT/LOCAL: ``ELEM_LIST, ELEMENT, RGDi, RGDj``（正值使 i/j 端分别沿
+    局部 ``+x`` / ``-x`` 内移，梁长 ``L=L0-RGDi-RGDj``）。偏移点创建为从节点，
+    原节点为主节点，按 ``u_s=u_m+θ×r`` 生成 6 条刚体 CE；BEAM 单元端点改接
+    偏移点，节点荷载/支座仍留在原节点。仅支持 BEAM，负偏移、零长度、未知
+    单元、重复冲突定义均进入 errors。
+    """
+    from types import SimpleNamespace
+    from midas_link_transfer import LinkTransfer, beam_offset_to_fem
+
+    if len_to_m <= 0.0 or not math.isfinite(len_to_m):
+        return nodes, rows, LinkTransfer(), [], ["*OFFSET 长度单位换算系数非法"]
+    node_by_id = {int(n.id): n for n in nodes}
+    row_by_id = {int(r[0]): r for r in rows}
+    row_pos = {int(r[0]): i for i, r in enumerate(rows)}
+    parsed: dict[int, tuple[tuple[float, float, float],
+                            tuple[float, float, float], str]] = {}
+    notes: list[str] = []
+    errors: list[str] = []
+    n_records = 0
+
+    def _num(tok: str, label: str) -> float:
+        try:
+            val = float(tok)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} 数值非法: {tok!r}") from exc
+        if not math.isfinite(val):
+            raise ValueError(f"{label} 数值必须有限: {tok!r}")
+        return val
+
+    def _vec3(vals: list[str], label: str) -> tuple[float, float, float]:
+        if len(vals) < 3:
+            raise ValueError(f"{label} 需要 3 个分量")
+        out = tuple(_num(vals[i], label) * len_to_m for i in range(3))
+        return out  # type: ignore[return-value]
+
+    def _same_vec(a: tuple[float, float, float],
+                  b: tuple[float, float, float]) -> bool:
+        return all(abs(a[i] - b[i]) <= 1e-12 * max(1.0, abs(a[i]), abs(b[i]))
+                   for i in range(3))
+
+    for sec in secs:
+        if sec.name != "OFFSET":
+            continue
+        for ln in sec.lines:
+            n_records += 1
+            label = f"*OFFSET #{n_records}"
+            try:
+                p = [x.strip() for x in ln.split(",")]
+                if len(p) < 4:
+                    raise ValueError(f"{label} 字段不足: {ln}")
+                eids = _expand_nodes(p[0])
+                if not eids:
+                    raise ValueError(f"{label} 单元列表为空或无法解析: {p[0]!r}")
+                typ = p[1].upper()
+                if typ == "GLOBAL":
+                    if len(p) < 8:
+                        raise ValueError(
+                            f"{label} GLOBAL 需要 RGDXi/Yi/Zi/RGDXj/Yj/Zj 六个数")
+                    vi = _vec3(p[2:5], f"{label} i 端偏移")
+                    vj = _vec3(p[5:8], f"{label} j 端偏移")
+                    per_elem = [(eid, vi, vj) for eid in eids]
+                elif typ in ("ELEMENT", "LOCAL"):
+                    di_raw = _num(p[2], f"{label} RGDi")
+                    dj_raw = _num(p[3], f"{label} RGDj")
+                    if di_raw < 0.0 or dj_raw < 0.0:
+                        raise ValueError(
+                            f"{label} ELEMENT 偏移 RGDi/RGDj 必须非负"
+                            f"（当前 {di_raw:g}/{dj_raw:g}）")
+                    di, dj = di_raw * len_to_m, dj_raw * len_to_m
+                    per_elem = []
+                    for eid in eids:
+                        row = row_by_id.get(eid)
+                        if row is None:
+                            raise ValueError(f"{label} 引用了不存在的单元 {eid}")
+                        if row[1] != "BEAM":
+                            raise ValueError(
+                                f"{label} 仅支持 BEAM 单元（TRUSS/CABLE 不支持），"
+                                f"单元 {eid} 是 {row[1]}")
+                        a, b = node_by_id.get(row[4]), node_by_id.get(row[5])
+                        if a is None or b is None:
+                            raise ValueError(f"{label} 单元 {eid} 端点节点缺失")
+                        dv = (b.x - a.x, b.y - a.y, b.z - a.z)
+                        L0 = math.sqrt(sum(v * v for v in dv))
+                        if L0 <= 1e-12:
+                            raise ValueError(f"{label} 单元 {eid} 原长为 0")
+                        if di + dj >= L0 - 1e-9:
+                            raise ValueError(
+                                f"{label} 单元 {eid} 偏移后长度 {L0 - di - dj:g} ≤ 0")
+                        ex = tuple(v / L0 for v in dv)
+                        vi = (ex[0] * di, ex[1] * di, ex[2] * di)
+                        vj = (-ex[0] * dj, -ex[1] * dj, -ex[2] * dj)
+                        per_elem.append((eid, vi, vj))  # type: ignore[arg-type]
+                else:
+                    raise ValueError(
+                        f"{label} 偏移类型 {typ} 不支持（仅 GLOBAL/ELEMENT）")
+                for eid, vi, vj in per_elem:
+                    row = row_by_id.get(eid)
+                    if row is None:
+                        raise ValueError(f"{label} 引用了不存在的单元 {eid}")
+                    if row[1] != "BEAM":
+                        raise ValueError(
+                            f"{label} 仅支持 BEAM 单元（TRUSS/CABLE 不支持），"
+                            f"单元 {eid} 是 {row[1]}")
+                    if eid in parsed:
+                        old_i, old_j, _ = parsed[eid]
+                        if not (_same_vec(old_i, vi) and _same_vec(old_j, vj)):
+                            raise ValueError(
+                                f"{label} 单元 {eid} 重复定义不同 OFFSET，"
+                                "拒绝静默覆盖")
+                        continue
+                    parsed[eid] = (vi, vj, typ)
+            except ValueError as exc:
+                msg = str(exc)
+                errors.append(msg if msg.startswith("*OFFSET") else f"{label}: {msg}")
+
+    new_nodes = list(nodes)
+    new_rows = list(rows)
+    ce_offsets: list[Any] = []
+    node_map: dict[int, tuple[tuple[int, int | None], tuple[int, int | None]]] = {}
+    allocated = int(next_node_id)
+    for eid, (vi, vj, _typ) in parsed.items():
+        row = row_by_id[eid]
+        mi, mj = int(row[4]), int(row[5])
+        a, b = node_by_id[mi], node_by_id[mj]
+        ni = mi
+        nj = mj
+        nz_i = math.sqrt(sum(v * v for v in vi)) > 1e-12
+        nz_j = math.sqrt(sum(v * v for v in vj)) > 1e-12
+        if not nz_i and not nz_j:
+            continue
+        if nz_i:
+            ni = allocated
+            allocated += 1
+        if nz_j:
+            nj = allocated
+            allocated += 1
+        pi = (a.x + vi[0], a.y + vi[1], a.z + vi[2]) if nz_i else (a.x, a.y, a.z)
+        pj = (b.x + vj[0], b.y + vj[1], b.z + vj[2]) if nz_j else (b.x, b.y, b.z)
+        if math.sqrt(sum((pj[k] - pi[k]) ** 2 for k in range(3))) <= 1e-9:
+            errors.append(f"*OFFSET 单元 {eid} 应用偏移后长度为 0")
+            continue
+        if nz_i:
+            new_nodes.append(Node3D(id=ni, x=pi[0], y=pi[1], z=pi[2]))
+        if nz_j:
+            new_nodes.append(Node3D(id=nj, x=pj[0], y=pj[1], z=pj[2]))
+        pos = row_pos[eid]
+        new_rows[pos] = (row[0], row[1], row[2], row[3], ni, nj)
+        node_map[eid] = ((mi, ni if nz_i else None),
+                         (mj, nj if nz_j else None))
+        ce_offsets.append(SimpleNamespace(elem=eid, i=list(vi), j=list(vj)))
+
+    transfer = LinkTransfer()
+    if ce_offsets:
+        try:
+            transfer = beam_offset_to_fem(
+                ce_offsets, node_map=node_map, next_ce_id=next_ce_id)
+        except ValueError as exc:
+            errors.append(f"*OFFSET: {exc}")
+        notes.append(
+            f"*OFFSET：{n_records} 条定义作用于 {len(ce_offsets)} 个 BEAM 单元，"
+            f"新增 {len(new_nodes) - len(nodes)} 个偏移节点、"
+            f"{len(transfer.constraints)} 条刚体 CE。")
+    return new_nodes, new_rows, transfer, notes, errors
+
+
 def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
                  ) -> tuple[list[NodalLoad3D], list[ElemLoad3D],
                             tuple[float, float, float] | None,
@@ -1810,12 +1991,20 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                                                             gravity)
     rl_transfer, notes_rl, e_rl = _parse_rigidlinks(secs, nodes)
 
+    nodes, rows, offset_transfer, notes_off, e_off = _parse_offsets(
+        secs, nodes, rows, len_to_m,
+        next_node_id=max((int(n.id) for n in nodes), default=0) + 1,
+        next_ce_id=max((int(c.id) for c in rl_transfer.constraints), default=0) + 1)
+
     ets, els, e_wire = _wire_types(nodes, rows, reals, mats)
     releases, notes_rls, e_rls = _parse_frame_releases(secs, els, ets)
+    prior_ce = max(
+        [int(c.id) for c in rl_transfer.constraints]
+        + [int(c.id) for c in offset_transfer.constraints], default=0)
     el_transfer, notes_el, e_el = _parse_elasticlinks(
         secs, nodes, els, ets, force_to_n, len_to_m,
         next_elem_id=max((int(e.id) for e in els), default=0) + 1,
-        next_ce_id=max((int(c.id) for c in rl_transfer.constraints), default=0) + 1)
+        next_ce_id=prior_ce + 1)
     reals, w_apply = _apply_g(reals, ets, mats, poisson)
 
     bad_sec = sorted({t.real for t in ets
@@ -1837,9 +2026,9 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
 
     errors = (list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
               + list(e_psc) + list(e_rl) + list(e_rls) + list(e_el)
-              + list(e_sp))
+              + list(e_sp) + list(e_off))
     notes: list[str] = (list(notes_rl) + list(notes_rls)
-                        + list(notes_el) + list(notes_sp))
+                        + list(notes_el) + list(notes_sp) + list(notes_off))
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
                      f"（长度 ×{len_to_m:g}、力 ×{force_to_n:g}）")
@@ -1859,7 +2048,7 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 elem_loads=elem_loads,
                 gravity=self_grav if self_grav is not None else (0.0, 0.0, 0.0))
             from midas_link_transfer import combine
-            tr_all = combine(rl_transfer, el_transfer)
+            tr_all = combine(rl_transfer, offset_transfer, el_transfer)
             if tr_all.springs or tr_all.constraints:
                 spring_etype = 91
                 if tr_all.springs:
