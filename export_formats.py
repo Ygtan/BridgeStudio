@@ -688,6 +688,41 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     cloads = [{"id": i, "node_id": n, "dof": d, "value": v}
               for i, (n, d, v) in enumerate(node_loads, start=1)]
 
+    tendons_out: list[dict[str, Any]] = []
+    for t in sorted(model.tendons,
+                    key=lambda x: (int(x.stage), int(x.ordinal), str(x.id))):
+        tendons_out.append({
+            "id": str(t.id), "label": str(t.label),
+            "profile": str(t.profile),
+            "x0": float(t.x0), "x1": float(t.x1), "y": float(t.y),
+            "z0": float(t.z0), "z1": float(t.z1), "sag": float(t.sag),
+            "points": [{"x": float(p.x), "y": float(p.y), "z": float(p.z)}
+                       for p in t.points],
+            "elems": [int(v) for v in t.elems],
+            "stage": int(t.stage), "ordinal": int(t.ordinal),
+            "P": float(t.P), "Ap": float(t.Ap), "fpk": float(t.fpk),
+            "Ep": float(t.Ep), "loss": float(t.loss),
+            "loss_ref": int(t.loss_ref),
+        })
+    prestress_out: list[dict[str, Any]] = []
+    lifecycle_stage_ids: list[int] = []
+    for s in model.stages:
+        if s.prestress_release or s.prestress_reactivate:
+            lifecycle_stage_ids.append(int(s.id))
+        for i, ps in enumerate(s.prestress, start=1):
+            prestress_out.append({
+                "stage": int(s.id), "ordinal": int(i),
+                "elems": [int(v) for v in ps.elems],
+                "P": float(ps.P), "e": float(ps.e), "s": float(ps.s),
+                "profile": [float(v) for v in ps.profile],
+                "loss": float(ps.loss), "loss_ref": int(ps.loss_ref),
+                "Ap": float(ps.Ap), "fpk": float(ps.fpk),
+            })
+    prestress_context = {
+        "stage_count": len(model.stages),
+        "lifecycle_stage_ids": lifecycle_stage_ids,
+    }
+
     canonical = {
         "bridge": {"name": model.title, "type": "BEAM3D"},
         "materials": materials_out,
@@ -700,10 +735,13 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "releases": releases_out,
         "elastic_links": elastic_links,
         "nodal_masses": nodal_masses,
+        "tendons": tendons_out,
+        "prestress_context": prestress_context,
         "loads": {
             "gravity": None,
             "cloads": cloads,
             "element_loads": elem_loads,
+            "prestress": prestress_out,
             "uniform_temperature": uniform_temp,
             "element_temperatures": elem_temps,
             "self_weight": False,
@@ -711,20 +749,19 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     }
 
     has_temp = uniform_temp is not None or bool(elem_temps)
-    n_stage_prestress = sum(len(s.prestress) for s in model.stages)
-    if n_stage_prestress or model.tendons:
-        warnings.append(
-            f"模型含 {n_stage_prestress} 条阶段预应力束、{len(model.tendons)} 条"
-            "钢束几何：当前 MCT/ANSYS/Abaqus 导出不写 *TDN-* 或等效预应力荷载，"
-            "导出模型不含预应力")
-    if not cloads and not elem_loads and not has_temp:
+    has_prestress = bool(prestress_out)
+    if not cloads and not elem_loads and not has_temp and not has_prestress:
         warnings.append(
             "模型没有任何节点力可选：导出的是纯结构（无荷载）。若原模型的恒载"
             "由自重施加，三种格式都不会带上它——本程序没有重力对象")
-    elif not cloads and not elem_loads:
+    elif not cloads and not elem_loads and has_temp:
         warnings.append(
             "模型只有温度荷载，没有节点力/单元分布荷载：MCT 写入 "
             "*SYSTEMPER/*ELTEMPER/*THERGRAD；ANSYS/Abaqus 温度导出不完整")
+    elif not cloads and not elem_loads and has_prestress:
+        warnings.append(
+            "模型只有预应力钢束荷载，没有节点力/单元分布荷载或温度："
+            "MCT 将按直线子集写 *TDN-*；ANSYS/Abaqus 当前不生成预应力钢束")
     elif not cloads:
         warnings.append(
             f"模型没有节点力、但有 {len(elem_loads)} 条单元分布荷载："
@@ -1018,6 +1055,12 @@ def export_all(model: ModelSpec3D, out_dir: str, stem: str = "model") -> dict[st
         warnings.append(
             f"{len(canonical['nodal_masses'])} 个节点质量条目已写入 MCT *NODALMASS；"
             "ANSYS/Abaqus 当前不生成节点质量")
+    tendons_c = canonical.get("tendons") or []
+    prestress_c = canonical.get("loads", {}).get("prestress") or []
+    if tendons_c or prestress_c:
+        warnings.append(
+            f"钢束/预应力（{len(tendons_c)} 条 TendonDef、{len(prestress_c)} 条阶段束）"
+            "仅 MCT 按直线子集尝试写入 *TDN-*；ANSYS/Abaqus 当前不生成预应力钢束")
     el_loads = canonical.get("loads", {}).get("element_loads") or []
     if el_loads:
         warnings.append(

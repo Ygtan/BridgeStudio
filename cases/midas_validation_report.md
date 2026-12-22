@@ -3849,3 +3849,45 @@ BEAM3D。实测导入点质量后再次 `write_mct()` 会生成 `2, BEAM, 1, 1, 
 锚具回缩、松弛、张拉顺序/沿程应力分布、注浆阶段、典型束复制、脱粘或非共线曲线束；
 暂不支持 MCT `*TDN-*` 导出和阶段张拉映射，不建立真实钢束单元，不自动判定承载力/
 裂缝，也不宣称与 Midas 本体逐值复跑一致。
+
+## 83. MCT 直线钢束 `*TDN-PROPERTY` / `*TDN-PROFILE` / `*TDN-PRESTRESS` 导出往返（2026-12-22）
+
+第 109 批把第 108 批的 MCT 钢束导入补成可核验的导出往返，仍坚持“不静默降阶”：
+
+* `export_formats.to_canonical()` 新增 `tendons`、`loads.prestress` 与
+  `prestress_context`：保留每条 `TendonDef` 的几何/`Ap`/`fpk`/`Ep`/`stage`/`ordinal`，
+  以及各阶段 `Prestress3D` 的 `elems`/`P`/`profile`/`loss`/`loss_ref`/`Ap`/`fpk`。
+  旧 canonical 不含这些键时 MCT 写出器按空处理。
+* `mct_io._mct_tendon_export()` 仅导出单阶段、无放张/重张生命周期、`loss=1` 且
+  `loss_ref=0` 的直线内部钢束：要求 `TendonDef` 为 POLYLINE，控制点 x 严格递增、
+  横桥向 y 恒定、控制点共线，`Prestress3D` 与 `TendonDef` 的 stage/ordinal、P、
+  逐节点 PROFILE 与 ELEM 梁链一致，且 Ap/fpk/Ep 合法。通过后写 25 列
+  `*TDN-PROPERTY`、共线 SPLINE `*TDN-PROFILE`、`FORCE / JACKING=BOTH` 的
+  `*TDN-PRESTRESS`，声明 `PS` 工况/`PSG` 荷载组（冲突自动改 `PS2`/`PSG2`）。
+* 没有匹配腱材 E 时，写出器新增仅被 `*TDN-PROPERTY` 引用的 MCT 材料，并给出
+  明确 warning；结构单元仍只引用原 canonical 材料。曲线/PARABOLIC、非共线、
+  PROFILE 或 P 不一致、总损失/loss_ref、生命周期、多阶段、缺 TendonDef 或阶段束、
+  缺单元等均逐条 warning 拒绝导出钢束，不静默丢载荷或改控制张拉力。
+* `export_all()` 新增 ANSYS/Abaqus 不生成预应力钢束的显式 warning；MCT 文件写
+  `*LOAD-GROUP`、`*STLDCASE`、`*USE-STLD`、`*TDN-PROPERTY`、`*TDN-PROFILE`、
+  `*TDN-PRESTRESS`。
+
+验证：
+
+* 新增 `cases/verify_mct_tendon_export.py` 本机 **27/27** / 无内核 **24/24**：
+  canonical 扩展、直束导出/回读、PS/PSG 与冲突改名、无匹配腱材补写、静态+温度+钢束
+  单阶段共存、多束属性去重、export_all、旧 canonical 兼容、零污染，以及 11 类不可
+  表达语义的 warning 拒导。
+* 真实 FEM-Eigen 3D 对拍原模型与 MCT 往返模型（纯钢束、CONLOAD+钢束、补腱材）
+  位移和梁端六分量差均为 0；闭式 `dz=0.00125 m`、`N=-1e6 N`、`My=+2e5 N·m`。
+* 本地归档 `t_beam_30m.mct`：25 束导出再回读，P 全部保持 1,757,700 N，预压上拱
+  增量差 3e-8 m、轴力差 0；原 MCT 静态阶段重力不纳入静态导出的既有边界保持不变。
+* `cases/verify_mct_tendon.py` **45/45**、`verify_mct_io.py` **91/91**、
+  `verify_export_formats.py` **34/34**、MCT 阶段 **31/31**、离散单元 **22/22**、
+  梁载往返 **18/18**、温度 **22/22**、能力矩阵 **455/455**、Midas 差距 **70/70**、
+  对拍报告 **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+边界：导出只覆盖单阶段直线内部钢束与恒定 FORCE 等效张拉，`*TDN-PROPERTY` 规范化为
+INTERNAL/POST、FF/WF/ASB/ASE/RC=0；不还原孔道摩阻/锚固回缩/松弛、生命周期/阶段
+张拉、曲线束、脱粘或真实钢束单元，不自动判定承载力/裂缝，也不宣称与 Midas 本体
+逐值复跑一致。

@@ -53,6 +53,8 @@
            （保留原生上下文以扣固端力；静态导出汇总为 *BEAMLOAD）
     钢束   *TDN-PROPERTY/*TDN-PROFILE（STRAIGHT、3D、共线 SPLINE）→ TendonDef；
            *TDN-PRESTRESS（两端相等 STRESS/FORCE）→ Stage3D.prestress 等效荷载
+    钢束写 STRAIGHT POLYLINE TendonDef + 单阶段 Prestress3D ↔ *TDN-PROPERTY/
+           *TDN-PROFILE/*TDN-PRESTRESS（无匹配腱材补 MCT 腱材；不支持项 warning）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -220,6 +222,410 @@ def write_mct(model: ModelSpec3D, path: str | os.PathLike[str], *,
         include_selfweight=include_selfweight, warnings=warns)
 
 
+def _mct_elem_ranges(elems: list[int]) -> str:
+    """把连续单元号压成 MCT 的 aToB / 空格列表（列表内不带逗号）。"""
+    runs: list[list[int]] = []
+    for raw in elems:
+        eid = int(raw)
+        if eid <= 0:
+            raise ValueError(f"单元号必须为正整数：{raw!r}")
+        if runs and eid == runs[-1][1] + 1:
+            runs[-1][1] = eid
+        else:
+            runs.append([eid, eid])
+    return " ".join(str(a) if a == b else f"{a}to{b}" for a, b in runs)
+
+
+def _mct_unique_name(base: str, reserved: set[str]) -> str:
+    """在已占用工况/组名中找一个不冲突的 MCT 名称。"""
+    if base not in reserved:
+        return base
+    i = 2
+    while f"{base}{i}" in reserved:
+        i += 1
+    return f"{base}{i}"
+
+
+def _mct_tendon_straight_export(
+    td: dict[str, Any], ps: dict[str, Any],
+    node_by_id: dict[int, dict[str, Any]],
+    elem_by_id: dict[int, dict[str, Any]],
+    ets: dict[int, dict[str, Any]],
+) -> tuple[dict[str, Any] | None, str]:
+    """校验一条可导出的直线 TendonDef/Prestress3D 配对。
+
+    返回 (规范化条目, "") 或 (None, 拒绝原因)。只接受 x 严格递增、横桥向 y
+    恒定、控制点共线且逐节点 PROFILE 与直线一致的束，绝不将曲线拍成直线。
+    """
+    try:
+        name = str(td.get("id", "") or "").strip()
+    except Exception:  # noqa: BLE001
+        return None, "钢束 id 无法读取"
+    if not name:
+        return None, "钢束 id 为空"
+    if any(ch in name for ch in (",", ";", "\r", "\n")):
+        return None, "钢束 id 含 MCT 分隔符或换行"
+    if str(td.get("profile", "")).upper() != "POLYLINE":
+        return None, f"profile={td.get('profile')!r}，当前只导出 POLYLINE 直线束"
+    raw_pts = td.get("points") or []
+    if not isinstance(raw_pts, list) or len(raw_pts) < 2:
+        return None, "TendonDef 控制点少于 2 个"
+    pts: list[tuple[float, float, float]] = []
+    for i, p in enumerate(raw_pts, start=1):
+        if not isinstance(p, dict):
+            return None, f"控制点 {i} 格式非法"
+        try:
+            x, y, z = float(p["x"]), float(p["y"]), float(p["z"])
+        except (KeyError, TypeError, ValueError):
+            return None, f"控制点 {i} 坐标非法"
+        if not all(math.isfinite(v) for v in (x, y, z)):
+            return None, f"控制点 {i} 坐标非有限"
+        pts.append((x, y, z))
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    zs = [p[2] for p in pts]
+    if any(b <= a + 1e-12 for a, b in zip(xs, xs[1:])):
+        return None, "控制点 x 非严格递增"
+    x0, x1 = xs[0], xs[-1]
+    z0, z1 = zs[0], zs[-1]
+    y0 = ys[0]
+    ytol = max(1e-6, 1e-6 * max(1.0, abs(y0), max(abs(v) for v in ys)))
+    if max(abs(v - y0) for v in ys) > ytol:
+        return None, "控制点横桥向 y 不恒定"
+    ztol = max(1e-6, 1e-6 * max(1.0, x1 - x0))
+    for x, z in zip(xs[1:-1], zs[1:-1]):
+        z_line = z0 + (z1 - z0) * (x - x0) / (x1 - x0)
+        if abs(z - z_line) > ztol:
+            return None, "控制点非共线，当前只导出直线束"
+    try:
+        tx0 = float(td.get("x0", x0))
+        tx1 = float(td.get("x1", x1))
+        ty0 = float(td.get("y", y0))
+        tz0 = float(td.get("z0", z0))
+        tz1 = float(td.get("z1", z1))
+    except (TypeError, ValueError):
+        return None, "TendonDef 几何字段非法"
+    xtol = max(1e-6, 1e-6 * max(1.0, abs(x0), abs(x1)))
+    if (abs(tx0 - x0) > xtol or abs(tx1 - x1) > xtol
+            or abs(ty0 - y0) > ytol
+            or abs(tz0 - z0) > ztol or abs(tz1 - z1) > ztol):
+        return None, "TendonDef x0/x1/y/z0/z1 与控制点不一致"
+
+    elems_raw = ps.get("elems") or []
+    if not isinstance(elems_raw, list) or not elems_raw:
+        return None, "Prestress3D 缺少 elems"
+    try:
+        elems = [int(v) for v in elems_raw]
+    except (TypeError, ValueError):
+        return None, "Prestress3D.elems 非整数列表"
+    if len(set(elems)) != len(elems):
+        return None, "Prestress3D.elems 含重复单元"
+    es: list[dict[str, Any]] = []
+    for eid in elems:
+        e = elem_by_id.get(eid)
+        if e is None:
+            return None, f"单元 {eid} 不存在"
+        et = ets.get(int(e.get("element_type_id", 0) or 0))
+        if et is None or str(et.get("kind", "")).upper() != "BEAM3D":
+            return None, f"单元 {eid} 不是 BEAM3D"
+        es.append(e)
+    try:
+        n0 = int(es[0].get("start_node", 0))
+        n1 = int(es[0].get("end_node", 0))
+    except (TypeError, ValueError):
+        return None, "首单元节点非法"
+    if n0 == n1:
+        return None, "首单元两端节点相同"
+    if len(es) >= 2:
+        n2 = int(es[1].get("start_node", 0))
+        n3 = int(es[1].get("end_node", 0))
+        if n1 in (n2, n3):
+            pass
+        elif n0 in (n2, n3):
+            n0, n1 = n1, n0
+        else:
+            return None, "ELEM 链不连续或首单元方向不明"
+    chain = [n0, n1]
+    used = {n0, n1}
+    for e in es[1:]:
+        a = int(e.get("start_node", 0))
+        b = int(e.get("end_node", 0))
+        prev = chain[-1]
+        if a == prev:
+            nxt = b
+        elif b == prev:
+            nxt = a
+        else:
+            return None, "ELEM 链不连续"
+        if nxt in used:
+            return None, "ELEM 链形成闭环或重复节点"
+        chain.append(nxt)
+        used.add(nxt)
+    if len(chain) != len(elems) + 1:
+        return None, "ELEM 链节点数与单元数不匹配"
+    chain_nodes: list[dict[str, Any]] = []
+    for nid in chain:
+        nd = node_by_id.get(nid)
+        if nd is None:
+            return None, f"梁链节点 {nid} 不存在"
+        try:
+            float(nd["x"]), float(nd["y"]), float(nd["z"])
+        except (KeyError, TypeError, ValueError):
+            return None, f"梁链节点 {nid} 坐标非法"
+        chain_nodes.append(nd)
+    csx = [float(n["x"]) for n in chain_nodes]
+    if any(b <= a + 1e-12 for a, b in zip(csx, csx[1:])):
+        return None, "梁链节点 x 非严格递增"
+    if abs(csx[0] - x0) > xtol or abs(csx[-1] - x1) > xtol:
+        return None, "TendonDef x0/x1 与 ELEM 链端点不一致"
+    for nd in chain_nodes:
+        ny = float(nd["y"])
+        if abs(ny - y0) > max(1e-6, 1e-6 * max(1.0, abs(ny), abs(y0))):
+            return None, "钢束 y 与梁节点 y 不一致"
+    expected: list[float] = []
+    for nd in chain_nodes:
+        xx = float(nd["x"])
+        zt = z0 + (z1 - z0) * (xx - x0) / (x1 - x0)
+        expected.append(zt - float(nd["z"]))
+    prof_raw = ps.get("profile") or []
+    if not isinstance(prof_raw, list) or not prof_raw:
+        return None, "缺逐节点 PROFILE（当前导出只支持 PROFILE 直线束）"
+    try:
+        prof = [float(v) for v in prof_raw]
+    except (TypeError, ValueError):
+        return None, "PROFILE 含非数值"
+    if len(prof) != len(chain):
+        return None, f"PROFILE 点数 {len(prof)} 与 ELEM 链节点数 {len(chain)} 不一致"
+    if any(not math.isfinite(v) for v in prof):
+        return None, "PROFILE 含非有限值"
+    for i, (got, want) in enumerate(zip(prof, expected)):
+        if abs(got - want) > max(1e-6, 1e-6 * max(1.0, abs(got), abs(want))):
+            return None, f"PROFILE[{i}] 与 TendonDef 直线不一致"
+
+    try:
+        P = float(ps.get("P", 0) or 0)
+        tdP = float(td.get("P", 0) or 0)
+        ps_e = float(ps.get("e", 0) or 0)
+        ps_s = float(ps.get("s", 0) or 0)
+        ps_loss = float(ps.get("loss", 1.0) if ps.get("loss") is not None else 1.0)
+        td_loss = float(td.get("loss", 1.0) if td.get("loss") is not None else 1.0)
+        ps_lref = int(ps.get("loss_ref", 0) or 0)
+        td_lref = int(td.get("loss_ref", 0) or 0)
+        Ap = float(td.get("Ap", 0) or 0)
+        psAp = float(ps.get("Ap", 0) or 0)
+        fpk = float(td.get("fpk", 0) or 0)
+        psFpk = float(ps.get("fpk", 0) or 0)
+        Ep = float(td.get("Ep", 0) or 0)
+    except (TypeError, ValueError):
+        return None, "张拉力/面积/材料参数非法"
+    if not (math.isfinite(P) and P > 0 and math.isfinite(tdP) and tdP > 0):
+        return None, "张拉力 P 非正或非有限"
+    if abs(P - tdP) > 1e-8 * max(1.0, abs(P), abs(tdP)):
+        return None, f"Prestress3D.P={P:g} 与 TendonDef.P={tdP:g} 不一致"
+    if ps_e != 0.0 or ps_s != 0.0:
+        return None, "Prestress3D 使用 E/S 而非逐节点 PROFILE"
+    if ps_lref > 0 or td_lref > 0:
+        return None, "含 LOSSREF 分项损失，不能等价为 MCT 恒定张拉"
+    if abs(ps_loss - 1.0) > 1e-12 or abs(td_loss - 1.0) > 1e-12:
+        return None, f"含总损失系数 loss={ps_loss:g}/{td_loss:g}，不静默改写控制张拉力"
+    if not math.isfinite(Ap) or Ap <= 0:
+        return None, "TendonDef 缺少正面积 Ap"
+    if psAp > 0 and abs(psAp - Ap) > 1e-9 * max(1.0, abs(psAp), abs(Ap)):
+        return None, "Prestress3D.Ap 与 TendonDef.Ap 不一致"
+    if not math.isfinite(fpk) or fpk < 0:
+        return None, "fpk 非法"
+    if psFpk > 0 and abs(psFpk - fpk) > 1e-9 * max(1.0, abs(psFpk), abs(fpk)):
+        return None, "Prestress3D.fpk 与 TendonDef.fpk 不一致"
+    if not math.isfinite(Ep) or Ep <= 0:
+        return None, "TendonDef.Ep 非正"
+    return {
+        "name": name, "P": P, "Ap": Ap, "Ep": Ep, "fpk": fpk,
+        "elems": elems, "points": pts,
+    }, ""
+
+
+def _mct_tendon_export(
+    canonical: dict[str, Any], nodes: list[dict[str, Any]],
+    elems: list[dict[str, Any]], ets: dict[int, dict[str, Any]],
+    materials: list[dict[str, Any]], reserved_cases: set[str],
+    reserved_groups: set[str],
+) -> dict[str, Any]:
+    """从 canonical 的 tendons/prestress 生成 MCT 钢束段与新增腱材列表。"""
+    loads = canonical.get("loads") or {}
+    tdefs = list(canonical.get("tendons") or [])
+    pentries = list(loads.get("prestress") or [])
+    warns: list[str] = []
+    empty = {
+        "materials": list(materials), "properties": [], "profiles": [],
+        "prestress": [], "warnings": warns, "case": "", "group": "",
+    }
+    if not tdefs and not pentries:
+        return empty
+    if not pentries:
+        warns.append(
+            f"模型含 {len(tdefs)} 条钢束几何（TendonDef）但没有阶段预应力束，"
+            "未导出 *TDN-*（避免把辅助几何误作已张拉钢束）")
+        return empty
+    if not tdefs:
+        warns.append(
+            f"模型含 {len(pentries)} 条阶段预应力束但没有 TendonDef 线形/属性，"
+            "无法写 *TDN-PROPERTY/*TDN-PROFILE，未导出钢束")
+        return empty
+    ctx = canonical.get("prestress_context") or {}
+    lifecycle = list(ctx.get("lifecycle_stage_ids") or [])
+    if lifecycle:
+        warns.append(
+            "模型含阶段预应力放张/重新激活生命周期，当前 MCT 导出只支持恒定张拉，"
+            "未导出钢束")
+        return empty
+    stage_count = ctx.get("stage_count")
+    if stage_count is None:
+        stage_count = len({int(p.get("stage", 0) or 0)
+                           for p in pentries if isinstance(p, dict)})
+    try:
+        stage_count = int(stage_count)
+    except (TypeError, ValueError):
+        stage_count = 0
+    if stage_count > 1:
+        warns.append(
+            f"模型含 {stage_count} 个施工阶段，当前 MCT 钢束导出只支持单阶段恒定静拉，"
+            "未导出钢束")
+        return empty
+
+    node_by_id = {int(n["id"]): n for n in nodes}
+    elem_by_id = {int(e["id"]): e for e in elems}
+    tendon_by_key: dict[tuple[int, int], dict[str, Any]] = {}
+    tendon_by_id: dict[str, dict[str, Any]] = {}
+    for idx, td in enumerate(tdefs, start=1):
+        if not isinstance(td, dict):
+            warns.append(f"TendonDef 条目 #{idx} 格式非法，未导出")
+            continue
+        name = str(td.get("id", "") or "").strip()
+        try:
+            st = int(td.get("stage", 0) or 0)
+            od = int(td.get("ordinal", 0) or 0)
+        except (TypeError, ValueError):
+            st = od = 0
+        if not name or st <= 0 or od <= 0:
+            continue
+        key = (st, od)
+        if key in tendon_by_key or name in tendon_by_id:
+            warns.append(f"TendonDef {name} 的 id 或 (stage,ordinal) 重复，仅保留首条")
+            continue
+        tendon_by_key[key] = td
+        tendon_by_id[name] = td
+
+    mats_export = [dict(m) for m in materials]
+    next_mat_id = max((int(m.get("id", 0)) for m in mats_export), default=0) + 1
+
+    def resolve_material(ep: float) -> int:
+        nonlocal next_mat_id
+        for m in mats_export:
+            try:
+                m_e = float(m.get("elastic_modulus", 0))
+            except (TypeError, ValueError):
+                continue
+            if (math.isfinite(m_e)
+                    and abs(m_e - ep) <= max(1e-6, 1e-9 * max(abs(m_e), abs(ep)))):
+                return int(m["id"])
+        mid = next_mat_id
+        next_mat_id += 1
+        mats_export.append({
+            "id": mid, "name": f"TDNMAT{mid}", "elastic_modulus": ep,
+            "poisson_ratio": 0.3, "thermal_expansion": 1.2e-5,
+            "density": 7850.0,
+        })
+        warns.append(
+            f"MCT 钢束导出：canonical 无 E={ep:g} Pa 腱材，已添加只被"
+            f" *TDN-PROPERTY 引用的 MCT 材料 {mid}")
+        return mid
+
+    props: list[dict[str, Any]] = []
+    prop_by_key: dict[tuple[int, float, float], str] = {}
+    profiles: list[dict[str, Any]] = []
+    rows: list[dict[str, Any]] = []
+    exported_names: set[str] = set()
+    referenced_td_ids: set[str] = set()
+    zero_fpk: set[str] = set()
+    for idx, ps in enumerate(pentries, start=1):
+        if not isinstance(ps, dict):
+            warns.append(f"阶段预应力条目 #{idx} 格式非法，未导出")
+            continue
+        try:
+            st = int(ps.get("stage", 0) or 0)
+            od = int(ps.get("ordinal", 0) or 0)
+        except (TypeError, ValueError):
+            warns.append(f"阶段预应力条目 #{idx} 的 stage/ordinal 非法，未导出")
+            continue
+        td = tendon_by_key.get((st, od))
+        if td is None:
+            warns.append(
+                f"阶段 {st} 束 {od} 找不到匹配的 TendonDef（stage/ordinal），未导出")
+            continue
+        td_id = str(td.get("id", "") or "").strip()
+        referenced_td_ids.add(td_id)
+        norm, reason = _mct_tendon_straight_export(
+            td, ps, node_by_id, elem_by_id, ets)
+        if norm is None:
+            warns.append(
+                f"钢束 {td_id or '?'}（阶段 {st} 束 {od}）：{reason}，未导出")
+            continue
+        if norm["name"] in exported_names:
+            warns.append(f"钢束 {norm['name']} 重名，仅首条导出")
+            continue
+        mat_id = resolve_material(norm["Ep"])
+        pkey = (mat_id, round(norm["Ap"], 15), round(norm["fpk"], 6))
+        pname = prop_by_key.get(pkey)
+        if pname is None:
+            pname = f"TDNPROP{len(props) + 1}"
+            prop_by_key[pkey] = pname
+            props.append({
+                "name": pname, "mat": mat_id, "area": norm["Ap"],
+                "fpk": norm["fpk"],
+            })
+            if norm["fpk"] <= 0.0:
+                zero_fpk.add(pname)
+        profiles.append({
+            "name": norm["name"], "prop": pname, "elems": norm["elems"],
+            "points": norm["points"],
+        })
+        rows.append({
+            "name": norm["name"], "mode": "FORCE", "jacking": "BOTH",
+            "value": norm["P"], "igrouting": 1, "group": "",
+        })
+        exported_names.add(norm["name"])
+
+    unused = [
+        str(t.get("id", "")) for t in tdefs
+        if isinstance(t, dict) and str(t.get("id", "")) not in referenced_td_ids
+    ]
+    if unused:
+        sample = "、".join(unused[:6]) + ("…" if len(unused) > 6 else "")
+        warns.append(
+            f"模型另有 {len(unused)} 条 TendonDef 未对应任何阶段预应力束"
+            f"（{sample}），未导出")
+    if zero_fpk:
+        warns.append(
+            "MCT 钢束属性 " + "、".join(sorted(zero_fpk))
+            + " 的 fpk=0（US/FPK 写 0）；回读 PSC 表时按缺省口径提示")
+    if not rows:
+        empty["warnings"] = warns
+        return empty
+    ps_case = _mct_unique_name("PS", reserved_cases)
+    ps_group = _mct_unique_name("PSG", reserved_groups)
+    for row in rows:
+        row["group"] = ps_group
+    warns.append(
+        f"钢束预应力已写入荷载工况 {ps_case} / 荷载组 {ps_group}"
+        f"（{len(rows)} 束，*TDN-PRESTRESS FORCE/JACKING=BOTH；"
+        "属性 TYPE=INTERNAL/LT=POST、FF/WF/ASB/ASE/RC=0）")
+    return {
+        "materials": sorted(mats_export, key=lambda m: int(m.get("id", 0))),
+        "properties": props, "profiles": profiles, "prestress": rows,
+        "warnings": warns, "case": ps_case, "group": ps_group,
+    }
+
+
 def write_mct_from_canonical(canonical: dict[str, Any],
                              path: str | os.PathLike[str], *,
                              load_case: str = "DL",
@@ -345,6 +751,27 @@ def write_mct_from_canonical(canonical: dict[str, Any],
     ]
     has_temp = emit_systemper or bool(eltemper_lines) or bool(thergrad_lines)
     temp_case = "TEMP" if load_case != "TEMP" else "TEMP_T"
+    has_static = bool(cl or beam_loads or include_selfweight)
+    reserved_cases: set[str] = set()
+    if has_static:
+        reserved_cases.add(load_case)
+    if has_temp:
+        reserved_cases.add(temp_case)
+    reserved_groups: set[str] = set()
+    if beam_loads:
+        reserved_groups.add(load_case)
+    if has_temp:
+        reserved_groups.add(temp_case)
+    tdn_export = _mct_tendon_export(
+        canonical, nodes, elems, ets, mats, reserved_cases, reserved_groups)
+    mats_for_mct = tdn_export["materials"]
+    tdn_props = tdn_export["properties"]
+    tdn_profiles = tdn_export["profiles"]
+    tdn_rows = tdn_export["prestress"]
+    has_tdn = bool(tdn_rows)
+    ps_case = tdn_export["case"]
+    ps_group = tdn_export["group"]
+    warns.extend(tdn_export["warnings"])
 
     L: list[str] = []
     A = L.append
@@ -361,7 +788,7 @@ def write_mct_from_canonical(canonical: dict[str, Any],
     A("; iMAT, TYPE, MNAME, SPHEAT, HEATCO, PLAST, TUNIT, bMASS, DAMPRATIO,"
       " [DATA1]")
     A("; [DATA1] = 2, ELAST, POISN, THERMAL, DEN(容重 N/m^3), MASS")
-    for m in mats:
+    for m in mats_for_mct:
         A(f"{m['id']}, USER, MAT{m['id']}, 0, 0, 0, 0, NO, 0, 2, "
           f"{_num(m['elastic_modulus'])}, {_num(m['poisson_ratio'])}, "
           f"{_num(m['thermal_expansion'])}, "
@@ -537,24 +964,27 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             A(f"{node}, " + ", ".join(_num(v) for v in mass_by_node[node]))
 
     # ---- 荷载：没有 *STLDCASE + *USE-STLD，*CONLOAD 会被 MIDAS 静默忽略
-    has_static = bool(cl or beam_loads or include_selfweight)
-    if beam_loads or has_temp:
+    if beam_loads or has_temp or has_tdn:
         groups: list[str] = []
         if beam_loads:
             groups.append(load_case)
         if has_temp and temp_case not in groups:
             groups.append(temp_case)
+        if has_tdn and ps_group not in groups:
+            groups.append(ps_group)
         if groups:
             A("*LOAD-GROUP")
             for g in groups:
                 A(g)
-    if has_static or has_temp:
+    if has_static or has_temp or has_tdn:
         A("*STLDCASE")
         A("; LCNAME, LCTYPE, DESC")
         if has_static:
             A(f"{load_case}, D, BridgeStudio 导出的荷载工况")
         if has_temp:
             A(f"{temp_case}, T, 温度荷载（最终温度；初始温度 0）")
+        if has_tdn:
+            A(f"{ps_case}, USER, Midas tendon prestress")
     if has_static:
         A(f"*USE-STLD, {load_case}")
         if cl:
@@ -602,6 +1032,32 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             A("; ELEM, iETYP, TZ, bUSEHZ, HZ, TY, bUSEHY, HY, GROUP")
             for eid, tz, h in thergrad_lines:
                 A(f"{eid}, 1, {_num(tz)}, NO, {_num(h)}, 0, NO, 0, {temp_case}")
+
+    if has_tdn:
+        A("*TDN-PROPERTY")
+        A("; NAME, TYPE, MATL, AREA, DIA, RM, RC, FF, WF, US, YS, LT, ASB, ASE,"
+          " bBONDED, ALPHA, bOSRF, FT, LR, FPK, ACHANGE, bRELAX, TDMFNAME,"
+          " WobbleType, AngleDisp")
+        for prop in tdn_props:
+            A(f"{prop['name']}, INTERNAL, {prop['mat']}, {_num(prop['area'])},"
+              f" 0, 0, 0, 0, 0, {_num(prop['fpk'])}, 0, POST, 0, 0, YES, 0,"
+              f" , , , {_num(prop['fpk'])}, 0, YES, 0, 0, 0")
+        A("*TDN-PROFILE")
+        A("; NAME=NAME, TDN-PROPERTY, ELEM_LIST, BEGIN, END, CURVE, INPUT")
+        for pr in tdn_profiles:
+            A(f"NAME={pr['name']}, {pr['prop']}, {_mct_elem_ranges(pr['elems'])},"
+              " 0, 0, SPLINE, 3D")
+            A("     , USER, 0, 0, NO, , 0, 0")
+            A("     STRAIGHT, 0, 0, 0, X, 0, 0")
+            A("     0, YES, Y, 0")
+            for x, y, z in pr["points"]:
+                A(f"     {_num(x)}, {_num(y)}, {_num(z)}, NO, 0, 0, 0")
+        A(f"*USE-STLD, {ps_case}")
+        A("*TDN-PRESTRESS")
+        A("; TDN-NAME, FORCE/STRESS, JACKING, BEGIN, END, iGROUTING, GROUP")
+        for row in tdn_rows:
+            A(f"{row['name']}, {row['mode']}, {row['jacking']},"
+              f" {_num(row['value'])}, {_num(row['value'])}, 1, {row['group']}")
 
     A("*ENDDATA")
     p.write_text("\n".join(L) + "\n", encoding="utf-8", newline="\n")

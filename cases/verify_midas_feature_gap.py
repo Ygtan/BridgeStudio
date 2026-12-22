@@ -162,6 +162,10 @@ def main() -> int:
          and "verify_mct_tendon.py" in text and "45/45" in text
          and "40/40" in text and "TDN-PRESTRESS" in text
          and "t_beam_30m.mct" in text),
+        ("G07 MCT 直线钢束 *TDN-* 导出往返",
+         "第 109 批" in text and "_mct_tendon_export" in text
+         and "verify_mct_tendon_export.py" in text and "27/27" in text
+         and "24/24" in text and "export_all" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),

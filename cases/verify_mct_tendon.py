@@ -293,14 +293,17 @@ def _basic_checks() -> None:
           and any("孔道摩阻" in x and "锚具回缩" in x for x in imp.losses)
           and any("已导入 1 条 MCT 直线钢束" in x for x in imp.notes),
           str(imp.losses))
-    check("模型校验通过，.dat 写出 PROFILE= 关键字，canonical 明示不导出预应力",
+    check("模型校验通过，.dat 写出 PROFILE= 关键字",
           validate_model_3d(m) == ([], [])
           and "PRESTRESS=1,2:P=1000000:PROFILE=-0.2,-0.2,-0.2" in m.to_dat(),
           m.to_dat().splitlines()[-1] if m.to_dat() else "")
     cv, warns = EF.to_canonical(m)
-    check("to_canonical 不静默丢钢束：显式 warning 说明未写 *TDN-*",
-          any("*TDN-*" in w and "不含预应力" in w for w in warns),
-          str([w for w in warns if "预应力" in w]))
+    check("to_canonical 携带 tendons/prestress/prestress_context，不再笼统报不导出",
+          len(cv.get("tendons") or []) == 1
+          and len((cv.get("loads") or {}).get("prestress") or []) == 1
+          and (cv.get("prestress_context") or {}).get("stage_count") == 1
+          and not any("当前 MCT/ANSYS/Abaqus 导出不写" in w for w in warns),
+          str(cv.get("prestress_context")))
     check("MctImport.summary 报 tendons=1、stage_prestress=1",
           imp.summary().get("tendons") == 1
           and imp.summary().get("stage_prestress") == 1,

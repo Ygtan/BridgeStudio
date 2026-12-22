@@ -119,6 +119,20 @@ AXIS=X、零旋转、IP 平移与共线 SPLINE 点列，转 `TendonDef(POLYLINE)
 `cases/verify_mct_tendon.py` 本机 **45/45** / 无内核 **40/40**；仍不含孔道摩阻、
 锚固回缩/松弛沿程分布、注浆阶段、阶段张拉或 Midas 本体逐值复跑。
 
+**第 109 批（MCT 直线钢束 `*TDN-PROPERTY`/`*TDN-PROFILE`/`*TDN-PRESTRESS` 导出往返）**：
+`export_formats.to_canonical()` 新增 `tendons`、`loads.prestress` 与 `prestress_context`；
+`mct_io._mct_tendon_export()` / `_mct_tendon_straight_export()` 对单阶段、无放张/重张
+生命周期、`loss=1`/`loss_ref=0` 的直线 `TendonDef(POLYLINE)` + `Prestress3D` 写 25 列
+`*TDN-PROPERTY`、共线 SPLINE `*TDN-PROFILE`、`FORCE/JACKING=BOTH` 的 `*TDN-PRESTRESS`，
+声明 `PS` 工况/`PSG` 荷载组并处理重名冲突；canonical 无匹配腱材时补写仅被
+`*TDN-PROPERTY` 引用的 MCT 材料。曲线/非共线、PROFILE/P 不一致、loss/loss_ref、生命周期、
+多阶段、缺 TendonDef 或阶段束、缺单元均 warning 拒导；`export_all()` 对 ANSYS/Abaqus
+不生成预应力显式告警。真实 FEM 3D 原模型与 MCT 往返模型位移/六分量差 0；本地
+`t_beam_30m.mct` 25 束回读 P=1,757,700 N 全一致，预压上拱增量差 3e-8 m、轴力差 0。
+新守卫 `cases/verify_mct_tendon_export.py` 本机 **27/27** / 无内核 **24/24**。
+边界：仅单阶段直线内部钢束与恒定 FORCE 等效张拉，不含孔道摩阻/锚固回缩/松弛、
+生命周期/阶段张拉或曲线束回写，不宣称 Midas 本体逐值复跑。
+
 ### G08 非线性分析产品化
 
 **§38 已补（2026-12-05，Python 侧口径层）**：`g08_nonlinear.py` 提供

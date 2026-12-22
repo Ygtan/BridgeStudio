@@ -7527,3 +7527,45 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：只支持无施工阶段的直线内部钢束；恒定 P 等效荷载不还原孔道摩阻、
      锚具回缩、松弛、张拉顺序/沿程应力分布或注浆阶段，不建立真实钢束单元；
      暂不回写 MCT `*TDN-*`，不自动判定承载力/裂缝，也不宣称 Midas 本体逐值对拍。
+
+187. **【阶段 2 第一百零九批：MCT 直线钢束 *TDN-PROPERTY / *TDN-PROFILE / *TDN-PRESTRESS 导出往返（2026-12-22）】**
+
+     第 108 批接通 MCT 钢束导入后，导出仍只给出笼统 warning，导入的直线钢束在
+     MCT 往返中会丢失。本批把同一可核验子集反向写回，不把曲线、损失或阶段语义
+     静默降阶。
+
+     `export_formats.to_canonical()` 新增 `tendons`（每条 TendonDef 的几何/属性/
+     stage/ordinal）、`loads.prestress`（各阶段 Prestress3D 的 elems/P/profile/
+     loss/loss_ref/Ap/fpk）与 `prestress_context`（stage_count/lifecycle_stage_ids）；
+     旧 canonical 缺这些键时 MCT 写出器按空处理，保持向后兼容。
+
+     `mct_io.py` 新增 `_mct_elem_ranges()`、`_mct_unique_name()`、
+     `_mct_tendon_straight_export()` 与 `_mct_tendon_export()`，并在
+     `write_mct_from_canonical()` 接入：仅当模型单阶段、无预应力放张/重新激活、
+     `loss=1` 且 `loss_ref=0`、TendonDef 为 POLYLINE 且控制点共线/横桥向 y 恒定、
+     PROFILE 逐节点与直线一致、P 与 TendonDef 一致时，写 25 列 `*TDN-PROPERTY`、
+     共线 SPLINE `*TDN-PROFILE` 与 `FORCE / JACKING=BOTH` 的 `*TDN-PRESTRESS`，
+     同步声明 `PS` 工况与 `PSG` 荷载组，名称冲突自动改 `PS2`/`PSG2`。属性按
+     `(MAT,Ap,fpk)` 去重；canonical 无匹配腱材时补写只被 `*TDN-PROPERTY` 引用的
+     MCT 材料（EXPORT 明确 warning，不参与结构单元刚度）。
+
+     CURVE/非共线/PARABOLIC、PROFILE 或 P 不一致、loss/LOSSREF、生命周期、多阶段、
+     无 TendonDef 或阶段束、缺单元等情况逐条 warning 并拒绝导出钢束，文件其余结构
+     与合法载荷照常写出。`export_formats.export_all()` 对 ANSYS/Abaqus 不生成预应力
+     钢束显式告警。
+
+     验证：新增 `cases/verify_mct_tendon_export.py` 本机 **27/27** / 无内核 **24/24**，
+     覆盖 canonical 扩展、PS/PSG 写出、属性/线形/PROFILE 回读、补腱材、静态+温度
+     共存、工况冲突、多束属性去重、export_all、旧 canonical 兼容、零污染与 11 类
+     拒导语义。真实 FEM-Eigen 3D 原模型与 MCT 往返模型（纯钢束、CONLOAD+钢束、
+     补腱材）位移与梁端六分量差均为 0，闭式 `dz=0.00125 m`、`N=-1e6 N`、
+     `My=+2e5 N·m`。本地归档 `t_beam_30m.mct` 25 束导出再回读，P 全部保持
+     1,757,700 N，预压上拱增量差 3e-8 m、轴力差 0。
+     `cases/verify_mct_tendon.py` **45/45**、`verify_mct_io.py` **91/91**、
+     `verify_export_formats.py` **34/34**、MCT 阶段 **31/31**、离散单元 **22/22**、
+     梁载往返 **18/18**、温度 **22/22**、能力矩阵 **455/455**、Midas 差距 **70/70**、
+     对拍报告 **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+     边界：仅支持单阶段直线内部钢束与恒定 FORCE 等效张拉；不导出孔道摩阻/锚固回缩/
+     松弛、生命周期/阶段张拉、曲线束、真实钢束单元或规范合格判定，也不宣称 Midas
+     本体逐值复跑。
