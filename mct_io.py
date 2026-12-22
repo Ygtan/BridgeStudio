@@ -43,7 +43,8 @@
     释放   *FRAME-RLS → *RELEASE（局部 N/VY/VZ/T/MY/MZ 全释放）
     弹性   *ELASTICLINK GEN/RIGID → SPRING / 等自由度 *CE（单位换算分平动/转动）
     弹簧   *SPRING LINEAR → *BOUNDARY K= 接地弹性支承（分平动/转动单位）
-    刚域   *OFFSET → 偏移端节点 + 刚体 *CE（梁端刚域/节点偏心）
+    刚域   *OFFSET ↔ 偏移端节点 + 刚体 *CE（导入保留仅内存来源，导出校验一致后
+           还原原始节点/端点并回写 *OFFSET）
     质量   *NODALMASS → MASS 离散单元（平动 kg / 转动 kg·m²，随单位换算）
     阶段   *GROUP/*LOAD-GROUP/*STAGE → Stage3D（线性非时变子集：
            AELEM/DELEM、ABNDR/DBNDR、ALOAD/DLOAD；组合截面与时变控制
@@ -352,6 +353,7 @@ def _mct_stage_export(
     has_spdisp: bool,
     has_prestress: bool,
     include_selfweight: bool,
+    has_offsets: bool = False,
 ) -> tuple[dict[str, Any] | None, str | None]:
     """多阶段线性非时变模型 → Midas ``*STAGE`` 可表达子集。
 
@@ -362,6 +364,8 @@ def _mct_stage_export(
     stages = list(canonical.get("stages") or [])
     if len(stages) < 2:
         return None, None
+    if has_offsets:
+        return None, "含 *OFFSET 梁端刚域"
     if include_selfweight:
         return None, "显式要求写入 *SELFWEIGHT"
     if has_temp:
@@ -1151,6 +1155,132 @@ def write_mct_from_canonical(canonical: dict[str, Any],
     ps_group = tdn_export["group"]
     warns.extend(tdn_export["warnings"])
 
+    elem_by_id = {int(e["id"]): e for e in elems}
+    offset_rows: list[dict[str, Any]] = []
+    drop_nodes: set[int] = set()
+    elem_revert: dict[int, tuple[int, int]] = {}
+    seen_off_eids: set[int] = set()
+    for idx, off in enumerate(canonical.get("beam_offsets") or [], start=1):
+        try:
+            eid = int(off["elem"])
+            typ = str(off["type"]).strip().upper()
+            orig_n1, orig_n2 = int(off["orig_n1"]), int(off["orig_n2"])
+            raw1, raw2 = off.get("offset_n1"), off.get("offset_n2")
+            off_n1 = int(raw1) if raw1 is not None else None
+            off_n2 = int(raw2) if raw2 is not None else None
+            group = str(off.get("group") or "").strip()
+            vi = [float(x) for x in off["vi"]]
+            vj = [float(x) for x in off["vj"]]
+            di, dj = off.get("di"), off.get("dj")
+        except (KeyError, TypeError, ValueError):
+            warns.append(f"*OFFSET 条目 #{idx} 格式非法，未导出：{off!r}")
+            continue
+        if (typ not in ("GLOBAL", "ELEMENT", "LOCAL")
+                or len(vi) != 3 or len(vj) != 3
+                or not all(math.isfinite(v) for v in vi + vj)
+                or any(ch in group for ch in ",\r\n")):
+            warns.append(f"*OFFSET 条目 #{idx} 类型/向量/组名非法，未导出")
+            continue
+        if eid not in elem_by_id or eid in seen_off_eids:
+            warns.append(f"*OFFSET 条目 #{idx} 单元 {eid} 不存在或重复，未导出")
+            continue
+        nz_i = math.sqrt(sum(v * v for v in vi)) > 1e-12
+        nz_j = math.sqrt(sum(v * v for v in vj)) > 1e-12
+        if (nz_i != (off_n1 is not None) or nz_j != (off_n2 is not None)
+                or (not nz_i and not nz_j)):
+            warns.append(f"*OFFSET 条目 #{idx} 单元 {eid} 偏移端点标记不一致，未导出")
+            continue
+        if (orig_n1 not in node_ids or orig_n2 not in node_ids
+                or orig_n1 == orig_n2
+                or any(n is not None and n not in node_ids for n in (off_n1, off_n2))):
+            warns.append(f"*OFFSET 条目 #{idx} 单元 {eid} 原始/偏移节点缺失，未导出")
+            continue
+        if (off_n1 is not None and off_n1 in (orig_n1, orig_n2)) or (
+                off_n2 is not None and off_n2 in (orig_n1, orig_n2)) or (
+                off_n1 is not None and off_n1 == off_n2):
+            warns.append(f"*OFFSET 条目 #{idx} 单元 {eid} 偏移节点与原始节点重合，未导出")
+            continue
+        if typ in ("ELEMENT", "LOCAL"):
+            try:
+                di_f, dj_f = float(di), float(dj)
+            except (TypeError, ValueError):
+                di_f = dj_f = math.nan
+            if (not math.isfinite(di_f) or not math.isfinite(dj_f)
+                    or di_f < 0.0 or dj_f < 0.0):
+                warns.append(f"*OFFSET 条目 #{idx} 单元 {eid} 标量偏移非法，未导出")
+                continue
+            if (di_f > 1e-12) != nz_i or (dj_f > 1e-12) != nz_j:
+                warns.append(
+                    f"*OFFSET 条目 #{idx} 单元 {eid} 标量与偏移端点标记不一致，未导出")
+                continue
+        own = elem_by_id[eid]
+        cur_n1 = off_n1 if off_n1 is not None else orig_n1
+        cur_n2 = off_n2 if off_n2 is not None else orig_n2
+        if int(own["start_node"]) != cur_n1 or int(own["end_node"]) != cur_n2:
+            warns.append(f"*OFFSET 条目 #{idx} 单元 {eid} 当前端点与元数据不一致，未导出")
+            continue
+        slaves = {n for n in (off_n1, off_n2) if n is not None}
+        conflict = any(
+            int(e2["id"]) != eid
+            and (int(e2["start_node"]) in slaves or int(e2["end_node"]) in slaves)
+            for e2 in elems)
+        if not conflict:
+            conflict = any(int(b["node_id"]) in slaves
+                           for b in canonical.get("boundary_conditions") or [])
+        if not conflict:
+            conflict = any(int(b["node_id"]) in slaves
+                           for b in canonical.get("spring_boundaries") or [])
+        if not conflict:
+            conflict = any(int(ld["node_id"]) in slaves for ld in cl)
+        if not conflict:
+            conflict = any(
+                int(lk["node_i"]) in slaves or int(lk["node_j"]) in slaves
+                for lk in canonical.get("elastic_links") or [])
+        if not conflict:
+            conflict = any(int(m["node_id"]) in slaves
+                           for m in canonical.get("nodal_masses") or [])
+        if not conflict:
+            conflict = any(
+                int(rl["master"]) in slaves
+                or any(int(s) in slaves for s in rl.get("slaves") or [])
+                for rl in canonical.get("rigid_links") or [])
+        if not conflict:
+            for st in canonical.get("stages") or []:
+                if any(int(ld["node"]) in slaves for ld in st.get("loads") or []):
+                    conflict = True
+                    break
+                if any(int(b["node"]) in slaves for b in (
+                        list(st.get("removed_boundaries") or [])
+                        + list(st.get("added_boundaries") or []))):
+                    conflict = True
+                    break
+        if conflict:
+            warns.append(
+                f"*OFFSET 条目 #{idx} 单元 {eid} 的偏移节点仍被其他数据引用，未导出")
+            continue
+        seen_off_eids.add(eid)
+        elem_revert[eid] = (orig_n1, orig_n2)
+        drop_nodes.update(slaves)
+        offset_rows.append({
+            "elem": eid, "type": typ, "group": group,
+            "orig_n1": orig_n1, "orig_n2": orig_n2,
+            "offset_n1": off_n1, "offset_n2": off_n2,
+            "vi": vi, "vj": vj,
+            "di": float(di) if typ in ("ELEMENT", "LOCAL") else None,
+            "dj": float(dj) if typ in ("ELEMENT", "LOCAL") else None,
+        })
+    nodes_mct = ([n for n in nodes if int(n["id"]) not in drop_nodes]
+                 if drop_nodes else nodes)
+    elems_mct: list[dict[str, Any]] = []
+    for e in elems:
+        eid = int(e["id"])
+        if eid in elem_revert:
+            e2 = dict(e)
+            e2["start_node"], e2["end_node"] = elem_revert[eid]
+            elems_mct.append(e2)
+        else:
+            elems_mct.append(e)
+
     has_prestress_input = (
         bool(canonical.get("tendons"))
         or bool(canonical["loads"].get("prestress"))
@@ -1160,7 +1290,8 @@ def write_mct_from_canonical(canonical: dict[str, Any],
     stage_payload, stage_skip_reason = _mct_stage_export(
         canonical, elem_kind=elem_kind, has_temp=has_temp,
         has_spdisp=has_spdisp, has_prestress=has_prestress_input,
-        include_selfweight=include_selfweight)
+        include_selfweight=include_selfweight,
+        has_offsets=bool(offset_rows))
     if stage_skip_reason:
         warns.append(
             f"MCT 未写 *STAGE（{stage_skip_reason}）："
@@ -1219,12 +1350,12 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             A("0, 0, 0, 0, 0, 0, 0, 0, 0, 0")
 
     A("*NODE")
-    for n in nodes:
+    for n in nodes_mct:
         A(f"{n['id']}, {_num(n['x'])}, {_num(n['y'])}, {_num(n['z'])}")
 
     # ---- 单元：iEL, TYPE, iMAT, iPRO, iN1, iN2, ANGLE, iSUB, EXVAL
     A("*ELEMENT")
-    for e in elems:
+    for e in elems_mct:
         et = ets[e["element_type_id"]]
         kind = _KIND_TO_MIDAS.get(et["kind"], "BEAM")
         A(f"{e['id']}, {kind}, {et['material_id']}, {et['real_id']}, "
@@ -1276,6 +1407,23 @@ def write_mct_from_canonical(canonical: dict[str, Any],
         A("; M-NODE, DOF, S-NODE LIST, GROUP")
         for master, dof, slaves, group in rigid_rows:
             A(f"{master}, {dof}, {_mct_elem_ranges(slaves)}, {group}")
+
+    if offset_rows:
+        A("*OFFSET")
+        A("; ELEM_LIST, GLOBAL, RGDXi, RGDYi, RGDZi, RGDXj, RGDYj, RGDZj, GROUP")
+        A("; ELEM_LIST, ELEMENT, RGDi, RGDj, GROUP")
+        for off in offset_rows:
+            if off["type"] == "GLOBAL":
+                row = (f"{off['elem']}, GLOBAL, "
+                       + ", ".join(_num(v) for v in off["vi"] + off["vj"]))
+            else:
+                row = (f"{off['elem']}, {off['type']}, "
+                       f"{_num(off['di'])}, {_num(off['dj'])}")
+            if off["group"]:
+                row += f", {off['group']}"
+            A(row)
+        warns.append(
+            f"MCT *OFFSET：{len(offset_rows)} 个梁端刚域已还原原始节点/单元并写出")
 
     spring_by_node: dict[int, list[float]] = {}
     for sp in canonical.get("spring_boundaries", []):
@@ -2921,7 +3069,7 @@ def _parse_offsets(
     next_node_id: int,
     next_ce_id: int = 1,
 ) -> tuple[list[Node3D], list[tuple[int, str, int, int, int, int]],
-           Any, list[str], list[str]]:
+           Any, list[str], list[str], dict[int, dict[str, Any]]]:
     """``*OFFSET`` 梁端刚域 → 偏移端节点 + 刚体 ``*CE``。
 
     GLOBAL: ``ELEM_LIST, GLOBAL, RGDXi, RGDYi, RGDZi, RGDXj, RGDYj, RGDZj``；
@@ -2929,18 +3077,19 @@ def _parse_offsets(
     局部 ``+x`` / ``-x`` 内移，梁长 ``L=L0-RGDi-RGDj``）。偏移点创建为从节点，
     原节点为主节点，按 ``u_s=u_m+θ×r`` 生成 6 条刚体 CE；BEAM 单元端点改接
     偏移点，节点荷载/支座仍留在原节点。仅支持 BEAM，负偏移、零长度、未知
-    单元、重复冲突定义均进入 errors。
+    单元、重复冲突定义均进入 errors。返回的 ``offset_meta`` 为每个原节点/
+    向量/偏移节点/组名记录仅内存来源，供 MCT 导出校验后还原原始几何并回写
+    ``*OFFSET``。
     """
     from types import SimpleNamespace
     from midas_link_transfer import LinkTransfer, beam_offset_to_fem
 
     if len_to_m <= 0.0 or not math.isfinite(len_to_m):
-        return nodes, rows, LinkTransfer(), [], ["*OFFSET 长度单位换算系数非法"]
+        return nodes, rows, LinkTransfer(), [], ["*OFFSET 长度单位换算系数非法"], {}
     node_by_id = {int(n.id): n for n in nodes}
     row_by_id = {int(r[0]): r for r in rows}
     row_pos = {int(r[0]): i for i, r in enumerate(rows)}
-    parsed: dict[int, tuple[tuple[float, float, float],
-                            tuple[float, float, float], str]] = {}
+    parsed: dict[int, dict[str, Any]] = {}
     notes: list[str] = []
     errors: list[str] = []
     n_records = 0
@@ -2985,7 +3134,8 @@ def _parse_offsets(
                             f"{label} GLOBAL 需要 RGDXi/Yi/Zi/RGDXj/Yj/Zj 六个数")
                     vi = _vec3(p[2:5], f"{label} i 端偏移")
                     vj = _vec3(p[5:8], f"{label} j 端偏移")
-                    per_elem = [(eid, vi, vj) for eid in eids]
+                    group = p[8].strip() if len(p) > 8 else ""
+                    per_elem = [(eid, vi, vj, None, None, group) for eid in eids]
                 elif typ in ("ELEMENT", "LOCAL"):
                     di_raw = _num(p[2], f"{label} RGDi")
                     dj_raw = _num(p[3], f"{label} RGDj")
@@ -2994,6 +3144,7 @@ def _parse_offsets(
                             f"{label} ELEMENT 偏移 RGDi/RGDj 必须非负"
                             f"（当前 {di_raw:g}/{dj_raw:g}）")
                     di, dj = di_raw * len_to_m, dj_raw * len_to_m
+                    group = p[4].strip() if len(p) > 4 else ""
                     per_elem = []
                     for eid in eids:
                         row = row_by_id.get(eid)
@@ -3016,11 +3167,11 @@ def _parse_offsets(
                         ex = tuple(v / L0 for v in dv)
                         vi = (ex[0] * di, ex[1] * di, ex[2] * di)
                         vj = (-ex[0] * dj, -ex[1] * dj, -ex[2] * dj)
-                        per_elem.append((eid, vi, vj))  # type: ignore[arg-type]
+                        per_elem.append((eid, vi, vj, di, dj, group))  # type: ignore[arg-type]
                 else:
                     raise ValueError(
                         f"{label} 偏移类型 {typ} 不支持（仅 GLOBAL/ELEMENT）")
-                for eid, vi, vj in per_elem:
+                for eid, vi, vj, di_m, dj_m, group in per_elem:
                     row = row_by_id.get(eid)
                     if row is None:
                         raise ValueError(f"{label} 引用了不存在的单元 {eid}")
@@ -3029,13 +3180,14 @@ def _parse_offsets(
                             f"{label} 仅支持 BEAM 单元（TRUSS/CABLE 不支持），"
                             f"单元 {eid} 是 {row[1]}")
                     if eid in parsed:
-                        old_i, old_j, _ = parsed[eid]
+                        old_i, old_j = parsed[eid]["vi"], parsed[eid]["vj"]
                         if not (_same_vec(old_i, vi) and _same_vec(old_j, vj)):
                             raise ValueError(
                                 f"{label} 单元 {eid} 重复定义不同 OFFSET，"
                                 "拒绝静默覆盖")
                         continue
-                    parsed[eid] = (vi, vj, typ)
+                    parsed[eid] = {"vi": vi, "vj": vj, "typ": typ,
+                                   "di": di_m, "dj": dj_m, "group": group}
             except ValueError as exc:
                 msg = str(exc)
                 errors.append(msg if msg.startswith("*OFFSET") else f"{label}: {msg}")
@@ -3044,8 +3196,10 @@ def _parse_offsets(
     new_rows = list(rows)
     ce_offsets: list[Any] = []
     node_map: dict[int, tuple[tuple[int, int | None], tuple[int, int | None]]] = {}
+    offset_meta: dict[int, dict[str, Any]] = {}
     allocated = int(next_node_id)
-    for eid, (vi, vj, _typ) in parsed.items():
+    for eid, rec in parsed.items():
+        vi, vj = rec["vi"], rec["vj"]
         row = row_by_id[eid]
         mi, mj = int(row[4]), int(row[5])
         a, b = node_by_id[mi], node_by_id[mj]
@@ -3074,7 +3228,23 @@ def _parse_offsets(
         new_rows[pos] = (row[0], row[1], row[2], row[3], ni, nj)
         node_map[eid] = ((mi, ni if nz_i else None),
                          (mj, nj if nz_j else None))
-        ce_offsets.append(SimpleNamespace(elem=eid, i=list(vi), j=list(vj)))
+        meta = {
+            "kind": "mct_offset",
+            "elem": int(eid),
+            "type": str(rec["typ"]),
+            "orig_n1": int(mi),
+            "orig_n2": int(mj),
+            "offset_n1": int(ni) if nz_i else None,
+            "offset_n2": int(nj) if nz_j else None,
+            "vi": [float(x) for x in vi],
+            "vj": [float(x) for x in vj],
+            "di": rec["di"],
+            "dj": rec["dj"],
+            "group": str(rec["group"]),
+        }
+        offset_meta[int(eid)] = meta
+        ce_offsets.append(SimpleNamespace(
+            elem=eid, i=list(vi), j=list(vj), source=dict(meta)))
 
     transfer = LinkTransfer()
     if ce_offsets:
@@ -3087,7 +3257,7 @@ def _parse_offsets(
             f"*OFFSET：{n_records} 条定义作用于 {len(ce_offsets)} 个 BEAM 单元，"
             f"新增 {len(new_nodes) - len(nodes)} 个偏移节点、"
             f"{len(transfer.constraints)} 条刚体 CE。")
-    return new_nodes, new_rows, transfer, notes, errors
+    return new_nodes, new_rows, transfer, notes, errors, offset_meta
 
 
 def _parse_nodal_masses(
@@ -5301,7 +5471,7 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             secs, force_to_n, len_to_m, gravity)
     rl_transfer, notes_rl, e_rl = _parse_rigidlinks(secs, nodes)
 
-    nodes, rows, offset_transfer, notes_off, e_off = _parse_offsets(
+    nodes, rows, offset_transfer, notes_off, e_off, offset_meta = _parse_offsets(
         secs, nodes, rows, len_to_m,
         next_node_id=max((int(n.id) for n in nodes), default=0) + 1,
         next_ce_id=max((int(c.id) for c in rl_transfer.constraints), default=0) + 1)
@@ -5309,6 +5479,11 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
         secs, nodes, force_to_n, len_to_m)
 
     ets, els, e_wire = _wire_types(nodes, rows, reals, mats)
+    if offset_meta:
+        for e in els:
+            meta = offset_meta.get(int(e.id))
+            if meta is not None:
+                e.source = dict(meta)
     releases, notes_rls, e_rls = _parse_frame_releases(secs, els, ets)
     prior_ce = max(
         [int(c.id) for c in rl_transfer.constraints]

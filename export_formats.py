@@ -589,6 +589,211 @@ def _collect_rigid_links(model: ModelSpec3D
     return out, represented, warns
 
 
+def _ce_sets_match(expected: list[Any], actual: list[Any],
+                   tol: float = 1e-10) -> bool:
+    """按项集合/系数/常量做 CE 多重集比对（不看编号/顺序）。"""
+    if len(expected) != len(actual):
+        return False
+    used = [False] * len(actual)
+    for exp in expected:
+        for i, ce in enumerate(actual):
+            if not used[i] and _ce_matches(exp, ce, tol):
+                used[i] = True
+                break
+        else:
+            return False
+    return True
+
+
+def _collect_offsets(model: ModelSpec3D
+                     ) -> tuple[list[dict[str, Any]], int, list[str]]:
+    """从带 MCT ``*OFFSET`` 来源元数据的单元/CE 复原梁端刚域定义。
+
+    返回 ``(beam_offsets, represented_ce_count, warnings)``。仅处理导入时显式
+    标记的刚域单元；导出前校验当前单元端点、偏移节点坐标、CE 项及外部引用。
+    若用户改过几何/CE、或偏移节点仍被其他单元/荷载/边界/CE 使用，则拒绝回写，
+    由 MCT 保留当前模型并告警，不静默改力学模型。
+    """
+    from types import SimpleNamespace
+    from midas_link_transfer import beam_offset_to_fem
+
+    node_by_id = {int(n.id): n for n in model.nodes}
+    elem_by_id = {int(e.id): e for e in model.elements}
+    kind_by_et = {int(t.id): str(t.kind).upper() for t in model.etypes}
+
+    candidates: dict[int, tuple[Any, dict[str, Any]]] = {}
+    for e in model.elements:
+        meta = getattr(e, "source", None)
+        if isinstance(meta, dict) and meta.get("kind") == "mct_offset":
+            candidates[int(e.id)] = (e, meta)
+    if not candidates:
+        return [], 0, []
+
+    ce_groups: dict[int, list[Any]] = {}
+    for ce in model.ces:
+        meta = getattr(ce, "source", None)
+        if not isinstance(meta, dict) or meta.get("kind") != "mct_offset":
+            continue
+        try:
+            eid = int(meta.get("elem"))
+        except (TypeError, ValueError):
+            continue
+        ce_groups.setdefault(eid, []).append(ce)
+
+    def _vec3_ok(vals: Any) -> list[float] | None:
+        try:
+            out = [float(v) for v in vals]
+        except (TypeError, ValueError):
+            return None
+        return out if len(out) == 3 and all(math.isfinite(v) for v in out) else None
+
+    def _node_xyz(node: Any) -> tuple[float, float, float]:
+        return (float(node.x), float(node.y), float(node.z))
+
+    accepted: dict[int, dict[str, Any]] = {}
+    represented = 0
+    warns: list[str] = []
+    for eid, (elem, meta) in candidates.items():
+        try:
+            orig_n1 = int(meta["orig_n1"])
+            orig_n2 = int(meta["orig_n2"])
+            raw_off1 = meta.get("offset_n1")
+            raw_off2 = meta.get("offset_n2")
+            off_n1 = int(raw_off1) if raw_off1 is not None else None
+            off_n2 = int(raw_off2) if raw_off2 is not None else None
+            vi = _vec3_ok(meta["vi"])
+            vj = _vec3_ok(meta["vj"])
+            typ = str(meta["type"]).strip().upper()
+            group = str(meta.get("group") or "").strip()
+            di, dj = meta.get("di"), meta.get("dj")
+        except (KeyError, TypeError, ValueError):
+            warns.append(f"Midas *OFFSET 单元 {eid} 来源元数据格式非法，未回写")
+            continue
+        if vi is None or vj is None or typ not in ("GLOBAL", "ELEMENT", "LOCAL"):
+            warns.append(f"Midas *OFFSET 单元 {eid} 偏移向量/类型非法，未回写")
+            continue
+        if kind_by_et.get(int(elem.etype)) != "BEAM":
+            warns.append(f"Midas *OFFSET 单元 {eid} 已不是 BEAM，未回写")
+            continue
+        nz_i = math.sqrt(sum(v * v for v in vi)) > 1e-12
+        nz_j = math.sqrt(sum(v * v for v in vj)) > 1e-12
+        if nz_i != (off_n1 is not None) or nz_j != (off_n2 is not None):
+            warns.append(f"Midas *OFFSET 单元 {eid} 偏移端点标记与向量不一致，未回写")
+            continue
+        if not nz_i and not nz_j:
+            continue
+        cur_n1 = off_n1 if off_n1 is not None else orig_n1
+        cur_n2 = off_n2 if off_n2 is not None else orig_n2
+        if int(elem.n1) != cur_n1 or int(elem.n2) != cur_n2:
+            warns.append(f"Midas *OFFSET 单元 {eid} 当前端点已被改动，未回写")
+            continue
+        if (orig_n1 not in node_by_id or orig_n2 not in node_by_id
+                or cur_n1 not in node_by_id or cur_n2 not in node_by_id
+                or orig_n1 == orig_n2):
+            warns.append(f"Midas *OFFSET 单元 {eid} 原始/偏移节点缺失或重合，未回写")
+            continue
+        if (off_n1 is not None and off_n1 in (orig_n1, orig_n2)) or (
+                off_n2 is not None and off_n2 in (orig_n1, orig_n2)):
+            warns.append(f"Midas *OFFSET 单元 {eid} 偏移节点与原始节点重合，未回写")
+            continue
+        a, b = node_by_id[orig_n1], node_by_id[orig_n2]
+        ax, ay, az = _node_xyz(a)
+        bx, by, bz = _node_xyz(b)
+        if off_n1 is not None:
+            sx, sy, sz = _node_xyz(node_by_id[off_n1])
+            if not (abs(sx - (ax + vi[0])) <= 1e-9
+                    and abs(sy - (ay + vi[1])) <= 1e-9
+                    and abs(sz - (az + vi[2])) <= 1e-9):
+                warns.append(f"Midas *OFFSET 单元 {eid} i 端偏移节点坐标不一致，未回写")
+                continue
+        if off_n2 is not None:
+            sx, sy, sz = _node_xyz(node_by_id[off_n2])
+            if not (abs(sx - (bx + vj[0])) <= 1e-9
+                    and abs(sy - (by + vj[1])) <= 1e-9
+                    and abs(sz - (bz + vj[2])) <= 1e-9):
+                warns.append(f"Midas *OFFSET 单元 {eid} j 端偏移节点坐标不一致，未回写")
+                continue
+        if typ in ("ELEMENT", "LOCAL"):
+            try:
+                di_f, dj_f = float(di), float(dj)
+            except (TypeError, ValueError):
+                warns.append(f"Midas *OFFSET 单元 {eid} 标量偏移缺失，未回写")
+                continue
+            if (not math.isfinite(di_f) or not math.isfinite(dj_f)
+                    or di_f < 0.0 or dj_f < 0.0):
+                warns.append(f"Midas *OFFSET 单元 {eid} 标量偏移非法，未回写")
+                continue
+            dv = (bx - ax, by - ay, bz - az)
+            l0 = math.sqrt(sum(v * v for v in dv))
+            if l0 <= 1e-12:
+                warns.append(f"Midas *OFFSET 单元 {eid} 原始梁长为 0，未回写")
+                continue
+            ex_vi = tuple(dv[k] / l0 * di_f for k in range(3))
+            ex_vj = tuple(-dv[k] / l0 * dj_f for k in range(3))
+            if not (all(abs(vi[k] - ex_vi[k]) <= 1e-9 for k in range(3))
+                    and all(abs(vj[k] - ex_vj[k]) <= 1e-9 for k in range(3))):
+                warns.append(f"Midas *OFFSET 单元 {eid} 标量/向量偏移不一致，未回写")
+                continue
+        group_ces = ce_groups.get(eid, [])
+        node_map = {eid: ((orig_n1, off_n1), (orig_n2, off_n2))}
+        try:
+            expected = list(beam_offset_to_fem(
+                [SimpleNamespace(elem=eid, i=vi, j=vj)],
+                node_map=node_map, next_ce_id=1).constraints)
+        except ValueError as exc:
+            warns.append(f"Midas *OFFSET 单元 {eid} 刚域 CE 无法复原（{exc}），未回写")
+            continue
+        if not _ce_sets_match(expected, group_ces):
+            warns.append(
+                f"Midas *OFFSET 单元 {eid} 的 *CE 与当前偏移/节点坐标不一致，未回写")
+            continue
+
+        slave_nodes = {n for n in (off_n1, off_n2) if n is not None}
+        conflict = False
+        for other in model.elements:
+            if int(other.id) == eid:
+                continue
+            if str(getattr(other, "role", "")) == "dof_placeholder":
+                continue
+            if int(other.n1) in slave_nodes or int(other.n2) in slave_nodes:
+                conflict = True
+                break
+        if not conflict:
+            conflict = any(int(b.node) in slave_nodes for b in model.boundaries)
+        if not conflict:
+            conflict = any(int(ld.node) in slave_nodes for ld in model.loads)
+        if not conflict:
+            for st in model.stages:
+                if any(int(ld.node) in slave_nodes for ld in st.loads) or any(
+                        int(b.node) in slave_nodes
+                        for b in list(st.removed_boundaries) + list(st.added_boundaries)):
+                    conflict = True
+                    break
+        if not conflict:
+            own_ids = {id(ce) for ce in group_ces}
+            for ce in model.ces:
+                if id(ce) in own_ids:
+                    continue
+                if any(node in slave_nodes for node, _d in _ce_terms_map(ce)):
+                    conflict = True
+                    break
+        if conflict:
+            warns.append(
+                f"Midas *OFFSET 单元 {eid} 的偏移节点仍被其他单元/荷载/边界/CE 引用，未回写")
+            continue
+        accepted[eid] = {
+            "elem": eid, "type": typ, "group": group,
+            "orig_n1": orig_n1, "orig_n2": orig_n2,
+            "offset_n1": off_n1, "offset_n2": off_n2,
+            "vi": vi, "vj": vj, "di": di, "dj": dj,
+        }
+        represented += len(group_ces)
+
+    out = [accepted[int(e.id)] for e in model.elements
+           if int(e.id) in accepted]
+    return out, represented, warns
+
+
 def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     """``ModelSpec3D`` → X20 canonical dict。
 
@@ -813,11 +1018,17 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
             "当前只支持 MASS/SPRING，这些单元未导出")
     rigid_links_out, rigid_ce_count, rigid_warns = _collect_rigid_links(model)
     warnings.extend(rigid_warns)
-    remaining_ces = len(model.ces) - rigid_ce_count
+    beam_offsets_out, offset_ce_count, offset_warns = _collect_offsets(model)
+    warnings.extend(offset_warns)
+    remaining_ces = len(model.ces) - rigid_ce_count - offset_ce_count
     if remaining_ces > 0:
         warnings.append(
             f"模型含 {remaining_ces} 条无法映射为 Midas *RIGIDLINK 的约束方程 *CE"
             "（刚域/一般 CE 等），MCT/ANSYS/Abaqus 导出不还原；导出模型不含这些约束")
+    if beam_offsets_out:
+        warnings.append(
+            f"模型含 {len(beam_offsets_out)} 个 Midas *OFFSET 梁端刚域："
+            "MCT 还原原始节点/单元并写 *OFFSET；ANSYS/Abaqus 不生成刚域刚臂")
 
     # ---- 边界条件：ModelSpec3D 用闭区间 [a, b]，canonical 用自由度名列表
     bc_out: list[dict[str, Any]] = []
@@ -906,6 +1117,7 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "boundary_conditions": bc_out,
         "spring_boundaries": spring_out,
         "rigid_links": rigid_links_out,
+        "beam_offsets": beam_offsets_out,
         "releases": releases_out,
         "elastic_links": elastic_links,
         "nodal_masses": nodal_masses,
@@ -1047,6 +1259,10 @@ def write_ansys_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"! WARNING: {len(model['rigid_links'])} Midas *RIGIDLINK rigid "
                 "link(s) not exported to APDL; use MCT *RIGIDLINK.\n")
+        if model.get("beam_offsets"):
+            f.write(
+                f"! WARNING: {len(model['beam_offsets'])} Midas *OFFSET beam "
+                "offset(s) not exported to APDL; use MCT *OFFSET.\n")
         if model.get("releases"):
             f.write(
                 f"! WARNING: {len(model['releases'])} beam release entry(ies) "
@@ -1154,6 +1370,10 @@ def write_abaqus_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"** WARNING: {len(model['rigid_links'])} Midas *RIGIDLINK rigid "
                 "link(s) not exported to Abaqus; use MCT *RIGIDLINK.\n")
+        if model.get("beam_offsets"):
+            f.write(
+                f"** WARNING: {len(model['beam_offsets'])} Midas *OFFSET beam "
+                "offset(s) not exported to Abaqus; use MCT *OFFSET.\n")
         if model.get("releases"):
             f.write(
                 f"** WARNING: {len(model['releases'])} beam release entry(ies) "
@@ -1244,6 +1464,10 @@ def export_all(model: ModelSpec3D, out_dir: str, stem: str = "model") -> dict[st
         warnings.append(
             f"{len(canonical['rigid_links'])} 条 Midas *RIGIDLINK 主从刚体连接已写入 "
             "MCT；ANSYS/Abaqus 当前不生成刚体主从约束")
+    if canonical.get("beam_offsets"):
+        warnings.append(
+            f"{len(canonical['beam_offsets'])} 个 Midas *OFFSET 梁端刚域已还原原始"
+            "节点/单元并写入 MCT；ANSYS/Abaqus 当前不生成刚域刚臂")
     if canonical.get("releases"):
         warnings.append(
             f"{len(canonical['releases'])} 条梁端释放已写入 MCT *FRAME-RLS；"

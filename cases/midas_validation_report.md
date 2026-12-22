@@ -4026,3 +4026,48 @@ Midas `SM-GROUP`/`SMLDCASE` 支座沉降组，不宣称与 Midas 本体逐值复
 边界：仅支持 MCT 导入来源或显式携带同格式 `source` 元数据的刚接；来源元数据仅驻
 内存，经 JSON 序列化后丢失；不回写大转动/随动刚臂、`*OFFSET`、`*ELASTICLINK RIGID`
 或一般 CE，不宣称与 Midas 本体逐值复跑一致。
+
+## 87. MCT `*OFFSET` 梁端刚域/节点偏心导出回写（2026-12-23）
+
+第 113 批把第 101 批的 MCT `*OFFSET` 导入补成可核验的导出往返：FEM 仍以“缩短后的
+短梁 + 6/12 条刚体 CE”求解；导出时仅在来源元数据、当前节点坐标、梁端点和 CE 均
+一致且偏移节点无外部引用时，才移除临时偏移节点、还原原始梁端点并写回 `*OFFSET`。
+
+* `model_spec_3d.Element3D` 新增仅内存 `source`（`exclude=True`、`repr=False`），
+  不写 `.dat`、不进 JSON；`beam_offset_to_fem()` 将来源元数据写入每条刚域 CE。
+* `mct_io._parse_offsets()` 记录每单元 `{"kind":"mct_offset","elem":eid,
+  "type":"GLOBAL/ELEMENT/LOCAL","orig_n1":...,"orig_n2":...,"offset_n1":...,
+  "offset_n2":...,"vi":[...],"vj":[...],"di":...,"dj":...,"group":...}`，
+  支持 GLOBAL 六分量、ELEMENT/LOCAL 标量、单端/双端，保留组名与类型。
+* `export_formats._collect_offsets()` 验证：单元仍为 BEAM、当前端点与元数据一致、
+  原始/偏移节点存在且不重合（坐标按原节点+向量校验）、ELEMENT/LOCAL 标量与向量
+  一致、6/12 条 CE 与 `beam_offset_to_fem()` 重算一致；并确认偏移节点不被其他
+  单元、节点/阶段荷载、边界/弹簧、节点质量、弹性连接、刚体连接或其他 CE 引用。
+  任一不满足即拒绝该刚域回写并给中文告警；未映射 CE 继续走通用告警。
+* `to_canonical()` 新增 `beam_offsets`，并在 `remaining_ces` 中扣除 rigidlink 与
+  offset 已表达 CE；`write_mct_from_canonical()` 校验后输出 `*OFFSET`，写
+  `*NODE`/`*ELEMENT` 时移除偏移节点并将梁端点还原为原始主节点；非法 canonical
+  条目逐条拒写。含 `*OFFSET` 的多阶段模型显式回退静态并告警，`export_all()` 与
+  ANSYS/Abaqus 文件明示不生成刚域刚臂。
+* 与 `*FRAME-RLS` 可在同一模型共存导出/回读；第 112 批 `*RIGIDLINK` 回归同步验证
+  `*OFFSET` CE 不再被误判为刚接，而是由 `*OFFSET` 独立回写。
+
+验证：
+
+* 新增 `cases/verify_mct_offset_export.py` 本机 **33/33** / 无内核 **29/29**：
+  GLOBAL/ELEMENT/LOCAL、单/双端偏移、组名、N,M 与 KN,MM、重复往返幂等、与
+  `*FRAME-RLS` 共存、无/零偏移零污染、去标记不误判；改原节点/偏移节点坐标、
+  改/删 CE、改单元端点、篡改标量、偏移节点被其他单元/荷载/CE 引用及非法 canonical
+  逐项拒写并告警。
+* 真实 FEM-Eigen 3D 偏移悬臂（刚域 2 m）：挠度命中 `-P(L-2)³/(3EI)=-0.0085333 m`、
+  固定端 `My=8000 N·m`、自由端 `My≈0`；ELEMENT/GLOBAL 原模型与 MCT 往返位移、
+  梁端六分量差均为 0，双端偏移往返差 0，KN,MM 导入后导出 N,M 回读求解同解。
+* `cases/verify_mct_offset.py` **9/9**、`cases/verify_mct_rigidlink.py` **13/13**、
+  `cases/verify_mct_rigidlink_export.py` **23/23**、`cases/verify_mct_elasticlink.py`
+  **9/9**、`verify_mct_io.py` **91/91**、`verify_export_formats.py` **34/34**、
+  能力矩阵 **463/463**、Midas 差距 **74/74**、对拍报告 **346/346**、模型文档
+  **56/56**、工作台 **83/83** 保持通过。
+
+边界：仅支持 MCT 导入来源或显式携带同格式 `source` 元数据的刚域；来源元数据仅驻
+内存，经 JSON 序列化后丢失；不回写大转动/随动刚域、与阶段/预应力叠加，不宣称与
+Midas 本体逐值复跑一致。

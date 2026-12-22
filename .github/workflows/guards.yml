@@ -296,6 +296,9 @@ jobs:
       - name: 8dgo/9 MCT *RIGIDLINK 主从刚体约束导出回写守卫（无内核时 SKIP 真跑）
         run: python cases/verify_mct_rigidlink_export.py
 
+      - name: 8dgp/9 MCT *OFFSET 梁端刚域导出回写守卫（无内核时 SKIP 真跑）
+        run: python cases/verify_mct_offset_export.py
+
       - name: 8dh/9 阶段预应力 PROFILE/生命周期/STAGEEVOL 联动、ACTIVE=0 审计与非线性守卫（2D/3D；无内核时 SKIP 真跑）
         run: python cases/verify_stage_prestress_lifecycle.py
 

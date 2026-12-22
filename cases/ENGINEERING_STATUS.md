@@ -7698,3 +7698,52 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仅 MCT 导入来源或显式带同格式 `source` 元数据的刚接；来源元数据仅驻内存，
      经 JSON 序列化后丢失；不回写大转动/随动刚臂、`*OFFSET`、`*ELASTICLINK RIGID`
      或一般 CE，不宣称 Midas 本体逐值复跑。
+
+191. **【阶段 2 第一百一十三批：MCT *OFFSET 梁端刚域/节点偏心导出回写（2026-12-23）】**
+
+     第 101 批已把 `*OFFSET` 转为偏移端节点 + 6/12 条刚体 CE，但导出仍只保留
+     缩短后的梁并漏掉 `*OFFSET`/刚域 CE，无法回到 Midas 的梁端刚域模型。本批
+     在单元与刚域 CE 上保留仅内存来源，校验坐标/端点/CE/外部引用一致后，导出时
+     还原原始节点与梁端点并写 `*OFFSET`；不猜测、不破坏已改动模型。
+
+     `model_spec_3d.Element3D` 新增 `source: dict | None`（`exclude=True`，
+     `repr=False`），不写 `.dat`、不进 JSON。`midas_link_transfer.beam_offset_to_fem()`
+     将 `off.source` 复制到每条刚域 CE；`mct_io._parse_offsets()` 记录每单元
+     `{"kind":"mct_offset","elem":..., "type":"GLOBAL/ELEMENT/LOCAL",
+     "orig_n1":..., "orig_n2":..., "offset_n1":..., "offset_n2":...,
+     "vi":[...], "vj":[...], "di":..., "dj":..., "group":...}`，并附到
+     改造后的 `Element3D` 与 CE 上；保留原类型和组名，支持单端/双端、GLOBAL
+     六分量与 ELEMENT/LOCAL 标量。
+
+     `export_formats._collect_offsets()` 仅处理带 `mct_offset` 来源的单元和 CE：
+     校验 BEAM 类型、当前端点、原始/偏移节点存在与不重合、偏移节点坐标=原节点+
+     向量、ELEMENT/LOCAL 标量/向量一致、6/12 条 CE 与 `beam_offset_to_fem()` 重算
+     一致；再检查偏移节点没有被其他单元、节点/阶段荷载、边界/弹簧、节点质量、
+     弹性连接、刚体连接或其他 CE 引用。任何一项不满足即拒绝该刚域回写并给出中文
+     告警，未映射 CE 继续走通用告警。`to_canonical()` 输出 `beam_offsets` 并对
+     ANSYS/Abaqus 不生成刚域刚臂作说明，`remaining_ces` 同时扣除 rigidlink 与
+     offset 已表达 CE。
+
+     `write_mct_from_canonical()` 校验 `beam_offsets` 后，写 `*NODE`/`*ELEMENT` 时
+     移除偏移节点、把梁端点还原为原始主节点，并写 `*OFFSET`（GLOBAL/ELEMENT/
+     LOCAL，组名原样）；非法 canonical 条目逐条拒写。含刚域的多阶段模型使
+     `_mct_stage_export()` 显式返回“含 *OFFSET 梁端刚域”并回退静态汇总告警；
+     `export_all()` 与 ANSYS/Abaqus 文件同步标注刚域未导出。与 `*FRAME-RLS` 可
+     共存导出/回读。
+
+     验证：新增 `cases/verify_mct_offset_export.py` 本机 **33/33** / 无内核 **29/29**：
+     GLOBAL/ELEMENT/LOCAL、单端/双端、组名、N,M 与 KN,MM、重复往返幂等、与
+     `*FRAME-RLS` 共存、无/零偏移零污染、去标记不误判、改原节点/偏移节点坐标、
+     改/删 CE、改单元端点、篡改标量、偏移节点被其他单元/荷载/CE 引用及非法
+     canonical 逐项拒写。真实 FEM-Eigen 3D 偏移悬臂 2 m 刚域：挠度
+     `-P(L-2)³/(3EI)=-0.0085333 m`、固定端 `My=8000 N·m`、自由端 `My≈0`；
+     ELEMENT/GLOBAL 原模型与 MCT 往返位移/六分量差 0，双端偏移往返差 0，KN,MM
+     导出 N,M 回读求解同解。`cases/verify_mct_offset.py` **9/9**、
+     `cases/verify_mct_rigidlink.py` **13/13**、`cases/verify_mct_rigidlink_export.py`
+     **23/23**、`cases/verify_mct_elasticlink.py` **9/9**、`verify_mct_io.py` **91/91**、
+     `verify_export_formats.py` **34/34**、能力矩阵 **463/463**、Midas 差距
+     **74/74**、对拍报告 **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+     边界：仅 MCT 导入来源或显式带同格式 `source` 元数据的刚域；来源仅驻内存，
+     JSON 序列化后丢失；不回写大转动/随动刚域、与阶段/预应力叠加，不宣称 Midas
+     本体逐值复跑。

@@ -557,6 +557,9 @@ class Element3D(BaseModel):
     # MASS 占位（不表示真实质量，导出时跳过）。exclude=True 保证既有
     # model_dump() / 工程 JSON / 指纹完全不变。
     role: str = Field(default="", exclude=True, repr=False)
+    # Python-only 来源元数据（如 MCT *OFFSET 刚域），不写 .dat 也不进 JSON；
+    # 导出器仅在重新校验坐标、CE 与引用一致后据此还原原始端点并回写 *OFFSET。
+    source: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)
 
 
 ReleaseComponent3D = Literal["N", "VY", "VZ", "T", "MY", "MZ"]

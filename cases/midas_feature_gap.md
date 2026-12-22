@@ -182,6 +182,21 @@ DOF、从节点列表与组名。`export_formats._collect_rigid_links()` 只接�
 导入来源或显式同格式来源元数据、来源仅驻内存（JSON 序列化后丢失）；不回写大转动/
 随动刚臂、`*OFFSET`、`*ELASTICLINK RIGID` 或一般 CE，不宣称 Midas 本体逐值复跑。
 
+**第 113 批（MCT `*OFFSET` 梁端刚域/节点偏心导出回写）**：
+`mct_io._parse_offsets()` 在改造后的 BEAM 端点与 6/12 条刚域 CE 上保留仅内存来源，
+记录原始/偏移节点、GLOBAL 向量或 ELEMENT/LOCAL 标量、类型与组名；
+`export_formats._collect_offsets()` 校验当前梁端点、原始/偏移节点坐标、标量/向量
+一致性、CE 重算及偏移节点外部引用后输出 `beam_offsets`。`write_mct_from_canonical()`
+移除偏移节点、还原原始梁端点并写 `*OFFSET`，与 `*FRAME-RLS` 共存；含刚域的多阶段
+模型显式回退静态并告警。去标记、改坐标/端点/CE、删 CE、外部引用冲突及非法
+canonical 均拒绝回写；ANSYS/Abaqus 与 `export_all()` 明示不生成刚域刚臂。真实
+FEM-Eigen 3D 偏移悬臂 `-P(L-2)³/(3EI)=-0.0085333 m`、固定端 `My=8000 N·m`、
+自由端≈0，MCT 往返位移/六分量差 0，KN,MM 同解。新守卫
+`cases/verify_mct_offset_export.py` 本机 **33/33** / 无内核 **29/29**；
+`cases/verify_mct_offset.py` **9/9**、`*RIGIDLINK` 导入 **13/13**/导出 **23/23**、
+`*ELASTICLINK` **9/9**、`verify_mct_io.py` **91/91** 保持通过。边界：来源仅驻内存
+（JSON 序列化后丢失），不支持大转动/随动刚域、与阶段/预应力叠加或 Midas 本体逐值复跑。
+
 ### G08 非线性分析产品化
 
 **§38 已补（2026-12-05，Python 侧口径层）**：`g08_nonlinear.py` 提供
@@ -436,7 +451,7 @@ G16（§7.1）说的是**沿全局 Z 构件的局部轴**相差 −90°。这一
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 梁端铰接释放（`*FRAME-RLS`，按单元端部释放指定自由度） | P（3D 静力/阶段/模态/屈曲与 MCT 导入已接通；Midas 本体 3D 对拍未做） | **第 98 批已补 MCT 导入**：`mct_io._parse_frame_releases()` 解析 `*FRAME-RLS` 两行记录（`ELEM_LIST, FLAG-i...` / `FLAG-j...`），六位旗标按局部 `N/VY/VZ/T/MY/MZ` 映射为 `Release3D` 并写 `*RELEASE`；支持 `1to5` 元素列表、重复声明按自由度并集合并；部分刚接非零数值、非法旗标、未知/非 BEAM 单元与奇数行显式进入 errors，`*FRAME-RLS` 从 losses 移入已消费段。`frame_b.mct` 的 3J/4I MY 铰转为 2 条释放，实跑释放端 My=0。此前 `frame_b.mct` 有 4 行 `*FRAME-RLS`。FEM-Eigen 已为三维 `BEAM` 实现 `*RELEASE` 静力凝聚（N/VY/VZ/T/MY/MZ，释放端内力 0，分布/自重/温度/曲率/收缩初应变同凝聚；内铰零刚度转角自动约束）；`ModelSpec3D.Release3D` + `grillage3d`/ModelDoc `releases_json` 可导出 FEM `.dat`，模态/屈曲通过释放变换 CᵀFC 凝聚刚度、Guyan 一致质量与几何刚度（第七十八批）；释放模型车道活载留空或 `IMPACT=1.0` 时按释放模态基频自动求冲击，非 1.0 可显式覆盖，均可出内力与完整状态包络；释放模型已进入 2D/3D 命名作用组合（第七十九批，释放端归零审计与自动冲击因子回显）。`beam_release_payload` 已补 3D `/db/FRLS` 7 位标志与同单元两端合并（离线守卫），但 Midas API 当前返回 `client does not exist`，未做本体逐值对拍；BEAM7/非线性/稳定路径/索力优化及部分刚接/半刚接仍不支持。新增 `cases/verify_mct_frame_release.py` 本机 **10/10** / 无内核 **7/7**。**第 101 批已补 MCT `*OFFSET` 梁端刚域/节点偏心导入**：`mct_io._parse_offsets()` 将 GLOBAL 六分量与 ELEMENT/LOCAL 标量偏移转为偏移端新节点 + 主从刚体 `*CE`，BEAM 端点改接偏移点、原节点保留荷载/支座，梁长按 `L=L0-RGDi-RGDj` 调整；TRUSS/CABLE、负偏移、零/负长度、未知单元、坏类型与冲突重复定义显式拒绝；`cases/verify_mct_offset.py` 本机 **9/9** / 无内核 **7/7**。**第 103 批补 MCT 导出往返**：`to_canonical()` 将弹性支承与释放从硬约束分离为 `spring_boundaries`/`releases`，`write_mct_from_canonical()` 写出 `*SPRING LINEAR` 与两行 `*FRAME-RLS` 并可回读；ANSYS/Abaqus 不再把弹性支承误写成硬约束，`export_all()` 明示未导出边界；`cases/verify_mct_export_support_release.py` 本机 **8/8** / 无内核 **6/6**。 | Midas API 恢复后补 3D `*FRAME-RLS` 本体逐值对拍；部分刚接/半刚接、非线性/稳定路径释放另立；当前 `losses` 须如实说明边界 |
+| 梁端铰接释放（`*FRAME-RLS`，按单元端部释放指定自由度） | P（3D 静力/阶段/模态/屈曲与 MCT 导入已接通；Midas 本体 3D 对拍未做） | **第 98 批已补 MCT 导入**：`mct_io._parse_frame_releases()` 解析 `*FRAME-RLS` 两行记录（`ELEM_LIST, FLAG-i...` / `FLAG-j...`），六位旗标按局部 `N/VY/VZ/T/MY/MZ` 映射为 `Release3D` 并写 `*RELEASE`；支持 `1to5` 元素列表、重复声明按自由度并集合并；部分刚接非零数值、非法旗标、未知/非 BEAM 单元与奇数行显式进入 errors，`*FRAME-RLS` 从 losses 移入已消费段。`frame_b.mct` 的 3J/4I MY 铰转为 2 条释放，实跑释放端 My=0。此前 `frame_b.mct` 有 4 行 `*FRAME-RLS`。FEM-Eigen 已为三维 `BEAM` 实现 `*RELEASE` 静力凝聚（N/VY/VZ/T/MY/MZ，释放端内力 0，分布/自重/温度/曲率/收缩初应变同凝聚；内铰零刚度转角自动约束）；`ModelSpec3D.Release3D` + `grillage3d`/ModelDoc `releases_json` 可导出 FEM `.dat`，模态/屈曲通过释放变换 CᵀFC 凝聚刚度、Guyan 一致质量与几何刚度（第七十八批）；释放模型车道活载留空或 `IMPACT=1.0` 时按释放模态基频自动求冲击，非 1.0 可显式覆盖，均可出内力与完整状态包络；释放模型已进入 2D/3D 命名作用组合（第七十九批，释放端归零审计与自动冲击因子回显）。`beam_release_payload` 已补 3D `/db/FRLS` 7 位标志与同单元两端合并（离线守卫），但 Midas API 当前返回 `client does not exist`，未做本体逐值对拍；BEAM7/非线性/稳定路径/索力优化及部分刚接/半刚接仍不支持。新增 `cases/verify_mct_frame_release.py` 本机 **10/10** / 无内核 **7/7**。**第 101 批已补 MCT `*OFFSET` 梁端刚域/节点偏心导入**：`mct_io._parse_offsets()` 将 GLOBAL 六分量与 ELEMENT/LOCAL 标量偏移转为偏移端新节点 + 主从刚体 `*CE`，BEAM 端点改接偏移点、原节点保留荷载/支座，梁长按 `L=L0-RGDi-RGDj` 调整；TRUSS/CABLE、负偏移、零/负长度、未知单元、坏类型与冲突重复定义显式拒绝；`cases/verify_mct_offset.py` 本机 **9/9** / 无内核 **7/7**。**第 103 批补 MCT 导出往返**：`to_canonical()` 将弹性支承与释放从硬约束分离为 `spring_boundaries`/`releases`，`write_mct_from_canonical()` 写出 `*SPRING LINEAR` 与两行 `*FRAME-RLS` 并可回读；ANSYS/Abaqus 不再把弹性支承误写成硬约束，`export_all()` 明示未导出边界；`cases/verify_mct_export_support_release.py` 本机 **8/8** / 无内核 **6/6**。**第 113 批已补 MCT `*OFFSET` 导出回写**：导入在改造后的 BEAM 端点与 6/12 条刚域 CE 上保留仅内存来源（原始/偏移节点、GLOBAL 向量/ELEMENT 标量、类型、组名）；`export_formats._collect_offsets()` 校验端点、节点坐标、标量/向量、CE 与外部引用后输出 `beam_offsets`，`write_mct_from_canonical()` 还原原始节点/梁端点并写 `*OFFSET`，与 `*FRAME-RLS` 可共存；改坐标/端点/CE、外部引用冲突或非法 canonical 拒写并告警；`verify_mct_offset_export.py` 本机 33/33、无内核 29/29（§87），真实 FEM 3D 偏移悬臂闭式解与 MCT 往返差 0；仍不宣称 Midas 本体逐值复跑 | Midas API 恢复后补 3D `*FRAME-RLS` 本体逐值对拍；部分刚接/半刚接、非线性/稳定路径释放另立；OFFSET 已支持导入→导出往返（第 113 批）；`losses` 须如实说明边界 |
 
 ### §7.7 对拍范围的判定法：等价子集（方法论，可复用）
 

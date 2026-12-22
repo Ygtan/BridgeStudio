@@ -441,6 +441,8 @@ def beam_offset_to_fem(offsets: Iterable, *,
         if len(pair) != 2:
             raise ValueError(f"OFFS #{idx} 的 node_map 必须给出 i/j 两端主从节点")
         ends = (("i", list(off.i), pair[0]), ("j", list(off.j), pair[1]))
+        meta = getattr(off, "source", None)
+        src = dict(meta) if isinstance(meta, Mapping) else None
         for end_name, offset, pair in ends:
             _check_lengths(offset, f"OFFS #{idx} {end_name} 偏移", 3)
             rx, ry, rz = (float(v) for v in offset)
@@ -467,8 +469,9 @@ def beam_offset_to_fem(offsets: Iterable, *,
                 ((slave, 6, 1.0), (master, 6, -1.0)),
             )
             for terms in rows:
-                ces.append(FEMConstraint(id=cid, constant=0.0,
-                                         terms=tuple(terms)))
+                ces.append(FEMConstraint(
+                    id=cid, constant=0.0, terms=tuple(terms),
+                    source=dict(src) if src is not None else None))
                 cid += 1
     return LinkTransfer((), tuple(ces), tuple(skipped))
 

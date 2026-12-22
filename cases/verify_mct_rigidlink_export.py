@@ -220,15 +220,16 @@ def offline_isolation_and_stale() -> None:
               and any("无法映射为 Midas *RIGIDLINK" in x for x in uw),
               str([x for x in uw if "CE" in x])[:160])
 
-        # *OFFSET 导入的刚域 CE 不能被误判
+        # *OFFSET 导入的刚域 CE 不能被误判为 *RIGIDLINK，应由 *OFFSET 自己回写
         off = mct_io.read_mct_text(O._offset_mct())
         ocv, ow = EF.to_canonical(off.model)
         _w, otxt, _b = _write_read(off.model, tmp, "offset")
-        check("*OFFSET 刚域 CE 不误判为 *RIGIDLINK：rigid_links=[] 且不写 *RIGIDLINK",
+        check("*OFFSET 刚域 CE 不误判为 *RIGIDLINK，按 *OFFSET 独立回写",
               off.ok and len(off.model.ces) > 0
               and ocv.get("rigid_links") == [] and "*RIGIDLINK" not in otxt
-              and any("无法映射为 Midas *RIGIDLINK" in x for x in ow),
-              f"ces={len(off.model.ces)} links={ocv.get('rigid_links')}")
+              and bool(ocv.get("beam_offsets")) and "*OFFSET" in otxt
+              and any("Midas *OFFSET 梁端刚域" in x for x in ow),
+              f"ces={len(off.model.ces)} links={ocv.get('rigid_links')} offsets={len(ocv.get('beam_offsets') or [])}")
 
         # *ELASTICLINK RIGID 导入的等自由度 CE 也不能被误判
         el = mct_io.read_mct_text(E._rigid_beam_mct())
