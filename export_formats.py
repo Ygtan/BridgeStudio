@@ -290,15 +290,36 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
 
     # ---- 边界条件：ModelSpec3D 用闭区间 [a, b]，canonical 用自由度名列表
     bc_out: list[dict[str, Any]] = []
-    for i, b in enumerate(model.boundaries, start=1):
+    spring_out: list[dict[str, Any]] = []
+    for b in model.boundaries:
         a, c = b.dofs
         dofs = [_DOF_NAMES[d - 1] for d in range(a, c + 1) if 1 <= d <= 6]
-        bc_out.append({"id": i, "node_id": b.node, "dofs": dofs,
-                       "value": b.value})
-        if b.k:
+        if b.k > 0:
+            if abs(b.value) > 1e-12:
+                warnings.append(
+                    f"节点 {b.node} 的弹性支承 k={b.k:g} 带非零基准位移 "
+                    f"{b.value:g}，Midas *SPRING/ANSYS/Abaqus 均不能等价表达，"
+                    "未导出该支承")
+                continue
+            spring_out.append({
+                "id": len(spring_out) + 1,
+                "node_id": int(b.node),
+                "dofs": [d for d in range(a, c + 1) if 1 <= d <= 6],
+                "stiffness": float(b.k),
+            })
+        elif b.k == 0:
+            bc_out.append({"id": len(bc_out) + 1, "node_id": b.node,
+                           "dofs": dofs, "value": b.value})
+        else:
             warnings.append(
-                f"节点 {b.node} 的弹性支承 k={b.k:g} N/m 无法导出——"
-                f"X20 的 canonical 模型只有刚性约束")
+                f"节点 {b.node} 的弹性支承 k={b.k:g} 非法（负刚度），"
+                "未导出")
+
+    releases_out = [
+        {"elem": int(r.elem), "end": r.end_code,
+         "types": [str(t).upper() for t in r.types]}
+        for r in model.releases
+    ]
 
     # ---- 荷载：单工况节点力（阶段荷载求和，见 _collect_loads）
     node_loads, w_load = _collect_loads(model)
@@ -314,6 +335,8 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "nodes": nodes_out,
         "elements": elements_out,
         "boundary_conditions": bc_out,
+        "spring_boundaries": spring_out,
+        "releases": releases_out,
         "loads": {
             "gravity": None,
             "cloads": cloads,
@@ -412,6 +435,15 @@ def write_ansys_file(model: dict[str, Any], path: str) -> None:
                 for dof in bc["dofs"]:
                     f.write(f"D,{bc['node_id']},{dof},{_num(bc['value'])}\n")
 
+        if model.get("spring_boundaries"):
+            f.write(
+                f"\n! WARNING: {len(model['spring_boundaries'])} elastic support "
+                "group(s) not exported to APDL; use MCT *SPRING.\n")
+        if model.get("releases"):
+            f.write(
+                f"! WARNING: {len(model['releases'])} beam release entry(ies) "
+                "not exported to APDL; use MCT *FRAME-RLS.\n")
+
         cl = model["loads"]["cloads"]
         if cl:
             f.write("\n! Nodal loads\n")
@@ -487,6 +519,15 @@ def write_abaqus_file(model: dict[str, Any], path: str) -> None:
                     num = _DOF_NAMES.index(dof) + 1
                     f.write(f"{bc['node_id']}, {num}, {num}, {_num(bc['value'])}\n")
 
+        if model.get("spring_boundaries"):
+            f.write(
+                f"** WARNING: {len(model['spring_boundaries'])} elastic support "
+                "group(s) not exported to Abaqus; use MCT *SPRING.\n")
+        if model.get("releases"):
+            f.write(
+                f"** WARNING: {len(model['releases'])} beam release entry(ies) "
+                "not exported to Abaqus; use MCT *FRAME-RLS.\n")
+
         g = model["loads"].get("gravity")
         if g:
             mag = math.hypot(g["gx"], g["gy"])
@@ -546,4 +587,12 @@ def export_all(model: ModelSpec3D, out_dir: str, stem: str = "model") -> dict[st
     write_ansys_file(canonical, paths["ansys"])
     write_abaqus_file(canonical, paths["abaqus"])
     warnings = list(warnings) + write_mct(model, paths["midas"])
+    if canonical.get("spring_boundaries"):
+        warnings.append(
+            f"{len(canonical['spring_boundaries'])} 条弹性支承已写入 MCT *SPRING；"
+            "ANSYS/Abaqus 当前不生成弹簧单元")
+    if canonical.get("releases"):
+        warnings.append(
+            f"{len(canonical['releases'])} 条梁端释放已写入 MCT *FRAME-RLS；"
+            "ANSYS/Abaqus 当前不生成梁端释放")
     return {"paths": paths, "warnings": warnings, "canonical": canonical}

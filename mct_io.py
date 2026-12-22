@@ -289,6 +289,60 @@ def write_mct_from_canonical(canonical: dict[str, Any],
                     f"MIDAS 的强制位移走 *SPECIFIED-DISPLACEMENT，与本文件的"
                     f"约束段不是同一类数据")
 
+    spring_by_node: dict[int, list[float]] = {}
+    for sp in canonical.get("spring_boundaries", []):
+        try:
+            node = int(sp["node_id"])
+            k = float(sp["stiffness"])
+        except (KeyError, TypeError, ValueError):
+            warns.append(f"弹性支承条目格式非法，未导出：{sp!r}")
+            continue
+        if not math.isfinite(k) or k <= 0.0:
+            warns.append(f"节点 {node} 的弹性支承刚度 {k:g} 非法，未导出")
+            continue
+        vals = spring_by_node.setdefault(node, [0.0] * 6)
+        for d in sp.get("dofs", []):
+            di = int(d)
+            if 1 <= di <= 6:
+                vals[di - 1] += k
+    if spring_by_node:
+        A("*SPRING")
+        A("; NODE, LINEAR, SDx, SDy, SDz, SRx, SRy, SRz, GROUP, FROMTYPE, EFFAREA, Kx, Ky, Kz")
+        for node in sorted(spring_by_node):
+            vals = spring_by_node[node]
+            A(f"{node}, LINEAR, " + ", ".join(_num(v) for v in vals)
+              + ", Default, 0, 0, 0, 0, 0")
+
+    rel_map = {"N": 0, "VY": 1, "VZ": 2, "T": 3, "MY": 4, "MZ": 5}
+    rel_by_elem: dict[int, dict[str, list[str]]] = {}
+    for r in canonical.get("releases", []):
+        try:
+            eid = int(r["elem"])
+        except (KeyError, TypeError, ValueError):
+            warns.append(f"梁端释放条目格式非法，未导出：{r!r}")
+            continue
+        end_raw = str(r.get("end", "J")).upper()
+        end = "I" if end_raw in ("I", "1") else "J"
+        flags = rel_by_elem.setdefault(
+            eid, {"I": ["0"] * 6, "J": ["0"] * 6})[end]
+        for typ in r.get("types", []):
+            key = str(typ).upper()
+            if key in rel_map:
+                flags[rel_map[key]] = "1"
+            else:
+                warns.append(f"单元 {eid} 的释放分量 {typ!r} 不支持，未导出")
+    if rel_by_elem:
+        A("*FRAME-RLS")
+        A("; ELEM_LIST, FLAG-i, Fxi, Fyi, Fzi, Mxi, Myi, Mzi")
+        A("; FLAG-j, Fxj, Fyj, Fzj, Mxj, Myj, Mzj, GROUP")
+        for eid in sorted(rel_by_elem):
+            fi = "".join(rel_by_elem[eid]["I"])
+            fj = "".join(rel_by_elem[eid]["J"])
+            if fi == "000000" and fj == "000000":
+                continue
+            A(f"{eid}, {fi}, 0, 0, 0, 0, 0, 0")
+            A(f"   {fj}, 0, 0, 0, 0, 0, 0, BC")
+
     # ---- 荷载：没有 *STLDCASE + *USE-STLD，*CONLOAD 会被 MIDAS 静默忽略
     if cl or include_selfweight:
         A("*STLDCASE")

@@ -167,6 +167,8 @@
 
 > **2026-12-22 阶段 2 第一百零二批（Midas MCT *NODALMASS 节点质量导入闭环）**：`mct_io.py` 新增 `_parse_nodal_masses()`，解析 `NODE_LIST, mX, mY, mZ, rmX, rmY, rmZ` 并转为 FEM 逐自由度 `MASS` 离散单元；平动质量按 force/length 换算 kg、转动质量按 force×length 换算 kg·m²，零质量保持自由，自动分配 MASS 类型/单元号并随全激活阶段进入模态主链。`*NODALMASS` 从未知段移入已消费段；负值/非有限、未知节点、缺字段与冲突重复显式 errors。验证：新增 `cases/verify_mct_nodalmass.py` 本机 **8/8** / 无内核 **6/6**（N,M mX=1000 与 KN,MM mX=0.001 均 1000 kg，rmX=2000 均 2000 kg·m²，1to2、负例、零污染；真实 FEM 3D TRUSS+1000 kg 点质量模态 f=225.079079 Hz 命中 sqrt(EA/L/m)/(2π)）。既有 `verify_mct_io.py` **91/91**、`verify_midas_feature_gap.py` **63/63**、`verify_midas_report.py` **346/346**、能力矩阵 **441/441**、模型文档 56/56、工作台 83/83 保持通过。边界：仅对角节点质量（无 6×6 耦合质量矩阵）、不含 `*LOADTOMASS`、不回写 MCT、不宣称 Midas 本体动力逐值对拍。
 
+> **2026-12-22 阶段 2 第一百零三批（MCT *SPRING/*FRAME-RLS 导出往返与 canonical 弹性支承分离）**：修复 `export_formats.to_canonical()` 把 `Boundary3D(k>0)` 混入硬约束导致 MCT/ANSYS/Abaqus 误写固定支承的缺陷；canonical 现将硬约束、弹性支承、梁端释放分别存入 `boundary_conditions`/`spring_boundaries`/`releases`，非零基准位移弹簧显式 warning 且不导出。`write_mct_from_canonical()` 按节点汇总写 `*SPRING LINEAR`、按单元汇总写两行 `*FRAME-RLS` 并可回读；ANSYS/Abaqus 文件注释与 `export_all()` warnings 明示未导出弹簧/释放。验证：新增 `cases/verify_mct_export_support_release.py` 本机 **8/8** / 无内核 **6/6**：canonical 分离、`write_mct`/`write_midas_file` 往返、非零基准位移告警、零污染、ANSYS/Abaqus 不出现 `D,2,3` 硬约束；真实 FEM 3D 10 m 悬臂弹簧 60000 N/m + MY 释放挠度 `-0.00833333 m` 命中 `P/(3EI/L³+k)`，原模型与 MCT 往返位移/六分量一致。`verify_export_formats.py` **34/34**、`verify_mct_io.py` **91/91**、`verify_midas_feature_gap.py` **64/64**、`verify_midas_report.py` **346/346**、能力矩阵 **443/443**、模型文档 56/56、工作台 83/83 保持通过。边界：仅导出零基准 LINEAR 点弹簧与全释放 `*FRAME-RLS`；其他 MCT 连接/质量/偏移只导入不回写，不宣称 Midas 本体逐值复跑。
+
 ## 契约
 
 前处理与求解内核**只通过 `.dat` 文件耦合**（FEM-Eigen new format），

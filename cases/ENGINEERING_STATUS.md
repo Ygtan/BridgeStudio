@@ -7292,3 +7292,28 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅对角节点质量（逐自由度 MASS，无 6×6 耦合质量矩阵），不含
      `*LOADTOMASS`，不回写 MCT，不宣称 Midas 本体动力逐值对拍。
+
+181. **【阶段 2 第一百零三批：MCT `*SPRING`/`*FRAME-RLS` 导出往返与 canonical 弹性支承分离（2026-12-22）】**
+
+     修复两处导出缺陷：`export_formats.to_canonical()` 此前把 `Boundary3D(k>0)`
+     混在 `boundary_conditions` 中并告警无法导出，MCT 写出时却误变为硬约束
+     `*CONSTRAINT`，ANSYS/Abaqus 同样误写固定支承；`ModelSpec3D.releases` 未进
+     canonical，MCT 导出静默丢失梁端释放。
+
+     `to_canonical()` 现将硬约束/弹性支承/释放分别存入
+     `boundary_conditions`/`spring_boundaries`/`releases`；非零基准位移弹簧显式
+     warning 且不导出。`write_mct_from_canonical()` 按节点汇总刚度写
+     `*SPRING LINEAR`（单位 N/m、N·m/rad），按单元汇总释放写两行 `*FRAME-RLS`
+     （N/VY/VZ/T/MY/MZ 六位旗标），均可被本程序读回。ANSYS/Abaqus 写出器不再
+     生成误固定约束，文件注释与 `export_all()` warnings 明示未导出边界。
+
+     验证：新增 `cases/verify_mct_export_support_release.py` 本机 **8/8** /
+     无内核 **6/6**：canonical 分离、write_mct/write_midas_file 往返、非零基准
+     位移告警、无弹簧/释放零污染、ANSYS/Abaqus 不出现硬约束；真实 FEM 3D
+     10 m 悬臂梁端弹簧 60000 N/m + MY 释放，P=-1000 N 挠度 `-0.00833333 m`
+     命中 `P/(3EI/L³+k)`，原模型与 MCT 往返成桥位移/六分量一致。既有
+     `verify_mct_io.py` **91/91**、`verify_export_formats.py` 保持通过，
+     `verify_midas_feature_gap.py` **64/64**、能力矩阵 **443/443**。
+
+     边界：仅导出零基准 LINEAR 点弹簧与全释放 `*FRAME-RLS`；其他 MCT 连接/
+     质量/偏移只导入不回写，不宣称 Midas 本体逐值复跑。

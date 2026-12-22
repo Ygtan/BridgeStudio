@@ -3575,3 +3575,35 @@ errors。导入模型自动分配独立 MASS 类型与单元号，节点质量�
 边界：仅对角节点质量（逐自由度 MASS，不建立 6×6 耦合质量矩阵），不支持
 `*LOADTOMASS` 等派生质量命令；不回写 MCT `*NODALMASS`，不宣称与 Midas
 本体动力结果逐值对拍。
+
+## 77. MCT 导出 `*SPRING` / `*FRAME-RLS` 往返与 canonical 弹性支承分离（2026-12-22）
+
+此前 `export_formats.to_canonical()` 把 `Boundary3D(k>0)` 留在
+`boundary_conditions` 并告警“无法导出”，导致 MCT `write_mct_from_canonical()`
+把它们当硬约束写成 `*CONSTRAINT`，ANSYS/Abaqus 也误写成固定约束；
+`ModelSpec3D.releases` 则没有进入 canonical/MCT，梁端释放静默丢失。
+
+本批修复：
+
+* `to_canonical()` 分离硬约束 `boundary_conditions`、弹性支承
+  `spring_boundaries`（node/dofs/stiffness）与 `releases`；非零基准位移的
+  弹性支承不能由零基准 `*SPRING` 等价表达，显式 warning 且不误导出。
+* `write_mct_from_canonical()` 按节点汇总弹性刚度写 `*SPRING LINEAR`（平动/
+  转动均为 FEM 原始 N/m、N·m/rad），按单元汇总释放写两行 `*FRAME-RLS`
+  （`N/VY/VZ/T/MY/MZ` 六位旗标），均可被本程序 MCT 导入器回读。
+* `write_ansys_file()` / `write_abaqus_file()` 不再把弹性支承写成硬约束，并在
+  文件头注释明示未导出边界；`export_all()` 的 warnings 明示 MCT 已导出而
+  ANSYS/Abaqus 当前不生成弹簧/释放。
+
+验证：
+
+* 新增 `cases/verify_mct_export_support_release.py` 本机 **8/8** / 无内核 **6/6**：
+  canonical 分离、`write_mct`/`write_midas_file(canonical)` 回读、非零基准
+  位移告警不导出、无弹簧/无释放零污染、ANSYS/Abaqus 不再出现 `D,2,3` 硬约束。
+* 真实 FEM-Eigen 3D：10 m 悬臂梁端垂直弹簧 k=60000 N/m + 自由端 MY 释放，
+  `P=-1000 N` 时挠度 `-0.00833333 m` 命中 `P/(3EI/L³+k)`；原模型与 MCT
+  导出→回读模型成桥位移/六分量一致。
+
+边界：仅导出零基准 LINEAR 点弹簧与全释放 `*FRAME-RLS`；`*ELASTICLINK`、
+`*RIGIDLINK`、`*OFFSET`、`*NODALMASS` 等其他导入能力尚不反向写回 MCT，
+不宣称 Midas 本体逐值复跑。
