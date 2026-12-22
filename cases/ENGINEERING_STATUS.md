@@ -7359,3 +7359,43 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      材料非线性、徐变/收缩/龄期模量、阶段内多步、单元内力重分配、ORIGINAL
      位置回压、阶段温度/预应力或 Midas 阶段结果逐值对拍；阶段导出仍汇总为单
      静力工况，不回写 `*STAGE`。
+
+183. **【阶段 2 第一百零五批：MCT 离散单元 `*NODALMASS` / `*ELASTICLINK GEN` 导出往返与 canonical 过滤（2026-12-22）】**
+
+     第 99/102 批导入的 SPRING/MASS 在导出时被
+     `_KIND_MAP.get(kind, "BEAM3D")` 默认成 BEAM3D：`write_mct()` 会把节点质量写
+     成零长度 BEAM（实测 `2, BEAM, 1, 1, 2, 2`），还会把离散单元共享实常数额外
+     拆出不存在的截面。本批把离散族与连续杆系族彻底分开。
+
+     `export_formats.to_canonical()` 新增 `_CONTINUOUS_KINDS`/
+     `_DISCRETE_KINDS`：连续 `element_types`/`elements`/`real_constants` 与材料 G
+     告警只基于 BEAM/BEAM7/TRUSS/CABLE；MASS 聚合为逐节点六分量
+     `nodal_masses`（`edof=0` 按内核默认作用三平动，同节点/DOF 累加），两节点
+     SPRING 聚合为 `elastic_links`（每对节点 6 个 SI 刚度，`edof=0` 按内核默认
+     UY/DOF2，反向节点对合并）。`mct_io.write_mct_from_canonical()` 写出
+     `*NODALMASS` 与 `*ELASTICLINK ... GEN`（R_SD 全 NO、bSHEAR=NO、DR=0）。
+
+     `Element3D.role`（`exclude=True`，不进入既有 `model_dump()`/JSON/.dat）标记
+     刚体 CE 的 `dof_placeholder` MASS；`midas_link_transfer.apply()` 创建占位
+     时写入，导出跳过，避免把占位 1 kg·m² 当真实质量。DAMP/INERTER 不再误写为
+     BEAM，过滤并进 warnings；任意 `*CE`（RIGIDLINK、RIGID ELNK、OFFSET 等）
+     不导出时显式告警。ANSYS/Abaqus 文件头与 `export_all()` warnings 明示 MCT
+     已写离散单元而 ANSYS/Abaqus 未生成。
+
+     验证：新增 `cases/verify_mct_discrete_roundtrip.py` 本机 **22/22** /
+     无内核 **18/18**；N,M 与 KN,MM 的 1000 kg/2000 kg·m² 节点质量、
+     2e9 N/m/3e9 N·m/rad 弹性连接经两条导出路径往返一致；TRUSS 与离散共用
+     real 时仅一份 TRUSS3D 截面且无伪 G 告警；默认 edof、CE 占位、DAMP/INERTER、
+     ANSYS/Abaqus 边界与零污染全覆盖。真实 FEM 3D 中 BEAM+ELNK 并联与 1000 kg
+     点质量：原模型/往返模型位移均为 `2.5e-7 m`，首阶模态均为
+     `318.309886 Hz`（`sqrt(4e9/1000)/(2π)`），KN,MM 回读后同值。
+     `verify_export_formats.py` **34/34**、`verify_mct_io.py` **91/91**、
+     `cases/verify_discrete_elements.py`、`cases/verify_midas_links_3d.py` **35/35**、
+     `cases/verify_equivalent_static_loads.py` **24/24**、模型文档 **56/56**、
+     工作台 **83/83**、Midas 差距 **66/66**、对拍报告 **346/346**、
+     能力矩阵 **447/447** 通过。
+
+     边界：只回写两节点对角 SPRING 为 `*ELASTICLINK GEN`；不回写耦合/非线性
+     TENS/COMP、RIGID ELNK、`*RIGIDLINK`、`*OFFSET` 或任意 `*CE`；DAMP/INERTER
+     仅保留 FEM 内部模型。回读会重新分配离散单元号，物理质量/刚度与模态等价；
+     不宣称 Midas 本体逐值复跑。

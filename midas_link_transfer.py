@@ -115,6 +115,7 @@ class LinkTransfer:
         # 内核 buildDofMap3D 只给「梁单元端点」或「edof>3 的离散单元端点」
         # 分配转动自由度。刚臂节点只有 CE 引用，必须补一个 MASS 占位单元
         # 才能承载转动自由度；MASS 不进静力 K，不改变静力解。
+        # role=dof_placeholder 让导出器跳过该占位，不把它当真实节点质量。
         need6 = {n for ce in self.constraints
                  for n, d, _ in ce.terms if d > 3}
         covered: set[int] = set()
@@ -142,7 +143,8 @@ class LinkTransfer:
                     raise ValueError(f"CE 引用的节点 {node} 不在模型中")
                 elements.append(Element3D(id=next_eid, etype=mass_id,
                                           n1=node, n2=node, edof=4,
-                                          point_mass=1.0))
+                                          point_mass=1.0,
+                                          role="dof_placeholder"))
                 next_eid += 1
 
         ces = list(model.ces)

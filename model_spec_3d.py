@@ -553,6 +553,10 @@ class Element3D(BaseModel):
     # 3D 温度 opt-in：单元级覆盖 *R 的 ALPHA/H。默认 0 = 不参与，逐位不变。
     alpha: float = 0.0              # 线膨胀系数 1/℃（随 *R ALPHA= 继承，可覆盖）
     h: float = 0.0                  # 梁高 m（梯度用；随 *R H= 继承，可覆盖）
+    # 内部角色：空=物理单元；"dof_placeholder"=为刚体 CE 转动自由度补齐的
+    # MASS 占位（不表示真实质量，导出时跳过）。exclude=True 保证既有
+    # model_dump() / 工程 JSON / 指纹完全不变。
+    role: str = Field(default="", exclude=True, repr=False)
 
 
 ReleaseComponent3D = Literal["N", "VY", "VZ", "T", "MY", "MZ"]

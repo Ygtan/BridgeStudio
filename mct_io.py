@@ -47,6 +47,8 @@
     阶段   *GROUP/*LOAD-GROUP/*STAGE → Stage3D（线性非时变子集：
            AELEM/DELEM、ABNDR/DBNDR、ALOAD/DLOAD；组合截面与时变控制
            等不可表达语义显式进入 losses）
+    回写   MASS → *NODALMASS；两节点 SPRING → *ELASTICLINK GEN
+           （离散单元不进 *ELEMENT；任意 *CE 不导出时显式 warning）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -221,6 +223,7 @@ def write_mct_from_canonical(canonical: dict[str, Any],
     nodes = canonical["nodes"]
     elems = canonical["elements"]
     ets = {t["id"]: t for t in canonical["element_types"]}
+    node_ids = {int(n["id"]) for n in nodes}
     cl = canonical["loads"]["cloads"]
 
     L: list[str] = []
@@ -351,6 +354,67 @@ def write_mct_from_canonical(canonical: dict[str, Any],
                 continue
             A(f"{eid}, {fi}, 0, 0, 0, 0, 0, 0")
             A(f"   {fj}, 0, 0, 0, 0, 0, 0, BC")
+
+    link_by_pair: dict[tuple[int, int], list[float]] = {}
+    for idx, lk in enumerate(canonical.get("elastic_links") or [], start=1):
+        try:
+            n1, n2 = int(lk["node_i"]), int(lk["node_j"])
+            raw = list(lk["stiffness"])
+            if len(raw) != 6:
+                raise ValueError("stiffness 需要 6 项")
+            vals = [float(v) for v in raw]
+        except (KeyError, TypeError, ValueError) as exc:
+            warns.append(f"弹性连接条目 #{idx} 格式非法，未导出：{lk!r}（{exc}）")
+            continue
+        if n1 == n2 or n1 not in node_ids or n2 not in node_ids:
+            warns.append(f"弹性连接条目 #{idx} 节点 {n1}/{n2} 非法，未导出")
+            continue
+        if any(not math.isfinite(v) or v < 0.0 for v in vals):
+            warns.append(f"弹性连接条目 #{idx} 含负刚度或非有限值，未导出：{vals}")
+            continue
+        if not any(v > 0.0 for v in vals):
+            continue
+        pair = (n1, n2) if n1 < n2 else (n2, n1)
+        acc = link_by_pair.setdefault(pair, [0.0] * 6)
+        for k in range(6):
+            acc[k] += vals[k]
+    if link_by_pair:
+        A("*ELASTICLINK")
+        A("; iLINK, iNODE1, iNODE2, TYPE, ANGLE, R_SDx..R_SRz, SDx..SRz, "
+          "bSHEAR, DRy, DRz, GROUP")
+        link_id = max((int(e["id"]) for e in elems), default=0) + 1
+        for n1, n2 in sorted(link_by_pair):
+            vals = link_by_pair[(n1, n2)]
+            A(f"{link_id}, {n1}, {n2}, GEN, 0, "
+              "NO, NO, NO, NO, NO, NO, "
+              + ", ".join(_num(v) for v in vals) + ", NO, 0, 0, ")
+            link_id += 1
+
+    mass_by_node: dict[int, list[float]] = {}
+    mass_keys = ("mX", "mY", "mZ", "rmX", "rmY", "rmZ")
+    for idx, nm in enumerate(canonical.get("nodal_masses") or [], start=1):
+        try:
+            node = int(nm["node_id"])
+            vals = [float(nm[k]) for k in mass_keys]
+        except (KeyError, TypeError, ValueError) as exc:
+            warns.append(f"节点质量条目 #{idx} 格式非法，未导出：{nm!r}（{exc}）")
+            continue
+        if node not in node_ids:
+            warns.append(f"节点质量条目 #{idx} 引用了不存在的节点 {node}，未导出")
+            continue
+        if any(not math.isfinite(v) or v < 0.0 for v in vals):
+            warns.append(f"节点质量条目 #{idx} 含负质量或非有限值，未导出：{vals}")
+            continue
+        if not any(v > 0.0 for v in vals):
+            continue
+        acc = mass_by_node.setdefault(node, [0.0] * 6)
+        for k in range(6):
+            acc[k] += vals[k]
+    if mass_by_node:
+        A("*NODALMASS")
+        A("; NODE_LIST, mX, mY, mZ, rmX, rmY, rmZ")
+        for node in sorted(mass_by_node):
+            A(f"{node}, " + ", ".join(_num(v) for v in mass_by_node[node]))
 
     # ---- 荷载：没有 *STLDCASE + *USE-STLD，*CONLOAD 会被 MIDAS 静默忽略
     if cl or include_selfweight:

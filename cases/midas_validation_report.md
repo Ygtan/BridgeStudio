@@ -3658,3 +3658,53 @@ errors。导入模型自动分配独立 MASS 类型与单元号，节点质量�
 位置重新压回原坐标、阶段温度/预应力和 Midas 阶段结果表逐值对拍；
 `*ELASTICLINK` 转出的 SPRING / `*NODALMASS` 转出的 MASS 不属于原始 AELEM
 结构组时显式列 losses。MCT 导出仍把阶段汇总为单静力工况，不回写 `*STAGE`。
+
+## 79. MCT `*NODALMASS` / `*ELASTICLINK GEN` 导出往返与离散单元 canonical 过滤（2026-12-22）
+
+第 99、102 批已把 `*ELASTICLINK GEN` 导入为单自由度 `SPRING`、把
+`*NODALMASS` 导入为逐自由度 `MASS`，但导出侧沿用了连续杆系的默认映射：
+`export_formats._KIND_MAP.get(t.kind, "BEAM3D")` 会把 MASS/SPRING 都当成
+BEAM3D。实测导入点质量后再次 `write_mct()` 会生成 `2, BEAM, 1, 1, 2, 2`
+（零长度梁），并把离散共享的实常数额外拆出不存在的截面。
+
+本批修复：
+
+* `to_canonical()` 先按 `_CONTINUOUS_KINDS` 过滤 BEAM/BEAM7/TRUSS/CABLE；连续
+  `element_types`、`elements`、`real_constants` 与材料 G 判断不再纳入离散单元，
+  离散专用实常数不生成假截面。
+* 物理 `MASS` 聚合为 canonical `nodal_masses`：逐节点汇总 mX/mY/mZ/rmX/rmY/rmZ；
+  `edof=0` 按内核合同作用三平动，同节点同 DOF 相加。MCT 写出器生成
+  `*NODALMASS` 行。
+* 两节点 `SPRING` 聚合为 canonical `elastic_links`（每对节点 6 个 SI 刚度）：
+  `edof=0` 按内核默认 UY(DOF2)，平动 N/m、转动 N·m/rad；MCT 写出器生成
+  一条 `*ELASTICLINK ... GEN`（R_SD 全 NO、bSHEAR=NO、DR=0）。
+* `model_spec_3d.Element3D.role`（内部元数据，`exclude=True`，不改变
+  `model_dump()`/JSON/.dat）标记刚体 CE 的 `dof_placeholder` MASS；
+  `midas_link_transfer.apply()` 在创建转动自由度占位时写入该角色，导出时跳过，
+  不把 1 kg·m² 占位误写成真实 `*NODALMASS`。
+* `DAMP`/`INERTER` 不再默认成 BEAM3D，过滤并在 warnings 明示不支持；
+  任意 `*CE`（RIGIDLINK、RIGID ELNK、OFFSET 或一般约束方程）不导出时也显式
+  告警。ANSYS/Abaqus 文件头与 `export_all()` 说明 MCT 已写离散单元、
+  ANSYS/Abaqus 侧未生成。
+
+验证：
+
+* 新增 `cases/verify_mct_discrete_roundtrip.py` 本机 **22/22** / 无内核 **18/18**：
+  N,M 与 KN,MM 的 `*NODALMASS`（1000 kg、2000 kg·m²）和 `*ELASTICLINK GEN`
+  （SDx=2e9 N/m、SRx=3e9 N·m/rad）经 `write_mct()` 与
+  `write_midas_file(canonical)` 回读不变；零长度伪 BEAM 消失、仅保留原连续梁；
+  TRUSS 与离散共用 real 时只输出一份 TRUSS3D 截面且无伪 G 告警；
+  MASS/SPRING `edof=0` 的默认语义、CE 占位过滤、DAMP/INERTER 过滤、
+  ANSYS/Abaqus 注释与 warnings、无离散单元零污染全部覆盖。
+* 真实 FEM-Eigen 3D：BEAM(EA/L=2e9)+ELNK SDx=2e9 并联、节点 2 质量 1000 kg，
+  P=1000 N 时原模型与往返模型位移均为 `2.5e-7 m`；模态首阶均为
+  `318.309886 Hz`，命中 `sqrt(4e9/1000)/(2π)`；KN,MM 输入导出回读后同值。
+* `verify_export_formats.py` **34/34**、`verify_mct_io.py` **91/91**、
+  `cases/verify_discrete_elements.py`、`cases/verify_midas_links_3d.py` **35/35**、
+  近期 MCT 守卫、`verify_model_doc.py` **56/56**、
+  `cases/verify_workbench_ui.py` **83/83** 保持通过。
+
+边界：只回写两节点对角 `SPRING` 为 `*ELASTICLINK GEN`，不回写多自由度耦合、
+非线性 TENS/COMP、RIGID ELNK、`*RIGIDLINK`、`*OFFSET` 或任意 `*CE`；
+`DAMP`/`INERTER` 仍只支持 FEM 内部模型。NODALMASS/ELASTICLINK 回读会重新分配
+内部离散单元号，物理质量/刚度与模态结果保持等价；不宣称 Midas 本体逐值复跑。

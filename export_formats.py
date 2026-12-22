@@ -87,6 +87,11 @@ _KIND_MAP = {
     "CABLE": "CABLE3D",
 }
 
+#: 连续杆系族（ANSYS/Abaqus/MCT 的 ``*ELEMENT`` 与截面只能搬这些）；
+#: MASS/SPRING/DAMP/INERTER 是离散族，绝不能沿用 BEAM3D 默认值。
+_CONTINUOUS_KINDS = frozenset(_KIND_MAP)
+_DISCRETE_KINDS = frozenset({"SPRING", "MASS", "DAMP", "INERTER"})
+
 _DOF_NAMES = ("UX", "UY", "UZ", "ROTX", "ROTY", "ROTZ")
 
 #: B 版实常数 → X20 fields 的对照表（同名映射，见模块 docstring 第 1 条）。
@@ -187,11 +192,21 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     """
     warnings: list[str] = []
 
+    etype_by_id = {t.id: t for t in model.etypes}
+    continuous_etypes = [t for t in model.etypes
+                         if t.kind in _CONTINUOUS_KINDS]
+    continuous_type_ids = {t.id for t in continuous_etypes}
+    missing_types = sorted({e.etype for e in model.elements
+                            if e.etype not in etype_by_id})
+    if missing_types:
+        warnings.append(
+            f"节点/单元引用了未定义的单元类型 {missing_types[:6]}，相关单元未导出")
+
     # ---- 材料：ν 由实常数的 G 反算（见 docstring 第 2 条）
     # G 挂在实常数上，实常数经单元类型挂到材料上：material → etype → real。
     reals_by_id = {r.id: r for r in model.reals}
     real_ids_by_mat: dict[int, list[int]] = {}
-    for t in model.etypes:
+    for t in continuous_etypes:
         real_ids_by_mat.setdefault(t.mat, [])
         if t.real not in real_ids_by_mat[t.mat]:
             real_ids_by_mat[t.mat].append(t.real)
@@ -209,7 +224,7 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         # G 缺失也不影响导出结果的力学等价性——为它们保留同一条告警，只会让
         # 真正的告警被淹没。
         kinds_of_mat = {_KIND_MAP.get(t.kind, "BEAM3D")
-                        for t in model.etypes if t.mat == m.id}
+                        for t in continuous_etypes if t.mat == m.id}
         if not from_g and "BEAM3D" in kinds_of_mat:
             warnings.append(
                 f"材料 {m.id} 的 G 缺失或异常，泊松比按 0.3 导出——"
@@ -228,8 +243,12 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     # 一份 rc 表达不了两种 kind。若同一 real 同时被梁与索引用，必须拆成两条并
     # 让各自的 etype 指向不同 id——否则索的 A=0.006 m² 会长到梁的 AREA 上。
     kinds_by_real: dict[int, set[str]] = {}
-    for t in model.etypes:
+    for t in continuous_etypes:
         kinds_by_real.setdefault(t.real, set()).add(_KIND_MAP.get(t.kind, "BEAM3D"))
+
+    discrete_real_ids = {t.real for t in model.etypes
+                         if t.kind in _DISCRETE_KINDS}
+    continuous_real_ids = {t.real for t in continuous_etypes}
 
     next_rc_id = max((r.id for r in model.reals), default=0) + 1
     rc_out: list[dict[str, Any]] = []
@@ -237,6 +256,9 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     rc_id_by_key: dict[tuple[int, str], int] = {}
 
     for r in sorted(model.reals, key=lambda r: r.id):
+        # 只被 MASS/SPRING 等离散单元引用的实常数不是截面，不能落成 SEC。
+        if r.id in discrete_real_ids and r.id not in continuous_real_ids:
+            continue
         kinds = sorted(kinds_by_real.get(r.id) or {"BEAM3D"})
         for idx, kind in enumerate(kinds):
             if kind == "BEAM3D":
@@ -269,8 +291,8 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
 
     # ---- 单元类型
     et_out: list[dict[str, Any]] = []
-    for t in sorted(model.etypes, key=lambda t: t.id):
-        ck = _KIND_MAP.get(t.kind, "BEAM3D")
+    for t in sorted(continuous_etypes, key=lambda t: t.id):
+        ck = _KIND_MAP[t.kind]
         et_out.append({
             "id": t.id,
             "kind": ck,
@@ -286,7 +308,90 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     elements_out = [
         {"id": e.id, "element_type_id": e.etype, "start_node": e.n1, "end_node": e.n2}
         for e in sorted(model.elements, key=lambda e: e.id)
+        if e.etype in continuous_type_ids
     ]
+
+    # ---- 离散单元：MASS→nodal_masses，SPRING→elastic_links（MCT 原生回写）
+    # 旧实现把它们默认映射成 BEAM3D，导出后变成零长度 BEAM 并额外拆出假截面。
+    node_ids = {int(n.id) for n in model.nodes}
+    mass_by_node: dict[int, list[float]] = {}
+    for e in sorted(model.elements, key=lambda x: x.id):
+        t = etype_by_id.get(e.etype)
+        if t is None or t.kind != "MASS":
+            continue
+        if str(getattr(e, "role", "")).strip().lower() == "dof_placeholder":
+            continue
+        mass = float(e.point_mass)
+        if e.n1 != e.n2:
+            warnings.append(
+                f"MASS 单元 {e.id} 两端节点不同（{e.n1}/{e.n2}），未导出")
+            continue
+        if int(e.n1) not in node_ids:
+            warnings.append(f"MASS 单元 {e.id} 引用了不存在的节点 {e.n1}，未导出")
+            continue
+        if not math.isfinite(mass) or mass <= 0.0:
+            warnings.append(
+                f"MASS 单元 {e.id} 的质量 {e.point_mass:g} 非正/非有限，未导出")
+            continue
+        if e.edof < 0 or e.edof > 6:
+            warnings.append(f"MASS 单元 {e.id} 的 edof={e.edof} 越界，未导出")
+            continue
+        vals = mass_by_node.setdefault(int(e.n1), [0.0] * 6)
+        if e.edof == 0:
+            # 与内核一致：MASS 默认质量作用在三个平动自由度。
+            for k in range(3):
+                vals[k] += mass
+        else:
+            vals[e.edof - 1] += mass
+    nodal_masses = [
+        {"node_id": nid, "mX": vals[0], "mY": vals[1], "mZ": vals[2],
+         "rmX": vals[3], "rmY": vals[4], "rmZ": vals[5]}
+        for nid, vals in sorted(mass_by_node.items())
+        if any(v != 0.0 for v in vals)
+    ]
+
+    spring_by_pair: dict[tuple[int, int], list[float]] = {}
+    unsupported_discrete: dict[str, int] = {}
+    for e in sorted(model.elements, key=lambda x: x.id):
+        t = etype_by_id.get(e.etype)
+        if t is None:
+            continue
+        if t.kind in ("DAMP", "INERTER"):
+            unsupported_discrete[t.kind] = unsupported_discrete.get(t.kind, 0) + 1
+            continue
+        if t.kind != "SPRING":
+            continue
+        n1, n2 = int(e.n1), int(e.n2)
+        if n1 == n2 or n1 not in node_ids or n2 not in node_ids:
+            warnings.append(
+                f"SPRING 单元 {e.id} 的节点 {n1}/{n2} 非法，未导出")
+            continue
+        dof = 2 if e.edof == 0 else int(e.edof)   # 内核默认：SPRING 作用 UY
+        if not 1 <= dof <= 6:
+            warnings.append(f"SPRING 单元 {e.id} 的 edof={e.edof} 越界，未导出")
+            continue
+        k = float(e.spring_k)
+        if not math.isfinite(k) or k <= 0.0:
+            warnings.append(
+                f"SPRING 单元 {e.id} 的刚度 {e.spring_k:g} 非正/非有限，未导出")
+            continue
+        pair = (n1, n2) if n1 < n2 else (n2, n1)
+        vals = spring_by_pair.setdefault(pair, [0.0] * 6)
+        vals[dof - 1] += k
+    elastic_links = [
+        {"node_i": n1, "node_j": n2, "stiffness": [float(v) for v in vals]}
+        for (n1, n2), vals in sorted(spring_by_pair.items())
+        if any(v != 0.0 for v in vals)
+    ]
+    if unsupported_discrete:
+        detail = "、".join(f"{k}×{v}" for k, v in sorted(unsupported_discrete.items()))
+        warnings.append(
+            f"模型含 {detail} 离散单元（DAMP/INERTER）：MCT/ANSYS/Abaqus 导出器"
+            "当前只支持 MASS/SPRING，这些单元未导出")
+    if model.ces:
+        warnings.append(
+            f"模型含 {len(model.ces)} 条约束方程 *CE（刚接/刚域等），"
+            "MCT/ANSYS/Abaqus 导出当前不还原 *CE；导出模型不含这些刚体约束")
 
     # ---- 边界条件：ModelSpec3D 用闭区间 [a, b]，canonical 用自由度名列表
     bc_out: list[dict[str, Any]] = []
@@ -337,6 +442,8 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "boundary_conditions": bc_out,
         "spring_boundaries": spring_out,
         "releases": releases_out,
+        "elastic_links": elastic_links,
+        "nodal_masses": nodal_masses,
         "loads": {
             "gravity": None,
             "cloads": cloads,
@@ -443,6 +550,14 @@ def write_ansys_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"! WARNING: {len(model['releases'])} beam release entry(ies) "
                 "not exported to APDL; use MCT *FRAME-RLS.\n")
+        if model.get("elastic_links"):
+            f.write(
+                f"! WARNING: {len(model['elastic_links'])} elastic link group(s) "
+                "not exported to APDL; use MCT *ELASTICLINK GEN.\n")
+        if model.get("nodal_masses"):
+            f.write(
+                f"! WARNING: {len(model['nodal_masses'])} nodal mass entries "
+                "not exported to APDL; use MCT *NODALMASS.\n")
 
         cl = model["loads"]["cloads"]
         if cl:
@@ -527,6 +642,14 @@ def write_abaqus_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"** WARNING: {len(model['releases'])} beam release entry(ies) "
                 "not exported to Abaqus; use MCT *FRAME-RLS.\n")
+        if model.get("elastic_links"):
+            f.write(
+                f"** WARNING: {len(model['elastic_links'])} elastic link group(s) "
+                "not exported to Abaqus; use MCT *ELASTICLINK GEN.\n")
+        if model.get("nodal_masses"):
+            f.write(
+                f"** WARNING: {len(model['nodal_masses'])} nodal mass entries "
+                "not exported to Abaqus; use MCT *NODALMASS.\n")
 
         g = model["loads"].get("gravity")
         if g:
@@ -595,4 +718,12 @@ def export_all(model: ModelSpec3D, out_dir: str, stem: str = "model") -> dict[st
         warnings.append(
             f"{len(canonical['releases'])} 条梁端释放已写入 MCT *FRAME-RLS；"
             "ANSYS/Abaqus 当前不生成梁端释放")
+    if canonical.get("elastic_links"):
+        warnings.append(
+            f"{len(canonical['elastic_links'])} 组离散弹簧已写入 MCT *ELASTICLINK GEN；"
+            "ANSYS/Abaqus 当前不生成离散弹簧单元")
+    if canonical.get("nodal_masses"):
+        warnings.append(
+            f"{len(canonical['nodal_masses'])} 个节点质量条目已写入 MCT *NODALMASS；"
+            "ANSYS/Abaqus 当前不生成节点质量")
     return {"paths": paths, "warnings": warnings, "canonical": canonical}
