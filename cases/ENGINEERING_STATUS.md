@@ -7747,3 +7747,51 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仅 MCT 导入来源或显式带同格式 `source` 元数据的刚域；来源仅驻内存，
      JSON 序列化后丢失；不回写大转动/随动刚域、与阶段/预应力叠加，不宣称 Midas
      本体逐值复跑。
+
+192. **【阶段 2 第一百一十四批：MCT *ELASTICLINK GEN/RIGID 导出回写（2026-12-23）】**
+
+     第 99/105 批已支持 `*ELASTICLINK` GEN/RIGID 导入与普通 SPRING→GEN 导出，
+     但 RIGID 及 GEN 的 R_SD、iLINK、DR、组名仍丢失，RIGID 被当未导出 CE。
+     本批在 SPRING 与 CE 上保留仅内存来源，校验一致后按原行回写。
+
+     `midas_link_transfer.FEMSpring` 新增 `source`，`LinkTransfer.apply()` 写入
+     `Element3D.source`；`elastic_link_to_fem(..., source=...)` 将同一来源附到
+     生成的 SPRING 与等自由度 CE。`mct_io._parse_elasticlinks()` 捕获原始 iLINK
+     （旧无 iLINK 格式为 None）、节点、GEN/RIGID、R_SD 六位、换算到 N/m 与
+     N·m/rad 后的刚度、bSHEAR=NO 下的 DRy/DRz 与组名，写入
+     `{"kind":"mct_elasticlink","row":..., ...}` 并透传。
+
+     `export_formats._collect_elastic_links()` 按 row 分组，校验节点/类型/刚度/
+     R_SD 合法性及逐自由度 SPRING（节点/方向/刚度）与 CE（u_i−u_j=0）是否和元数据
+     一致；有效行写入 `canonical["mct_elastic_links"]`，未被覆盖的普通 SPRING 聚合为
+     `elastic_links_untagged`，旧 `elastic_links` 聚合保持不变以兼容既有后端。
+     修改或删除 SPRING/CE、篡改刚度/组名/RIGID 元数据均拒绝按原行回写并告警，
+     对应 CE 进入通用“无法映射”告警。`to_canonical()` 在存在含刚性自由度行时提示
+     ANSYS/Abaqus 不生成这些刚接；`remaining_ces` 扣除 rigidlink、offset 与
+     elasticlink 已表达 CE。
+
+     `write_mct_from_canonical()` 读取 `mct_elastic_links`（无此键时兼容旧 canonical）
+     与 `elastic_links_untagged`：有效行按原 iLINK（缺失/重复时自动补唯一正整数）、
+     GEN/RIGID、6 位 R_SD、6 个 SI 刚度、DRy/DRz 与组名写 `*ELASTICLINK`；未标记
+     普通 SPRING 继续按旧 GEN 聚合写入；非法 canonical 条目逐条告警不写出。
+     `export_all()` 与 ANSYS/Abaqus 文件对含刚性自由度 ELNK 写未导出警告。同步更新
+     第 112 批刚接守卫：ELNK RIGID 不再期待通用未映射 CE 告警，而由 `*ELASTICLINK`
+     独立回写。
+
+     验证：新增 `cases/verify_mct_elasticlink_export.py` 本机 **37/37** / 无内核
+     **34/34**：GEN 21 字段、RIGID、GEN R_SDx=YES、混合 GEN、两行同节点对不合并、
+     旧无 iLINK 自动补号、KN,MM 导出 N,M、旧 `elastic_links` 聚合兼容、去标记普通
+     SPRING 旧汇总、零污染、改/删 SPRING 或 CE、来源元数据不一致、RIGID 带刚度、
+     非法 canonical、`*RIGIDLINK`/`*OFFSET` 不误判、export_all 与 ANSYS/Abaqus 告警。
+     真实 FEM-Eigen 3D：TRUSS+GEN 弹簧位移 `P/(EA/L+k)=2.5e-7 m`，RIGID ELNK 悬臂
+     `-PL³/(3EI)=-0.0166667 m` 且主从 6 DOF 相等，原模型与 MCT 往返位移/六分量差
+     0，KN,MM 同解。`cases/verify_mct_elasticlink.py` **9/9**、
+     `cases/verify_mct_rigidlink_export.py` **23/23**、
+     `cases/verify_mct_offset_export.py` **33/33**、
+     `cases/verify_mct_discrete_roundtrip.py` **22/22**、`verify_mct_io.py`
+     **91/91**、`verify_export_formats.py` **34/34**、能力矩阵 **465/465**、Midas
+     差距 **75/75**、对拍报告 **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+     边界：仅 MCT 导入来源或显式同格式来源元数据的 GEN/RIGID 连接；来源仅驻内存，
+     JSON 序列化后丢失；TENS/COMP 非线性连接、非零 ANGLE、bSHEAR=YES、多自由度耦合
+     或 Midas 本体逐值复跑不在此范围。

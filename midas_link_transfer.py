@@ -44,6 +44,7 @@ class FEMSpring:
     n2: int
     edof: int                       # 1..6
     k: float                        # N/m 或 N·m/rad
+    source: dict[str, Any] | None = None  # 来源元数据（如 MCT *ELASTICLINK），不写文件
 
     def __post_init__(self) -> None:
         if not 1 <= self.edof <= _NDOF:
@@ -110,7 +111,8 @@ class LinkTransfer:
 
         elements.extend(
             Element3D(id=sp.id, etype=spring_etype, n1=sp.n1, n2=sp.n2,
-                      edof=sp.edof, spring_k=sp.k)
+                      edof=sp.edof, spring_k=sp.k,
+                      source=dict(sp.source) if sp.source else None)
             for sp in self.springs
         )
         # 内核 buildDofMap3D 只给「梁单元端点」或「edof>3 的离散单元端点」
@@ -209,7 +211,8 @@ def rigid_dof_flags(code: int | str) -> tuple[bool, ...]:
 
 def elastic_link_to_fem(links: Iterable, *, next_elem_id: int = 1,
                         next_ce_id: int = 1, unit_scale: float = 1.0,
-                        rot_unit_scale: float | None = None) -> LinkTransfer:
+                        rot_unit_scale: float | None = None,
+                        source: Mapping[str, Any] | None = None) -> LinkTransfer:
     """把 Midas ``/db/ELNK`` 定义转成 3D SPRING + 主从 CE。
 
     ``stiffness`` 按 [SDx,SDy,SDz,SRx,SRy,SRz] 顺序；``unit_scale`` 是平动
@@ -236,6 +239,7 @@ def elastic_link_to_fem(links: Iterable, *, next_elem_id: int = 1,
     ces: list[FEMConstraint] = []
     skipped: list[str] = []
     eid, cid = int(next_elem_id), int(next_ce_id)
+    meta = dict(source) if source is not None else None
     for idx, ln in enumerate(links, start=1):
         kind = str(getattr(ln, "link", "GEN")).upper()
         if kind in ("TENS", "COMP"):
@@ -273,12 +277,14 @@ def elastic_link_to_fem(links: Iterable, *, next_elem_id: int = 1,
                     f"ELNK #{idx} {DOF_NAMES[dof0]} 同时设了刚性与非零刚度")
             if k > 0.0:
                 springs.append(FEMSpring(id=eid, n1=ni, n2=nj,
-                                         edof=dof0 + 1, k=k))
+                                         edof=dof0 + 1, k=k,
+                                         source=dict(meta) if meta is not None else None))
                 eid += 1
             elif is_rigid:
                 ces.append(FEMConstraint(id=cid, constant=0.0,
                                          terms=((ni, dof0 + 1, 1.0),
-                                                (nj, dof0 + 1, -1.0))))
+                                                (nj, dof0 + 1, -1.0)),
+                                         source=dict(meta) if meta is not None else None))
                 cid += 1
             else:
                 skipped.append(f"ELNK #{idx} {DOF_NAMES[dof0]}: 自由")

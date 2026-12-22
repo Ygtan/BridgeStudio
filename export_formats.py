@@ -794,6 +794,164 @@ def _collect_offsets(model: ModelSpec3D
     return out, represented, warns
 
 
+def _spring_sets_match(expected: list[tuple[int, int, int, float]],
+                       actual: list[tuple[int, int, int, float]],
+                       tol: float = 1e-10) -> bool:
+    if len(expected) != len(actual):
+        return False
+    used = [False] * len(actual)
+    for n1, n2, edof, k in expected:
+        for i, (a1, a2, adof, ak) in enumerate(actual):
+            if (not used[i] and a1 == n1 and a2 == n2 and adof == edof
+                    and abs(ak - k) <= max(tol, tol * max(abs(ak), abs(k)))):
+                used[i] = True
+                break
+        else:
+            return False
+    return True
+
+
+def _collect_elastic_links(
+    model: ModelSpec3D,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, list[str]]:
+    """复原 MCT ``*ELASTICLINK`` GEN/RIGID 来源行并汇总未标记的普通 SPRING。
+
+    返回 ``(mct_links, untagged_links, represented_ce_count, warnings)``。
+    只有带 ``mct_elasticlink`` 来源的 SPRING/CE 且与元数据逐自由度重算一致时，
+    才保留原行类型、R_SD、刚度、iLINK、DR 与组名；任意改动/删减则退回普通 GEN
+    汇总并告警，不误写 RIGID 或丢语义。
+    """
+    from types import SimpleNamespace
+
+    etype_by_id = {int(t.id): str(t.kind).upper() for t in model.etypes}
+    node_ids = {int(n.id) for n in model.nodes}
+    spring_rows: dict[int, list[Any]] = {}
+    ce_rows: dict[int, list[Any]] = {}
+    row_order: list[int] = []
+    for e in model.elements:
+        meta = getattr(e, "source", None)
+        if not isinstance(meta, dict) or meta.get("kind") != "mct_elasticlink":
+            continue
+        key = meta.get("row")
+        if not isinstance(key, int) or isinstance(key, bool):
+            continue
+        spring_rows.setdefault(key, []).append(e)
+        if key not in row_order:
+            row_order.append(key)
+    for ce in model.ces:
+        meta = getattr(ce, "source", None)
+        if not isinstance(meta, dict) or meta.get("kind") != "mct_elasticlink":
+            continue
+        key = meta.get("row")
+        if not isinstance(key, int) or isinstance(key, bool):
+            continue
+        ce_rows.setdefault(key, []).append(ce)
+        if key not in row_order:
+            row_order.append(key)
+
+    out: list[dict[str, Any]] = []
+    covered_springs: set[int] = set()
+    represented = 0
+    warns: list[str] = []
+    for key in row_order:
+        s_objs = spring_rows.get(key, [])
+        c_objs = ce_rows.get(key, [])
+        metas = [getattr(x, "source", None) for x in s_objs + c_objs]
+        if not metas:
+            continue
+        first = metas[0]
+        if any(m != first for m in metas[1:]):
+            warns.append(
+                f"Midas *ELASTICLINK 行 #{key} 的 SPRING/*CE 来源元数据不一致，未按原行回写")
+            continue
+        try:
+            ni, nj = int(first["node_i"]), int(first["node_j"])
+            kind = str(first["link"]).strip().upper()
+            rigid = [bool(x) for x in first["rigid"]]
+            stiffness = [float(x) for x in first["stiffness"]]
+            raw_id = first.get("link_id")
+            link_id = None if raw_id is None else int(raw_id)
+            dry = float(first.get("dry") or 0.0)
+            drz = float(first.get("drz") or 0.0)
+            group = str(first.get("group") or "").strip()
+            angle = float(first.get("angle") or 0.0)
+            bshear = bool(first.get("bSHEAR") or False)
+        except (KeyError, TypeError, ValueError):
+            warns.append(f"Midas *ELASTICLINK 行 #{key} 来源元数据格式非法，未按原行回写")
+            continue
+        if (ni <= 0 or nj <= 0 or ni == nj or ni not in node_ids or nj not in node_ids
+                or kind not in ("GEN", "RIGID")
+                or len(rigid) != 6 or len(stiffness) != 6
+                or not all(math.isfinite(v) and v >= 0.0 for v in stiffness)
+                or any(not math.isfinite(v) for v in (dry, drz, angle))
+                or abs(angle) > 1e-12 or bshear
+                or any(ch in group for ch in ",\r\n")):
+            warns.append(f"Midas *ELASTICLINK 行 #{key} 元数据/节点/刚度非法，未按原行回写")
+            continue
+        if kind == "RIGID" and (not all(rigid) or any(v > 1e-12 for v in stiffness)):
+            warns.append(f"Midas *ELASTICLINK 行 #{key} RIGID 却不满足全刚零刚度，未按原行回写")
+            continue
+        if any(rigid[i] and stiffness[i] > 1e-12 for i in range(6)):
+            warns.append(f"Midas *ELASTICLINK 行 #{key} 同自由度刚性与刚度冲突，未按原行回写")
+            continue
+
+        expected_springs: list[tuple[int, int, int, float]] = []
+        expected_ces: list[Any] = []
+        for i in range(6):
+            if stiffness[i] > 1e-12:
+                expected_springs.append((ni, nj, i + 1, stiffness[i]))
+            elif rigid[i]:
+                expected_ces.append(SimpleNamespace(
+                    constant=0.0,
+                    terms=((ni, i + 1, 1.0), (nj, i + 1, -1.0))))
+        actual_springs: list[tuple[int, int, int, float]] = []
+        bad_spring = False
+        for e in s_objs:
+            if etype_by_id.get(int(e.etype)) != "SPRING":
+                bad_spring = True
+                break
+            actual_springs.append((int(e.n1), int(e.n2), int(e.edof), float(e.spring_k)))
+        if (bad_spring or not _spring_sets_match(expected_springs, actual_springs)
+                or not _ce_sets_match(expected_ces, c_objs)):
+            warns.append(
+                f"Midas *ELASTICLINK 行 #{key} 的 SPRING/*CE 与元数据不一致，未按原行回写")
+            continue
+        out.append({
+            "row": key, "link_id": link_id, "node_i": ni, "node_j": nj,
+            "link": kind, "rigid": rigid, "stiffness": stiffness,
+            "dry": dry, "drz": drz, "group": group,
+        })
+        represented += len(c_objs)
+        covered_springs.update(int(e.id) for e in s_objs)
+
+    spring_by_pair: dict[tuple[int, int], list[float]] = {}
+    for e in model.elements:
+        if etype_by_id.get(int(e.etype)) != "SPRING":
+            continue
+        if int(e.id) in covered_springs:
+            continue
+        if str(getattr(e, "role", "")) == "dof_placeholder":
+            continue
+        n1, n2 = int(e.n1), int(e.n2)
+        if n1 == n2 or n1 not in node_ids or n2 not in node_ids:
+            continue
+        dof = 2 if int(e.edof) == 0 else int(e.edof)
+        if not 1 <= dof <= 6:
+            continue
+        k = float(e.spring_k)
+        if not math.isfinite(k) or k <= 0.0:
+            continue
+        pair = (n1, n2) if n1 < n2 else (n2, n1)
+        acc = spring_by_pair.setdefault(pair, [0.0] * 6)
+        acc[dof - 1] += k
+    untagged = [
+        {"node_i": n1, "node_j": n2, "stiffness": [float(v) for v in vals]}
+        for (n1, n2), vals in sorted(spring_by_pair.items())
+        if any(v != 0.0 for v in vals)
+    ]
+    return out, untagged, represented, warns
+
+
 def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     """``ModelSpec3D`` → X20 canonical dict。
 
@@ -1020,7 +1178,10 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
     warnings.extend(rigid_warns)
     beam_offsets_out, offset_ce_count, offset_warns = _collect_offsets(model)
     warnings.extend(offset_warns)
-    remaining_ces = len(model.ces) - rigid_ce_count - offset_ce_count
+    mct_elnk_out, elnk_untagged, elnk_ce_count, elnk_warns = _collect_elastic_links(model)
+    warnings.extend(elnk_warns)
+    remaining_ces = (len(model.ces) - rigid_ce_count - offset_ce_count
+                     - elnk_ce_count)
     if remaining_ces > 0:
         warnings.append(
             f"模型含 {remaining_ces} 条无法映射为 Midas *RIGIDLINK 的约束方程 *CE"
@@ -1029,6 +1190,12 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         warnings.append(
             f"模型含 {len(beam_offsets_out)} 个 Midas *OFFSET 梁端刚域："
             "MCT 还原原始节点/单元并写 *OFFSET；ANSYS/Abaqus 不生成刚域刚臂")
+    rigid_elnk = [r for r in mct_elnk_out
+                  if r["link"] == "RIGID" or any(r["rigid"])]
+    if rigid_elnk:
+        warnings.append(
+            f"模型含 {len(rigid_elnk)} 条含刚性自由度的 Midas *ELASTICLINK："
+            "MCT 按原类型/R_SD 写 *ELASTICLINK；ANSYS/Abaqus 不生成这些刚接")
 
     # ---- 边界条件：ModelSpec3D 用闭区间 [a, b]，canonical 用自由度名列表
     bc_out: list[dict[str, Any]] = []
@@ -1118,6 +1285,8 @@ def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:
         "spring_boundaries": spring_out,
         "rigid_links": rigid_links_out,
         "beam_offsets": beam_offsets_out,
+        "mct_elastic_links": mct_elnk_out,
+        "elastic_links_untagged": elnk_untagged,
         "releases": releases_out,
         "elastic_links": elastic_links,
         "nodal_masses": nodal_masses,
@@ -1271,6 +1440,15 @@ def write_ansys_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"! WARNING: {len(model['elastic_links'])} elastic link group(s) "
                 "not exported to APDL; use MCT *ELASTICLINK GEN.\n")
+        mct_elnk = model.get("mct_elastic_links") or []
+        rigid_elnk_n = sum(
+            1 for lk in mct_elnk
+            if str(lk.get("link", "")).upper() == "RIGID"
+            or any(bool(x) for x in lk.get("rigid") or []))
+        if rigid_elnk_n:
+            f.write(
+                f"! WARNING: {rigid_elnk_n} Midas *ELASTICLINK rigid link(s) "
+                "not exported to APDL; use MCT *ELASTICLINK.\n")
         if model.get("nodal_masses"):
             f.write(
                 f"! WARNING: {len(model['nodal_masses'])} nodal mass entries "
@@ -1382,6 +1560,15 @@ def write_abaqus_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"** WARNING: {len(model['elastic_links'])} elastic link group(s) "
                 "not exported to Abaqus; use MCT *ELASTICLINK GEN.\n")
+        mct_elnk = model.get("mct_elastic_links") or []
+        rigid_elnk_n = sum(
+            1 for lk in mct_elnk
+            if str(lk.get("link", "")).upper() == "RIGID"
+            or any(bool(x) for x in lk.get("rigid") or []))
+        if rigid_elnk_n:
+            f.write(
+                f"** WARNING: {rigid_elnk_n} Midas *ELASTICLINK rigid link(s) "
+                "not exported to Abaqus; use MCT *ELASTICLINK.\n")
         if model.get("nodal_masses"):
             f.write(
                 f"** WARNING: {len(model['nodal_masses'])} nodal mass entries "
@@ -1476,6 +1663,15 @@ def export_all(model: ModelSpec3D, out_dir: str, stem: str = "model") -> dict[st
         warnings.append(
             f"{len(canonical['elastic_links'])} 组离散弹簧已写入 MCT *ELASTICLINK GEN；"
             "ANSYS/Abaqus 当前不生成离散弹簧单元")
+    rigid_elnk_c = [
+        lk for lk in (canonical.get("mct_elastic_links") or [])
+        if str(lk.get("link", "")).upper() == "RIGID"
+        or any(bool(x) for x in lk.get("rigid") or [])
+    ]
+    if rigid_elnk_c:
+        warnings.append(
+            f"{len(rigid_elnk_c)} 条含刚性自由度的 Midas *ELASTICLINK 已写入 MCT；"
+            "ANSYS/Abaqus 当前不生成这些刚接")
     if canonical.get("nodal_masses"):
         warnings.append(
             f"{len(canonical['nodal_masses'])} 个节点质量条目已写入 MCT *NODALMASS；"

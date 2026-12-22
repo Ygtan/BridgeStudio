@@ -231,15 +231,17 @@ def offline_isolation_and_stale() -> None:
               and any("Midas *OFFSET 梁端刚域" in x for x in ow),
               f"ces={len(off.model.ces)} links={ocv.get('rigid_links')} offsets={len(ocv.get('beam_offsets') or [])}")
 
-        # *ELASTICLINK RIGID 导入的等自由度 CE 也不能被误判
+        # *ELASTICLINK RIGID 导入的等自由度 CE 也不能被误判，应由 ELNK 自己回写
         el = mct_io.read_mct_text(E._rigid_beam_mct())
         ecv, ew = EF.to_canonical(el.model)
         _w, etxt, _b = _write_read(el.model, tmp, "elnk_rigid")
-        check("*ELASTICLINK RIGID 等自由度 CE 不误判为 *RIGIDLINK",
+        check("*ELASTICLINK RIGID 不误判为 *RIGIDLINK，按 *ELASTICLINK RIGID 独立回写",
               el.ok and len(el.model.ces) > 0
               and ecv.get("rigid_links") == [] and "*RIGIDLINK" not in etxt
-              and any("无法映射为 Midas *RIGIDLINK" in x for x in ew),
-              f"ces={len(el.model.ces)} links={ecv.get('rigid_links')}")
+              and bool(ecv.get("mct_elastic_links"))
+              and "*ELASTICLINK" in etxt and "RIGID, 0," in etxt
+              and any("含刚性自由度的 Midas *ELASTICLINK" in x for x in ew),
+              f"ces={len(el.model.ces)} links={ecv.get('rigid_links')} elnk={len(ecv.get('mct_elastic_links') or [])}")
 
         # 修改 CE 系数 → 元数据与当前方程不一致，拒绝回写
         m_coef = mct_io.read_mct_text(V._rigid_mct()).model

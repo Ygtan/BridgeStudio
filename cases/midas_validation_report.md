@@ -4071,3 +4071,49 @@ Midas `SM-GROUP`/`SMLDCASE` 支座沉降组，不宣称与 Midas 本体逐值复
 边界：仅支持 MCT 导入来源或显式携带同格式 `source` 元数据的刚域；来源元数据仅驻
 内存，经 JSON 序列化后丢失；不回写大转动/随动刚域、与阶段/预应力叠加，不宣称与
 Midas 本体逐值复跑一致。
+
+## 88. MCT `*ELASTICLINK` GEN/RIGID 导出回写（2026-12-23）
+
+第 114 批把第 99 批的 `*ELASTICLINK` 导入补成可核验的导出往返：既有普通 SPRING→
+`*ELASTICLINK GEN` 聚合路径保持不变，同时为导入来源保留 iLINK、GEN/RIGID、R_SD、
+刚度、DR 与组名；只有 SPRING/CE 仍与元数据一致时才按原行回写，避免把改过的弹簧
+或 CE 静默写错。
+
+* `FEMSpring` 新增仅内存 `source`，`LinkTransfer.apply()` 写入 `Element3D.source`；
+  `elastic_link_to_fem(..., source=...)` 将来源附到生成的所有 SPRING 与等自由度 CE。
+* `mct_io._parse_elasticlinks()` 记录每行 `{"kind":"mct_elasticlink","row":k,
+  "link_id":iLINK或None,"node_i":...,"node_j":...,"link":"GEN/RIGID",
+  "rigid":六位,"stiffness":换算后SI六项,"dry":...,"drz":...,"group":...}`；
+  支持真实 21 字段与旧无 iLINK 格式，TENS/COMP、非零 ANGLE、bSHEAR=YES 仍显式拒绝。
+* `export_formats._collect_elastic_links()` 按 row 校验节点、类型、刚度与 R_SD 后，
+  逐个自由度核对 SPRING（节点/edof/刚度）与 CE（`u_i−u_j=0`）；有效行写入
+  `canonical["mct_elastic_links"]`，未覆盖的普通 SPRING 聚合为
+  `elastic_links_untagged`，既有 `elastic_links` 聚合原样保留以兼容旧后端。改/删
+  SPRING 或 CE、元数据冲突/组名不一致、RIGID 带刚度均拒写并告警。
+* `write_mct_from_canonical()` 优先写精确 `mct_elastic_links`（保留/补唯一 iLINK、
+  GEN/RIGID、R_SD、刚度、DR、组名），再写未标记弹簧的旧式 GEN 聚合；旧 canonical
+  缺新键时按旧 `elastic_links` 行为。非法精确条目逐条告警不写出。
+* `export_all()` 与 ANSYS/Abaqus 文件对含刚性自由度的 ELNK 明示未导出；第 112 批
+  `*RIGIDLINK` 守卫同步更新：ELNK RIGID 不再期待通用未映射 CE 告警，而由
+  `*ELASTICLINK RIGID` 独立回写。
+
+验证：
+
+* 新增 `cases/verify_mct_elasticlink_export.py` 本机 **37/37** / 无内核 **34/34**：
+  GEN 21 字段、RIGID、GEN R_SDx=YES、混合 GEN（SDx 刚度+SRx 刚性同处一行）、同一
+  节点对两行 GEN 独立保留、旧无 iLINK 自动补号、KN,MM 导出 N,M、旧 `elastic_links`
+  聚合兼容、去标记普通 SPRING 旧汇总、零污染、改/删 SPRING 或 CE、来源不一致、
+  RIGID 带刚度、非法 canonical、`*RIGIDLINK`/`*OFFSET` 不误判、export_all 与
+  ANSYS/Abaqus 告警。
+* 真实 FEM-Eigen 3D：TRUSS+GEN 弹簧位移 `P/(EA/L+k)=2.5e-7 m`、RIGID ELNK 悬臂
+  `-PL³/(3EI)=-0.0166667 m` 且主从节点 6 DOF 位移相等；原模型与 MCT 往返位移、
+  六分量差均为 0；KN,MM 导出 N,M 再回读求解 `2.5e-7 m` 且往返差 0。
+* `cases/verify_mct_elasticlink.py` **9/9**、`cases/verify_mct_rigidlink_export.py`
+  **23/23**、`cases/verify_mct_offset_export.py` **33/33**、
+  `cases/verify_mct_discrete_roundtrip.py` **22/22**、`verify_mct_io.py` **91/91**、
+  `verify_export_formats.py` **34/34**、能力矩阵 **465/465**、Midas 差距 **75/75**、
+  对拍报告 **346/346**、模型文档 **56/56**、工作台 **83/83** 保持通过。
+
+边界：仅支持 MCT 导入来源或显式同格式 `source` 元数据的 GEN/RIGID 连接；来源仅驻
+内存，经 JSON 序列化后丢失；不还原 TENS/COMP 非线性连接、非零 ANGLE、bSHEAR=YES、
+多自由度耦合或 Midas 本体逐值复跑。

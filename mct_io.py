@@ -41,7 +41,8 @@
     刚接   *RIGIDLINK ↔ *CE 主从刚体约束（含 θ×r 力臂；导入保留仅内存
            来源元数据，导出校验 CE/坐标仍一致后回写 *RIGIDLINK）
     释放   *FRAME-RLS → *RELEASE（局部 N/VY/VZ/T/MY/MZ 全释放）
-    弹性   *ELASTICLINK GEN/RIGID → SPRING / 等自由度 *CE（单位换算分平动/转动）
+    弹性   *ELASTICLINK GEN/RIGID ↔ SPRING / 等自由度 *CE（导入保留仅内存来源，
+           导出校验后按原类型/R_SD/组名/iLINK 回写；单位分平动/转动）
     弹簧   *SPRING LINEAR → *BOUNDARY K= 接地弹性支承（分平动/转动单位）
     刚域   *OFFSET ↔ 偏移端节点 + 刚体 *CE（导入保留仅内存来源，导出校验一致后
            还原原始节点/端点并回写 *OFFSET）
@@ -51,8 +52,8 @@
            等不可表达语义显式进入 losses）
     阶段写 多阶段线性非时变子集 → *GROUP/*BNDR-GROUP/*LOAD-GROUP/*STLDCASE/*STAGE
            （每阶段增量荷载组、AELEM/DELEM、ABNDR/DBNDR；不支持的特征回退静态汇总）
-    回写   MASS → *NODALMASS；两节点 SPRING → *ELASTICLINK GEN
-           （离散单元不进 *ELEMENT；任意 *CE 不导出时显式 warning）
+    回写   MASS → *NODALMASS；来源标记的 ELNK GEN/RIGID 按原行回写 *ELASTICLINK，
+           其余普通 SPRING 汇总为 GEN（离散单元不进 *ELEMENT；任意 CE 显式 warning）
     梁载   *BEAMLOAD UNILOAD ↔ ElemLoad3D / Stage3D.elem_loads
            （保留原生上下文以扣固端力；静态导出汇总为 *BEAMLOAD）
     钢束   *TDN-PROPERTY/*TDN-PROFILE（STRAIGHT、3D、共线 SPLINE）→ TendonDef；
@@ -1479,8 +1480,44 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             A(f"{eid}, {fi}, 0, 0, 0, 0, 0, 0")
             A(f"   {fj}, 0, 0, 0, 0, 0, 0, BC")
 
+    exact_link_rows: list[dict[str, Any]] = []
+    for idx, lk in enumerate(canonical.get("mct_elastic_links") or [], start=1):
+        try:
+            ni, nj = int(lk["node_i"]), int(lk["node_j"])
+            kind = str(lk["link"]).strip().upper()
+            rigid = [bool(x) for x in lk["rigid"]]
+            stiffness = [float(x) for x in lk["stiffness"]]
+            raw_id = lk.get("link_id")
+            link_id = None if raw_id is None else int(raw_id)
+            dry = float(lk.get("dry") or 0.0)
+            drz = float(lk.get("drz") or 0.0)
+            group = str(lk.get("group") or "").strip()
+        except (KeyError, TypeError, ValueError):
+            warns.append(f"*ELASTICLINK 精确条目 #{idx} 格式非法，未导出：{lk!r}")
+            continue
+        if (ni == nj or ni not in node_ids or nj not in node_ids
+                or kind not in ("GEN", "RIGID")
+                or len(rigid) != 6 or len(stiffness) != 6
+                or any(not math.isfinite(v) or v < 0.0 for v in stiffness)
+                or any(not math.isfinite(v) for v in (dry, drz))
+                or any(ch in group for ch in ",\r\n")
+                or any(rigid[i] and stiffness[i] > 1e-12 for i in range(6))):
+            warns.append(f"*ELASTICLINK 精确条目 #{idx} 节点/类型/刚度非法，未导出")
+            continue
+        if kind == "RIGID" and (not all(rigid) or any(v > 1e-12 for v in stiffness)):
+            warns.append(f"*ELASTICLINK 精确条目 #{idx} RIGID 却非全刚零刚度，未导出")
+            continue
+        exact_link_rows.append({
+            "link_id": link_id, "node_i": ni, "node_j": nj, "link": kind,
+            "rigid": rigid, "stiffness": stiffness,
+            "dry": dry, "drz": drz, "group": group,
+        })
+
+    agg_in = (canonical.get("elastic_links_untagged")
+              if "elastic_links_untagged" in canonical
+              else canonical.get("elastic_links") or [])
     link_by_pair: dict[tuple[int, int], list[float]] = {}
-    for idx, lk in enumerate(canonical.get("elastic_links") or [], start=1):
+    for idx, lk in enumerate(agg_in, start=1):
         try:
             n1, n2 = int(lk["node_i"]), int(lk["node_j"])
             raw = list(lk["stiffness"])
@@ -1502,17 +1539,41 @@ def write_mct_from_canonical(canonical: dict[str, Any],
         acc = link_by_pair.setdefault(pair, [0.0] * 6)
         for k in range(6):
             acc[k] += vals[k]
-    if link_by_pair:
+    if exact_link_rows or link_by_pair:
         A("*ELASTICLINK")
         A("; iLINK, iNODE1, iNODE2, TYPE, ANGLE, R_SDx..R_SRz, SDx..SRz, "
           "bSHEAR, DRy, DRz, GROUP")
-        link_id = max((int(e["id"]) for e in elems), default=0) + 1
+        used_link_ids: set[int] = set()
+        next_link_id = max(
+            [max((int(e["id"]) for e in elems), default=0)]
+            + [r["link_id"] for r in exact_link_rows
+               if r["link_id"] is not None and r["link_id"] > 0],
+            default=0) + 1
+        for row in exact_link_rows:
+            lid = row["link_id"]
+            if lid is None or lid <= 0 or lid in used_link_ids:
+                lid = next_link_id
+                next_link_id += 1
+            used_link_ids.add(lid)
+            if row["link"] == "GEN":
+                rigid_txt = ", ".join(
+                    "YES" if r else "NO" for r in row["rigid"])
+                A(f"{lid}, {row['node_i']}, {row['node_j']}, GEN, 0, "
+                  f"{rigid_txt}, "
+                  + ", ".join(_num(v) for v in row["stiffness"])
+                  + f", NO, {_num(row['dry'])}, {_num(row['drz'])}, {row['group']}")
+            else:
+                A(f"{lid}, {row['node_i']}, {row['node_j']}, RIGID, 0, "
+                  f"NO, {_num(row['dry'])}, {_num(row['drz'])}, {row['group']}")
         for n1, n2 in sorted(link_by_pair):
             vals = link_by_pair[(n1, n2)]
-            A(f"{link_id}, {n1}, {n2}, GEN, 0, "
+            while next_link_id in used_link_ids:
+                next_link_id += 1
+            A(f"{next_link_id}, {n1}, {n2}, GEN, 0, "
               "NO, NO, NO, NO, NO, NO, "
               + ", ".join(_num(v) for v in vals) + ", NO, 0, 0, ")
-            link_id += 1
+            used_link_ids.add(next_link_id)
+            next_link_id += 1
 
     mass_by_node: dict[int, list[float]] = {}
     mass_keys = ("mX", "mY", "mZ", "rmX", "rmY", "rmZ")
@@ -2841,9 +2902,11 @@ def _parse_elasticlinks(
                 # 真实 Midas 导出 : iLINK, iNODE1, iNODE2, LINK, ANGLE, ...
                 # 旧参考写法省略 iLINK : iNODE1, iNODE2, LINK, ANGLE, ...
                 if len(p) > 3 and p[3].upper() in ("GEN", "RIGID", "TENS", "COMP"):
+                    link_id: int | None = int(p[0])
                     ni, nj = int(p[1]), int(p[2])
                     kind, angle_idx, tail = p[3].upper(), 4, p[5:]
                 else:
+                    link_id = None
                     ni, nj = int(p[0]), int(p[1])
                     kind, angle_idx, tail = p[2].upper(), 3, p[4:]
                 if kind not in ("GEN", "RIGID", "TENS", "COMP"):
@@ -2895,6 +2958,12 @@ def _parse_elasticlinks(
                         raise ValueError(
                             f"{label} 含非零剪切位置 DRy/DRz 但无 bSHEAR 标志，"
                             "拒绝静默忽略")
+                    if explicit_bshear:
+                        group = rest[3].strip() if len(rest) > 3 else ""
+                    else:
+                        group = rest[2].strip() if len(rest) > 2 else ""
+                    rigid_flags = [bool(x) for x in rigid]
+                    raw_stiffness = [float(x) for x in stiffness]
                     obj = SimpleNamespace(
                         node_i=ni, node_j=nj, link="GEN", angle=angle,
                         stiffness=stiffness, rigid=rigid)
@@ -2914,14 +2983,36 @@ def _parse_elasticlinks(
                         raise ValueError(
                             f"{label} 含非零剪切位置 DRy/DRz 但无 bSHEAR 标志，"
                             "拒绝静默忽略")
+                    if explicit_bshear:
+                        group = tail[3].strip() if len(tail) > 3 else ""
+                    else:
+                        group = tail[2].strip() if len(tail) > 2 else ""
+                    rigid_flags = [True] * 6
+                    raw_stiffness = [0.0] * 6
                     obj = SimpleNamespace(
                         node_i=ni, node_j=nj, link="RIGID", angle=angle,
                         stiffness=[0.0] * 6, rigid=[True] * 6)
 
+                trans_scale = force_to_n / len_to_m
+                rot_scale = force_to_n * len_to_m
+                stiffness_si = [
+                    raw_stiffness[i] * (trans_scale if i < 3 else rot_scale)
+                    for i in range(6)
+                ]
+                dry = float(dr_vals[0]) if dr_vals else 0.0
+                drz = float(dr_vals[1]) if len(dr_vals) > 1 else 0.0
+                src = {
+                    "kind": "mct_elasticlink", "row": n_records,
+                    "link_id": link_id, "node_i": ni, "node_j": nj,
+                    "link": kind, "angle": 0.0,
+                    "rigid": rigid_flags, "stiffness": stiffness_si,
+                    "bSHEAR": False, "dry": dry, "drz": drz,
+                    "group": group,
+                }
                 tr = elastic_link_to_fem(
                     [obj], next_elem_id=eid, next_ce_id=cid,
-                    unit_scale=force_to_n / len_to_m,
-                    rot_unit_scale=force_to_n * len_to_m)
+                    unit_scale=trans_scale, rot_unit_scale=rot_scale,
+                    source=src)
                 springs.extend(tr.springs)
                 ces.extend(tr.constraints)
                 skipped.extend(tr.skipped)

@@ -186,6 +186,11 @@ def main() -> int:
          and "verify_mct_offset_export.py" in text
          and "33/33" in text and "29/29" in text
          and "*OFFSET" in text),
+        ("G02 MCT *ELASTICLINK GEN/RIGID 导出回写",
+         "第 114 批" in text and "_collect_elastic_links" in text
+         and "verify_mct_elasticlink_export.py" in text
+         and "37/37" in text and "34/34" in text
+         and "*ELASTICLINK" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),

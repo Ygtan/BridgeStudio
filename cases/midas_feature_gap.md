@@ -49,7 +49,7 @@
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
 | 一般支承、点弹簧、接地弹性支承 | Y | 2D CB05 已对拍；**§42 新增 3D NSPR+RIGD 本体真跑 7/7 PASS、worst_rel=2.51e-12**，Midas 接地弹簧 ↔ FEM SPRING/`*CE`。**第 100 批已补 MCT `*SPRING` 点弹簧导入**：`mct_io._parse_springs()` 将常见 `NODE, LINEAR, SDx..SRz, GROUP, FROMTYPE, EFFAREA, Kx..Kz` 与旧无类型格式写为 `Boundary3D(k=...)` → `*BOUNDARY K=`，平动/转动刚度单位分开换算；非 LINEAR、负值/非有限、未知节点、非零附加参数、新 F_SD 旗标/阻尼格式与冲突重复定义显式拒绝，`cases/verify_mct_spring.py` 本机 **9/9** / 无内核 **8/8** | 已满足主需求；ELNK 本体真跑另立 |
-| 弹性连接、刚性连接、一般连接、非线性连接 | 3D Y（GEN 刚度 / rigid、TENS/COMP opt-in）/ 2D N | **P0-2 已补 Midas payload + §29 3D 求解对等**：`midas_link_transfer.py` 把 ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE` 主从约束，32/32 PASS；**§31 补 TENS/COMP**：`midas_tenscomp.py` 活动集迭代 + FEM SPRING，23/23 PASS。Midas 本体 ELNK/GEN、TENS/COMP、OFFS 真跑未取得；**§42 只把 NSPR+RIGD 3D 小位移通道升为 LIVE 对拍**（7/7 PASS）。**第 99 批已补 MCT `*ELASTICLINK` GEN/RIGID 导入**：`mct_io._parse_elasticlinks()` 按真实 21 字段导出格式解析 6 个 R_SD 旗标、SDx..SRz 与 bSHEAR/DR/GROUP，平动按 force/length、转动按 force×length 换算，生成 SPRING 与等自由度 CE；TENS/COMP、非零 ANGLE、bSHEAR=YES 或非法节点显式拒绝，`cases/verify_mct_elasticlink.py` 本机 **9/9** / 无内核 **6/6**。**第 105 批已补 SPRING→*ELASTICLINK GEN 导出往返**；RIGID/TENS/COMP 与任意 CE 仍不反向写回 | 保持 3D 单自由度小位移边界；ELNK 刚度未进 Midas 分析的通道问题、多自由度耦合与大转动刚臂另立 |
+| 弹性连接、刚性连接、一般连接、非线性连接 | 3D Y（GEN 刚度 / rigid、TENS/COMP opt-in）/ 2D N | **P0-2 已补 Midas payload + §29 3D 求解对等**：`midas_link_transfer.py` 把 ELNK 刚度→`SPRING`、ELNK rigid/RIGD→`*CE` 主从约束，32/32 PASS；**§31 补 TENS/COMP**：`midas_tenscomp.py` 活动集迭代 + FEM SPRING，23/23 PASS。Midas 本体 ELNK/GEN、TENS/COMP、OFFS 真跑未取得；**§42 只把 NSPR+RIGD 3D 小位移通道升为 LIVE 对拍**（7/7 PASS）。**第 99 批已补 MCT `*ELASTICLINK` GEN/RIGID 导入**：`mct_io._parse_elasticlinks()` 按真实 21 字段导出格式解析 6 个 R_SD 旗标、SDx..SRz 与 bSHEAR/DR/GROUP，平动按 force/length、转动按 force×length 换算，生成 SPRING 与等自由度 CE；TENS/COMP、非零 ANGLE、bSHEAR=YES 或非法节点显式拒绝，`cases/verify_mct_elasticlink.py` 本机 **9/9** / 无内核 **6/6**。**第 105 批已补 SPRING→*ELASTICLINK GEN 导出往返**；**第 114 批已补来源化 GEN/RIGID（含 R_SD/混合 GEN/iLINK/DR/组名）导出回写**（`verify_mct_elasticlink_export.py` 本机 37/37、无内核 34/34，§88），TENS/COMP 与任意 CE 仍不反向写回 | 保持 3D 单自由度小位移边界；GEN/RIGID 已支持 MCT 往返；ELNK 刚度未进 Midas 分析的通道问题、多自由度耦合与大转动刚臂另立 |
 | 梁端释放、梁端刚域、板端释放 | 2D Y / 3D 线性释放与模态/屈曲 Y + 刚域 Y（不含大转动） | **2D 释放已闭环，3D 释放内核+前处理已补**：FEM 2D `*RELEASE` ↔ `/db/FRLS` 5 项 0 失败；三维 `BEAM` `*RELEASE` 已支持 N/VY/VZ/T/MY/MZ 静力凝聚（线性静力/线性阶段，释放端内力 0、分布/自重/温度/曲率/收缩初应变同凝聚），入口含 grillage3d 建造器/ModelDoc `releases_json`（释放模型可与 JTG 车道活载同用，留空/1.0 按释放模态自动冲击，非 1.0 可显式覆盖）及 Python API/.dat；`midas_links.beam_release_payload` 已补 3D 7 位 `/db/FRLS` 标志与同单元合并（离线守卫），但 Midas 云端 API 当前 `client does not exist`，尚未做 Midas `*FRAME-RLS` 本体逐值对拍；模态与线性屈曲通过释放凝聚支持（解析/无释放参考对拍），BEAM7/非线性/稳定路径/索力优化仍拒绝；`/db/OFFS` 刚域 → 含 `ω×r` 耦合的 6 条刚体 `*CE`（§29）。板端释放仍 N | 刚域限小位移；3D 释放待 Midas API 可用后补 `*FRAME-RLS` 本体对拍，非线性/稳定路径释放扩展另立（模态/屈曲已支持）；板端释放与大转动随动刚臂另立 |
 | 土弹簧、阻尼器、隔震支座、滞回系统 | P/N | 离散阻尼/质量已 opt-in；无 Midas seismic device 库 | P2，除非做桥梁抗震专项 |
 
@@ -196,6 +196,23 @@ FEM-Eigen 3D 偏移悬臂 `-P(L-2)³/(3EI)=-0.0085333 m`、固定端 `My=8000 N�
 `cases/verify_mct_offset.py` **9/9**、`*RIGIDLINK` 导入 **13/13**/导出 **23/23**、
 `*ELASTICLINK` **9/9**、`verify_mct_io.py` **91/91** 保持通过。边界：来源仅驻内存
 （JSON 序列化后丢失），不支持大转动/随动刚域、与阶段/预应力叠加或 Midas 本体逐值复跑。
+
+**第 114 批（MCT `*ELASTICLINK` GEN/RIGID 导出回写）**：
+`mct_io._parse_elasticlinks()` 在生成的 SPRING/CE 上保留仅内存来源（iLINK/节点/
+GEN-RIGID/6 位 R_SD/换算后刚度/DR/组名），`elastic_link_to_fem()` 与
+`LinkTransfer.apply()` 透传。`export_formats._collect_elastic_links()` 逐自由度校验
+SPRING/CE 与元数据一致后输出 `mct_elastic_links`，保留旧 `elastic_links` 聚合与未标记
+普通弹簧的 `elastic_links_untagged`；改/删 SPRING 或 CE、元数据冲突拒写并告警。
+`write_mct_from_canonical()` 按原 GEN/RIGID、R_SD、iLINK、DR、组名写 `*ELASTICLINK`，
+支持混合 GEN、同一节点对多行、旧无 iLINK 自动补号与 KN,MM 往返；未标记 SPRING 仍走
+旧聚合 GEN。ANSYS/Abaqus 与 `export_all()` 明示含刚性自由度 ELNK 不生成；
+`*RIGIDLINK`/`*OFFSET` 的 CE 不误判为 ELNK。真实 FEM-Eigen 3D TRUSS+GEN 命中
+`P/(EA/L+k)=2.5e-7 m`、RIGID ELNK 悬臂命中 `-PL³/(3EI)=-0.0166667 m` 且主从 6 DOF
+相等，MCT 往返位移/六分量差 0。新守卫 `cases/verify_mct_elasticlink_export.py` 本机
+**37/37** / 无内核 **34/34**；`verify_mct_elasticlink.py` **9/9**、`*RIGIDLINK` 导出
+**23/23**、`*OFFSET` 导出 **33/33**、离散单元 **22/22**、`verify_mct_io.py` **91/91**
+保持通过。边界：来源仅驻内存（JSON 序列化后丢失），TENS/COMP 非线性、非零 ANGLE、
+bSHEAR=YES、多自由度耦合或 Midas 本体逐值复跑不在此范围。
 
 ### G08 非线性分析产品化
 
