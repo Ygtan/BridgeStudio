@@ -165,6 +165,8 @@
 
 > **2026-12-22 阶段 2 第一百零一批（Midas MCT *OFFSET 梁端刚域/节点偏心导入）**：`mct_io.py` 新增 `_parse_offsets()`，按 Midas Beam End Offsets 的 GLOBAL 六分量与 ELEMENT/LOCAL 标量偏移语义，保留原节点为主节点（荷载/支座不变），为非零偏移端创建新从节点并生成 6 条刚体 `*CE`，BEAM 单元端点改接偏移节点；ELEMENT 型按局部 +x/-x 内移并满足 `L=L0-RGDi-RGDj`，KN/MM 等单位换算为米。`*OFFSET` 从未知段移入已消费段；TRUSS/CABLE、负偏移、零长度、未知单元、坏类型与冲突重复显式进入 errors；偏移处理先于 `_wire_types`/释放/连接解析，与 `*RIGIDLINK`、`*ELASTICLINK`、`*SPRING`、`*FRAME-RLS` 共存。验证：新增 `cases/verify_mct_offset.py` 本机 **9/9** / 无内核 **7/7**（ELEMENT/GLOBAL、双端偏移、KN/MM、共存、负例、零污染；真实内核 8 m 悬臂两种输入挠度 `-0.0085334 m` 命中 `-P(L−2)³/(3EI)`，固定端 My=8000 N·m、自由端 My≈0）。既有 `verify_mct_io.py` **91/91**、`verify_mct_spring.py` **9/9**、`verify_mct_elasticlink.py` **9/9**、`verify_mct_frame_release.py` **10/10**、`verify_mct_rigidlink.py` **13/13**、`verify_midas_feature_gap.py` **62/62**、`verify_midas_report.py` **346/346**、能力矩阵 **439/439**、模型文档 56/56、工作台 83/83 保持通过。边界：小位移线性刚体 CE 等价；不回写 MCT `*OFFSET`，不含截面形心偏置、变截面特殊处理、大转动/随动刚臂或 Midas 本体逐值复跑。
 
+> **2026-12-22 阶段 2 第一百零二批（Midas MCT *NODALMASS 节点质量导入闭环）**：`mct_io.py` 新增 `_parse_nodal_masses()`，解析 `NODE_LIST, mX, mY, mZ, rmX, rmY, rmZ` 并转为 FEM 逐自由度 `MASS` 离散单元；平动质量按 force/length 换算 kg、转动质量按 force×length 换算 kg·m²，零质量保持自由，自动分配 MASS 类型/单元号并随全激活阶段进入模态主链。`*NODALMASS` 从未知段移入已消费段；负值/非有限、未知节点、缺字段与冲突重复显式 errors。验证：新增 `cases/verify_mct_nodalmass.py` 本机 **8/8** / 无内核 **6/6**（N,M mX=1000 与 KN,MM mX=0.001 均 1000 kg，rmX=2000 均 2000 kg·m²，1to2、负例、零污染；真实 FEM 3D TRUSS+1000 kg 点质量模态 f=225.079079 Hz 命中 sqrt(EA/L/m)/(2π)）。既有 `verify_mct_io.py` **91/91**、`verify_midas_feature_gap.py` **63/63**、`verify_midas_report.py` **346/346**、能力矩阵 **441/441**、模型文档 56/56、工作台 83/83 保持通过。边界：仅对角节点质量（无 6×6 耦合质量矩阵）、不含 `*LOADTOMASS`、不回写 MCT、不宣称 Midas 本体动力逐值对拍。
+
 ## 契约
 
 前处理与求解内核**只通过 `.dat` 文件耦合**（FEM-Eigen new format），

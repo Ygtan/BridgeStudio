@@ -3551,3 +3551,27 @@ errors；偏移处理在任何 `_wire_types`/释放/连接解析之前完成，�
 
 边界：小位移线性刚体 CE 等价；不回写 MCT `*OFFSET`，不含截面形心偏置
 （section offset）、变截面特殊处理、大转动/随动刚臂或 Midas 本体逐值复跑。
+
+## 76. Midas MCT `*NODALMASS` 节点质量进入 FEM MASS（2026-12-22）
+
+Midas MCT `*NODALMASS` 行格式为 `NODE_LIST, mX, mY, mZ, rmX, rmY, rmZ`
+（可在末尾附 GROUP）。`mct_io._parse_nodal_masses()` 将六个分量映射为
+FEM 3D 的逐自由度 `MASS` 离散单元：平动质量按 `force/length` 换算为 kg
+（N,M 下 1 N·s²/m = 1 kg；KN,MM 下 1 kN·s²/mm = 1e6 kg），转动质量按
+`force×length` 换算为 kg·m²（N,M 与 KN,MM 下对应系数不同）。零质量保持
+自由；负值、非有限、未知节点、缺字段以及同节点同 DOF 冲突重复定义进入
+errors。导入模型自动分配独立 MASS 类型与单元号，节点质量随全激活阶段
+进入模态主链；`*NODALMASS` 移入已消费段而不是 losses。
+
+验证：
+
+* 新增 `cases/verify_mct_nodalmass.py` 本机 **8/8** / 无内核 **6/6**：
+  N,M mX=1000 与 KN,MM mX=0.001 均为 1000 kg；rmX=2000 两种单位均为
+  2000 kg·m²；`1to2` 节点展开、负例和零污染通过。
+* 真实 FEM-Eigen 3D：1 m TRUSS（EA/L=2e9 N/m）+ 节点 2 点质量 1000 kg，
+  模态频率 `f=225.079079 Hz` 命中 `sqrt(EA/L/m)/(2π)`，N,M 与 KN,MM 两种
+  输入一致。
+
+边界：仅对角节点质量（逐自由度 MASS，不建立 6×6 耦合质量矩阵），不支持
+`*LOADTOMASS` 等派生质量命令；不回写 MCT `*NODALMASS`，不宣称与 Midas
+本体动力结果逐值对拍。

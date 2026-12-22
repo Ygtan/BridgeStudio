@@ -43,6 +43,7 @@
     弹性   *ELASTICLINK GEN/RIGID → SPRING / 等自由度 *CE（单位换算分平动/转动）
     弹簧   *SPRING LINEAR → *BOUNDARY K= 接地弹性支承（分平动/转动单位）
     刚域   *OFFSET → 偏移端节点 + 刚体 *CE（梁端刚域/节点偏心）
+    质量   *NODALMASS → MASS 离散单元（平动 kg / 转动 kg·m²，随单位换算）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -106,6 +107,8 @@ _BENIGN = {
     "SPRING",
     # OFFSET 梁端刚域由 _parse_offsets 消费（→ 新端点节点 + 刚体 CE）。
     "OFFSET",
+    # NODALMASS 节点质量由 _parse_nodal_masses 消费（→ MASS 离散单元）。
+    "NODALMASS",
     # BEAMLOAD 由 _parse_loads 消费（→ ElemLoad3D → 折算成等效节点力）。
     # 之前从 _LOSSY 移出后忘了登记在这里，导致 losses 里出现
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
@@ -1634,6 +1637,85 @@ def _parse_offsets(
     return new_nodes, new_rows, transfer, notes, errors
 
 
+def _parse_nodal_masses(
+    secs: list[_Sec],
+    nodes: list[Node3D],
+    force_to_n: float,
+    len_to_m: float,
+) -> tuple[list[tuple[int, int, float]], list[str], list[str]]:
+    """``*NODALMASS`` 节点质量 → FEM ``MASS`` 离散单元规格。
+
+    行格式 ``NODE_LIST, mX, mY, mZ, rmX, rmY, rmZ [GROUP]``。平动质量单位
+    为 ``force×time²/length``（N,M 下即 kg），转动质量为
+    ``force×length×time²``（kg·m²），因此分别乘 ``force/length`` 与
+    ``force×length`` 换算到 FEM 的 kg、kg·m²。返回 ``(node, dof, mass)``
+    列表；零质量保持无质量，负值/非有限、未知节点、冲突重复进入 errors。
+    """
+    node_ids = {int(n.id) for n in nodes}
+    out: list[tuple[int, int, float]] = []
+    notes: list[str] = []
+    errors: list[str] = []
+    seen: dict[tuple[int, int], float] = {}
+    trans_scale = float(force_to_n) / float(len_to_m)
+    rot_scale = float(force_to_n) * float(len_to_m)
+    n_records = 0
+
+    def _num(tok: str, label: str) -> float:
+        try:
+            val = float(tok)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} 数值非法: {tok!r}") from exc
+        if not math.isfinite(val):
+            raise ValueError(f"{label} 数值必须有限: {tok!r}")
+        return val
+
+    for sec in secs:
+        if sec.name != "NODALMASS":
+            continue
+        for ln in sec.lines:
+            n_records += 1
+            label = f"*NODALMASS #{n_records}"
+            try:
+                p = [x.strip() for x in ln.split(",")]
+                if len(p) < 7:
+                    raise ValueError(f"{label} 字段不足（需节点+6 个质量分量）: {ln}")
+                nids = _expand_nodes(p[0])
+                if not nids:
+                    raise ValueError(f"{label} 节点列表为空或无法解析: {p[0]!r}")
+                vals = [_num(p[i], f"{label} 质量[{i - 1}]") for i in range(1, 7)]
+                for nid in nids:
+                    if nid not in node_ids:
+                        raise ValueError(f"{label} 引用了不存在的节点 {nid}")
+                scales = (trans_scale, trans_scale, trans_scale,
+                          rot_scale, rot_scale, rot_scale)
+                for i, (raw, scale) in enumerate(zip(vals, scales)):
+                    mass = raw * scale
+                    if mass < -1e-12:
+                        raise ValueError(
+                            f"{label} DOF{i + 1} 质量 {mass:g} 不能为负")
+                    if mass <= 0.0:
+                        continue
+                    for nid in nids:
+                        key = (nid, i + 1)
+                        if key in seen:
+                            if abs(seen[key] - mass) > max(1e-12, 1e-12 * abs(mass)):
+                                raise ValueError(
+                                    f"{label} 节点 {nid} DOF{i + 1} 重复定义不同"
+                                    f"节点质量（{seen[key]:g} vs {mass:g}）")
+                            continue
+                        seen[key] = mass
+                        out.append((nid, i + 1, mass))
+            except ValueError as exc:
+                msg = str(exc)
+                errors.append(msg if msg.startswith("*NODALMASS") else f"{label}: {msg}")
+
+    if out:
+        notes.append(
+            f"*NODALMASS：{n_records} 条定义转换为 {len(out)} 个 MASS 离散单元"
+            "自由度（平动 kg、转动 kg·m² 分开换算）。")
+    return out, notes, errors
+
+
 def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
                  ) -> tuple[list[NodalLoad3D], list[ElemLoad3D],
                             tuple[float, float, float] | None,
@@ -1995,6 +2077,8 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
         secs, nodes, rows, len_to_m,
         next_node_id=max((int(n.id) for n in nodes), default=0) + 1,
         next_ce_id=max((int(c.id) for c in rl_transfer.constraints), default=0) + 1)
+    nodal_masses, notes_mass, e_mass = _parse_nodal_masses(
+        secs, nodes, force_to_n, len_to_m)
 
     ets, els, e_wire = _wire_types(nodes, rows, reals, mats)
     releases, notes_rls, e_rls = _parse_frame_releases(secs, els, ets)
@@ -2026,9 +2110,10 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
 
     errors = (list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
               + list(e_psc) + list(e_rl) + list(e_rls) + list(e_el)
-              + list(e_sp) + list(e_off))
+              + list(e_sp) + list(e_off) + list(e_mass))
     notes: list[str] = (list(notes_rl) + list(notes_rls)
-                        + list(notes_el) + list(notes_sp) + list(notes_off))
+                        + list(notes_el) + list(notes_sp) + list(notes_off)
+                        + list(notes_mass))
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
                      f"（长度 ×{len_to_m:g}、力 ×{force_to_n:g}）")
@@ -2060,6 +2145,21 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                             id=spring_etype, kind="SPRING",
                             mat=mat_id, real=real_id)]})
                 model = tr_all.apply(model, spring_etype=spring_etype)
+            if nodal_masses:
+                mass_etype = max((int(t.id) for t in model.etypes), default=0) + 1
+                mat_id = min((int(m.id) for m in model.materials), default=1)
+                real_id = min((int(r.id) for r in model.reals), default=1)
+                model = model.model_copy(update={
+                    "etypes": list(model.etypes) + [ElemTypeDef3D(
+                        id=mass_etype, kind="MASS", mat=mat_id, real=real_id)]})
+                elements = list(model.elements)
+                next_eid = max((int(e.id) for e in elements), default=0) + 1
+                for nid, dof, mass in nodal_masses:
+                    elements.append(Element3D(
+                        id=next_eid, etype=mass_etype, n1=nid, n2=nid,
+                        edof=dof, point_mass=mass))
+                    next_eid += 1
+                model = model.model_copy(update={"elements": elements})
         except Exception as exc:                        # noqa: BLE001
             # pydantic 的校验失败（梁缺 J、索缺 IW…）也当错误返回，不往外抛
             return MctImport(

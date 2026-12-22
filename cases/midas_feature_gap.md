@@ -68,7 +68,7 @@
 
 | Midas 功能 | FEM 状态 | 差距说明 | 建议 |
 | --- | --- | --- | --- |
-| 特征值 / 模态 | Y | 2D/3D 已接通频率、周期、振型、参与质量 | 已具备 |
+| 特征值 / 模态 | Y | 2D/3D 已接通频率、周期、振型、参与质量；**第 102 批已补 MCT `*NODALMASS` 节点质量导入**：`mct_io._parse_nodal_masses()` 将 NODE_LIST,mX,mY,mZ,rmX,rmY,rmZ 按平动 kg、转动 kg·m² 单位换算为 FEM MASS 离散单元，负值/非有限/未知节点/冲突重复显式拒绝，`cases/verify_mct_nodalmass.py` 本机 **8/8** / 无内核 **6/6** | 已具备 |
 | 反应谱分析 | Y（后处理） | **P1-1 已完成**：`ModelSpec3D.spectrum_cases` opt-in 给 T–Sa 谱，`dynamic_3d.spectrum_response` 逐阶 Sa/Sd 后 SRSS/CQC 组合，进 `SolveResult.dynamic`、报告表与校核；单阶锚点 `m·Sa` / `Sa/ω²` 精确。谱由用户给定，不查 JTG 表，Γ 取正幅值 → CQC 偏保守 | 保持边界；规范谱表与 Midas `/db/SPFC`/`/db/SPLC` 对拍仍待做（§32 已纠正端点名并补数据口径层） |
 | 线性时程分析 | Y（模态叠加） | **P1-1 已完成**：`TimeHistoryCase` opt-in 地面加速度时程，`dynamic_3d._newmark_mode()` 平均加速度 Newmark（β=1/4 γ=1/2）在模态坐标积分后叠加；阶跃荷载与闭式解相对误差 1.2e-06。非逐自由度直接积分 | 直接积分 / 多点激励仍 N；Midas 动力对拍未接通 |
 | Midas 动力端点对拍 | P（数据口径层）/ N（本体真跑） | **§32 已核实官方端点**：谱 `/db/SPFC`+`/db/SPLC`、时程 `/db/THIS`+`/db/THFC`，旧登记 `/db/SPECTR` 并非官方端点；新增 opt-in `midas_dynamic_transfer.py` 做显式单位换算 + 数据自检 + 工况写入，27/27 锚点 PASS。当前 API 通道仍未取得 Midas 本体动力真跑，不把 Python 后处理写成已与 Midas 对拍 | 保持数据口径边界；端点 payload 与动力结果表真跑待 Midas 通道可用 |

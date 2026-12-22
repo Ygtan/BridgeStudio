@@ -7273,3 +7273,22 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：小位移线性刚体 CE 等价；不回写 MCT `*OFFSET`，不含截面形心偏置、
      变截面特殊处理、大转动随动刚臂或 Midas 本体逐值复跑。
+
+180. **【阶段 2 第一百零二批：Midas MCT `*NODALMASS` 节点质量导入闭环（2026-12-22）】**
+
+     MCT `*NODALMASS` 此前未识别。本批把 `NODE_LIST, mX, mY, mZ, rmX, rmY, rmZ`
+     映射为 FEM 逐自由度 `MASS` 离散单元：平动质量乘 `force/length` 得 kg，
+     转动质量乘 `force×length` 得 kg·m²；零质量保持自由，非零按节点/DOF
+     生成独立 MASS 单元与类型，并随全激活阶段进入模态分析。`*NODALMASS` 移入
+     `_BENIGN`，负值、非有限、未知节点、缺字段与同节点同 DOF 冲突重复进入 errors。
+
+     验证：新增 `cases/verify_mct_nodalmass.py` 本机 **8/8** / 无内核 **6/6**：
+     N,M mX=1000 与 KN,MM mX=0.001 均为 1000 kg；rmX=2000 均为 2000 kg·m²；
+     `1to2` 节点展开、负例、无质量段零污染通过；真实 FEM 3D 1 m TRUSS
+     (EA/L=2e9)+1000 kg 点质量模态 f=225.079079 Hz 命中 `sqrt(EA/L/m)/(2π)`，
+     N,M 与 KN,MM 一致。既有 `verify_mct_io.py` **91/91**、
+     `verify_midas_feature_gap.py` **63/63**、能力矩阵 **441/441**、模型文档
+     **56/56**、工作台 **83/83** 保持通过。
+
+     边界：仅对角节点质量（逐自由度 MASS，无 6×6 耦合质量矩阵），不含
+     `*LOADTOMASS`，不回写 MCT，不宣称 Midas 本体动力逐值对拍。
