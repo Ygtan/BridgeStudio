@@ -3491,3 +3491,35 @@ MCT 真实导出（例如 `suspension_demo.mct`）的 `*ELASTICLINK` GEN 行含�
 边界：仅 GEN/RIGID 的全局自由度线性弹簧/等自由度刚接；不覆盖 TENS/COMP
 非线性、非零 ANGLE、bSHEAR=YES 剪切位置耦合、`/db` 与 MCT 回写或 Midas
 本体逐值复跑。
+
+## 74. Midas MCT `*SPRING` 点弹簧支座进入 `*BOUNDARY K=`（2026-12-22）
+
+MCT 常见点弹簧行（CB05 归档与真实导出）为：
+
+```text
+*SPRING
+11, LINEAR, 0, 2e6, 0, 0, 0, 0, Default, 0, 0, 0, 0, 0
+```
+
+字段依次是 `NODE, LINEAR, SDx, SDy, SDz, SRx, SRy, SRz, GROUP, FROMTYPE,
+EFFAREA, Kx, Ky, Kz`；旧格式可省略 `LINEAR` 与附加列。
+`mct_io._parse_springs()` 把非零刚度转为 `Boundary3D(node, (d,d), k=...)`
+并写出 `*BOUNDARY ... K=`：平动 `SDx/SDy/SDz` 按 `force/length` 换算为 N/m，
+转动 `SRx/SRy/SRz` 按 `force×length` 换算为 N·m/rad。零刚度保持自由；
+非 LINEAR（TENS/COMP/MULTI）、负值/非有限、未知节点、非零 FROMTYPE/
+EFFAREA/Kx..Kz、带 `F_SD` 旗标/阻尼的新版扩展格式以及同节点同 DOF 冲突
+重复刚度均显式进入 errors。`*SPRING` 已从 losses 移入已消费段。
+
+验证：
+
+* 新增 `cases/verify_mct_spring.py` 本机 **9/9** / 无内核 **8/8**：N,M 与
+  KN,MM 平动弹簧均换算为 `2e9 N/m`，SRx 转动弹簧均换算为 `3e9 N·m/rad`；
+  旧无类型格式、`NODE_LIST=1to2` 展开、负例与无弹簧零污染全部通过。
+* 真实 FEM-Eigen 3D：TRUSS（EA/L=2e9 N/m）与节点 2 接地弹簧（2e9 N/m）
+  并联，`P=1000 N` 时 `u=2.5e-7 m` 命中 `P/(EA/L+k)`。
+* 本机 `cb05_elastic_support.mct` 等 CB05 归档：`*SPRING` 段解析 notes 记为
+  1 个弹性支承自由度（k=2e6 N/m）且不再列 losses；这些归档是 2D 平面模型，
+  解析后为 3D 梁缺少 IY/J 被既有 ModelSpec 校验拒绝，不能据此宣称整模型导入。
+
+边界：仅 `*SPRING LINEAR` 点弹簧（六自由度接地刚度），不含 TENS/COMP/MULTI
+非线性、阻尼/新版 F_SD 扩展、面分布弹簧或 Midas 本体逐值复跑。

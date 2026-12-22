@@ -7221,3 +7221,29 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅 GEN/RIGID 全局自由度线性弹簧/等值刚接；不覆盖 TENS/COMP 非线性、
      非零 ANGLE、bSHEAR=YES 剪切位置耦合、MCT 回写或 Midas 本体逐值复跑。
+
+178. **【阶段 2 第一百批：Midas MCT `*SPRING` 点弹簧支座导入闭环（2026-12-22）】**
+
+     MCT 点弹簧此前直接列 losses，3D 前处理无法把 Midas 的接地弹簧转成 FEM
+     `*BOUNDARY ... K=`。本批复用既有 `Boundary3D.k` 与内核弹性支承装配，不改
+     FEM 源码，补齐 `*SPRING LINEAR` 导入、单位换算与错误边界。
+
+     `mct_io.py` 新增 `_parse_springs()`：支持 Midas 常见导出
+     `NODE, LINEAR, SDx..SRz, GROUP, FROMTYPE, EFFAREA, Kx..Kz` 与旧省略类型/附加列
+     格式，`NODE_LIST` 支持 `1to2`；非零刚度转为 `Boundary3D(node,(d,d),k=...)`，
+     平动乘 `force/length`、转动乘 `force×length`，零刚度保持自由，`*SPRING` 从
+     `_LOSSY` 移入 `_BENIGN`。非 LINEAR（TENS/COMP/MULTI）、负值/非有限、未知
+     节点、非零 FROMTYPE/EFFAREA/Kx..Kz、新版带 F_SD 旗标/阻尼扩展格式以及同节点
+     同 DOF 冲突重复刚度全部进入 errors。
+
+     验证：新增 `cases/verify_mct_spring.py` 本机 **9/9** / 无内核 **8/8**：平动
+     SDx 在 N,M 与 KN,MM 下均为 2e9 N/m，转动 SRx 均为 3e9 N·m/rad；旧无类型
+     格式、`1to2` 节点范围、负例与无弹簧零污染通过；真实 FEM 3D TRUSS(EA/L=2e9)
+     与接地弹簧(2e9)并联 P=1000 N 得 u=2.5e-7 m 命中闭式解。本机 CB05 归档的
+     `*SPRING` 段解析为 1 个 k=2e6 N/m 弹性支承自由度且不再列 losses（归档为
+     2D 截面、在 3D 导入中因缺 IY/J 按既有校验拒绝）。既有 `verify_mct_io.py`
+     **91/91**、`verify_midas_links_3d.py` **35/35**、`verify_midas_feature_gap.py`
+     **61/61**、能力矩阵 **437/437**、模型文档 **56/56**、工作台 **83/83** 通过。
+
+     边界：仅 LINEAR 点弹簧六自由度接地刚度；不含 TENS/COMP/MULTI 非线性、
+     阻尼/F_SD 新扩展、面分布弹簧、MCT 回写或 Midas 本体逐值复跑。

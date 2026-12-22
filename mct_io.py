@@ -41,6 +41,7 @@
     刚接   *RIGIDLINK → *CE 主从刚体约束（含 θ×r 力臂，见 rigid_link_equations）
     释放   *FRAME-RLS → *RELEASE（局部 N/VY/VZ/T/MY/MZ 全释放）
     弹性   *ELASTICLINK GEN/RIGID → SPRING / 等自由度 *CE（单位换算分平动/转动）
+    弹簧   *SPRING LINEAR → *BOUNDARY K= 接地弹性支承（分平动/转动单位）
 
 与 ``export_formats`` 的分工：那边管「三种格式共用的字段搬运」，这边管
 「MCT 特有的格式与语义」——``write_midas_file`` 现在只是一层转发。
@@ -100,6 +101,8 @@ _BENIGN = {
     "FRAME-RLS",
     # ELASTICLINK 由 _parse_elasticlinks 消费（→ SPRING / 刚性 CE）。
     "ELASTICLINK",
+    # SPRING 点弹簧由 _parse_springs 消费（→ 弹性 *BOUNDARY）。
+    "SPRING",
     # BEAMLOAD 由 _parse_loads 消费（→ ElemLoad3D → 折算成等效节点力）。
     # 之前从 _LOSSY 移出后忘了登记在这里，导致 losses 里出现
     # 「未识别的段 *BEAMLOAD 已跳过」的**误报**：荷载其实已经进模型了，
@@ -117,7 +120,6 @@ _LOSSY = {
     "PRESTRESS": "预应力钢束未还原",
     "TDN-PROFILE": "钢束形状未还原",
     "NODALELASTIC": "节点弹性支承未还原",
-    "SPRING": "弹簧单元未还原",
     "TEMP": "温度荷载未还原",
     "TEMPERATURE": "温度荷载未还原",
     "STLDCASE-STAGE": "施工阶段荷载工况未还原",
@@ -1043,6 +1045,7 @@ def _parse_rigidlinks(
 
 
 _RELEASE_COMPONENTS = ("N", "VY", "VZ", "T", "MY", "MZ")
+_SPRING_DOFS = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 
 
 def _parse_frame_releases(
@@ -1330,6 +1333,124 @@ def _parse_elasticlinks(
             f"*ELASTICLINK：{len(skipped)} 个未设刚度/刚性的自由度按自由处理"
             f"（{skipped[0]}{'…' if len(skipped) > 1 else ''}）。")
     return LinkTransfer(tuple(springs), tuple(ces), tuple(skipped)), notes, errors
+
+
+def _parse_springs(
+    secs: list[_Sec],
+    nodes: list[Node3D],
+    force_to_n: float,
+    len_to_m: float,
+) -> tuple[list[Boundary3D], list[str], list[str]]:
+    """``*SPRING`` 点弹簧支座 → ``Boundary3D(..., k=...)``（``*BOUNDARY K=``）。
+
+    支持 Midas 常见导出 ``NODE, LINEAR, SDx..SRz, GROUP, FROMTYPE, EFFAREA,
+    Kx, Ky, Kz``（Abaqus 风格的旧写法 ``NODE, SDx..SRz, GROUP`` 也可读）。
+    平动刚度 SDx/SDy/SDz 按 ``force/length``、转动 SRx/SRy/SRz 按
+    ``force×length`` 换算到 N/m、N·m/rad；零刚度保持自由，负值/非有限值、
+    非 LINEAR 类型、非零附加参数与未知节点显式进入 errors。
+    """
+    node_ids = {int(n.id) for n in nodes}
+    out: list[Boundary3D] = []
+    notes: list[str] = []
+    errors: list[str] = []
+    seen: dict[tuple[int, int], float] = {}
+    trans_scale = float(force_to_n) / float(len_to_m)
+    rot_scale = float(force_to_n) * float(len_to_m)
+    n_records = 0
+
+    def _num(tok: str, label: str) -> float:
+        try:
+            val = float(tok)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} 数值非法: {tok!r}") from exc
+        if not math.isfinite(val):
+            raise ValueError(f"{label} 数值必须有限: {tok!r}")
+        return val
+
+    def _numeric(tok: str) -> bool:
+        try:
+            float(tok)
+            return True
+        except (TypeError, ValueError):
+            return False
+
+    for sec in secs:
+        if sec.name != "SPRING":
+            continue
+        for ln in sec.lines:
+            n_records += 1
+            label = f"*SPRING #{n_records}"
+            try:
+                p = [x.strip() for x in ln.split(",")]
+                if len(p) < 7:
+                    raise ValueError(f"{label} 字段不足: {ln}")
+                nids = _expand_nodes(p[0])
+                if not nids:
+                    raise ValueError(f"{label} 节点列表为空或无法解析: {p[0]!r}")
+                start = 1
+                if not _numeric(p[1]):
+                    kind = p[1].upper()
+                    if kind != "LINEAR":
+                        raise ValueError(
+                            f"{label} 类型 {kind} 不支持（仅 LINEAR 线性点弹簧；"
+                            "TENS/COMP/MULTI 等非线性另立）")
+                    if p[2].strip().upper() in (
+                            "YES", "NO", "Y", "N", "TRUE", "FALSE"):
+                        raise ValueError(
+                            f"{label} 新版带 F_SD 旗标/阻尼扩展的 *SPRING 格式"
+                            "尚未支持，拒绝按旧六刚度格式误解析")
+                    start = 2
+                vals_tokens = p[start:start + 6]
+                if len(vals_tokens) < 6:
+                    raise ValueError(
+                        f"{label} 需要 6 个 SDx..SRz 刚度，实际 {len(vals_tokens)} 个")
+                vals = [
+                    _num(tok, f"{label} 刚度[{i}]") for i, tok in enumerate(vals_tokens)
+                ]
+                # start+6 起依次为 GROUP, FROMTYPE, EFFAREA, Kx, Ky, Kz；
+                # 旧无类型格式只有 GROUP。附加参数非零时不能确定其力学含义，拒绝。
+                tail = p[start + 6:]
+                extras = tail[1:6]
+                for i, tok in enumerate(extras):
+                    if not tok.strip():
+                        continue
+                    extra_val = _num(tok, f"{label} 附加字段[{i}]")
+                    if abs(extra_val) > 1e-12:
+                        raise ValueError(
+                            f"{label} 附加 FROMTYPE/EFFAREA/Kx/Ky/Kz 非零"
+                            f"（{extra_val:g}），暂不支持，拒绝静默忽略")
+                for nid in nids:
+                    if nid not in node_ids:
+                        raise ValueError(f"{label} 引用了不存在的节点 {nid}")
+                scales = (trans_scale, trans_scale, trans_scale,
+                          rot_scale, rot_scale, rot_scale)
+                for i, (raw_k, scale) in enumerate(zip(vals, scales)):
+                    k = raw_k * scale
+                    if k < -1e-12:
+                        raise ValueError(
+                            f"{label} {_SPRING_DOFS[i]} 刚度 {k:g} 不能为负")
+                    if k <= 0.0:
+                        continue
+                    for nid in nids:
+                        key = (nid, i + 1)
+                        if key in seen:
+                            if abs(seen[key] - k) > max(1e-9, 1e-12 * abs(k)):
+                                raise ValueError(
+                                    f"{label} 节点 {nid} DOF {i + 1} 重复定义不同"
+                                    f"弹簧刚度（{seen[key]:g} vs {k:g}）")
+                            continue
+                        seen[key] = k
+                        out.append(Boundary3D(
+                            node=nid, dofs=(i + 1, i + 1), k=k, value=0.0))
+            except ValueError as exc:
+                msg = str(exc)
+                errors.append(msg if msg.startswith("*SPRING") else f"{label}: {msg}")
+
+    if out:
+        notes.append(
+            f"*SPRING：{n_records} 条点弹簧定义已转换为 {len(out)} 个"
+            "弹性支承自由度（平动 force/length、转动 force×length 分开换算）。")
+    return out, notes, errors
 
 
 def _parse_loads(secs: list[_Sec], force_to_n: float, gravity: float
@@ -1682,6 +1803,9 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     nodes, e_node = _parse_nodes(secs, len_to_m)
     rows, e_el, w_el = _parse_elements(secs)
     bounds, w_bc = _parse_constraints(secs)
+    spring_bounds, notes_sp, e_sp = _parse_springs(
+        secs, nodes, force_to_n, len_to_m)
+    bounds = list(bounds) + list(spring_bounds)
     loads, elem_loads, self_grav, w_ld, l_ld = _parse_loads(secs, force_to_n,
                                                             gravity)
     rl_transfer, notes_rl, e_rl = _parse_rigidlinks(secs, nodes)
@@ -1712,8 +1836,10 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
             losses.append(f"*{name}：{msg}")
 
     errors = (list(e_node) + list(e_sec) + list(e_el) + list(e_wire)
-              + list(e_psc) + list(e_rl) + list(e_rls) + list(e_el))
-    notes: list[str] = list(notes_rl) + list(notes_rls) + list(notes_el)
+              + list(e_psc) + list(e_rl) + list(e_rls) + list(e_el)
+              + list(e_sp))
+    notes: list[str] = (list(notes_rl) + list(notes_rls)
+                        + list(notes_el) + list(notes_sp))
     if (unit[0], unit[1]) != ("N", "M"):
         notes.append(f"文件单位是 {unit[0]}, {unit[1]}，已换算到 m / N / Pa"
                      f"（长度 ×{len_to_m:g}、力 ×{force_to_n:g}）")
