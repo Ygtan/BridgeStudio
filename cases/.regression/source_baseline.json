@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-23 12:00:07",
-  "fem_head": "c7ec5be",
-  "studio_head": "e7a618e",
+  "created_at": "2026-12-23 12:01:17",
+  "fem_head": "82f65de",
+  "studio_head": "fa97e67",
   "n_files": 529,
-  "aggregate": "7543d38b738e5d87a0b9b12aa185801ad7e7e243168596d7eff927403569f8b4",
+  "aggregate": "62427ca3dafcc8590911a30934bf23920ea22a171e8e519d123e562ccbbae859",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -53,7 +53,7 @@
     "fem_kernel/stage_ce_benchmark.cpp": "987ed53e97f7860d09ce4b8ebd2c92e7116b108a20885645b56be617d9427086",
     "fem_kernel/test_2d.cpp": "a0e5ad09003e21c7808282a3c9a36ca94a20d4b89eb05a65dfe246b3956506c6",
     "fem_kernel/test_3d.cpp": "7ecc86e93ba8cdc73b11bcfab753eb00ad60b26daa78d7bbb825f0f13fcf6762",
-    "fem_kernel/test_3d_nl.cpp": "0748455f5078363c6fbc8ae0b516fca4d005ea2c03fdf1a26a70c21fe8810ee1",
+    "fem_kernel/test_3d_nl.cpp": "225d21434f29c05333042fc8da4d72db84a0e1b108020ce24ac0cc97808f3183",
     "fem_kernel/test_aod2026_ce.cpp": "eabc45fa6895835376c235551355b9c9e431bcca3a44e141e232b55a157c8189",
     "fem_kernel/test_input_guard_2d.cpp": "4045570c977da5f02d57a5e95838d382eb51f90d61ae54dec5fbf95952d7054a",
     "fem_kernel/test_input_guard_3d.cpp": "280faa7a1736e57b113b174e97ff63c5fde76c013a0c6d36bbb0fc7736504890",
