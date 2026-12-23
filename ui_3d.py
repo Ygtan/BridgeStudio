@@ -1126,6 +1126,12 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
                 st.session_state.pop(SS_RESULT, None)
                 st.session_state.pop(SS_PARAMS_SHA, None)
                 st.error(f"求解失败：{e}")
+                try:
+                    _mf = _run_dir / "run_manifest.json"
+                    if _mf.is_file():
+                        st.caption(f"本次失败现场：`{_mf}`")
+                except Exception:                   # noqa: BLE001
+                    pass
 
     res: SolveResult | None = st.session_state.get(SS_RESULT)
     if res is None:

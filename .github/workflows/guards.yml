@@ -449,6 +449,9 @@ jobs:
       - name: 8az/9 可信发布守卫（失败隔离 / 活载轴力 / TLS / Word 路径）
         run: python verify_reliability_hardening.py
 
+      - name: 3D CLI 异常处理守卫（main try/catch / 失败清单 / 真实 exe 快速失败）
+        run: python cases/verify_3d_cli_errors.py
+
       - name: 阶段 1 契约守卫（工程模式 v2 / 结果模式 / 运行清单回验）
         run: python verify_phase1_contracts.py
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -90,20 +89,43 @@ def atomic_write_text(path: str | Path, text: str, *, encoding: str = "utf-8") -
     """同目录临时文件 + ``os.replace``；失败时不留下半个目标文件。"""
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=target.name + ".", suffix=".tmp", dir=str(target.parent))
-    tmp = Path(tmp_name)
+    # 用 O_EXCL 一次打开随机文件名。不能用 tempfile.mkstemp：在 Windows
+    # 权限拒绝目录里它会按 TMP_MAX 反复尝试上万个候选名，失败清单本身因此
+    # 长时间占 CPU；O_EXCL 遇到 PermissionError 会立即抛出。
+    fd: int | None = None
+    tmp: Path | None = None
+    open_flags = (os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                  | getattr(os, "O_BINARY", 0)
+                  | getattr(os, "O_NOINHERIT", 0))
+    for _ in range(8):
+        candidate = target.parent / f".{target.name}.{uuid.uuid4().hex}.tmp"
+        try:
+            fd = os.open(candidate, open_flags, 0o600)
+            tmp = candidate
+            break
+        except FileExistsError:
+            continue
+    if fd is None or tmp is None:
+        raise FileExistsError(f"无法分配原子写盘临时文件：{target}")
     try:
-        with os.fdopen(fd, "w", encoding=encoding, newline="\n") as fh:
+        fh = os.fdopen(fd, "w", encoding=encoding, newline="\n")
+        fd = None
+        with fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, target)
     except Exception:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             tmp.unlink(missing_ok=True)
-        finally:
-            raise
+        except OSError:
+            pass
+        raise
     return target
 
 

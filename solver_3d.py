@@ -1010,7 +1010,38 @@ def solve(
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
 
-    raw = spec.run(model, out, dat_name)
+    try:
+        raw = spec.run(model, out, dat_name)
+    except Exception as exc:
+        # 失败也留可追溯清单，避免 UI 只报一句“求解失败”而现场无记录。
+        # 写清单本身不得覆盖原始求解异常。
+        try:
+            try:
+                _solver_path = spec.find()
+            except Exception:                 # noqa: BLE001
+                _solver_path = None
+            _error_text = str(exc)
+            _failed_options: dict[str, Any] = {
+                "diagram_tables": bool(diagram_tables),
+            }
+            if loss_profile_detail:
+                _failed_options["loss_profile_detail"] = True
+            _failed = build_run_manifest(
+                status="failed", input_path=out / dat_name,
+                solver_path=_solver_path,
+                fields={
+                    "solver_key": k,
+                    "failure_stage": "solver_run",
+                    "error_type": type(exc).__name__,
+                    "error": _error_text[:8000],
+                    "error_truncated": len(_error_text) > 8000,
+                    "analysis_options": _failed_options,
+                },
+            )
+            write_run_manifest(out, _failed)
+        except Exception:                     # noqa: BLE001
+            pass
+        raise
     dat = Path(raw["dat"]).resolve()
     if not dat.is_file():
         raise RuntimeError(f"内核未写出 .dat：{dat}")

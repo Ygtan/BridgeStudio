@@ -7795,3 +7795,40 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
      边界：仅 MCT 导入来源或显式同格式来源元数据的 GEN/RIGID 连接；来源仅驻内存，
      JSON 序列化后丢失；TENS/COMP 非线性连接、非零 ANGLE、bSHEAR=YES、多自由度耦合
      或 Midas 本体逐值复跑不在此范围。
+
+193. **【缺陷修复：3D CLI 异常处理与失败现场（2026-12-23）】**
+
+     用户反馈 `example_3d_grillage.exe` 反复“运行异常”。根因是
+     `example_3d_grillage.cpp::main()` 没有 try/catch：`readModel3D()`、
+     `solveModel3DStages()`、模态/屈曲/活载等任意 `std::runtime_error` 在 Windows
+     上直接升级为 `abort()` 并阻塞子进程，上层表现为程序异常或 120 s 超时；其他内核
+     （`example_mixed`、`cable_solver`、`example_3d_report`、`example_3d_stage_nl`）
+     均有受控捕获，因此只有该入口反复异常。
+
+     FEM-Eigen 将主体抽为 `runGrillage()`，`main()` 调用 `setupConsoleUTF8()` 后
+     捕获 `std::exception` 与未知异常，向 stderr 输出 `错误: ...` 并返回 1；摘要文件
+     打开失败也显式抛错。有效模型的计算顺序与输出保持不变。新增 CTest
+     `example_3d_grillage_cli_error`：缺文件与坏节点输入必须在 10 s 内返回 1 且
+     stderr 非空。
+
+     BridgeStudio `fem_eigen_3d.py` 统一封装 3D 子进程启动：`TimeoutExpired`、
+     `OSError` 与 Windows 异常终止码转为可读错误；主求解与活载/剪切/曲率/BEAM7
+     伴随产物启动前统一清理旧文件，`solve_3d()` 不再可能误读上一次 summary。
+     `solver_3d.solve()` 在 `spec.run` 抛错时写出 `status=failed` 的
+     `run_manifest.json`（solver_key、failure_stage、error_type、限长错误文本、
+     分析选项），写清单失败不覆盖原异常。`ui_3d.py` 在失败时显示清单路径；
+     `verify_app.py` 对三次三维求解补充 `st.error` 检查，避免“界面报错但 AppTest
+     只查 exception 误判无异常”的假绿。`artifact_lineage.atomic_write_text()`
+     同时改为随机文件名 + `O_EXCL` 一次打开：Windows 权限拒绝目录下
+     `tempfile.mkstemp` 会因 `os.access` 误判而重试 10000 次，现会立即抛错。
+
+     验证：`cases/verify_3d_cli_errors.py` 本机 **20/20** / 无内核 CI **16/16**；
+     真实 `example_3d_grillage.exe` 缺文件返回码 1、耗时约 0.02 s，坏节点模型经
+     `solve_3d()` 约 0.03 s 返回 `code=1` 与“单元 1 引用了不存在的节点”。
+     `verify_solver_3d.py` **72/72**、`verify_nonstage_static_3d.py` **7/7**、
+     `verify_reliability_hardening.py` **23/23**、`verify_phase1_contracts.py`
+     **29/29**、`verify_app.py` 本机 **126/126** 保持通过；FEM CTest
+     `example_3d_grillage_cli_error` 通过。
+
+     边界：本次只修复错误路径、残留产物隔离与诊断留痕，不改变正常模型的力学口径、
+     结果哈希或界面计算流程。

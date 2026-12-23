@@ -47,6 +47,58 @@ def _find_exe() -> Path:
     )
 
 
+def _clean_old_output(path: Path, label: str) -> None:
+    """求解前删旧产物，避免失败时误读上一次结果。"""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        raise RuntimeError(
+            f"无法清理旧的{label}：{path}\n{type(exc).__name__}: {exc}\n"
+            "请关闭占用该文件的程序后重试。") from exc
+
+
+def _as_subprocess_text(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _run_solver_process(exe: Path, args: list[str], out: Path,
+                        timeout: float, operation: str):
+    """启动 3D 内核，并把超时/无法启动转换成可读错误。"""
+    try:
+        return subprocess.run(
+            [str(exe), *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", cwd=str(out),
+            timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        detail = "\n".join(
+            x for x in (_as_subprocess_text(exc.output).strip(),
+                        _as_subprocess_text(exc.stderr).strip()) if x)
+        raise RuntimeError(
+            f"{operation}超时（{timeout:g} s），进程已终止。\n"
+            f"命令：{exe} {' '.join(args)}\n"
+            "请检查模型约束、引用关系和内核是否异常阻塞；若使用旧版 "
+            "example_3d_grillage.exe，请重新编译最新内核。"
+            + (f"\n{detail}" if detail else "")) from exc
+    except OSError as exc:
+        raise RuntimeError(
+            f"无法启动{operation}：{exe}\n{type(exc).__name__}: {exc}") from exc
+
+
+def _raise_solver_failure(operation: str, proc) -> None:
+    code = proc.returncode
+    crash = code < 0 or code >= 0xC0000000
+    hint = ""
+    if crash:
+        hint = ("\n求解器进程异常终止。请确认使用最新构建的 example_3d_grillage.exe"
+                "（main 已捕获异常），并检查 libwinpthread-1.dll 是否可加载。")
+    raise RuntimeError(
+        f"{operation}失败 (code={code}):\n{proc.stdout}\n{proc.stderr}{hint}")
+
+
 def _has_beam7(model) -> bool:
     kinds = {t.id: t.kind for t in getattr(model, "etypes", [])}
     return any(kinds.get(e.etype) == "BEAM7"
@@ -255,13 +307,10 @@ def solve_influence_surface(model, out_dir: str | Path,
     out.mkdir(parents=True, exist_ok=True)
     dat = (out / dat_name).resolve()
     dat.write_text(model.to_dat(), encoding="utf-8")
-    proc = subprocess.run([str(exe), str(dat)], capture_output=True,
-                          text=True, encoding="utf-8", errors="replace",
-                          cwd=str(out), timeout=900)
+    proc = _run_solver_process(
+        exe, [str(dat)], out, 900, "FEM-Eigen 3D 影响面求解")
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"FEM-Eigen 3D 影响面求解失败 (code={proc.returncode}):\n"
-            f"{proc.stdout}\n{proc.stderr}")
+        _raise_solver_failure("FEM-Eigen 3D 影响面求解", proc)
     csv = dat.with_name(dat.stem + "_surface.csv")
     if not csv.is_file():
         raise RuntimeError(f"影响面求解器未产出 surface: {csv}")
@@ -310,16 +359,12 @@ def solve_shear3d_detail(model, out_dir: str | Path,
     dat = (out / dat_name).resolve()
     dat.write_text(model.to_dat(), encoding="utf-8")
     txt_path = dat.with_name(dat.stem + ".shear3d.txt")
-    if txt_path.exists():
-        txt_path.unlink()   # 不读上一次的残留
-    proc = subprocess.run([str(exe), str(dat), "--shear3d-detail"],
-                          capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", cwd=str(out),
-                          timeout=900)
+    _clean_old_output(txt_path, "剪切参数明细")
+    proc = _run_solver_process(
+        exe, [str(dat), "--shear3d-detail"], out, 900,
+        "FEM-Eigen 3D 剪切参数求解")
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"FEM-Eigen 3D 剪切参数求解失败 (code={proc.returncode}):\n"
-            f"{proc.stdout}\n{proc.stderr}")
+        _raise_solver_failure("FEM-Eigen 3D 剪切参数求解", proc)
     if not txt_path.is_file():
         return {"status": "no_output", "source": sh3.SOURCE,
                 "stdout": proc.stdout, "dat": dat, "txt": txt_path,
@@ -354,16 +399,12 @@ def solve_curvature_detail(model, out_dir: str | Path,
     dat = (out / dat_name).resolve()
     dat.write_text(model.to_dat(), encoding="utf-8")
     txt_path = dat.with_name(dat.stem + ".curvature.txt")
-    if txt_path.exists():
-        txt_path.unlink()   # 不读上一次的残留
-    proc = subprocess.run([str(exe), str(dat), "--curvature-detail"],
-                          capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", cwd=str(out),
-                          timeout=900)
+    _clean_old_output(txt_path, "无应力曲率明细")
+    proc = _run_solver_process(
+        exe, [str(dat), "--curvature-detail"], out, 900,
+        "FEM-Eigen 3D 无应力曲率求解")
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"FEM-Eigen 3D 无应力曲率求解失败 (code={proc.returncode}):\n"
-            f"{proc.stdout}\n{proc.stderr}")
+        _raise_solver_failure("FEM-Eigen 3D 无应力曲率求解", proc)
     if not txt_path.is_file():
         return {"status": "no_output", "source": curvature_3d.SOURCE,
                 "stdout": proc.stdout, "dat": dat, "txt": txt_path, "text": ""}
@@ -400,16 +441,13 @@ def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat",
     dat.write_text(model.to_dat(), encoding="utf-8")
 
     # exe 以 dat 路径为基准写 <stem>_summary.txt；传绝对路径保证落位
-    proc = subprocess.run(
-        [str(exe), str(dat)], capture_output=True, text=True,
-        encoding="utf-8", errors="replace",
-        cwd=str(out), timeout=timeout)
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"FEM-Eigen 3D 求解失败 (code={proc.returncode}):\n"
-            f"{proc.stdout}\n{proc.stderr}")
-
     summary = dat.with_name(dat.stem + "_summary.txt")
+    _clean_old_output(summary, "3D 摘要")
+    proc = _run_solver_process(
+        exe, [str(dat)], out, timeout, "FEM-Eigen 3D 求解")
+    if proc.returncode != 0:
+        _raise_solver_failure("FEM-Eigen 3D 求解", proc)
+
     if not summary.is_file():
         raise RuntimeError(f"求解器未产出 summary: {summary}")
     parsed = parse_summary(summary)
@@ -420,15 +458,12 @@ def solve_3d(model, out_dir: str | Path, dat_name: str = "model_3d.dat",
         from beam7_results import parse_report, report_exe
 
         exe7 = report_exe()
-        proc7 = subprocess.run(
-            [str(exe7), str(dat)], capture_output=True, text=True,
-            encoding="utf-8", errors="replace",
-            cwd=str(out), timeout=timeout)
-        if proc7.returncode != 0:
-            raise RuntimeError(
-                f"FEM-Eigen BEAM7 报告器失败 (code={proc7.returncode}):\n"
-                f"{proc7.stdout}\n{proc7.stderr}")
         report = dat.with_suffix(".report.txt")
+        _clean_old_output(report, "BEAM7 报告")
+        proc7 = _run_solver_process(
+            exe7, [str(dat)], out, timeout, "FEM-Eigen BEAM7 报告器")
+        if proc7.returncode != 0:
+            _raise_solver_failure("FEM-Eigen BEAM7 报告器", proc7)
         if not report.is_file():
             raise RuntimeError(f"BEAM7 报告器未产出 report: {report}")
         parsed["beam7"] = parse_report(report)
@@ -458,16 +493,12 @@ def solve_live_state_influences(
     dat = (out / dat_name).resolve()
     dat.write_text(model.to_dat(), encoding="utf-8")
     txt = dat.with_name(dat.stem + "_live_state.txt")
-    if txt.exists():
-        txt.unlink()
-    proc = subprocess.run(
-        [str(exe), str(dat), "--live-state-influence"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        cwd=str(out), timeout=timeout)
+    _clean_old_output(txt, "活载完整状态影响线")
+    proc = _run_solver_process(
+        exe, [str(dat), "--live-state-influence"], out, timeout,
+        "FEM-Eigen 活载完整状态影响线")
     if proc.returncode != 0:
-        raise RuntimeError(
-            f"FEM-Eigen 活载完整状态影响线失败 (code={proc.returncode}):\n"
-            f"{proc.stdout}\n{proc.stderr}")
+        _raise_solver_failure("FEM-Eigen 活载完整状态影响线", proc)
     if not txt.is_file():
         raise RuntimeError(f"内核未产出活载完整状态影响线：{txt}")
     data = parse_live_state_file(txt)

@@ -269,3 +269,12 @@ CB3D21 报告首版生成于 2026-11-15，文末「起点不同源缺陷待修 /
 不再是手工追加 —— 手工追加的内容一重跑归档就没了，2026-12-11 重刷时实测
 丢过三次（CB3D05 / CB3D21 / CB3D22）。CB3D15 的同类注记也已回填进
 `ansys_bridge_sag.bridge_report()`（见 ENGINEERING_STATUS.md 第 61 条 (b)(i)）。
+
+## 5. 3D CLI 异常处理守卫（2026-12-23）
+
+`cases/verify_3d_cli_errors.py` 锁定 `example_3d_grillage.cpp::main()` 的
+`std::exception`/兜底捕获（错误输出 `错误: ...` 并返回 1，禁止 Windows `abort()`
+挂起）、BridgeStudio 的旧 summary/伴随产物清理、超时/启动失败/异常终止码映射、
+`solver_3d.solve()` 失败清单，以及真实 exe 缺文件/坏节点输入的快速受控失败。
+原子写盘权限拒绝只尝试一次（不发散到 `mkstemp` 万次重试）。
+本机 **20/20** / 无内核 CI **16/16**。

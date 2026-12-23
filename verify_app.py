@@ -257,7 +257,8 @@ def main() -> int:
     check("三维求解按钮存在", _btn is not None)
     if _btn is not None:
         _btn.click().run()
-        check("求解无异常", not _errors(at), _errors(at)[:1])
+        _ui_err = _errors(at) + [str(e.value) for e in at.error]
+        check("求解无异常", not _ui_err, _ui_err[:1])
         _r = _ssget(at, "r3d_result")
         check("结果是 SolveResult", type(_r).__name__ == "SolveResult",
               type(_r).__name__)
@@ -468,7 +469,8 @@ def main() -> int:
     check("斜拉桥求解按钮存在", _btn is not None)
     if _btn is not None:
         _btn.click().run()
-        check("求解无异常", not _errors(at), _errors(at)[:1])
+        _ui_err = _errors(at) + [str(e.value) for e in at.error]
+        check("求解无异常", not _ui_err, _ui_err[:1])
         _r = _ssget(at, "r3d_result")
         check("结果是 SolveResult 且 kind 正确",
               _r is not None and _r.kind == "cable_stayed",
@@ -579,7 +581,8 @@ def main() -> int:
     _btn = next((b for b in at.button if b.key == "r3d_solve"), None)
     if _btn is not None:
         _btn.click().run()
-        check("悬索桥求解无异常", not _errors(at), _errors(at)[:1])
+        _ui_err = _errors(at) + [str(e.value) for e in at.error]
+        check("悬索桥求解无异常", not _ui_err, _ui_err[:1])
         _r = _ssget(at, "r3d_result")
         check("结果为 suspension",
               _r is not None and getattr(_r, "kind", "") == "suspension",
