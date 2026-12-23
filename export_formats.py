@@ -814,7 +814,7 @@ def _spring_sets_match(expected: list[tuple[int, int, int, float]],
 def _collect_elastic_links(
     model: ModelSpec3D,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, list[str]]:
-    """复原 MCT ``*ELASTICLINK`` GEN/RIGID 来源行并汇总未标记的普通 SPRING。
+    """复原 MCT ``*ELASTICLINK`` GEN/RIGID/TENS/COMP 并汇总普通 SPRING。
 
     返回 ``(mct_links, untagged_links, represented_ce_count, warnings)``。
     只有带 ``mct_elasticlink`` 来源的 SPRING/CE 且与元数据逐自由度重算一致时，
@@ -923,6 +923,38 @@ def _collect_elastic_links(
         })
         represented += len(c_objs)
         covered_springs.update(int(e.id) for e in s_objs)
+
+    # TENS/COMP 没有实体 SPRING/CE 落点，来源定义只驻 ModelSpec3D 内存字段。
+    # 校验元数据与当前节点仍一致后按原行回写；非法条目跳过并告警。
+    from midas_tenscomp import normalize_tenscomp_meta
+
+    used_rows = {int(x["row"]) for x in out
+                 if isinstance(x.get("row"), int) and x["row"] > 0}
+    next_row = max(used_rows, default=0) + 1
+    raw_tc = list(getattr(model, "mct_tenscomp_links", []) or [])
+    for idx, meta in enumerate(raw_tc, start=1):
+        try:
+            tc = normalize_tenscomp_meta(meta, node_ids=node_ids)
+        except ValueError as exc:
+            warns.append(
+                f"Midas *ELASTICLINK TENS/COMP 条目 #{idx} 元数据非法，"
+                f"未按原行回写：{exc}")
+            continue
+        row = int(tc["row"] or 0)
+        if row <= 0 or row in used_rows:
+            while next_row in used_rows:
+                next_row += 1
+            row = next_row
+            next_row += 1
+        used_rows.add(row)
+        out.append({
+            "row": row, "link_id": tc["link_id"],
+            "node_i": tc["node_i"], "node_j": tc["node_j"],
+            "link": tc["link"], "rigid": list(tc["rigid"]),
+            "stiffness": list(tc["stiffness"]), "dry": 0.0, "drz": 0.0,
+            "group": tc["group"],
+        })
+    out.sort(key=lambda r: int(r.get("row") or 0))
 
     spring_by_pair: dict[tuple[int, int], list[float]] = {}
     for e in model.elements:
@@ -1449,6 +1481,13 @@ def write_ansys_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"! WARNING: {rigid_elnk_n} Midas *ELASTICLINK rigid link(s) "
                 "not exported to APDL; use MCT *ELASTICLINK.\n")
+        nonlin_elnk_n = sum(
+            1 for lk in mct_elnk
+            if str(lk.get("link", "")).upper() in ("TENS", "COMP"))
+        if nonlin_elnk_n:
+            f.write(
+                f"! WARNING: {nonlin_elnk_n} Midas *ELASTICLINK TENS/COMP "
+                "nonlinear link(s) not exported to APDL; use MCT *ELASTICLINK.\n")
         if model.get("nodal_masses"):
             f.write(
                 f"! WARNING: {len(model['nodal_masses'])} nodal mass entries "
@@ -1569,6 +1608,13 @@ def write_abaqus_file(model: dict[str, Any], path: str) -> None:
             f.write(
                 f"** WARNING: {rigid_elnk_n} Midas *ELASTICLINK rigid link(s) "
                 "not exported to Abaqus; use MCT *ELASTICLINK.\n")
+        nonlin_elnk_n = sum(
+            1 for lk in mct_elnk
+            if str(lk.get("link", "")).upper() in ("TENS", "COMP"))
+        if nonlin_elnk_n:
+            f.write(
+                f"** WARNING: {nonlin_elnk_n} Midas *ELASTICLINK TENS/COMP "
+                "nonlinear link(s) not exported to Abaqus; use MCT *ELASTICLINK.\n")
         if model.get("nodal_masses"):
             f.write(
                 f"** WARNING: {len(model['nodal_masses'])} nodal mass entries "

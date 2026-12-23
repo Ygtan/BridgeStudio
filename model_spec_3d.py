@@ -1909,6 +1909,10 @@ class ModelSpec3D(BaseModel):
     boundaries: list[Boundary3D] = Field(default_factory=list)
     # 三维梁端释放（opt-in，默认空 -> 不写 *RELEASE 段、既有 .dat 逐位不变）
     releases: list[Release3D] = Field(default_factory=list)
+    # Midas *ELASTICLINK TENS/COMP 单向连接仅存内存（不写 .dat/JSON）。
+    # 线性求解由 solver_3d 的活动集迭代按当前激活集合生成临时 SPRING。
+    mct_tenscomp_links: list[dict[str, Any]] = Field(
+        default_factory=list, exclude=True, repr=False)
     loads: list[NodalLoad3D] = Field(default_factory=list)  # 仅静力求解用
     # opt-in 动力工况：只作为模态后处理的输入，**不写进 .dat**。
     # 两者全空时求解链逐位不变；有工况时才在 SolveResult.dynamic 出结果。
@@ -2826,6 +2830,10 @@ class ModelSpec3D(BaseModel):
         "紧凑输出"一节。`compact=False` 逐行输出，用于排查——两种写法必须
         解析出同一个模型，这是 test_3d [18] 的对拍内容。
         """
+        if self.mct_tenscomp_links:
+            raise ValueError(
+                "模型含 Midas *ELASTICLINK TENS/COMP 单向连接，不能直接导出"
+                "线性 .dat；请通过 solver_3d.solve() 活动集求解，或回写 MCT。")
         if self.stages and (self.elem_loads or self.self_weights or any(self.gravity)):
             raise ValueError(LOAD3D_STAGE_REJECT)
         L: list[str] = []
@@ -3483,6 +3491,15 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
         if kind != "MASS" and e.n1 == e.n2:
             errors.append(
                 f"离散单元 {e.id} 两端节点不能相同（接地请连至全约束的接地节点）")
+
+    # Midas TENS/COMP 单向连接仅内存元数据：节点与单自由度刚度必须合法。
+    if getattr(model, "mct_tenscomp_links", None):
+        from midas_tenscomp import normalize_tenscomp_meta
+        for idx, meta in enumerate(model.mct_tenscomp_links, start=1):
+            try:
+                normalize_tenscomp_meta(meta, node_ids=node_ids)
+            except ValueError as exc:
+                errors.append(f"Midas 单向连接 #{idx}：{exc}")
 
     # ---------------------------------------------------------- 边界与荷载
     # BEAM7 节点有第 7 自由度（翘曲率 φ），所以边界/荷载的合法上限是 7 而不是 6。

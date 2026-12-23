@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 DOF_NAMES = ("DX", "DY", "DZ", "RX", "RY", "RZ")
 _NDOF = 6
@@ -52,6 +52,69 @@ class TensCompSpec:
             raise ValueError(f"单向连接刚度 {self.k} 必须是正的有限数")
         if self.node_i == self.node_j:
             raise ValueError("单向连接两端节点不能相同")
+
+
+def normalize_tenscomp_meta(
+    meta: Mapping[str, Any], *, node_ids: set[int] | None = None,
+) -> dict[str, Any]:
+    """校验并规范化仅内存保存的 Midas TENS/COMP 来源元数据。
+
+    元数据只保留 MCT 往返所需字段，不写 ``.dat``/JSON；刚度始终为
+    SI 单位（N/m 或 N·m/rad）。任何会改变物理含义的字段非法时显式拒绝。
+    """
+    if not isinstance(meta, Mapping):
+        raise ValueError("TENS/COMP 元数据必须是对象")
+    try:
+        ni, nj = int(meta["node_i"]), int(meta["node_j"])
+        kind = str(meta["link"]).strip().upper()
+        stiffness = [float(v) for v in meta["stiffness"]]
+        rigid = [bool(v) for v in meta.get("rigid") or []]
+        angle = float(meta.get("angle") or 0.0)
+        dry = float(meta.get("dry") or 0.0)
+        drz = float(meta.get("drz") or 0.0)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError(f"TENS/COMP 元数据格式非法：{exc}") from exc
+    if ni <= 0 or nj <= 0 or ni == nj:
+        raise ValueError("TENS/COMP 两端节点必须是不同的正整数")
+    if node_ids is not None and (ni not in node_ids or nj not in node_ids):
+        raise ValueError(f"TENS/COMP 引用了不存在的节点 {ni}/{nj}")
+    if kind not in ("TENS", "COMP"):
+        raise ValueError(f"TENS/COMP 类型非法：{kind!r}")
+    if len(rigid) != 6 or any(rigid):
+        raise ValueError("TENS/COMP 不允许 R_SD 刚性自由度")
+    if len(stiffness) != 6 or any(
+            not isfinite(v) or v < 0.0 for v in stiffness):
+        raise ValueError("TENS/COMP 必须给 6 个非负有限刚度")
+    active = [i for i, v in enumerate(stiffness) if v > 1e-12]
+    if len(active) != 1:
+        raise ValueError(
+            f"TENS/COMP 必须恰好一个非零刚度自由度，实际 {len(active)}")
+    if not all(isfinite(v) for v in (angle, dry, drz)):
+        raise ValueError("TENS/COMP ANGLE/DR 必须为有限数")
+    if abs(angle) > 1e-12 or bool(meta.get("bSHEAR")):
+        raise ValueError("TENS/COMP 只支持 ANGLE=0、bSHEAR=NO")
+    if abs(dry) > 1e-12 or abs(drz) > 1e-12:
+        raise ValueError("TENS/COMP 只支持零剪切位置 DRy=DRz=0")
+    dof = active[0] + 1
+    if meta.get("dof") is not None and int(meta.get("dof")) != dof:
+        raise ValueError("TENS/COMP dof 与刚度非零自由度不一致")
+    group = str(meta.get("group") or "").strip()
+    if any(ch in group for ch in ",\r\n"):
+        raise ValueError("TENS/COMP GROUP 不能含逗号或换行")
+    raw_id = meta.get("link_id")
+    link_id = None if raw_id is None else int(raw_id)
+    if link_id is not None and link_id <= 0:
+        raise ValueError("TENS/COMP iLINK 必须为正整数")
+    raw_row = meta.get("row")
+    row = 0 if raw_row is None else int(raw_row)
+    if row < 0:
+        raise ValueError("TENS/COMP row 不能为负")
+    return {
+        "row": row, "link_id": link_id, "node_i": ni, "node_j": nj,
+        "link": kind, "angle": 0.0, "rigid": [False] * 6,
+        "stiffness": stiffness, "bSHEAR": False, "dry": 0.0, "drz": 0.0,
+        "group": group, "dof": dof,
+    }
 
 
 def tenscomp_link_to_fem(links: Iterable, *, next_elem_id: int = 1,
@@ -142,23 +205,45 @@ def active_model(model, specs: Sequence[TensCompSpec],
                  active: set[int] | frozenset[int], *,
                  spring_etype: int = 91):
     """把活动集写成 FEM 模型副本；非活动单向弹簧不进 ``.dat``。"""
-    from model_spec_3d import Element3D
+    from model_spec_3d import ElemTypeDef3D, Element3D
 
-    etypes = {t.id: t for t in model.etypes}
-    if spring_etype not in etypes:
-        raise ValueError(f"模型未定义弹簧单元类型 {spring_etype}")
-    if str(etypes[spring_etype].kind).upper() != "SPRING":
+    etype_list = list(model.etypes)
+    spring_type = next(
+        (t for t in etype_list if int(t.id) == int(spring_etype)), None)
+    if spring_type is None:
+        if not model.materials or not model.reals:
+            raise ValueError("活动集需要至少一个材料与实常数来建立 SPRING 类型")
+        spring_type = ElemTypeDef3D(
+            id=int(spring_etype), kind="SPRING",
+            mat=int(model.materials[0].id), real=int(model.reals[0].id))
+        etype_list.append(spring_type)
+    elif str(spring_type.kind).upper() != "SPRING":
         raise ValueError(f"单元类型 {spring_etype} 不是 SPRING")
     used = {e.id for e in model.elements}
     for sp in specs:
         if sp.id in active and sp.id in used:
             raise ValueError(f"单向弹簧单元号 {sp.id} 与既有单元冲突")
+    active_ids = {int(sp.id) for sp in specs if sp.id in active}
     elements = list(model.elements) + [
         Element3D(id=sp.id, etype=spring_etype, n1=sp.node_i, n2=sp.node_j,
                   edof=sp.dof, spring_k=sp.k)
         for sp in specs if sp.id in active
     ]
-    return model.model_copy(update={"elements": elements})
+    # MCT 无 *STAGE 模型在导入时补一个全激活单阶段；活动集新增的 SPRING
+    # 必须同步进入该阶段的 ACTIVE 列表，否则 FEM 阶段求解器不会装配它们。
+    base_ids = {int(e.id) for e in model.elements}
+    stages = []
+    for st in list(getattr(model, "stages", []) or []):
+        st_active = {int(x) for x in st.activate}
+        if base_ids and base_ids.issubset(st_active):
+            new_active = sorted(st_active | active_ids)
+            stages.append(st.model_copy(update={"activate": new_active}))
+        else:
+            stages.append(st)
+    return model.model_copy(update={
+        "etypes": etype_list, "elements": elements, "stages": stages,
+        "mct_tenscomp_links": [],
+    })
 
 
 def solve_tenscomp(model, specs: Sequence[TensCompSpec],

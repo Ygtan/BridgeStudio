@@ -4117,3 +4117,39 @@ Midas 本体逐值复跑一致。
 边界：仅支持 MCT 导入来源或显式同格式 `source` 元数据的 GEN/RIGID 连接；来源仅驻
 内存，经 JSON 序列化后丢失；不还原 TENS/COMP 非线性连接、非零 ANGLE、bSHEAR=YES、
 多自由度耦合或 Midas 本体逐值复跑。
+
+## 89. MCT `*ELASTICLINK` TENS/COMP 单向连接活动集与导出回写（2026-12-23）
+
+第 115 批把第 99/114 批的 TENS/COMP 显式拒绝边界升级为可求解、可回写的闭环。
+FEM-Eigen 内核仍只有线性 SPRING，本批不改内核，沿用 `midas_tenscomp.py` 的活动集
+迭代：TENS 仅在伸长 `g>tol` 激活，COMP 仅在压缩 `g<-tol` 激活，集合稳定后输出
+最终结果，历史与伸长量写入 `SolveResult`。
+
+* `mct_io._parse_elasticlinks()` 消费真实 21 字段 `TENS/COMP`：校验节点、
+  ANGLE=0、R_SD 全 NO、bSHEAR=NO、DRy=DRz=0、恰好一个正刚度自由度；平动/转动
+  刚度按 `force/length`、`force×length` 换算到 SI，保留 iLINK、组名、行序和原类型。
+  与源文件 `*STAGE` 组合显式进入 errors；旧短格式、多自由度、刚性、剪切位置、
+  角度、负刚度均拒绝。
+* `ModelSpec3D.mct_tenscomp_links` 仅保存内存元数据（`exclude=True`、`repr=False`），
+  `validate_model_3d()` 复验；含元数据的模型直接 `to_dat()` 显式拒绝，避免把单向
+  连接静默导出成双向线性弹簧。`midas_tenscomp.active_model()` 补 SPRING 类型/阶段
+  ACTIVE 列表；`solver_3d._run_grillage_tenscomp()` 每轮调用真实
+  `example_3d_grillage.exe`，最终 result/dat 取稳定活动集，并记录轮数、激活单元、
+  连接映射、伸长量和历史。多阶段、BEAM7、索承或其它注册路由显式拒绝。
+* `export_formats._collect_elastic_links()` 把有效 TENS/COMP 行并入 canonical
+  `mct_elastic_links`（按原 row 与 GEN/RIGID 排序），`write_mct_from_canonical()`
+  写回原 iLINK/节点/类型/6 位 R_SD/6 刚度/DR/组名，支持与 GEN 混合及 KN,MM→N,M；
+  非法 canonical 条目拒写告警。ANSYS/Abaqus 文件/warnings 明示不生成非线性连接。
+  界面在直接 `.dat` 下载被拒绝时给出活动集说明，并提示 JSON 工程不保存仅内存元数据。
+
+验证：新增 `cases/verify_mct_tenscomp.py` 本机 **31/31** / 无内核 CI **23/23**；
+基准 `EA/L=1e4 N/m`、`k1=1e5 N/m`、`P=3000 N`：TENS 拉 `u=0.0272727 m`（1 轮），
+压 `u=-0.3 m`（2 轮脱开）；COMP 压 `-0.0272727 m`、拉 `0.3 m`；GEN 背景弹簧
+`5e4 N/m` + TENS 并联受拉 `0.01875 m`、受压脱开 `-0.05 m`，MCT 导出→回读再解
+一致。`cases/verify_mct_elasticlink.py` 9/9、`cases/verify_mct_elasticlink_export.py`
+37/37、`cases/verify_midas_tenscomp.py` 33/33、`verify_mct_io.py` 91/91、
+`verify_export_formats.py` 34/34、`verify_phase1_contracts.py` 29/29 保持通过。
+
+边界：仅全局单自由度、无刚性/剪切位置、小位移线性静力单荷载工况、单阶段全激活
+梁格；不宣称与 Midas 本体逐值复跑一致，不覆盖多自由度耦合、非线性施工阶段、
+索承/板壳或 JSON 持久化。

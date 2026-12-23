@@ -5,7 +5,8 @@
 覆盖真实 Midas 导出格式（首列 iLINK + 6 个 R_SD 旗标 + 6 个刚度 + bSHEAR/
 DRy/DRz/GROUP）与旧文档省略 iLINK 的格式；核对平动/转动刚度单位分别换算
 （force/length vs force×length），并验证 GEN 刚度弹簧、RIGID 等自由度 CE、
-TENS/COMP/ANGLE/bSHEAR/非法数值显式拒绝。
+短格式 TENS/COMP（缺完整 21 字段）、ANGLE/bSHEAR/非法数值显式拒绝；
+完整 TENS/COMP 21 字段活动集与导出见 verify_mct_tenscomp.py。
 
 有 FEM-Eigen 3D 内核时追加真实闭式解：TRUSS+GEN 轴簧并联与 RIGID ELNK 悬臂。
 """
@@ -144,7 +145,7 @@ def group_offline() -> None:
         x = mct_io.read_mct_text(_gen_mct(link_line=line))
         rejected = rejected and (not x.ok) and any(
             "ELASTICLINK" in e for e in x.errors)
-    check("TENS/COMP/非零 ANGLE/负刚度/bSHEAR=YES/未知节点均显式拒绝", rejected)
+    check("短格式 TENS/COMP/非零 ANGLE/负刚度/bSHEAR=YES/未知节点均显式拒绝", rejected)
 
     imp0 = mct_io.read_mct_text(_gen_mct(include_link=False))
     check("无 *ELASTICLINK 的 MCT 不生成 SPRING/CE（默认零污染）",

@@ -214,6 +214,21 @@ SPRING/CE 与元数据一致后输出 `mct_elastic_links`，保留旧 `elastic_l
 保持通过。边界：来源仅驻内存（JSON 序列化后丢失），TENS/COMP 非线性、非零 ANGLE、
 bSHEAR=YES、多自由度耦合或 Midas 本体逐值复跑不在此范围。
 
+**第 115 批（MCT `*ELASTICLINK TENS/COMP` 单向连接活动集与导出回写）**：
+修正第 99/114 批“TENS/COMP 显式拒绝”的边界：真实 21 字段 TENS/COMP 行现按
+单自由度正刚度、ANGLE=0、R_SD 全 NO、bSHEAR=NO、DRy=DRz=0 校验后，存入
+`ModelSpec3D.mct_tenscomp_links`（仅内存，不写 `.dat`/JSON）；`solver_3d.solve()`
+通过现有 `midas_tenscomp` 活动集迭代调用 `example_3d_grillage.exe`，TENS 只受拉、
+COMP 只受压，结果记录迭代/激活连接/伸长量；与 `*STAGE`、多阶段、BEAM7 或索承
+组合显式拒绝。`export_formats._collect_elastic_links()` 与
+`write_mct_from_canonical()` 将有效 TENS/COMP 按原 iLINK、节点、6 位 R_SD、刚度、
+DR、组名精确回写（支持与 GEN 混合、KN,MM→N,M）；ANSYS/Abaqus 明示不生成非线性
+连接。真实 FEM 3D 闭式解：TENS +3000 → `0.0272727 m`、-3000 → `-0.3 m`，COMP
+对称；GEN 背景弹簧 + TENS 并联受拉 `0.01875 m`、受压脱开 `-0.05 m`，MCT 往返
+再解一致。新守卫 `cases/verify_mct_tenscomp.py` 本机 **31/31** / 无内核 CI **23/23**。
+边界：单自由度、无刚性/剪切位置、小位移线性静力单工况、单阶段全激活梁格；不含
+Midas 本体逐值对拍、多自由度/非线性阶段或 JSON 持久化。
+
 ### G08 非线性分析产品化
 
 **§38 已补（2026-12-05，Python 侧口径层）**：`g08_nonlinear.py` 提供

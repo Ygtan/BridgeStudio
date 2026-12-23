@@ -278,3 +278,10 @@ CB3D21 报告首版生成于 2026-11-15，文末「起点不同源缺陷待修 /
 `solver_3d.solve()` 失败清单，以及真实 exe 缺文件/坏节点输入的快速受控失败。
 原子写盘权限拒绝只尝试一次（不发散到 `mkstemp` 万次重试）。
 本机 **20/20** / 无内核 CI **16/16**。
+
+## 6. MCT ELNK TENS/COMP 单向连接（第 115 批，2026-12-23）
+
+`cases/verify_mct_tenscomp.py` 锁定 Midas 21 字段 `*ELASTICLINK TENS/COMP` 的
+导入、单位换算、仅内存元数据、非法行/`*STAGE` 拒绝、MCT 精确回写与 ANSYS/Abaqus
+边界，并用真实 FEM 3D 活动集验证 TENS/COMP 拉压开闭、与 GEN 背景弹簧混合及
+MCT 往返后重新求解。本机 **31/31** / 无内核 CI **23/23**。

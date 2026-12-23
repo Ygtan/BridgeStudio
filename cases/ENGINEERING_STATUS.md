@@ -7832,3 +7832,38 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：本次只修复错误路径、残留产物隔离与诊断留痕，不改变正常模型的力学口径、
      结果哈希或界面计算流程。
+
+194. **【阶段 2 第一百一十五批：MCT `*ELASTICLINK` TENS/COMP 单向连接闭环（2026-12-23）】**
+
+     `mct_io._parse_elasticlinks()` 现消费真实 21 字段 `TENS/COMP` 行：校验
+     ANGLE=0、R_SD 全 NO、bSHEAR=NO、DRy=DRz=0、恰好一个正刚度自由度、节点
+     存在且不重合；平动/转动刚度按原单位换算到 N/m、N·m/rad，保留 iLINK、组名、
+     行序与原始类型。连接定义只进 `ModelSpec3D.mct_tenscomp_links`（`exclude=True`，
+     不写 `.dat`/JSON），不伪造成线性 SPRING；与源文件 `*STAGE` 组合直接进入
+     errors，避免静默按 GEN 求解。
+
+     `model_spec_3d.validate_model_3d()` 复验元数据；含 TENS/COMP 的模型直接
+     `to_dat()` 显式拒绝（防止丢失单向性）。`midas_tenscomp.active_model()` 在
+     缺失 SPRING 类型时自动创建并复用材料/实常数，同时把当前活动弹簧号写入
+     全激活单阶段的 `activate`。`solver_3d._run_grillage_tenscomp()` / `solve()`
+     复用 `solve_tenscomp()` 活动集：每轮用 `example_3d_grillage.exe` 真解，最终
+     result/dat 取稳定活动集；`res.meta`/`res.stats`/diagnostics 记录迭代数、激活
+     单元、连接映射、伸长量与历史。多阶段、BEAM7、索承路由显式拒绝。
+
+     `export_formats._collect_elastic_links()` 将有效 TENS/COMP 元数据并入
+     `canonical.mct_elastic_links`，与 GEN/RIGID 按原 row 排序；
+     `write_mct_from_canonical()` 支持原类型、iLINK、6 位 R_SD、6 刚度、DR 与组名
+     精确回写，非法条目（多自由度/R_SD/非零 DR）拒写告警；ANSYS/Abaqus 文件与
+     warnings 明示不生成非线性连接。MCT 导入面板在 `to_dat()` 被拒绝时给出说明，
+     并提示 JSON 工程不保存仅内存元数据。
+
+     验证：`cases/verify_mct_tenscomp.py` 本机 **31/31** / 无内核 CI **23/23**；
+     真实 FEM 3D 基准 `EA/L=1e4 N/m`：TENS 拉 `u=0.0272727 m`（1 轮激活）、
+     压 `u=-0.3 m`（2 轮脱开），COMP 压 `-0.0272727 m`、拉 `0.3 m`；GEN 背景弹簧
+     + TENS 并联受拉 `0.01875 m`、受压脱开 `-0.05 m`，MCT 导出→回读再解一致。
+     `verify_mct_elasticlink.py` 9/9、`verify_mct_elasticlink_export.py` 37/37、
+     `cases/verify_midas_tenscomp.py` 33/33、`verify_mct_io.py` 91/91、
+     `verify_export_formats.py` 34/34、`verify_phase1_contracts.py` 29/29 保持通过。
+
+     边界：仅全局单自由度、无 R_SD/剪切位置、小位移线性静力单荷载工况与单阶段
+     全激活梁格；不含 Midas 本体逐值对拍、多自由度耦合、非线性阶段或 JSON 持久化。

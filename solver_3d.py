@@ -675,6 +675,93 @@ def _has_k0(model: Any) -> bool:
                for e in getattr(model, "elements", []))
 
 
+def _run_grillage_tenscomp(model: Any, out: Path, dat_name: str) -> dict:
+    """线性梁格 + Midas ELNK TENS/COMP：用活动集驱动 3D 内核。
+
+    每个活动集都只把当前激活的单向弹簧写成线性 SPRING，调用一次
+    ``example_3d_grillage.exe``；最终结果来自最后一轮稳定活动集，原始
+    ``.dat``/summary 均留在作业目录。多阶段、BEAM7、索承体系显式拒绝。
+    """
+    from fem_eigen_3d import solve_3d as solve_3d_raw
+    from midas_tenscomp import (TensCompSpec, normalize_tenscomp_meta,
+                                solve_tenscomp)
+    from model_spec_3d import validate_model_3d
+
+    errs, _ = validate_model_3d(model)
+    if errs:
+        raise ValueError("TENS/COMP 模型预检失败：" + "；".join(errs[:3]))
+    node_ids = {int(n.id) for n in model.nodes}
+    metas = [normalize_tenscomp_meta(m, node_ids=node_ids)
+             for m in (getattr(model, "mct_tenscomp_links", None) or [])]
+    if not metas:
+        raise ValueError("TENS/COMP 活动集入口没有连接元数据")
+    if any(str(t.kind).upper() == "BEAM7" for t in model.etypes):
+        raise ValueError(
+            "Midas ELNK TENS/COMP 活动集暂不支持 BEAM7；请改用普通 BEAM/TRUSS 梁格")
+    stages = list(getattr(model, "stages", None) or [])
+    base_ids = {int(e.id) for e in model.elements}
+    if len(stages) > 1:
+        raise ValueError(
+            "Midas ELNK TENS/COMP 活动集暂不支持多施工阶段；仅支持无 *STAGE "
+            "的线性静力或全激活单阶段梁格")
+    if stages:
+        st = stages[0]
+        if (set(int(x) for x in st.activate) != base_ids
+                or bool(getattr(st, "deactivate", None))
+                or bool(getattr(st, "added_boundaries", None))
+                or bool(getattr(st, "removed_boundaries", None))):
+            raise ValueError(
+                "Midas ELNK TENS/COMP 活动集只接受全激活单阶段梁格；"
+                "阶段增减单元/支座的二阶路径请先简化模型")
+
+    next_id = max(base_ids, default=0) + 1
+    specs: list[TensCompSpec] = []
+    for i, meta in enumerate(metas):
+        dof = int(meta["dof"])
+        specs.append(TensCompSpec(
+            id=next_id + i, node_i=int(meta["node_i"]),
+            node_j=int(meta["node_j"]), dof=dof,
+            kind=str(meta["link"]), k=float(meta["stiffness"][dof - 1])))
+    spring_types = [int(t.id) for t in model.etypes
+                    if str(t.kind).upper() == "SPRING"]
+    spring_etype = (spring_types[0] if spring_types else
+                    max((int(t.id) for t in model.etypes), default=0) + 1)
+    base_model = model.model_copy(update={"mct_tenscomp_links": []})
+    stem = Path(dat_name).stem
+
+    def _trial(active_model: Any, tag: str) -> dict:
+        raw = solve_3d_raw(active_model, out, f"{stem}__{tag}.dat",
+                           timeout=120.0)
+        node_dof: dict[int, list[float]] = {}
+        for (node, dof), val in (raw.get("final_disp") or {}).items():
+            arr = node_dof.setdefault(int(node), [0.0] * 6)
+            if 1 <= int(dof) <= 6:
+                arr[int(dof) - 1] = float(val)
+        raw["node_dof"] = node_dof
+        return raw
+
+    sol = solve_tenscomp(base_model, tuple(specs), _trial,
+                         max_iter=20, spring_etype=spring_etype)
+    raw = dict(sol["result"])
+    raw["tenscomp"] = {
+        "iterations": int(sol["iterations"]),
+        "converged": bool(sol["converged"]),
+        "active_elements": [int(x) for x in sorted(sol["active"])],
+        "links": [
+            {"element_id": int(sp.id), "link_id": meta.get("link_id"),
+             "node_i": int(sp.node_i), "node_j": int(sp.node_j),
+             "dof": int(sp.dof), "kind": sp.kind, "k": float(sp.k)}
+            for sp, meta in zip(specs, metas)
+        ],
+        "elongation": {str(k): float(v) for k, v in sol["elongation"].items()},
+        "history": list(sol["history"]),
+    }
+    # 统一适配层用最终活动集模型统计单元/自由度，尤其单向弹簧引入
+    # 转动 DOF 时与原模型（元数据不生成实体单元）的估算口径一致。
+    raw["_effective_model"] = sol["model"]
+    return raw
+
+
 def _find_report_exe() -> Path:
     from fem_eigen_3d import _find_exe_report
     return _find_exe_report()
@@ -1009,9 +1096,17 @@ def solve(
     dat_name = dat_name or f"{k}.dat"
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    tenscomp_model = bool(getattr(model, "mct_tenscomp_links", None))
 
     try:
-        raw = spec.run(model, out, dat_name)
+        if tenscomp_model:
+            if k != "grillage3d":
+                raise ValueError(
+                    f"Midas ELNK TENS/COMP 活动集目前只支持线性梁格（grillage3d），"
+                    f"当前路由为 {k}；索承/非线性体系请另立")
+            raw = _run_grillage_tenscomp(model, out, dat_name)
+        else:
+            raw = spec.run(model, out, dat_name)
     except Exception as exc:
         # 失败也留可追溯清单，避免 UI 只报一句“求解失败”而现场无记录。
         # 写清单本身不得覆盖原始求解异常。
@@ -1055,7 +1150,29 @@ def solve(
         dat_text=dat.read_text(encoding="utf-8", errors="replace"),
         dat_path=str(dat),
     )
-    spec.adapt(model, raw, res)
+    _adapt_model = raw.pop("_effective_model", model)
+    spec.adapt(_adapt_model, raw, res)
+    _tc = raw.get("tenscomp")
+    if isinstance(_tc, dict):
+        res.converged = bool(_tc.get("converged", False))
+        res.iterations = int(_tc.get("iterations") or 0)
+        res.meta["tenscomp_iterations"] = res.iterations
+        res.meta["tenscomp_active_elements"] = list(
+            _tc.get("active_elements") or [])
+        res.meta["tenscomp_links"] = list(_tc.get("links") or [])
+        res.meta["tenscomp_history"] = list(_tc.get("history") or [])
+        res.stats["tenscomp_links"] = len(_tc.get("links") or [])
+        res.stats["tenscomp_active"] = len(
+            _tc.get("active_elements") or [])
+        res.diagnostics = [
+            d for d in res.diagnostics
+            if not d.startswith("线性阶段分析：")
+        ]
+        res.diagnostics.append(
+            "Midas ELNK TENS/COMP 单向连接：Python 活动集迭代 "
+            f"{res.iterations} 轮收敛（激活 {res.stats['tenscomp_active']}/"
+            f"{res.stats['tenscomp_links']}）；每轮由 example_3d_grillage.exe "
+            "按当前 SPRING 活动集线性求解，非 Midas 本体逐值对拍。")
     # σl2(x) 沿程分布（opt-in 设计辅助）：只消费已解析的
     # stage_prestress_loss（同批 LF/DSL2D/DSL2PEAK/BRANCH）与模型 L，
     # 不重算损失、不接 σpe/Pe；默认 False 时完全不碰、不写 diagnostics。

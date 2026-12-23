@@ -372,9 +372,18 @@ def _interop_block(doc: ModelDoc) -> None:
                 st.caption(f"· {w}")
 
     _c1, _c2 = c2.columns(2)
-    _c1.download_button("写出 FEM-Eigen .dat", data=imp.model.to_dat().encode("utf-8"),
-                        file_name=f"{up.name.rsplit('.', 1)[0]}.dat",
-                        mime="text/plain", key="mi_dl_dat")
+    try:
+        _imp_dat = imp.model.to_dat().encode("utf-8")
+    except Exception as _dat_err:                 # noqa: BLE001
+        _c1.caption(f"暂不能直接下载线性 .dat：{_dat_err}")
+    else:
+        _c1.download_button(
+            "写出 FEM-Eigen .dat", data=_imp_dat,
+            file_name=f"{up.name.rsplit('.', 1)[0]}.dat",
+            mime="text/plain", key="mi_dl_dat")
+    if getattr(imp.model, "mct_tenscomp_links", None):
+        _c1.caption("含 Midas TENS/COMP 单向连接：请用下方活动集试算或回写 MCT；"
+                    "工程 JSON 不保存仅内存连接元数据。")
     try:
         from imported_project import ImportedProject
         _ip = ImportedProject.from_model(

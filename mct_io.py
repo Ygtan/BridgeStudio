@@ -41,8 +41,9 @@
     刚接   *RIGIDLINK ↔ *CE 主从刚体约束（含 θ×r 力臂；导入保留仅内存
            来源元数据，导出校验 CE/坐标仍一致后回写 *RIGIDLINK）
     释放   *FRAME-RLS → *RELEASE（局部 N/VY/VZ/T/MY/MZ 全释放）
-    弹性   *ELASTICLINK GEN/RIGID ↔ SPRING / 等自由度 *CE（导入保留仅内存来源，
-           导出校验后按原类型/R_SD/组名/iLINK 回写；单位分平动/转动）
+    弹性   *ELASTICLINK GEN/RIGID ↔ SPRING / 等自由度 *CE；TENS/COMP 单向连接
+           仅保留内存元数据并由 solver_3d 活动集迭代（导入保留来源，导出校验后
+           按原类型/R_SD/组名/iLINK 回写；单位分平动/转动）
     弹簧   *SPRING LINEAR → *BOUNDARY K= 接地弹性支承（分平动/转动单位）
     刚域   *OFFSET ↔ 偏移端节点 + 刚体 *CE（导入保留仅内存来源，导出校验一致后
            还原原始节点/端点并回写 *OFFSET）
@@ -52,8 +53,9 @@
            等不可表达语义显式进入 losses）
     阶段写 多阶段线性非时变子集 → *GROUP/*BNDR-GROUP/*LOAD-GROUP/*STLDCASE/*STAGE
            （每阶段增量荷载组、AELEM/DELEM、ABNDR/DBNDR；不支持的特征回退静态汇总）
-    回写   MASS → *NODALMASS；来源标记的 ELNK GEN/RIGID 按原行回写 *ELASTICLINK，
-           其余普通 SPRING 汇总为 GEN（离散单元不进 *ELEMENT；任意 CE 显式 warning）
+    回写   MASS → *NODALMASS；来源标记的 ELNK GEN/RIGID/TENS/COMP 按原行回写
+           *ELASTICLINK，其余普通 SPRING 汇总为 GEN（离散单元不进 *ELEMENT；
+           任意 CE 显式 warning）
     梁载   *BEAMLOAD UNILOAD ↔ ElemLoad3D / Stage3D.elem_loads
            （保留原生上下文以扣固端力；静态导出汇总为 *BEAMLOAD）
     钢束   *TDN-PROPERTY/*TDN-PROFILE（STRAIGHT、3D、共线 SPLINE）→ TendonDef；
@@ -1496,7 +1498,7 @@ def write_mct_from_canonical(canonical: dict[str, Any],
             warns.append(f"*ELASTICLINK 精确条目 #{idx} 格式非法，未导出：{lk!r}")
             continue
         if (ni == nj or ni not in node_ids or nj not in node_ids
-                or kind not in ("GEN", "RIGID")
+                or kind not in ("GEN", "RIGID", "TENS", "COMP")
                 or len(rigid) != 6 or len(stiffness) != 6
                 or any(not math.isfinite(v) or v < 0.0 for v in stiffness)
                 or any(not math.isfinite(v) for v in (dry, drz))
@@ -1507,6 +1509,14 @@ def write_mct_from_canonical(canonical: dict[str, Any],
         if kind == "RIGID" and (not all(rigid) or any(v > 1e-12 for v in stiffness)):
             warns.append(f"*ELASTICLINK 精确条目 #{idx} RIGID 却非全刚零刚度，未导出")
             continue
+        if kind in ("TENS", "COMP"):
+            active = [i for i, v in enumerate(stiffness) if v > 1e-12]
+            if (any(rigid) or len(active) != 1
+                    or abs(dry) > 1e-12 or abs(drz) > 1e-12):
+                warns.append(
+                    f"*ELASTICLINK 精确条目 #{idx} {kind} 必须单自由度、"
+                    "无 R_SD 刚性且 DR=0，未导出")
+                continue
         exact_link_rows.append({
             "link_id": link_id, "node_i": ni, "node_j": nj, "link": kind,
             "rigid": rigid, "stiffness": stiffness,
@@ -1555,10 +1565,10 @@ def write_mct_from_canonical(canonical: dict[str, Any],
                 lid = next_link_id
                 next_link_id += 1
             used_link_ids.add(lid)
-            if row["link"] == "GEN":
+            if row["link"] in ("GEN", "TENS", "COMP"):
                 rigid_txt = ", ".join(
                     "YES" if r else "NO" for r in row["rigid"])
-                A(f"{lid}, {row['node_i']}, {row['node_j']}, GEN, 0, "
+                A(f"{lid}, {row['node_i']}, {row['node_j']}, {row['link']}, 0, "
                   f"{rigid_txt}, "
                   + ", ".join(_num(v) for v in row["stiffness"])
                   + f", NO, {_num(row['dry'])}, {_num(row['drz'])}, {row['group']}")
@@ -1574,6 +1584,11 @@ def write_mct_from_canonical(canonical: dict[str, Any],
               + ", ".join(_num(v) for v in vals) + ", NO, 0, 0, ")
             used_link_ids.add(next_link_id)
             next_link_id += 1
+        tc_n = sum(1 for r in exact_link_rows if r["link"] in ("TENS", "COMP"))
+        if tc_n:
+            warns.append(
+                f"{tc_n} 条 Midas *ELASTICLINK TENS/COMP 单向连接已写入 MCT；"
+                "ANSYS/Abaqus 当前不生成这些非线性连接")
 
     mass_by_node: dict[int, list[float]] = {}
     mass_keys = ("mX", "mY", "mZ", "rmX", "rmY", "rmZ")
@@ -1831,6 +1846,7 @@ class MctImport:
             "stage_loads": sum(len(s.loads) for s in m.stages),
             "stage_elem_loads": sum(len(s.elem_loads) for s in m.stages),
             "tendons": len(m.tendons),
+            "tenscomp_links": len(getattr(m, "mct_tenscomp_links", []) or []),
             "stage_prestress": sum(len(s.prestress) for s in m.stages),
             "unit": list(self.unit),
             "kinds": m.stats().get("kinds", {}),
@@ -2843,8 +2859,9 @@ def _parse_elasticlinks(
     *,
     next_elem_id: int = 1,
     next_ce_id: int = 1,
-) -> tuple[Any, list[str], list[str]]:
-    """``*ELASTICLINK`` GEN/RIGID → FEM 3D ``SPRING`` / 等自由度 ``*CE``。
+    has_stage: bool = False,
+) -> tuple[Any, tuple[dict[str, Any], ...], list[str], list[str]]:
+    """``*ELASTICLINK`` GEN/RIGID → SPRING/CE；TENS/COMP → 活动集元数据。
 
     同时兼容 Midas 真实导出带 ``iLINK`` 前缀的格式与旧文档省略 ``iLINK`` 的
     格式。真实 GEN 行::
@@ -2853,15 +2870,19 @@ def _parse_elasticlinks(
 
     平动刚度按 ``force/length``、转动刚度按 ``force×length`` 换算到 N/m、
     N·m/rad。GEN 的 ``R_SD*=YES`` 按等自由度 CE，非零刚度按 SPRING；RIGID
-    六自由度全部 CE。TENS/COMP 只受拉/受压非线性、非零连接角、``bSHEAR=YES``
-    或未声明 bSHEAR 的非零剪切位置均显式拒绝，不静默退化。
+    GEN 六自由度按 R_SD 生成等自由度 CE；RIGID 六自由度全部 CE。
+    TENS/COMP 仅接受单自由度正刚度、无刚性、全局轴向且无剪切位置，保留为
+    Python-only 元数据并交由 ``solver_3d.solve()`` 活动集求解；与 ``*STAGE``
+    组合、非零连接角、``bSHEAR=YES`` 或非法数值均显式拒绝，不静默退化。
     """
     from types import SimpleNamespace
     from midas_link_transfer import LinkTransfer, elastic_link_to_fem
+    from midas_tenscomp import normalize_tenscomp_meta
 
     node_ids = {int(n.id) for n in nodes}
     springs: list[Any] = []
     ces: list[Any] = []
+    tenscomp: list[dict[str, Any]] = []
     skipped: list[str] = []
     notes: list[str] = []
     errors: list[str] = []
@@ -2921,12 +2942,8 @@ def _parse_elasticlinks(
                     raise ValueError(
                         f"{label} ANGLE={angle:g} 非零，FEM SPRING/CE 只支持"
                         "全局自由度，拒绝静默忽略连接角")
-                if kind in ("TENS", "COMP"):
-                    raise ValueError(
-                        f"{label} LINK={kind} 是只受拉/受压非线性连接，"
-                        "线性 SPRING/CE 不能等价表达，拒绝静默转换")
 
-                if kind == "GEN":
+                if kind in ("GEN", "TENS", "COMP"):
                     has_rigid_flags = (
                         len(tail) >= 14
                         and all(_is_bool_token(t) for t in tail[:6]))
@@ -3001,6 +3018,19 @@ def _parse_elasticlinks(
                 ]
                 dry = float(dr_vals[0]) if dr_vals else 0.0
                 drz = float(dr_vals[1]) if len(dr_vals) > 1 else 0.0
+                if kind in ("TENS", "COMP"):
+                    if has_stage:
+                        raise ValueError(
+                            f"{label} TENS/COMP 单向连接与 *STAGE 暂不支持组合")
+                    tc = normalize_tenscomp_meta({
+                        "row": n_records, "link_id": link_id,
+                        "node_i": ni, "node_j": nj, "link": kind,
+                        "angle": 0.0, "rigid": rigid_flags,
+                        "stiffness": stiffness_si, "bSHEAR": False,
+                        "dry": dry, "drz": drz, "group": group,
+                    })
+                    tenscomp.append(tc)
+                    continue
                 src = {
                     "kind": "mct_elasticlink", "row": n_records,
                     "link_id": link_id, "node_i": ni, "node_j": nj,
@@ -3023,14 +3053,20 @@ def _parse_elasticlinks(
                 errors.append(msg if msg.startswith("*ELASTICLINK") else f"{label}: {msg}")
 
     if springs or ces:
+        converted = max(0, n_records - len(tenscomp))
         notes.append(
-            f"*ELASTICLINK：{n_records} 条定义已转换为 {len(springs)} 个 SPRING"
+            f"*ELASTICLINK：{converted} 条 GEN/RIGID 定义已转换为 {len(springs)} 个 SPRING"
             f" 与 {len(ces)} 条 *CE（GEN/RIGID；平动/转动单位分开换算）。")
+    if tenscomp:
+        notes.append(
+            f"*ELASTICLINK：{len(tenscomp)} 条 TENS/COMP 单向连接已保留为"
+            "内存元数据；线性梁格求解将走活动集迭代，MCT 导出可无损回写。")
     if skipped:
         notes.append(
             f"*ELASTICLINK：{len(skipped)} 个未设刚度/刚性的自由度按自由处理"
             f"（{skipped[0]}{'…' if len(skipped) > 1 else ''}）。")
-    return LinkTransfer(tuple(springs), tuple(ces), tuple(skipped)), notes, errors
+    return (LinkTransfer(tuple(springs), tuple(ces), tuple(skipped)),
+            tuple(tenscomp), notes, errors)
 
 
 def _parse_springs(
@@ -5579,10 +5615,10 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
     prior_ce = max(
         [int(c.id) for c in rl_transfer.constraints]
         + [int(c.id) for c in offset_transfer.constraints], default=0)
-    el_transfer, notes_el, e_el = _parse_elasticlinks(
+    el_transfer, tenscomp_links, notes_el, e_el = _parse_elasticlinks(
         secs, nodes, els, ets, force_to_n, len_to_m,
         next_elem_id=max((int(e.id) for e in els), default=0) + 1,
-        next_ce_id=prior_ce + 1)
+        next_ce_id=prior_ce + 1, has_stage=has_stage)
     reals, w_apply = _apply_g(reals, ets, mats, poisson)
     reals, els, w_alpha = _apply_thermal_alpha(
         reals, els, ets, thermal_alpha)
@@ -5646,6 +5682,7 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 nodes=nodes, materials=mats, reals=reals, etypes=ets,
                 elements=els, boundaries=bounds, releases=releases, loads=loads,
                 elem_loads=elem_loads,
+                mct_tenscomp_links=list(tenscomp_links),
                 gravity=self_grav if self_grav is not None else (0.0, 0.0, 0.0))
             from midas_link_transfer import combine
             tr_all = combine(rl_transfer, offset_transfer, el_transfer)
@@ -5861,8 +5898,13 @@ def main(argv: list[str] | None = None) -> int:
         if not imp.ok:
             return 1
         if len(argv) >= 3:
+            try:
+                dat_text = imp.model.to_dat()
+            except ValueError as exc:
+                print(f"不能写出线性 .dat：{exc}")
+                return 1
             Path(argv[2]).parent.mkdir(parents=True, exist_ok=True)
-            Path(argv[2]).write_text(imp.model.to_dat(), encoding="utf-8")
+            Path(argv[2]).write_text(dat_text, encoding="utf-8")
             print(f"已写出 {argv[2]}")
         return 0
 

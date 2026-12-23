@@ -191,6 +191,11 @@ def main() -> int:
          and "verify_mct_elasticlink_export.py" in text
          and "37/37" in text and "34/34" in text
          and "*ELASTICLINK" in text),
+        ("G02 MCT *ELASTICLINK TENS/COMP 活动集与导出回写",
+         "第 115 批" in text and "mct_tenscomp_links" in text
+         and "verify_mct_tenscomp.py" in text
+         and "31/31" in text and "23/23" in text
+         and "TENS/COMP" in text),
         ("§7.7 等价子集判定法（判据是方程组是否相同，不是有没有不支持段）",
          "等价子集" in text and "两侧都省略" in text
          and "1 个模型（`frame_a`）扩到 3 个" in text),
