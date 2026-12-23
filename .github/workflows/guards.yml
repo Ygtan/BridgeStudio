@@ -455,6 +455,9 @@ jobs:
       - name: 3D CLI 异常处理守卫（main try/catch / 失败清单 / 真实 exe 快速失败）
         run: python cases/verify_3d_cli_errors.py
 
+      - name: 输入守卫、求解诊断与校核状态语义守卫（离线锚点 + 有内核时真跑反例）
+        run: python cases/verify_input_guards.py
+
       - name: 阶段 1 契约守卫（工程模式 v2 / 结果模式 / 运行清单回验）
         run: python verify_phase1_contracts.py
 

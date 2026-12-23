@@ -798,6 +798,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
     st.caption(
         "二维施工正装（`example_stage.exe`）→ 成桥态累计内力 + 车道活载影响线"
         "包络（`example_influence.exe`）→ 基本/频遇/准永久三种组合。"
+        "下表为**分量包络上界**：各分量最不利值不保证来自同一车辆位置，"
+        "不是并发设计值；需要同一加载位置的并发内力请用下方命名作用组合面板。"
     )
     if not (doc.params.get("staged") or doc.params.get("lane")):
         st.info("当前模型未开「逐跨施工」或「车道活载」，组合只有恒载项。可在②中勾选。")
@@ -1322,6 +1324,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 _ncell = "—" if _n is None else f"{_n[1]/1e3:,.0f}"
                 _rows.append([_c.spec.name, _c.spec.expr, _mycell, _ncell,
                               "含活载" if _c.has_live else "仅恒载"])
+            st.caption("分量包络上界（非同一车辆位置的并发设计值）")
             st.markdown(
                 "| 组合 | 表达式 | 控制弯矩 My (kN·m) | 控制轴力 N (kN) | 活载 |\n"
                 "|---|---|---|---|---|\n"

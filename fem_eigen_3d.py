@@ -133,6 +133,7 @@ def parse_summary(path: Path) -> dict:
     final_disp: dict = {}
     live_beam: dict = {}
     lane_impact: dict = {}
+    solver_info: dict = {}
     stage_cables: dict = {}
     stage_prestress: dict = {}
     stage_prestress_loss: dict = {}   # LOSSREF 路径的分项损失明细
@@ -144,6 +145,7 @@ def parse_summary(path: Path) -> dict:
     # 新段必须登记在这里：不登记的段头会留在上一个 section 里，buckling
     # 的 REF/L 行会被当成 modal 段的行收进去，污染旧段。
     sections = (
+        "solver info",
         "stage displacement envelope",
         "beam force envelope",
         "final stage beam force",
@@ -201,7 +203,16 @@ def parse_summary(path: Path) -> dict:
             elif hit == "stage prestress state":
                 stage_prestress_state_lines = []
             continue
-        if section == "stage displacement envelope":
+        if section == "solver info":
+            if line.startswith("fallback_reason="):
+                solver_info["fallback_reason"] = line.split("=", 1)[1].strip()
+            else:
+                for key, raw in re_kv.findall(line):
+                    try:
+                        solver_info[key] = float(raw)
+                    except ValueError:
+                        solver_info[key] = raw
+        elif section == "stage displacement envelope":
             m = re_disp.match(line)
             if m:
                 disp[(int(m.group(1)), int(m.group(2)))] = (
@@ -282,6 +293,7 @@ def parse_summary(path: Path) -> dict:
     return {"disp": disp, "beam": beam, "live": live,
             "final_beam": final_beam, "final_disp": final_disp,
             "live_beam": live_beam, "lane_impact": lane_impact,
+            "solver_info": solver_info,
             "stage_cables": stage_cables,
             "stage_prestress": stage_prestress,
             "stage_prestress_loss": stage_prestress_loss,

@@ -216,7 +216,12 @@ class DispCombo:
 
 
 def beam_combinations(res: Any) -> list[BeamCombo]:
-    """按 (单元, 端) 逐截面组合。内核没有成桥态内力时返回空表。"""
+    """按 (单元, 端) 逐截面组合**分量包络上界**。内核没有成桥态内力时返回空表。
+
+    各分量分别取车道加载位置的最不利极值，不保证 N/My/Vz 来自同一车辆位置；
+    结果是保守包络上界，不是并发设计状态。需要同一加载位置的并发效应请走
+    `action_combinations_2d/3d.py` 的完整状态链。
+    """
     final = getattr(res, "final_beam", None) or {}
     live = getattr(res, "live_beam", None) or {}
     if not final:

@@ -134,6 +134,15 @@ def _adapt_grillage(model: Any, raw: dict, res: SolveResult) -> None:
             "impact_mu": float(impact.get("impact_mu") or 0.0),
             "impact_factor": float(impact.get("impact_factor") or 1.0),
         }
+    # 内核实际后端 / 回退原因 / 相对残差从结果摘要读入，不猜测。
+    si = dict(raw.get("solver_info") or {})
+    if si:
+        res.meta["solver_backend"] = si.get("backend", "")
+        res.meta["solver_fallback"] = bool(si.get("fallback", 0))
+        res.meta["solver_residual"] = si.get("residual")
+        res.meta["solver_solves"] = si.get("solves")
+        if si.get("fallback_reason"):
+            res.meta["solver_fallback_reason"] = si["fallback_reason"]
     st = model.stats() if hasattr(model, "stats") else {}
     res.stats = {**st, "dofs": _dofs(model)}
     res.converged = True                       # 线性求解，无迭代
@@ -142,6 +151,18 @@ def _adapt_grillage(model: Any, raw: dict, res: SolveResult) -> None:
     res.diagnostics.append(
         "线性阶段分析：不考虑几何非线性、索垂度与只受拉。"
         "本内核输出阶段位移/内力包络与活载包络。")
+    if si:
+        _fb = ("；实际回退原因：" + str(si["fallback_reason"])) if si.get("fallback_reason") else ""
+        res.diagnostics.append(
+            f"求解器实际后端 {si.get('backend', '未记录')}、回退 "
+            f"{'是' if si.get('fallback') else '否'}、最大相对残差 "
+            f"{si.get('residual')}、回代次数 {si.get('solves')}{_fb}。")
+    if any(str(getattr(e, "type", "")).upper() == "CABLE"
+           for e in getattr(model, "elements", []) or []):
+        res.diagnostics.append(
+            "本模型含 CABLE 单元：三维线性求解按可压桁架计算（不读无应力索长 L0，"
+            "无垂度、无只受拉退出），与 Midas 只受拉索不等价；"
+            "需要索的物理行为请走非线性成桥/稳定链。")
     res.diagnostics.append(
         "模态取成桥态构型（各阶段 activate/deactivate 后的单元）+ 线弹性刚度"
         "的一致质量矩阵，求前 8 阶 Kφ=λMφ；与汽车冲击系数的 f1_vertical "
@@ -1087,7 +1108,7 @@ def solve(
 
         res = solve(model)                    # 内核由模型自述决定
         res.metrics()                         # 指标卡
-        [c for c in res.checks(model) if not c.passed]   # 不通过的校核
+        [c for c in res.checks(model) if c.status in ("fail", "warning")]  # 不通过的校核
         res.tables(model)["cable_table"]      # 明细表
     """
     k = kind or detect_kind(model)
@@ -1309,5 +1330,5 @@ if __name__ == "__main__":
     for mt in r.metrics(m):
         print(f"  {mt.label}: {mt.value} {mt.unit}  {mt.hint}")
     for c in r.checks(m):
-        print(f"  {'OK ' if c.passed else 'NG '} {c.name}: {c.detail}")
+        print(f"  {c.label:>2}  {c.name}: {c.detail}")
     print("  表:", list(r.tables(m)))

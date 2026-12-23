@@ -7904,3 +7904,39 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       `verify_optin_reachability` 155/155、`verify_stability_ansys` 28/28、
       `verify_stability_3d` 30/30、`verify_completion_stability_3d` 100/100、
       `verify_b_class_spec` 235/235、`verify_stage_tension_3d` 177/177。
+196. **【第三方审核建议落地：2D/3D 输入守卫、求解诊断与校核状态语义（2026-12-23）】**
+
+    按外部 AI 审核与本轮复核结论，只落地**正确性守卫与报告口径**，不改默认
+    数值路径、不发默认并发组合、不动黄金值：
+
+    - **2D 输入身份守卫**：`fem_2d.cpp::readModel2D` 的 `*NODE` 拒绝重复编号与
+      非有限坐标，`*EN` 与旧式 `*ELEMENT` 拒绝重复单元编号，行为与 3D 对齐
+      （此前重复节点后写覆盖坐标、重复单元叠加刚度且退出码 0）。
+    - **宏展开上限与错误提升**：2D `fem_2d.hpp::expandLines` 增加 `*DO`
+      展开次数上限 100000 / 展开行数上限 200000；3D `fem_3d.hpp` 的 `*DO`
+      语法错误、多余/缺失 `*ENDDO`、非法循环体改为抛错，并加同样上限，
+      不再只写 stderr 警告后继续。
+    - **残差与后端诊断**：`solveRelativeResidual3D` / `linearResidual3D`
+      统一一次求解与 `Factorization3D`（含 `solveMulti`）的残差判据；
+      非线性 Newton 的试探切线由外层平衡残差收敛判定，构造时显式
+      `enforceResidual=false`，避免把病态试探步误判为硬错误。
+      `SolveDiagnostics3D` 记录实际后端/回退原因/最大相对残差/回代次数，
+      `example_3d_grillage.cpp` 写入 `<stem>_summary.txt` 的 `solver info`
+      段，`fem_eigen_3d.parse_summary` 解析进 `solver_info`、
+      `solver_3d.solve` 并入 `res.meta` 与报告诊断。
+    - **校核状态与报告口径**：`run_nl.py` / `verify_app.py` / `solver_3d.py`
+      改用 `Check.status` 统计（`info` 含 `ok=False` 的「没做」不混入通过数，
+      保留 `Check.passed` 兼容既有守卫）；主界面旧组合表与 `combination.py`
+      文档明确标注「分量包络上界（非同一车辆位置的并发设计值）」；
+      3D 线性含 CABLE 时诊断写明「按可压桁架计算」。
+    - **测试与基线**：FEM-Eigen 新增 `test_input_guard_2d.cpp`（CTest
+      `input_identity_and_macro_guard_2d`）并扩展 3D 守卫测试，CTest **57/57**；
+      `tests/benchmark/beam_arch/compare_beam_arch.py` 的 BUILDERS 过时计数
+      12 格/6 kind 更新为 13 格/7 kind（beam7 建造器）；`verify_temp_profile.result`
+      基线按第 73fe292 次温度剖面形心轴口径重冻结（相对差 9.81e-6，
+      与本轮输入守卫无关）。BridgeStudio 新增 `cases/verify_input_guards.py`
+      **28/28**（离线源码/解析锚点 + 真实 exe 故障注入）并加入 CI。
+    - **仍不做**：默认打开并发状态影响线、默认组合/应力/承载力改走并发状态、
+      自然语言推断字段强制确认页、γ_G 有利分支、MCT 工程 JSON 持久化
+      与图形建模——这些会改变默认设计口径或自动工作流，须单独放行与重冻结。
+

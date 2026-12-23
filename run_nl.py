@@ -103,14 +103,18 @@ def run_one(path: Path) -> dict:
     html = write_html(rep, out_dir / "report.html")
 
     checks = res.checks(m)
-    errors = [c for c in checks if not c.passed and c.level == "error"]
-    warns = [c for c in checks if not c.passed and c.level == "warn"]
-    n_ok = len(checks) - len(errors) - len(warns)
+    # info（含 ok=False 的"没做"条目）不构成判定，既不能算通过也不能算失败。
+    errors = [c for c in checks if c.status == "fail"]
+    warns = [c for c in checks if c.status == "warning"]
+    infos = [c for c in checks if c.status == "info"]
+    n_ok = sum(c.status == "pass" for c in checks)
     parts = [f"校核：{n_ok}/{len(checks)} 通过"]
     if errors:
         parts.append(f"{len(errors)} 项不合格：" + "、".join(c.name for c in errors))
     if warns:
         parts.append(f"{len(warns)} 项提示：" + "、".join(c.name for c in warns))
+    if infos:
+        parts.append(f"{len(infos)} 项仅说明/未验")
     print("；".join(parts))
 
     result: dict = {"name": name, "ok": res.converged and not errors, "html": html}

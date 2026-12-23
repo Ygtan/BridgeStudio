@@ -291,7 +291,7 @@ def main() -> int:
             check("竖向弯矩 My 非零", bool(_mb) and _mb[1] > 1e6,
                   f"{_mb[1] / 1e3:.1f} kN·m（单元 {_mb[0]}）" if _mb else "—")
             _bad = [c.name for c in _r.checks(at.session_state["doc"].model)
-                    if not c.passed]
+                    if c.status in ("fail", "warning")]
             check("工程校核全通过", not _bad, "、".join(_bad))
             check("明细表含梁内力包络", "beam_envelope" in _r.tables(
                 at.session_state["doc"].model))
@@ -485,7 +485,7 @@ def main() -> int:
             check("索承担桥面恒载 > 50%", _md.get("deck_share_pct", 0) > 50.0,
                   f"{_md.get('deck_share_pct'):.1f}%")
             _bad = [c.name for c in _r.checks(at.session_state["doc"].model)
-                    if not c.passed]
+                    if c.status in ("fail", "warning")]
             check("工程校核全通过", not _bad, "、".join(_bad))
             _deck_ids = deck_node_ids(at.session_state["doc"].model)
             _cam = [n for n in _r.camber if n in _deck_ids]
@@ -591,7 +591,7 @@ def main() -> int:
             check("收敛", bool(_r.converged),
                   f"{_r.iterations} 轮 / {_r.elapsed_ms:.0f} ms")
             _bad = [c.name for c in _r.checks(at.session_state["doc"].model)
-                    if not c.passed]
+                    if c.status in ("fail", "warning")]
             check("悬索桥校核全通过", not _bad, "、".join(_bad))
 
             # 两种桥型的导出按钮必须各是各的、各写各的目录。
