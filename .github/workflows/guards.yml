@@ -74,8 +74,8 @@ jobs:
       - name: 2/9 归档只读回归（报告判定 + 产物完整性，秒级）
         run: python cases/run_all.py check
 
-      - name: 3/9 归档字节指纹（严格，防归档被静默改写）
-        run: python cases/run_all.py check --strict-hash
+      - name: 3/9 归档字节指纹与源码新鲜度（严格，STALE 阻断）
+        run: python cases/run_all.py check --strict-hash --require-fresh-source
 
       - name: 4/9 独立闭式解锚点（纯标准库，直打 ANSYS CSV）
         run: python cases/verify_analytic_anchors.py
@@ -474,5 +474,15 @@ jobs:
           python cases/merge_calcbook.py --all
           git diff --exit-code -- 'cases/**/*_calcbook.html'
 
-      - name: 源码陈旧检测（STALE 仅报告，不阻断；--compare 退出码恒 0）
+      - name: 源码陈旧明细（阻断已由上一步 --require-fresh-source 执行）
         run: python cases/source_fingerprint.py --compare
+
+      - name: 独立包同步守卫（仅本地存在 BridgeStudio-App 时执行）
+        run: |
+          APP_DIR="${BRIDGESTUDIO_APP_DIR:-$GITHUB_WORKSPACE/../BridgeStudio-App/app}"
+          if [ -d "$APP_DIR" ]; then
+            python cases/sync_independent_pkg.py --check --app-dir "$APP_DIR"
+            python cases/verify_independent_pkg_sync.py
+          else
+            echo "独立包目录不存在（云端 CI 无发货包），跳过本地同步检查"
+          fi

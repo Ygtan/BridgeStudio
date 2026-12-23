@@ -7867,3 +7867,40 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
 
      边界：仅全局单自由度、无 R_SD/剪切位置、小位移线性静力单荷载工况与单阶段
      全激活梁格；不含 Midas 本体逐值对拍、多自由度耦合、非线性阶段或 JSON 持久化。
+195. **【审核收口：源码指纹重冻结 / 独立包同步 / CI 阻断 / 温度剖面形心轴说明（2026-12-23）】**
+
+    对 12/16→12/23 两仓约 80 次提交做只读审核后，按放行范围完成 6 项收口：
+
+    - **指纹与归档**：12/16 起的大批功能开发未重冻结源码基线，归档 45/45 逐字节
+      指纹虽全绿但源码状态为 STALE（93 变更 / 73 新增）。在现内核上跑
+      `cases/recompute.py --case all`：前 **27/43** 算例（CB01~CB3D23）数值逐项
+      复算 PASS；第 28 个起触发单轮批量删除安全阈值（50 次）中断，未重试等价
+      批量删除。归档经 `run_all.py check --strict-hash` 确认 **45/45 + 字节指纹 Y**
+      完整恢复、未受污染；随后 `source_fingerprint.py --freeze` 重冻结 **527 文件**，
+      `run_all.py check --strict-hash --require-fresh-source` **45/45 FRESH**，
+      `merge_calcbook.py --all` **46/46**（归档 HTML 零差异）。剩余算例由各专项守卫
+      覆盖，不宣称全量 recompute 跑完。
+    - **CI 防回归**：`.github/workflows/guards.yml` 第 3/9 步启用
+      `--require-fresh-source`（STALE 由仅报告升为阻断）；末尾新增条件化独立包同步
+      守卫（仅存在 `BridgeStudio-App/app` 时执行，云端 CI 自动跳过）。
+    - **独立包同步**：先用 `git hash-object` 证明 App 中 97 个 `.py` 的 blob 全部来自
+      BridgeStudio 历史提交、无私有改动（12/14 旧快照），再执行
+      `cases/sync_independent_pkg.py`：`--check` **127/127**（前端 115/115 + 求解器
+      12/12），`cases/verify_independent_pkg_sync.py` **39/39**。
+    - **温度剖面形心轴**：`temperature_profile.hpp::integrateTempProfile` 的弯矩参考轴
+      为 `*TEMP_SECTION` 宽度剖面形心 `yc=H/2−zc`（无剖面时退化为等效矩形、形心即
+      几何中心 `H/2`，与旧 400 中点积分等价）。`test_2d.cpp` 补非对称宽度剖面闭式
+      锚点 + 「不等于绕 H/2」反例（**221/221**），`使用说明.md` §3.5 与 FEM
+      `CHANGELOG.md` 同步写明。
+    - **C++ 小修**：`example_3d_grillage.cpp` 补 `#include <stdexcept>`；
+      `tests/check_grillage_cli_error.cmake` 改用 `${WORKDIR}/grillage_cli_error`
+      独立子目录避免并行 ctest 争用固定文件名（CTest 通过）。
+    - **未跟踪产物**：FEM-Eigen 两处运行残留（`combo_case_summary.txt`、
+      `uc01_cantilever_z.report.txt`）与 `reference/` 正式冻结证据重复或无关，已清理
+      并在 `.gitignore` 精确忽略，不碰其他 benchmark 的 `*.report.txt` 归档惯例。
+    - **守卫复核**：`verify_capability_matrix` 467/467、`verify_3d_cli_errors` 20/20、
+      `verify_temperature_gradient` 54/54、`verify_app` 126/126、`verify_mct_io` 91/91、
+      `verify_load_combination` 24/24、`verify_staged_action_combinations` 70/70、
+      `verify_optin_reachability` 155/155、`verify_stability_ansys` 28/28、
+      `verify_stability_3d` 30/30、`verify_completion_stability_3d` 100/100、
+      `verify_b_class_spec` 235/235、`verify_stage_tension_3d` 177/177。
