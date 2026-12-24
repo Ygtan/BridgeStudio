@@ -170,6 +170,43 @@ padding-top:12px;color:var(--mut);font-size:12.5px}
 """
 
 
+def action_cover_html(text: str) -> str:
+    """封面作用清单与并发组合口径：从统一目录生成，并读取报告实际组合行。"""
+    import sys as _sys
+    root = str(HERE.parent)
+    if root not in _sys.path:
+        _sys.path.insert(0, root)
+    from default_action_scope import ACTION_CATALOG, ACTION_ORDER, UNSUPPORTED_REASON
+
+    e = html.escape
+    combo_lines = [ln.strip() for ln in text.splitlines()
+                   if ("基本组合" in ln or "频遇组合" in ln or "准永久组合" in ln)
+                   and ("1.2" in ln or "1.4" in ln or "0.7" in ln or "0.4" in ln)]
+    combo_info = ("；".join(e(ln[:160]) for ln in combo_lines[:4])
+                  if combo_lines else "原报告未列出系数化组合行，以原报告为准。")
+    rows = []
+    for key in ACTION_ORDER:
+        meta = ACTION_CATALOG[key]
+        if key in ("F", "E"):
+            status, note = "未验（not_supported）", UNSUPPORTED_REASON[key]
+        elif key in ("G", "Q"):
+            status, note = "默认计入（分量包络上界）", meta["basis"]
+        else:
+            status, note = "未计入（not_defined）", "原冻结报告未提交该作用的完整状态组合。"
+        rows.append(f"<tr><td>{e(key)}</td><td>{e(meta['name'])}</td>"
+                    f"<td>{e(status)}</td><td>{e(note)}</td></tr>")
+    return (
+        "<h2>封面作用清单与并发组合口径</h2>"
+        "<p>设计作用清单：默认归档报告计入永久作用 G 与汽车荷载 Q（分量包络上界，"
+        "不保证六分量极值来自同一加载位置）；温度 T、支座沉降 S、风荷载 W、"
+        "疲劳 F、地震 E 均列入未验清单，不得视为通过。完整状态并发组合与"
+        "T/S/W 扩展作用组合见实时计算书（<code>export_html.write_2d_html</code>）</p>"
+        f'<div class="note">原报告实际组合行：{combo_info}</div>'
+        "<table><thead><tr><th>作用</th><th>名称</th><th>状态</th><th>依据 / 说明</th></tr></thead>"
+        "<tbody>" + "".join(rows) + "</tbody></table>"
+    )
+
+
 def render(case_dir: str, report_name: str, row: dict, text: str) -> str:
     tier = case_tier(case_dir)
     label, meaning, color = TIER_INFO[tier]
@@ -198,6 +235,7 @@ def render(case_dir: str, report_name: str, row: dict, text: str) -> str:
 <h1>{title} <span class="badge" style="background:{color}">{label}</span></h1>
 <p class="note">本计算书由冻结的校核报告合流生成（文档转换 + 口径标注）；数值不重算。
 每章均标注档位，请勿把低档 PASS 读成高档结论。</p>
+{action_cover}
 
 <h2>一、档位口径 <span class="badge" style="background:{color}">{tier}</span></h2>
 <p>{meaning}</p>
@@ -252,6 +290,7 @@ def render(case_dir: str, report_name: str, row: dict, text: str) -> str:
         n_fem=e(row.get("n_fem", "")), n_ansys=e(row.get("n_ansys", "")),
         n_evidence=e(row.get("n_evidence", "")),
         checks_html=checks_html, sections_html=sections_html, raw=e(text),
+        action_cover=action_cover_html(text),
     )
 
 

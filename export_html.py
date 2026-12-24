@@ -97,6 +97,90 @@ def write_calculation_html(res, model, out_path: str | Path, *,
     return write_html(rep, out)
 
 
+def _concurrent_combo_html(res: Any) -> str:
+    """并发设计组合章：与旧「分量包络上界」表同页对照，不替换旧表。"""
+    cc = getattr(res, "concurrent_combos", None) or {}
+    if str(cc.get("status")) != "ok":
+        return ("<h2>并发设计组合（JTG 完整状态）</h2>"
+                f"<div class=\"note\">未生成完整状态并发组合（状态："
+                f"{html.escape(str(cc.get('status') or 'not_requested'))}）；"
+                "下方旧规范组合表仅为分量包络上界，不得视为并发设计值。</div>")
+    tables = (res.concurrent_combo_tables()
+              if hasattr(res, "concurrent_combo_tables") else {})
+    chunks = ["<h2>并发设计组合（JTG 完整状态）</h2>",
+              "<div class=\"note\">N、My、Vz 极值取自同一车辆加载位置的"
+              "完整状态向量；基本组合 γ_G 不利 1.2 / 有利 1.0 同时枚举，"
+              "γ_Q=1.4 含冲击；频遇/准永久 ψ1=0.7 / ψ2=0.4 不计冲击。"
+              "下方旧「规范组合（控制弯矩）」表仅作分量包络上界对照。</div>"]
+    for key in ("ultimate", "frequent", "quasi"):
+        t = tables.get(key)
+        if not t:
+            continue
+        chunks.append(f"<h3>{html.escape(str(t['title']))}</h3>")
+        chunks.append("<table><tr>" + "".join(
+            f"<th>{html.escape(str(h))}</th>" for h in t["headers"]) + "</tr>")
+        for row in t["rows"]:
+            chunks.append("<tr>" + "".join(
+                f"<td>{html.escape(str(c))}</td>" for c in row) + "</tr>")
+        chunks.append("</table>")
+        chunks.append(f"<div class=\"note\">{html.escape(str(t['note']))}</div>")
+    return "".join(chunks)
+
+
+def _action_scope_html(res: Any) -> str:
+    """设计作用清单与未验清单章：把没做的项逐条写明，不计入通过。"""
+    from default_action_scope import scope_tables
+
+    scope = getattr(res, "action_scope", None) or {}
+    if str(scope.get("status")) == "not_requested":
+        return ""
+    tabs = scope_tables(scope)
+    chunks = [
+        "<h2>设计作用清单与未验清单</h2>",
+        f"<p>{html.escape(str(scope.get('cover', '')))}</p>",
+    ]
+    for t in tabs.values():
+        chunks.append(f"<h3>{html.escape(str(t['title']))}</h3>")
+        chunks.append("<table><tr>" + "".join(
+            f"<th>{html.escape(str(h))}</th>" for h in t["headers"]) + "</tr>")
+        for row in t["rows"]:
+            chunks.append("<tr>" + "".join(
+                f"<td>{html.escape(str(c))}</td>" for c in row) + "</tr>")
+        chunks.append("</table>")
+        chunks.append(f"<div class=\"note\">{html.escape(str(t['note']))}</div>")
+    return "".join(chunks)
+
+
+def _psc_closed_loop_html(res: Any) -> str:
+    """PSC 张拉/成桥/运营三阶段应力与 JTG 3362 验算闭环章。"""
+    import psc_closed_loop as pcl
+
+    state = getattr(res, "psc_closed_loop", None) or {}
+    if state.get("status") == "not_applicable":
+        return ""
+    chunks = ["<h2>PSC 三阶段应力与 JTG 3362 验算闭环</h2>",
+              f"<div class=\"note\">来源：{html.escape(str(state.get('source', pcl.SOURCE)))}；"
+              "张拉 / 成桥 / 运营三阶段逐项追溯数据来源；"
+              "未验项逐项列出，不混入通过统计。</div>"]
+    for key, label in (("psc_loss_trace_table", "三阶段有效预应力追溯"),
+                       ("psc_tension_stress_table", "张拉阶段混凝土应力"),
+                       ("psc_completion_stress_table", "成桥态混凝土应力"),
+                       ("psc_service_stress_table", "运营并发设计应力"),
+                       ("psc_checks_table", "验算与未验清单")):
+        t = (state.get("tables") or {}).get(key)
+        if not t:
+            continue
+        chunks.append(f"<h3>{html.escape(str(t['title']))}</h3>")
+        chunks.append("<table><tr>" + "".join(
+            f"<th>{html.escape(str(h))}</th>" for h in t["headers"]) + "</tr>")
+        for row in t["rows"]:
+            chunks.append("<tr>" + "".join(
+                f"<td>{html.escape(str(c))}</td>" for c in row) + "</tr>")
+        chunks.append("</table>")
+        chunks.append(f"<div class=\"note\">{html.escape(str(t['note']))}</div>")
+    return "".join(chunks)
+
+
 def write_2d_html(res, spec, out_path: str | Path) -> Path:
     """二维桥梁 HTML。只列求解结果里已有的成桥内力、挠度和规范组合。"""
     title = str(getattr(spec, "title", "") or getattr(res, "title", "") or "二维桥梁")
@@ -519,6 +603,7 @@ def write_2d_html(res, spec, out_path: str | Path) -> Path:
 <style>{CSS}</style></head><body>
 <h1>{html.escape(title)}</h1>
 <div class="sub">二维桥梁 · {html.escape(res.solver or "FEM-Eigen")} · 指纹 {html.escape(res.fingerprint)}</div>
+{"<div class=\"note\">" + html.escape(str((getattr(res, "action_scope", None) or {}).get("cover", ""))) + "</div>" if (getattr(res, "action_scope", None) or {}).get("cover") else ""}
 <h2>最大竖向位移</h2>
 <p>{html.escape(defl_txt)}</p>
 {age_html}
@@ -538,7 +623,12 @@ def write_2d_html(res, spec, out_path: str | Path) -> Path:
 </table>
 {env_html}
 {live_html}
+{_concurrent_combo_html(res)}
+{_action_scope_html(res)}
+{_psc_closed_loop_html(res)}
 <h2>规范组合（控制弯矩）</h2>
+<div class="note">下表为各分量分别取极值得到的「分量包络上界」，
+不保证同一车辆位置并发；并发设计值见上方「并发设计组合」章。</div>
 {live_note}
 <table>
 <tr><th>组合</th><th>表达式</th><th>截面</th><th>My (kN·m)</th></tr>

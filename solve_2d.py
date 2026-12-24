@@ -100,7 +100,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from artifact_lineage import (RESULT_SCHEMA, RESULT_SCHEMA_VERSION,
                               build_run_manifest, result_lineage_summary,
@@ -111,6 +111,7 @@ import combination
 import compact_dat_2d  # 第十七次：2D .dat opt-in 紧凑写法（默认关闭）
 import length_2d
 import live_state_concurrent
+import default_action_scope
 import modal_2d
 import newton_2d
 import opt_2d
@@ -121,6 +122,7 @@ import prestress_loss_2d as loss2d
 import prestress_loss_profile_2d as l2prof
 import prestress_stage_state
 import strength_2d
+import psc_closed_loop
 from stage_lifecycle import (final_status_text, lifecycle_report_table,
                              lifecycle_summary)
 import vehicle_load_2d
@@ -219,6 +221,16 @@ class Solve2DResult:
     concurrent_combos: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": live_state_concurrent.DEFAULT_CONCURRENT_SOURCE})
+    # 默认作用清单与未验清单（G/Q/T/S/W/F/E）：未计入项如实披露，不混入通过统计。
+    action_scope: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": default_action_scope.SOURCE})
+    # 温度/沉降/风命名作用的 JTG 完整状态扩展并发组合；无定义时为 None。
+    extended_actions: dict[str, Any] | None = None
+    # PSC 张拉/成桥/运营三阶段应力与 JTG 3362 验算闭环（无预应力模型 not_applicable）。
+    psc_closed_loop: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_applicable",
+                                 "source": psc_closed_loop.SOURCE})
     # 车道节点活载位移包络：{节点: (max, min)}，竖向，单位 m。不计冲击
     # （表 4.3.2 挠度限值针对汽车荷载本身，冲击只放大内力包络）。
     live_disp: dict[int, tuple[float, float]] = field(default_factory=dict)
@@ -878,6 +890,7 @@ def solve_2d(
     stage_iterate: bool = False,
     backward_stages: bool = False,
     loss_profile_detail: bool = False,
+    extra_variable_actions: Sequence[Any] = (),
 ) -> Solve2DResult:
     """求解一个 BridgeSpec，返回 `Solve2DResult`。
 
@@ -1499,6 +1512,21 @@ def solve_2d(
     #    不改 .dat、不改①②的包络与组合输入。
     vehicle_load_2d.apply_vehicle_cases(spec, res, out)
 
+    # ②c 默认作用清单与未验清单：显式定义了温度/沉降/风输入时，用
+    #     action_combinations_2d 求完整状态扩展并发组合（JTG 基本/频遇/准永久）；
+    #     F（疲劳）/E（抗震）在 2D 线性静力链无通道，一律进未验清单。
+    #     **不改 .dat / .result / 兼容包络表 / diagnostics**。
+    _ext = default_action_scope.solve_default_action_scope(
+        spec, res.concurrent_combos, out,
+        settlement_actions=[a for a in extra_variable_actions
+                            if str(getattr(a, "key", "")).startswith("S")],
+        wind_actions=[a for a in extra_variable_actions
+                      if str(getattr(a, "category", "")) == "wind"],
+        timeout=timeout)
+    res.extended_actions = _ext
+    res.action_scope = default_action_scope.build_action_scope(
+        spec, res.concurrent_combos, extended_result=_ext)
+
     if not res.live_beam:
         res.diagnostics.append(
             "模型未定义车道荷载或内核未产出活载包络，无活载内力，"
@@ -1809,6 +1837,9 @@ def solve_2d(
         res.diagnostics.append(
             f"运行血缘清单未写出（{type(exc).__name__}: {exc}）；"
             "本次数值结果不受影响")
+    # ⑤ PSC 三阶段应力与 JTG 3362 验算闭环：只消费同批已算结果，
+    #    不改 .dat / .result / diagnostics / 旧组合表。
+    res.psc_closed_loop = psc_closed_loop.evaluate(spec, res)
     return res
 
 

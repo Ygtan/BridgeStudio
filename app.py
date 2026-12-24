@@ -214,6 +214,10 @@ def _load_text(text: str, hint: str, dim_hint: str | None) -> None:
     st.session_state.doc = new_doc
     st.session_state.source = source
     st.session_state.diag = diag
+    st.session_state["capacity2d_cfg"] = str(
+        new_doc.design_attributes.get("rebar_2d_json", "") or "")
+    st.session_state["design_grade"] = str(
+        new_doc.design_attributes.get("grade", "") or "")
     st.session_state.pop("nl_infer_ack", None)   # 换了描述/模型，推断确认须重做
     st.session_state.pop("fe_result", None)      # 模型换了，旧结果作废
     st.session_state.doc_version += 1
@@ -242,6 +246,10 @@ with st.sidebar.expander("工程文件（版本 2）", expanded=False):
             _obj = json.loads(_raw_project.decode("utf-8"))
             _opened = ModelDoc.from_dict(_obj)
             st.session_state.doc = _opened
+            st.session_state["capacity2d_cfg"] = str(
+                _opened.design_attributes.get("rebar_2d_json", "") or "")
+            st.session_state["design_grade"] = str(
+                _opened.design_attributes.get("grade", "") or "")
             st.session_state.source = "project"
             st.session_state.diag = None
             for _sk in ("fe_result", "solve2d", "r3d_result", "r3d_figures", "r3d_report"):
@@ -1030,6 +1038,16 @@ if doc.kind != "beam" and _cap.get("solve2d"):
     # 2D 承载力 Mu / Vu（第十二次 opt-in，纯 BS 侧）：配筋是
     # Python-only 契约，不写进 .dat、不进 DEFAULTS / FIELDS；doc.build()
     # 每次 rerun 重建 model，故先清空再按本次控件值重挂，绝不猜配筋。
+    _design_grade = st.text_input(
+        "材料牌号覆盖（留空沿用模型内 grade，随工程文件保存）",
+        value=str(st.session_state.doc.design_attributes.get("grade", "") or ""),
+        key="design_grade",
+        help="例如 C40 或 Q345qD；显式给出后写入工程文件 design_attributes.grade，"
+             "不猜牌号，覆盖 ElemTypeDef.grade 与材料 grade。")
+    if st.session_state.doc.design_attributes.get("grade", "") != _design_grade.strip():
+        st.session_state.doc.design_attributes["grade"] = _design_grade.strip()
+        st.session_state.doc.build()
+
     _capacity2d_on = st.checkbox(
         "同时输出 2D 正截面抗弯 / 斜截面抗剪承载力 Mu、Vu（默认关闭，需填配筋）",
         value=False, key="capacity2d_opt",
@@ -1041,7 +1059,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
     if _capacity2d_on:
         _capacity2d_cfg = st.text_area(
             "2D 配筋 JSON（按实常数类型 id 给 RebarSpec2D；留空 = 不启用）",
-            value="", key="capacity2d_cfg", height=150,
+            value=str(st.session_state.doc.design_attributes.get("rebar_2d_json", "") or ""),
+            key="capacity2d_cfg", height=150,
             help='格式：{"1": {"h": 2000, "b": 300, "As": 4000, '
                  '"bf": 1200, "hf": 200, "as_": 60, "Asp": 0, '
                  '"asp": 40, "Asv": 200, "sv": 150, '
@@ -1072,6 +1091,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                 if not isinstance(_v2, dict):
                     raise ValueError(f"类型 {_tid2} 的配筋必须是对象")
                 _by_id2[_tid2].rebar = RebarSpec2D(**_v2)
+            doc.design_attributes["rebar_2d_json"] = _capacity2d_cfg
             _cap2d_errs = [e for e in doc.model.validate_model()
                            if "RebarSpec2D" in e]
             if _cap2d_errs:

@@ -1909,7 +1909,8 @@ class ModelSpec3D(BaseModel):
     boundaries: list[Boundary3D] = Field(default_factory=list)
     # 三维梁端释放（opt-in，默认空 -> 不写 *RELEASE 段、既有 .dat 逐位不变）
     releases: list[Release3D] = Field(default_factory=list)
-    # Midas *ELASTICLINK TENS/COMP 单向连接仅存内存（不写 .dat/JSON）。
+    # Midas *ELASTICLINK TENS/COMP 单向连接不写 .dat；经 mct_semantics 顶层
+    # 字段随 ImportedProject 工程 JSON 持久化，见 mct_semantics.py。
     # 线性求解由 solver_3d 的活动集迭代按当前激活集合生成临时 SPRING。
     mct_tenscomp_links: list[dict[str, Any]] = Field(
         default_factory=list, exclude=True, repr=False)

@@ -383,7 +383,8 @@ def _interop_block(doc: ModelDoc) -> None:
             mime="text/plain", key="mi_dl_dat")
     if getattr(imp.model, "mct_tenscomp_links", None):
         _c1.caption("含 Midas TENS/COMP 单向连接：请用下方活动集试算或回写 MCT；"
-                    "工程 JSON 不保存仅内存连接元数据。")
+                    "工程 JSON 已通过顶层 mct_semantics 持久化单向连接与刚域来源，"
+                    "但 TENS/COMP 与 *STAGE 不可同用。")
     try:
         from imported_project import ImportedProject
         _ip = ImportedProject.from_model(
@@ -441,7 +442,10 @@ def _interop_block(doc: ModelDoc) -> None:
             st.caption(
                 f"来源 {_proj.source_format} · {_proj.source_name or '未记名'} · "
                 f"{len(_im.nodes)} 节点 / {len(_im.elements)} 单元 · "
-                f"内容 {_proj.content_sha256[:12]}…")
+                f"内容 {_proj.content_sha256[:12]}…"
+                + (f" · MCT 语义已恢复（{(getattr(_proj, 'mct_semantics', None) or {}).get('status', '')}）"
+                   if (getattr(_proj, "mct_semantics", None) or {}).get("status") not in
+                   ("", "empty") else ""))
             _sc1, _sc2 = st.columns([1.2, 1.0])
             _sc1.download_button(
                 "写出 FEM-Eigen .dat", data=_im.to_dat().encode("utf-8"),

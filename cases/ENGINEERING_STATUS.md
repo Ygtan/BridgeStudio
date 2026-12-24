@@ -7982,3 +7982,46 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       计算书 HTML 并发组合章与封面作用清单同步重冻结，2D 配筋/牌号写入
       工程文件，MCT 工程 JSON 持久化刚域/单向连接语义，PSC 闭环与图形建模。
 
+198. **【第三方审核建议落地：作用清单/未验清单、计算书重冻结、工程属性持久化、PSC 闭环与图形建模（2026-12-24）】**
+
+    用户显式放行默认路径与冻结基线；本条按审核意见继续推进六项，仍保持
+    `.dat` / `.result` / 冻结归档报告文本与字节指纹逐位不变，**只对实时
+    计算书 HTML 与合流归档 HTML 按新口径重冻结**：
+
+    - **默认组合纳入温度/沉降/风/疲劳/抗震**：新增
+      `default_action_scope.py`，以 G/Q/T/S/W/F/E 七类作用清单与未验清单
+      披露实际计入范围；模型显式定义顶层温度时自动调用
+      `action_combinations_2d.solve_action_combinations_2d` 产出 JTG 基本/
+      频遇/准永久完整状态扩展并发组合，沉降与风可经
+      `solve_2d(extra_variable_actions=...)` 并入；F（疲劳）与 E（抗震）在
+      2D 线性静力链无通道，一律 `not_supported` 进未验清单，不混入通过统计。
+      真实温度剖面样例产出 40 梁端截面、4 条 JTG 规则。
+    - **计算书 HTML 并发组合章与封面作用清单同步重冻结**：
+      `export_html.write_2d_html` 增加并发设计组合章、设计作用清单与未验
+      清单章、封面作用清单与 PSC 闭环章，旧「规范组合（控制弯矩）」表
+      明确标为「分量包络上界」对照；`report_3d.py` 封面按实际口径列出
+      已计入项与未验项；`cases/merge_calcbook.py` 增加封面作用清单章，
+      46 份归档 `*_calcbook.html` 已重生成，冻结报告与 golden SHA 未动。
+    - **2D 配筋/牌号写入工程文件**：`ModelDoc.design_attributes` 随工程
+      JSON v2 顶层持久化（不进 `content_sha256` 数值身份），保存再打开后
+      经 `_apply_design_attributes` 挂回 `RebarSpec2D` 与材料 grade/kind；
+      `app.py` 配筋/牌号控件从工程文件恢复并写回，无效引用显式报错。
+    - **MCT 工程 JSON 持久化刚域/单向连接语义**：新增 `mct_semantics.py`，
+      `ImportedProject` 顶层带版本化 `mct_semantics`，采集并恢复
+      `Element3D.source`（*OFFSET）、`ConstraintEquation3D.source`
+      （*RIGIDLINK）、`mct_tenscomp_links` 与 `dof_placeholder` 角色；
+      `model_dump()` 与 `.dat` 契约不变，TENS/COMP 与 *STAGE 冲突显式标记。
+    - **PSC 闭环与图形建模**：新增 `psc_closed_loop.py`，把分项损失同批
+      明细、成桥态 `final_beam` 与运营并发组合串成张拉/成桥/运营三阶段
+      可追溯应力链，复用 `section_strength` 的 JTG 3362 应力/承载力判据；
+      裂缝宽度、钢束-混凝土协同与疲劳明确进未验清单，不宣称施工图签章。
+      新增 `graphical_modeling.py` 提供模型树、节点/网格捕捉、钢束折线
+      绘制与施工阶段动画（纯 SVG/HTML），在 `ui_workbench.py` opt-in 展示。
+    - **守卫与 CI**：新增 `cases/verify_action_scope.py` **21/21**、
+      `verify_design_attributes.py` **9/9**、`verify_mct_semantics.py`
+      **11/11**、`verify_psc_closed_loop.py` **13/13**、
+      `verify_graphical_modeling.py` **11/11**，全部注册 CI。
+    - **边界**：风/疲劳/抗震仍未建立对应物理效应通道，只能列入未验清单；
+      2D 线性索按可压桁架计算（G22）；图形建模不是 Midas 级交互式 CAD；
+      PSC 无钢束-混凝土协同与裂缝宽度计算，不替代施工图签章计算书。
+

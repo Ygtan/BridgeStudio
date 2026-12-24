@@ -461,6 +461,21 @@ jobs:
       - name: 默认并发设计组合、推断确认门与 MCT 试算路由守卫
         run: python cases/verify_default_concurrent_combo.py
 
+      - name: 默认作用清单与未验清单守卫（T/S/W 扩展并发组合、F/E 未验）
+        run: python cases/verify_action_scope.py
+
+      - name: 2D 配筋与牌号工程文件持久化守卫
+        run: python cases/verify_design_attributes.py
+
+      - name: MCT 工程 JSON 刚域与单向连接语义持久化守卫
+        run: python cases/verify_mct_semantics.py
+
+      - name: PSC 三阶段应力与 JTG 3362 闭环守卫
+        run: python cases/verify_psc_closed_loop.py
+
+      - name: 图形建模（模型树/捕捉/钢束/阶段动画）守卫
+        run: python cases/verify_graphical_modeling.py
+
       - name: 阶段 1 契约守卫（工程模式 v2 / 结果模式 / 运行清单回验）
         run: python verify_phase1_contracts.py
 

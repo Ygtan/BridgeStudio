@@ -14,6 +14,7 @@ from typing import Any
 from artifact_lineage import (ENGINE_UNITS, atomic_write_text, canonical_json_bytes,
                               sha256_bytes)
 from model_spec_3d import ModelSpec3D, validate_model_3d
+import mct_semantics
 
 IMPORTED_PROJECT_SCHEMA = "bridgestudio.imported_model"
 IMPORTED_PROJECT_VERSION = 1
@@ -21,7 +22,8 @@ IMPORTED_PROJECT_VERSION = 1
 
 def _payload(model_json: dict[str, Any], *, source_format: str,
              source_name: str, source_sha256: str,
-             report: dict[str, Any]) -> dict[str, Any]:
+             report: dict[str, Any],
+             mct_semantics_payload: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         "schema": IMPORTED_PROJECT_SCHEMA,
         "schema_version": IMPORTED_PROJECT_VERSION,
@@ -32,6 +34,7 @@ def _payload(model_json: dict[str, Any], *, source_format: str,
         "source_sha256": source_sha256,
         "report": report,
         "model": model_json,
+        "mct_semantics": mct_semantics_payload or {},
     }
 
 
@@ -43,6 +46,7 @@ class ImportedProject:
     source_sha256: str = ""
     report: dict[str, Any] | None = None
     content_sha256: str = ""
+    mct_semantics: dict[str, Any] | None = None
 
     @classmethod
     def from_model(cls, model: ModelSpec3D, *, source_format: str,
@@ -62,17 +66,23 @@ class ImportedProject:
         supplied = dict(report or {})
         supplied["load_warnings"] = list(warnings)
         supplied["saved_from"] = fmt
+        semantics = mct_semantics.capture(model)
         payload = _payload(model_json, source_format=fmt, source_name=str(source_name),
-                           source_sha256=src_hash, report=supplied)
+                           source_sha256=src_hash, report=supplied,
+                           mct_semantics_payload=semantics)
         digest = sha256_bytes(canonical_json_bytes(payload))
         return cls(model=model, source_format=fmt, source_name=str(source_name),
-                   source_sha256=src_hash, report=supplied, content_sha256=digest)
+                   source_sha256=src_hash, report=supplied, content_sha256=digest,
+                   mct_semantics=semantics)
 
     def to_dict(self) -> dict[str, Any]:
+        semantics = (self.mct_semantics
+                     if self.mct_semantics is not None
+                     else mct_semantics.capture(self.model))
         payload = _payload(
             self.model.model_dump(mode="json"), source_format=self.source_format,
             source_name=self.source_name, source_sha256=self.source_sha256,
-            report=dict(self.report or {}))
+            report=dict(self.report or {}), mct_semantics_payload=semantics)
         digest = sha256_bytes(canonical_json_bytes(payload))
         if self.content_sha256 and self.content_sha256 != digest:
             self.content_sha256 = digest
@@ -104,11 +114,15 @@ class ImportedProject:
         model_json = d.get("model")
         if not isinstance(model_json, dict):
             raise ValueError("导入工程缺少对象 model")
+        semantics = d.get("mct_semantics") or {}
+        if not isinstance(semantics, dict):
+            raise ValueError("导入工程 mct_semantics 必须是对象")
         payload = _payload(
             model_json, source_format=str(d.get("source_format", "unknown")),
             source_name=str(d.get("source_name", "")),
             source_sha256=str(d.get("source_sha256", "")),
-            report=dict(d.get("report") or {}))
+            report=dict(d.get("report") or {}),
+            mct_semantics_payload=semantics)
         digest = sha256_bytes(canonical_json_bytes(payload))
         if verify_integrity and d.get("content_sha256") != digest:
             raise ValueError("导入工程内容哈希不匹配：文件被修改或损坏；"
@@ -120,11 +134,13 @@ class ImportedProject:
         errs, _warnings = validate_model_3d(model)
         if errs:
             raise ValueError("导入模型的引用/边界校验失败：" + "；".join(errs[:5]))
+        mct_semantics.restore(model, semantics)
         return cls(
             model=model, source_format=str(d.get("source_format", "unknown")),
             source_name=str(d.get("source_name", "")),
             source_sha256=str(d.get("source_sha256", "")),
-            report=dict(d.get("report") or {}), content_sha256=digest)
+            report=dict(d.get("report") or {}), content_sha256=digest,
+            mct_semantics=semantics)
 
     @classmethod
     def load(cls, path: str | Path, *, verify_integrity: bool = True

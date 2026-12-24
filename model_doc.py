@@ -1703,7 +1703,8 @@ class ModelDoc:
 
     def __init__(self, kind: str, params: dict[str, Any] | None = None,
                  dimension: str | None = None,
-                 provenance: dict[str, Any] | None = None):
+                 provenance: dict[str, Any] | None = None,
+                 design_attributes: dict[str, Any] | None = None):
         # 向后兼容旧 8 值 kind（grillage3d/arch_3d）→ 归一化到 (kind, dimension)
         if kind in _LEGACY_KIND:
             kind, dimension = _LEGACY_KIND[kind]
@@ -1726,6 +1727,10 @@ class ModelDoc:
             merged.update(params)
         self.params: dict[str, Any] = merged
         self.provenance: dict[str, Any] = dict(provenance or {})
+        # 设计属性（2D 配筋、材料牌号等）：只存工程 JSON，不进 .dat、不进
+        # content_sha256（后者是数值模型身份），保证保存再打开后验算条件不丢。
+        self.design_attributes: dict[str, Any] = (
+            json.loads(json.dumps(design_attributes or {})))
         self._model: Any = None
         self._info: dict[str, Any] | None = None
 
@@ -1774,7 +1779,46 @@ class ModelDoc:
             self._model = self._build_discrete()
         else:
             self._model = self._build_beam_bridge()
+        self._apply_design_attributes()
         return self
+
+    def _apply_design_attributes(self) -> None:
+        """把工程文件里的 2D 配筋/牌号设计属性挂回展开模型；不写 .dat 的配筋除外。
+
+        ``rebar_2d_json`` 是 ``{实常数类型 id: RebarSpec2D}``；``grade`` 是
+        显式材料强度等级覆盖（留空沿用模型内 grade）。无效配置直接抛错，
+        不静默清空已有配筋，避免承载力验算条件丢失。
+        """
+        attrs = self.design_attributes or {}
+        m = self._model
+        if m is None or not attrs:
+            return
+        raw_rebar = str(attrs.get("rebar_2d_json") or "").strip()
+        if raw_rebar:
+            from bridge_spec import RebarSpec2D
+
+            cfg = json.loads(raw_rebar)
+            if not isinstance(cfg, dict):
+                raise ValueError("工程文件 rebar_2d_json 必须是对象")
+            by_id = {int(t.id): t for t in getattr(m, "elem_types", []) or []
+                     if hasattr(t, "rebar")}
+            for k, v in cfg.items():
+                tid = int(k)
+                if tid not in by_id:
+                    raise ValueError(f"工程文件配筋引用了不存在的实常数类型 {tid}")
+                if not isinstance(v, dict):
+                    raise ValueError(f"实常数类型 {tid} 的配筋必须是对象")
+                by_id[tid].rebar = RebarSpec2D(**v)
+        grade = str(attrs.get("grade") or "").strip()
+        if grade:
+            mkind = str(attrs.get("material_kind") or "").strip()
+            if not mkind:
+                mkind = "concrete" if grade.upper().startswith("C") else "steel"
+            for mt in getattr(m, "materials", []) or []:
+                if hasattr(mt, "grade"):
+                    mt.grade = grade
+                if hasattr(mt, "kind"):
+                    mt.kind = mkind
 
     @property
     def model(self) -> Any:
@@ -4008,6 +4052,7 @@ class ModelDoc:
         out = self._content_payload()
         out["content_sha256"] = self.content_sha256
         out["provenance"] = dict(self.provenance)
+        out["design_attributes"] = json.loads(json.dumps(self.design_attributes))
         return out
 
     def save(self, path: str | Path) -> Path:
@@ -4048,8 +4093,13 @@ class ModelDoc:
             if verify_integrity and d.get("content_sha256") != expected:
                 raise ValueError("工程文件内容哈希不匹配：文件被修改或损坏；"
                                  "人工编辑后可显式 verify_integrity=False 读取并重存")
+        design_attrs = d.get("design_attributes")
+        if design_attrs is None:
+            design_attrs = {}
+        if not isinstance(design_attrs, dict):
+            raise ValueError("工程文件 design_attributes 必须是对象")
         return cls(kind=kind, params=params, dimension=d.get("dimension"),
-                   provenance=provenance)
+                   provenance=provenance, design_attributes=design_attrs)
 
     @classmethod
     def load(cls, path: str | Path, *,

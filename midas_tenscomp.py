@@ -59,7 +59,8 @@ def normalize_tenscomp_meta(
 ) -> dict[str, Any]:
     """校验并规范化仅内存保存的 Midas TENS/COMP 来源元数据。
 
-    元数据只保留 MCT 往返所需字段，不写 ``.dat``/JSON；刚度始终为
+    元数据只保留 MCT 往返所需字段，不写 ``.dat``；经 ``mct_semantics``
+    顶层字段随 ``ImportedProject`` 工程 JSON 持久化；刚度始终为
     SI 单位（N/m 或 N·m/rad）。任何会改变物理含义的字段非法时显式拒绝。
     """
     if not isinstance(meta, Mapping):

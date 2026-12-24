@@ -802,6 +802,30 @@ def render_advanced_results(doc: Any, res: Any, cfg: dict[str, Any]) -> None:
     tables = wc.collect_advanced_tables(
         res, doc.model, is_3d=bool(getattr(doc, "is_3d", False)))
     st.markdown("### 专业结果视图（opt-in）")
+    if st.checkbox("显示图形建模视图（模型树 / 钢束绘制 / 阶段动画，opt-in）",
+                   value=False, key="wb_graphical_modeling"):
+        import graphical_modeling as gm
+
+        _model = getattr(doc, "model", None)
+        if not getattr(doc, "is_3d", False) and _model is not None \
+                and hasattr(_model, "nodes"):
+            st.components.v1.html(gm.render_workbench_panel(_model), height=460)
+        else:
+            st.info("图形建模视图当前只覆盖 2D BridgeSpec 显式网格。")
+
+    _psc_loop = getattr(res, "psc_closed_loop", None) or {}
+    if str(_psc_loop.get("status") or "") != "not_applicable":
+        with st.expander("PSC 三阶段应力与 JTG 3362 验算闭环（张拉 / 成桥 / 运营）",
+                         expanded=False):
+            import psc_closed_loop as pcl
+
+            for _key, _t in (_psc_loop.get("tables") or {}).items():
+                if _t.get("rows"):
+                    st.markdown(f"**{_t['title']}**")
+                    st.caption(_t.get("note", ""))
+                    st.table(_t["rows"])
+            for _u in _psc_loop.get("unverified") or []:
+                st.caption(f"未验：{_u['name']}（{_u['status']}）— {_u['reason']}")
     _profiles = [getattr(res, "prestress_loss_profile", None) or {}]
     if not getattr(doc, "is_3d", False):
         _profiles.append(

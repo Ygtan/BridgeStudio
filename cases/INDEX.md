@@ -300,3 +300,12 @@ MCT 往返后重新求解。本机 **31/31** / 无内核 CI **23/23**。
 G（γ_G 1.2/1.0 分支）+ 汽车并发设计组合、2D 应力/承载力逐完整状态验算、
 自然语言推断确认门与 MCT 试算按模型类型路由；离线源码/反例全跑，
 真实 exe 端到端在无内核时 SKIP。本机 **30/30** / 无内核 CI **21/21**。
+
+## 9. 作用清单、工程属性持久化、PSC 闭环与图形建模（第 198 条，2026-12-24）
+
+`cases/verify_action_scope.py`（21/21）锁定 G/Q/T/S/W/F/E 作用清单、
+未验清单与温度/沉降/风 JTG 扩展并发组合；`verify_design_attributes.py`
+（9/9）锁定 2D 配筋/牌号工程 JSON 往返；`verify_mct_semantics.py`（11/11）
+锁定刚域/单向连接语义持久化；`verify_psc_closed_loop.py`（13/13）与
+`verify_graphical_modeling.py`（11/11）锁定 PSC 三阶段应力闭环与图形建模
+基础层。有内核时真跑端到端，无内核 CI 如实 SKIP。
