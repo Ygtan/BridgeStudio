@@ -3063,8 +3063,11 @@ def _parse_elasticlinks(
             "内存元数据；线性梁格求解将走活动集迭代，MCT 导出可无损回写。")
     if skipped:
         notes.append(
-            f"*ELASTICLINK：{len(skipped)} 个未设刚度/刚性的自由度按自由处理"
-            f"（{skipped[0]}{'…' if len(skipped) > 1 else ''}）。")
+            f"*ELASTICLINK：{len(skipped)} 个未设刚度/刚性的自由度按自由降级"
+            f"（{skipped[0]}{'…' if len(skipped) > 1 else ''}）；该降级会写入"
+            "导入工程 JSON 的 notes，按自由处理后导入模型可能比 Midas 更柔，"
+            "线性位移/内力不可直接等同于原模型，请核对连接刚度定义。"
+            "本程序不猜测未给出的刚度值。")
     return (LinkTransfer(tuple(springs), tuple(ces), tuple(skipped)),
             tuple(tenscomp), notes, errors)
 

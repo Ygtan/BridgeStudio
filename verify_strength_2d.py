@@ -258,7 +258,7 @@ def offline_defaults() -> None:
     check("口径层不重算截面模量、不从 name 猜牌号",
           "不从 `MaterialDef.name`" in src and "不从材料 name 猜" in src)
     check("solve_2d 把 strength 传给 evaluate",
-          "strength_2d.evaluate(res, spec)" in src_solve)
+          "strength_2d.evaluate(res, spec" in src_solve)
     check("solve_2d 默认路径不追加 strength 诊断",
           "if strength:" in src_solve and "strength_2d.status_text" in src_solve)
     check("ModelDoc.solve 把开关传给 2D 链",

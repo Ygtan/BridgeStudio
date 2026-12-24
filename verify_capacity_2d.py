@@ -494,7 +494,7 @@ def wiring() -> None:
     print("\n[5] 双层 opt-in 接线与唯一取数口")
     expect = {
         "solve_2d.py": ("import capacity_2d",
-                        "res.capacity = capacity_2d.evaluate(res, spec)",
+                        "res.capacity = capacity_2d.evaluate(res, spec",
                         "capacity_2d.status_text(res.capacity)",
                         "def capacity_tables(self)",
                         "capacity: bool = False"),

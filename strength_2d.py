@@ -189,7 +189,7 @@ def status_text(s: dict[str, Any] | None) -> str:
 
 
 def evaluate(res: Any, spec: Any, gamma0: float = 1.0,
-             limit: int = 8) -> dict[str, Any]:
+             limit: int = 8, use_concurrent: bool = False) -> dict[str, Any]:
     """从一次 2D 求解结果产出应力验算结论与表字典。
 
     只由 `solve_2d(..., strength=True)` 调用；返回 ``{status, source, note,
@@ -259,36 +259,61 @@ def evaluate(res: Any, spec: Any, gamma0: float = 1.0,
 
     cases: list[tuple[float, tuple[int, str], str, str, str,
                       section_strength.StressResult]] = []
-    for combo in combos:
-        cname = str(combo.spec.name)
-        for key, row in combo.rows.items():
-            sec = sections.get(key)
-            if sec is None:
-                continue
-            n_lo = float(row.get("NMin", row.get("N", 0.0)))
-            n_hi = float(row.get("NMax", row.get("N", 0.0)))
-            n_values = (n_lo, n_hi) if n_lo != n_hi else (n_lo,)
-            for N in n_values:
-                for mk in ("MyMin", "MyMax"):
-                    for vk in ("VzMin", "VzMax"):
-                        r = section_strength.check(
-                            sec, N, float(row.get(mk, 0.0)),
-                            float(row.get(vk, 0.0)), out["gamma0"])
-                        cases.append((r.util, key, cname, mk, vk, r))
+    concurrent = bool(
+        use_concurrent
+        and hasattr(res, "concurrent_section_states")
+        and (getattr(res, "concurrent_combos", None) or {}).get("status") == "ok")
+    out["basis"] = ("concurrent_state" if concurrent
+                    else "component_envelope_upper_bound")
+    if concurrent:
+        from live_state_concurrent import DEFAULT_RULES
+        for key, sec in sorted(sections.items()):
+            for rule in DEFAULT_RULES:
+                states = res.concurrent_section_states(key, rule.key) or []
+                for st in states:
+                    r = section_strength.check(
+                        sec, st.components["N"], st.components["My"],
+                        st.components["Vz"], out["gamma0"])
+                    cases.append((r.util, key, rule.name, st.state_id, "并发", r))
+    else:
+        for combo in combos:
+            cname = str(combo.spec.name)
+            for key, row in combo.rows.items():
+                sec = sections.get(key)
+                if sec is None:
+                    continue
+                n_lo = float(row.get("NMin", row.get("N", 0.0)))
+                n_hi = float(row.get("NMax", row.get("N", 0.0)))
+                n_values = (n_lo, n_hi) if n_lo != n_hi else (n_lo,)
+                for N in n_values:
+                    for mk in ("MyMin", "MyMax"):
+                        for vk in ("VzMin", "VzMax"):
+                            r = section_strength.check(
+                                sec, N, float(row.get(mk, 0.0)),
+                                float(row.get(vk, 0.0)), out["gamma0"])
+                            cases.append((r.util, key, cname, mk, vk, r))
     if not cases:
         out["note"] = status_text(out)
         return out
     cases.sort(key=lambda c: (-c[0], c[1][0], c[1][1]))
     top = cases[:max(1, out["limit"])]
-    rows = [(f"单元 {key[0]}·{key[1]} / {cname} / {mk}·{vk}", r)
+    rows = [((f"单元 {key[0]}·{key[1]} / {cname} / {mk}"
+              if concurrent else
+              f"单元 {key[0]}·{key[1]} / {cname} / {mk}·{vk}"), r)
             for _, key, cname, mk, vk, r in top]
     table = section_strength.result_table(rows)
-    table["title"] = "2D 控制截面应力验算（组合最不利角点）"
+    table["title"] = ("2D 控制截面应力验算（并发完整状态）" if concurrent
+                      else "2D 控制截面应力验算（组合最不利角点）")
     table["note"] = (table["note"] + " "
                      + STRESS_NOTE_EXTRA.format(limit=out["limit"],
                                                 gamma0=out["gamma0"])
                      + " " + capacity_note_for(out["capacity"])
                      + " 来源：" + SOURCE + "。")
+    if concurrent:
+        table["note"] += (
+            " 本表按同一加载位置的完整 N/My/Vz 并发状态逐点验算"
+            "（γ_G 不利 1.2 / 有利 1.0），不拼分量角点；"
+            "旧分量包络仅作保守上界对照。")
     out.update(status="ok", tables={"stress_table": table},
                cases=len(cases))
     out["note"] = status_text(out)

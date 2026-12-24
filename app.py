@@ -214,6 +214,7 @@ def _load_text(text: str, hint: str, dim_hint: str | None) -> None:
     st.session_state.doc = new_doc
     st.session_state.source = source
     st.session_state.diag = diag
+    st.session_state.pop("nl_infer_ack", None)   # 换了描述/模型，推断确认须重做
     st.session_state.pop("fe_result", None)      # 模型换了，旧结果作废
     st.session_state.doc_version += 1
 
@@ -321,6 +322,7 @@ st.caption(
 )
 
 _diag = st.session_state.get("diag")
+_nl_inferred = bool(_diag is not None and _diag.notes)
 if _diag is not None:
     if not _diag.ok:
         st.warning(f"LLM 解析未采用，已回退规则解析。原因：{_diag.error}")
@@ -332,11 +334,21 @@ if _diag is not None:
                 st.markdown("**以下信息未在描述中给出，已按工程默认值处理（请确认）：**")
                 for _n in _diag.notes:
                     st.markdown(f"- {_n}")
+                st.checkbox(
+                    "我已核对上述推断 / 默认字段，确认按此模型求解",
+                    value=False, key="nl_infer_ack",
+                    help="桥梁设计中跨径、支承、材料、荷载任一被推断，后续组合"
+                         "与验算都会跟着偏；未勾选前所有求解按钮禁用。")
             else:
                 st.caption("全部关键字段均从描述中识别。")
             if _diag.raw:
                 st.markdown("**LLM 原始输出**")
                 st.code(_diag.raw, language="json")
+# 推断确认门：解析成功即可求解是 P1 风险，此处强制显式确认后才开放求解。
+st.session_state["nl_solve_gate"] = (
+    bool(st.session_state.get("nl_infer_ack", False)) if _nl_inferred else True)
+if _nl_inferred and not st.session_state["nl_solve_gate"]:
+    st.warning("本次建模含推断 / 默认字段：请在上方「解析诊断」中逐条核对并勾选确认后再求解。")
 
 # ---------------------------------------------------------------- ② 参数
 st.subheader("② 参数面板（改动即时重算）")
@@ -703,7 +715,8 @@ else:
         help="默认关闭。单元号用蓝色 E+编号 标在单元中点，与黑色节点号区分。")
     _viz_fp = f"{int(_show_node_no)}{int(_show_elem_no)}"
 
-    if st.button("导出 .dat 并调用 FEM-Eigen 求解", type="primary"):
+    if st.button("导出 .dat 并调用 FEM-Eigen 求解", type="primary",
+                 disabled=not bool(st.session_state.get("nl_solve_gate", True))):
         # 每次点击使用独立作业目录；Streamlit 会话共享进程和工作目录，
         # 固定文件名会让并发求解互相覆盖。
         _outdir = _run_storage_root() / "gui_runs" / uuid.uuid4().hex
@@ -796,10 +809,11 @@ else:
 if doc.kind != "beam" and _cap.get("solve2d"):
     st.subheader("⑤ 施工阶段与规范组合（JTG D60）")
     st.caption(
-        "二维施工正装（`example_stage.exe`）→ 成桥态累计内力 + 车道活载影响线"
-        "包络（`example_influence.exe`）→ 基本/频遇/准永久三种组合。"
-        "下表为**分量包络上界**：各分量最不利值不保证来自同一车辆位置，"
-        "不是并发设计值；需要同一加载位置的并发内力请用下方命名作用组合面板。"
+        "二维施工正装（`example_stage.exe`）→ 成桥态累计内力 + 车道活载"
+        "完整状态影响线（`example_influence.exe --live-state-influence`）→ "
+        "**默认并发设计组合**（同一车辆位置的完整 N/My/Vz，γ_G 不利 1.2 / "
+        "有利 1.0，γ_Q 含冲击 1.4）。下方旧组合表仅作**分量包络上界**对照："
+        "各分量最不利值不保证来自同一车辆位置，不得作为并发设计值。"
     )
     if not (doc.params.get("staged") or doc.params.get("lane")):
         st.info("当前模型未开「逐跨施工」或「车道活载」，组合只有恒载项。可在②中勾选。")
@@ -1209,7 +1223,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
             doc.model.opt_2d = None
             st.warning(f"2D 索力优化契约无效：{_oe}")
     _dat_now_2d = doc.to_dat()
-    if st.button("运行施工阶段 + 规范组合求解", type="primary"):
+    if st.button("运行施工阶段 + 规范组合求解", type="primary",
+                 disabled=not bool(st.session_state.get("nl_solve_gate", True))):
         _outdir = _run_storage_root() / "gui_2d_runs" / uuid.uuid4().hex
         _outdir.mkdir(parents=True, exist_ok=False)
         with st.spinner("二维施工阶段 + 车道活载求解中…"):
@@ -1313,6 +1328,48 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                      "*FILL / *DO，由内核 preprocess 展开，模型与逐行版等价。")
             with st.expander("查看本次写盘的 .dat（FEM-Eigen new format）"):
                 st.code(_dat_show[:20000], language="text")
+
+        _cc = getattr(_r2d, "concurrent_combos", None) or {}
+        if _cc.get("status") == "ok":
+            st.markdown("**默认并发设计组合（同一车辆位置，γ_G 不利 1.2 / 有利 1.0）**")
+            _sum_rows = []
+            for _r in _cc.get("rules", []):
+                _rk = str(_r["key"])
+                _vals = [v[_rk] for v in _cc["sections"].values() if _rk in v]
+                if not _vals:
+                    continue
+                _my = max(max(abs(v["max"]["My"]), abs(v["min"]["My"]))
+                          for v in _vals)
+                _n = max(max(abs(v["max"]["N"]), abs(v["min"]["N"]))
+                         for v in _vals)
+                _vz = max(max(abs(v["max"]["Vz"]), abs(v["min"]["Vz"]))
+                          for v in _vals)
+                _expr = ("1.2/1.0·S_G + 1.4·S_Q" if _rk == "ultimate"
+                         else "S_G + 0.7·S_Q" if _rk == "frequent"
+                         else "S_G + 0.4·S_Q")
+                _sum_rows.append([_r["name"], _expr,
+                                  f"{_my/1e3:,.0f}", f"{_n/1e3:,.0f}",
+                                  f"{_vz/1e3:,.0f}"])
+            if _sum_rows:
+                st.markdown(
+                    "| 组合 | 表达式 | 控制 \\|My\\| (kN·m) | 控制 \\|N\\| (kN) | "
+                    "控制 \\|Vz\\| (kN) |\n|---|---|---|---|---|\n"
+                    + "\n".join("| " + " | ".join(str(x) for x in _r) + " |"
+                                for _r in _sum_rows))
+            st.caption(str(_cc.get("note", "")))
+            _cc_tables = _r2d.concurrent_combo_tables()
+            if _cc_tables:
+                with st.expander("逐截面并发设计内力明细（N / My / Vz）"):
+                    for _tb in _cc_tables.values():
+                        st.markdown(f"**{_tb['title']}**")
+                        st.markdown(
+                            "| " + " | ".join(_tb["headers"]) + " |\n|"
+                            + "---|" * len(_tb["headers"]) + "\n"
+                            + "\n".join("| " + " | ".join(str(x) for x in _r) + " |"
+                                        for _r in _tb["rows"]))
+                        st.caption(_tb["note"])
+        elif _cc.get("status") in ("unavailable", "no_lanes", "no_common_sections"):
+            st.caption(str(_cc.get("note", "")))
 
         _combos = _r2d.combinations()
         if _combos:

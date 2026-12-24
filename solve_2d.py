@@ -73,12 +73,14 @@ T0 + 登记 BEAM 端弯矩 → `to_dat()` 写 `*CABLE_OPT2D` →
 内核段，不重算优化、不补零、不由位移反推弯矩、不猜索力箱。`[OPT2D]`
 段带 2D 后缀，不与 3D `[OPT]` 解析链串段。
 
-`live_state_influence=True`（**opt-in，默认关闭**）时，给
-`example_influence.exe` 追加 `--live-state-influence`，只读同批写出的
+`live_state_influence` 控制完整状态影响线（默认 None＝尽力而为）：
+给 `example_influence.exe` 追加 `--live-state-influence`，只读同批写出的
 `<stem>_live_state.txt`：每条车道、每个 BEAM 两端在同一组位置单位集中力下的
-完整 N/My/Vz 影响线，供 `live_state_concurrent` 生成同加载布置的
-`EffectState` 并交 `load_combination`。默认 False 时 `.dat` / `.result` /
-包络文件与既有诊断不变；显式请求但缺 exe/文件/解析失败直接报错，不静默退化。
+完整 N/My/Vz 影响线，供 `live_state_concurrent.default_concurrent_combinations`
+产出 G（γ_G 不利 1.2 / 有利 1.0）+ 汽车（含冲击/不含冲击）并发设计组合
+`res.concurrent_combos`。默认 None 时缺 exe/文件只降级、不抛错，也不写
+`res.diagnostics`（默认 `.dat` / `.result` / 包络文件与既有诊断逐位不变）；
+显式 True 为硬要求、缺产物报错；显式 False 完全不请求。
 仅覆盖 2D **线性静力 + METHOD=LINEAR** 车道；非线性模型/车道显式拒绝。
 
 坐标约定
@@ -206,11 +208,17 @@ class Solve2DResult:
     beam: dict[int, dict[str, float]] = field(default_factory=dict)
     # 车道活载内力包络：{(单元, "i"/"j"): {NMin,NMax,MyMin,MyMax,VzMin,VzMax}}
     live_beam: dict[tuple[int, str], dict[str, float]] = field(default_factory=dict)
-    # 2D 车道活载完整状态影响线（opt-in）：只记录解析结果元数据与文件路径；
+    # 2D 车道活载完整状态影响线（默认尽力而为）：只记录解析结果元数据与文件路径；
     # 具体 N/My/Vz 向量由 live_state_data() 从内核同批文件读取。
     live_state: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": live_state_concurrent.SOURCE})
+    # 默认链的 G + 汽车并发设计组合（同一车辆位置完整 N/My/Vz，γ_G 1.2/1.0
+    # 分支）；与兼容包络表 combination.beam_combinations 分开存放，不污染
+    # 既有 diagnostics / HTML 默认字节。
+    concurrent_combos: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": live_state_concurrent.DEFAULT_CONCURRENT_SOURCE})
     # 车道节点活载位移包络：{节点: (max, min)}，竖向，单位 m。不计冲击
     # （表 4.3.2 挠度限值针对汽车荷载本身，冲击只放大内力包络）。
     live_disp: dict[int, tuple[float, float]] = field(default_factory=dict)
@@ -528,6 +536,29 @@ class Solve2DResult:
         p = self.live_state.get("file")
         return live_state_concurrent.parse_live_state_file(p) if p else None
 
+    def concurrent_combo_tables(self) -> dict[str, dict[str, Any]]:
+        """默认并发设计组合表（界面/报告渲染）；无并发结果时为空 dict。"""
+        return live_state_concurrent.concurrent_combo_tables(self.concurrent_combos)
+
+    def concurrent_section_states(self, section: tuple[int, str], rule_key: str):
+        """某截面某并发组合的逐完整状态列表（供应力/承载力逐状态验算）。"""
+        data = self.live_state_data()
+        if data is None or self.concurrent_combos.get("status") != "ok":
+            return None
+        skey = f"{section[0]}.{section[1]}"
+        if skey not in self.concurrent_combos.get("sections", {}):
+            return None
+        g = self.final_beam.get(section)
+        rule = next((r for r in live_state_concurrent.DEFAULT_RULES
+                     if r.key == rule_key), None)
+        if g is None or rule is None:
+            return None
+        from load_combination import EffectState
+        perm = EffectState("G:dead", {k: float(g[k])
+                                      for k in live_state_concurrent.FORCE_KEYS_3})
+        return live_state_concurrent.concurrent_section_states(
+            data, perm, int(section[0]), str(section[1]), rule)
+
     def max_vertical_deflection(self) -> tuple[int, float] | None:
         """竖向（dof=2）挠度绝对值最大者 → (节点号, 值 m)。负号保留原向。"""
         best: tuple[int, float] | None = None
@@ -841,7 +872,7 @@ def solve_2d(
     opt_detail: bool = False,
     compact_dat: bool = False,
     diagram_tables: bool = False,
-    live_state_influence: bool = False,
+    live_state_influence: bool | None = None,
     camber_iterate: bool = False,
     feedback: bool = False,
     stage_iterate: bool = False,
@@ -1340,20 +1371,30 @@ def solve_2d(
         res.diagnostics.append("一次性静力（无施工阶段）：成桥态即当前模型的全荷载解。")
 
     # ② 车道活载 → 活载内力包络
+    want_live_state = True if live_state_influence is None else bool(live_state_influence)
+    strict_live_state = live_state_influence is True
     if spec.lanes:
         exe = _find_exe("example_influence.exe")
         if exe is None:
-            if live_state_influence:
+            if strict_live_state:
                 raise SolverUnavailable2D(
                     "已请求 2D 活载完整状态影响线，但未找到 example_influence.exe；"
                     "请先编译 FEM-Eigen 的 example_influence 目标。")
+            if want_live_state:
+                res.live_state = {"status": "unavailable",
+                                  "source": live_state_concurrent.SOURCE}
+                res.concurrent_combos = {
+                    "status": "unavailable",
+                    "source": live_state_concurrent.DEFAULT_CONCURRENT_SOURCE,
+                    "note": "未找到 example_influence.exe，默认并发组合未生成；"
+                            "下方兼容表为分量包络上界。"}
             # 车道不可算时诚实降级：留空 live_beam，组合只出恒载项。
             res.diagnostics.append(
                 "模型定义了车道荷载，但未找到 example_influence.exe，"
                 "无活载内力包络，组合只出恒载项。")
         else:
             extra_args = (["--live-state-influence"]
-                          if live_state_influence else None)
+                          if want_live_state else None)
             stdout = _run(exe, dat_name, out, timeout, extra_args=extra_args)
             env_path = out / (dat_path.stem + "_envelope_lane1.txt")
             if env_path.is_file():
@@ -1411,30 +1452,49 @@ def solve_2d(
                     res.diagnostics.append(
                         ".dat 里有 *INFLUENCE，但内核未写出影响线明细，"
                         f"见 example_influence.exe 输出。\n{stdout}")
-            if live_state_influence:
+            if want_live_state:
                 ls_path = out / (dat_path.stem + "_live_state.txt")
                 if not ls_path.is_file():
-                    raise SolverUnavailable2D(
-                        "已请求 2D 活载完整状态影响线，但 example_influence.exe "
-                        f"未写出 {ls_path.name}。\n{stdout}")
-                ls_data = live_state_concurrent.parse_live_state_file(ls_path)
-                res.live_state = {
-                    "status": "ok",
-                    "source": live_state_concurrent.SOURCE,
-                    "file": str(ls_path),
-                    "basis": ls_data.basis,
-                    "lane_count": len(ls_data.lanes),
-                    "target_count": len(ls_data.targets),
-                }
-                res.diagnostics.append(
-                    f"2D 活载完整状态影响线：{len(ls_data.lanes)} 条车道、"
-                    f"{len(ls_data.targets)} 个梁端目标；每个目标在同一加载"
-                    "位置同时给出 N/My/Vz，用于完整状态组合。")
-    elif live_state_influence:
+                    if strict_live_state:
+                        raise SolverUnavailable2D(
+                            "已请求 2D 活载完整状态影响线，但 example_influence.exe "
+                            f"未写出 {ls_path.name}。\n{stdout}")
+                    res.live_state = {"status": "unavailable",
+                                      "source": live_state_concurrent.SOURCE}
+                    res.concurrent_combos = {
+                        "status": "unavailable",
+                        "source": live_state_concurrent.DEFAULT_CONCURRENT_SOURCE,
+                        "note": "example_influence.exe 未写出完整状态影响线，"
+                                "默认并发组合未生成；兼容表为分量包络上界。"}
+                else:
+                    ls_data = live_state_concurrent.parse_live_state_file(ls_path)
+                    res.live_state = {
+                        "status": "ok",
+                        "source": live_state_concurrent.SOURCE,
+                        "file": str(ls_path),
+                        "basis": ls_data.basis,
+                        "lane_count": len(ls_data.lanes),
+                        "target_count": len(ls_data.targets),
+                    }
+                    if res.final_beam:
+                        res.concurrent_combos = (
+                            live_state_concurrent.default_concurrent_combinations(
+                                ls_data, res.final_beam))
+                    if strict_live_state:
+                        res.diagnostics.append(
+                            f"2D 活载完整状态影响线：{len(ls_data.lanes)} 条车道、"
+                            f"{len(ls_data.targets)} 个梁端目标；每个目标在同一加载"
+                            "位置同时给出 N/My/Vz，用于完整状态组合。")
+    elif want_live_state:
         res.live_state = {"status": "no_lanes",
                           "source": live_state_concurrent.SOURCE}
-        res.diagnostics.append(
-            "live_state_influence=True 但模型没有 *LANE_LOAD，本次不生成完整状态影响线。")
+        res.concurrent_combos = {
+            "status": "no_lanes",
+            "source": live_state_concurrent.DEFAULT_CONCURRENT_SOURCE,
+            "note": "模型没有 *LANE_LOAD，默认并发组合无汽车作用。"}
+        if strict_live_state:
+            res.diagnostics.append(
+                "live_state_influence=True 但模型没有 *LANE_LOAD，本次不生成完整状态影响线。")
     # ②b 车辆列阵 opt-in：只读同一次 example_influence.exe 写出的影响线，
     #    不改 .dat、不改①②的包络与组合输入。
     vehicle_load_2d.apply_vehicle_cases(spec, res, out)
@@ -1506,7 +1566,7 @@ def solve_2d(
     #    strength_2d.capacity_note_for(res.capacity) 按实际状态挑措辞。
     #    只走 flex 链；压弯 / 轴压由 ③″ 的独立链负责；不调内核、不写 .dat。
     if capacity:
-        res.capacity = capacity_2d.evaluate(res, spec)
+        res.capacity = capacity_2d.evaluate(res, spec, use_concurrent=True)
         res.diagnostics.append(capacity_2d.status_text(res.capacity))
 
     # ③″ 2D 压弯 / 轴压（第十六次 opt-in，纯 BS 侧独立口径层）：
@@ -1521,7 +1581,7 @@ def solve_2d(
     #    承载力 Mu / Vu 由 ③′ 的独立 opt-in 章负责；本表按
     #    capacity_note_for(res.capacity) 写明边界，不拿应力利用率冒充。
     if strength:
-        res.strength = strength_2d.evaluate(res, spec)
+        res.strength = strength_2d.evaluate(res, spec, use_concurrent=True)
         res.diagnostics.append(strength_2d.status_text(res.strength))
 
     # ⑤ 2D 分项预应力损失明细 + σl2(x) 沿程分布（两个相邻 opt-in）：
@@ -1740,7 +1800,7 @@ def solve_2d(
                     "stage_iterate": bool(stage_iterate),
                     "backward_stages": bool(backward_stages),
                     "diagram_tables": bool(diagram_tables),
-                    "live_state_influence": bool(live_state_influence),
+                    "live_state_influence": bool(want_live_state),
                 },
             },
         )

@@ -398,13 +398,16 @@ def _interop_block(doc: ModelDoc) -> None:
     except Exception as _pe:                       # noqa: BLE001
         _c1.caption(f"导入工程包暂不能保存：{type(_pe).__name__}: {_pe}")
     if _c2.button("用本内核试算（恒载静力）", key="mi_solve_btn"):
+        from solver_3d import detect_kind as _detect_kind
         from solver_3d import solve as _solve
 
         with st.spinner("导入模型 → 导出 .dat → 调用内核 …"):
             try:
+                _kind = _detect_kind(imp.model)
                 st.session_state["mi_result"] = {
                     "fp": _bytes_fp(up.getvalue()),   # 绑定当次上传
-                    "res": _solve(imp.model, kind="grillage3d",
+                    "kind": _kind,
+                    "res": _solve(imp.model, kind=_kind,
                                   out_dir=str(RUNS_ROOT / "interop" / uuid.uuid4().hex)),
                 }
             except Exception as e:                  # noqa: BLE001
@@ -421,7 +424,9 @@ def _interop_block(doc: ModelDoc) -> None:
         _k[0].metric("控制弯矩 |My|", f"{_mymax / 1e3:,.0f} kN·m")
         _k[1].metric("成桥挠度", f"{_dz * 1000:.2f} mm")
         _k[2].metric("自由度", str(_r.stats.get("dofs", "—")))
-        c2.caption("试算只算恒载（车道荷载不在 MCT 里），结果不参与本页的校核与组合。")
+        c2.caption(
+            f"试算按模型内容路由至 `{(_rr or {}).get('kind', 'grillage3d')}` 内核，"
+            "只算恒载（车道荷载不在 MCT 里），结果不参与本页的校核与组合。")
 
     # 已保存的导入工程包：帮助确认“原 APDL/MCT 文件如何恢复”，不与参数化工程混用。
     st.markdown("**打开已保存的 MCT / APDL 导入工程**")
@@ -443,11 +448,14 @@ def _interop_block(doc: ModelDoc) -> None:
                 file_name="imported_project.dat", mime="text/plain",
                 key="saved_import_dl_dat")
             if _sc2.button("用本内核试算（恒载静力）", key="saved_import_solve"):
+                from solver_3d import detect_kind as _detect_kind
                 from solver_3d import solve as _solve
                 try:
+                    _kind = _detect_kind(_im)
                     st.session_state["imported_saved_result"] = {
                         "fp": _bytes_fp(_saved.getvalue()),
-                        "res": _solve(_im, kind="grillage3d", out_dir=str(
+                        "kind": _kind,
+                        "res": _solve(_im, kind=_kind, out_dir=str(
                             RUNS_ROOT / "saved_import" / uuid.uuid4().hex)),
                     }
                 except Exception as exc:           # noqa: BLE001
@@ -565,13 +573,16 @@ def _apdl_import_block(doc: ModelDoc) -> None:
     except Exception as _pe:                       # noqa: BLE001
         _c1.caption(f"导入工程包暂不能保存：{type(_pe).__name__}: {_pe}")
     if _c2.button("用本内核试算（恒载静力）", key="apdl_solve_btn"):
+        from solver_3d import detect_kind as _detect_kind
         from solver_3d import solve as _solve
 
         with st.spinner("导入模型 → 导出 .dat → 调用内核 …"):
             try:
+                _kind = _detect_kind(m)
                 st.session_state["apdl_result"] = {
                     "fp": _bytes_fp(up.getvalue()),   # 绑定当次上传
-                    "res": _solve(m, kind="grillage3d",
+                    "kind": _kind,
+                    "res": _solve(m, kind=_kind,
                                   out_dir=str(RUNS_ROOT / "apdl_import" / uuid.uuid4().hex)),
                 }
             except Exception as e:                  # noqa: BLE001
@@ -1122,7 +1133,9 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
         f"求解器：`{solver_name}`　｜　工况：{case}"
         f"　｜　能力自述：{', '.join(k for k, v in cap.items() if v) or '—'}")
 
-    if st.button(f"求解（{KIND_LABELS[doc.kind]}）", type="primary", key="r3d_solve"):
+    if st.button(f"求解（{KIND_LABELS[doc.kind]}）", type="primary",
+                 key="r3d_solve",
+                 disabled=not bool(st.session_state.get("nl_solve_gate", True))):
         with st.spinner("构建模型 → 导出 .dat → 调用内核 …"):
             try:
                 _opts = wc.solve_options(cfg)

@@ -7936,7 +7936,49 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       基线按第 73fe292 次温度剖面形心轴口径重冻结（相对差 9.81e-6，
       与本轮输入守卫无关）。BridgeStudio 新增 `cases/verify_input_guards.py`
       **28/28**（离线源码/解析锚点 + 真实 exe 故障注入）并加入 CI。
-    - **仍不做**：默认打开并发状态影响线、默认组合/应力/承载力改走并发状态、
-      自然语言推断字段强制确认页、γ_G 有利分支、MCT 工程 JSON 持久化
-      与图形建模——这些会改变默认设计口径或自动工作流，须单独放行与重冻结。
+    - **仍不做（本条范围）**：默认打开并发状态影响线、默认组合/应力/承载力
+      改走并发状态、自然语言推断字段强制确认页、γ_G 有利分支、MCT 工程 JSON
+      持久化与图形建模。其中前四项已于第 197 条落地，其余留待后续。
+
+197. **【第三方审核建议落地：默认并发设计组合、推断确认门与 MCT 试算路由（2026-12-24）】**
+
+    在第 196 条「不改默认数值路径与黄金值」的纪律下，把默认设计口径从
+    「分量包络上界」升级为「同一加载位置的并发设计值」，`.dat` / `.result` /
+    兼容包络表与 `res.diagnostics` 逐位不变：
+
+    - **默认完整状态影响线**：`solve_2d.solve_2d` 的 `live_state_influence`
+      默认 `None`（尽力而为）：有 `example_influence.exe` 即追加
+      `--live-state-influence` 并解析 `<stem>_live_state.txt`；缺 exe / 缺文件
+      诚实降级写 `res.live_state` 与 `res.concurrent_combos` 的 status，
+      不污染 `res.diagnostics`。显式 `True` 仍为硬要求（缺产物报错），
+      显式 `False` 完全不请求。
+    - **默认并发组合与 γ_G 分支**：新增
+      `live_state_concurrent.default_concurrent_combinations` /
+      `concurrent_combo_tables` / `concurrent_section_states`，以成桥态 G
+      单值 + 汽车 Q 完整并发状态（N/My/Vz 同位置同时积分）产出基本/频遇/
+      准永久三条 `CombinationRule`；基本组合 γ_G 同时枚举 1.2（不利）与
+      1.0（有利）、γ_Q=1.4 含冲击，频遇/准永久 ψ1=0.7 / ψ2=0.4 不计冲击。
+      结果存 `Solve2DResult.concurrent_combos`，界面首表展示并发设计值，
+      旧 `combination.beam_combinations` 保留为「分量包络上界」对照。
+    - **2D 应力/承载力消费并发状态**：`strength_2d.evaluate` /
+      `capacity_2d.evaluate` 增 `use_concurrent`（`solve_2d` 在 opt-in
+      验算时传入 True）；并发状态可用时逐完整状态调用
+      `section_strength.check` / `check_capacity`，不再拼 N×My×Vz 或
+      M±/V 角点，并在表注写明 `basis=concurrent_state`；缺并发状态时
+      回退旧包络并标 `component_envelope_upper_bound`。
+    - **自然语言推断确认门**：`app.py` 在「解析诊断」中列出所有推断/默认
+      字段并要求勾选确认，`nl_solve_gate` 约束全部三个求解按钮
+      （单梁 / 2D 桥型 / 3D），换描述或模型时重置确认。
+    - **MCT 试算与降级**：`ui_3d.py` 三处导入试算改走
+      `solver_3d.detect_kind` 按模型内容路由（不再写死 `grillage3d`）；
+      `mct_io.py` 未设刚度 `*ELASTICLINK` 自由度明确写明「可能比 Midas
+      更柔、线性响应不可直接等同原模型」，降级说明随 `imp.notes` 进入
+      导入工程 JSON。
+    - **守卫与 CI**：新增 `cases/verify_default_concurrent_combo.py`
+      **30/30**（γ_G 有利/不利反例 + 真实 NL02 并发对拍 + 确认门与路由锚点）
+      并注册 CI；`verify_strength_2d` 169/169、`verify_capacity_2d` 272/272
+      源码锚点同步放宽为接受新增可选参数。
+    - **仍不做（须单独放行与重冻结）**：默认组合纳入温度/沉降/风/疲劳/抗震，
+      计算书 HTML 并发组合章与封面作用清单同步重冻结，2D 配筋/牌号写入
+      工程文件，MCT 工程 JSON 持久化刚域/单向连接语义，PSC 闭环与图形建模。
 

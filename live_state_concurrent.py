@@ -555,6 +555,201 @@ def multilane_stress_envelope(
         max_states=max_states)
 
 
+# ---------------------------------------------------------------- 默认设计组合（G + 汽车并发状态）
+
+
+DEFAULT_CONCURRENT_SOURCE = "live_state_concurrent.default_concurrent_combinations"
+
+#: 默认设计组合的响应泛函：N / My / Vz 各取最不利加载位置，生成 6 个
+#: 真实加载布置；每个布置同时给出完整的 N、My、Vz 三力向量。
+DEFAULT_FUNCTIONALS: dict[str, tuple[float, float, float]] = {
+    "N": (1.0, 0.0, 0.0),
+    "My": (0.0, 1.0, 0.0),
+    "Vz": (0.0, 0.0, 1.0),
+}
+
+#: JTG D60-2015 默认组合规则。永久作用同时枚举「不利 1.2 / 有利 1.0」，
+#: 由 combine_state_envelope 在各分量并发状态上取包络，不预设某分量恒有利
+#: 或恒不利；基本组合汽车含冲击，频遇/准永久组合按 ψ1/ψ2 且不计冲击。
+DEFAULT_RULES: tuple[CombinationRule, ...] = (
+    CombinationRule(
+        key="ultimate", name="基本组合（并发状态）",
+        permanent_unfavorable=1.2, permanent_favorable=1.0,
+        variable_coefficients={"Q": 1.4},
+        basis="JTG D60-2015 表 4.1.5-1（γ_G=1.2/1.0）、表 4.1.5-2（γ_Q1=1.4）",
+        use="正截面、斜截面承载力验算（并发设计值）"),
+    CombinationRule(
+        key="frequent", name="频遇组合（并发状态）",
+        permanent_unfavorable=1.0, permanent_favorable=1.0,
+        variable_coefficients={"Q": 0.7},
+        basis="JTG D60-2015 表 4.1.7（ψ1=0.7，汽车不计冲击）",
+        use="裂缝宽度、短期挠度（并发设计值）"),
+    CombinationRule(
+        key="quasi", name="准永久组合（并发状态）",
+        permanent_unfavorable=1.0, permanent_favorable=1.0,
+        variable_coefficients={"Q": 0.4},
+        basis="JTG D60-2015 表 4.1.7（ψ2=0.4，汽车不计冲击）",
+        use="长期变形、持续荷载应力（并发设计值）"),
+)
+
+
+def default_concurrent_combinations(
+    data: LiveStateData,
+    final_beam: Mapping[tuple[int, str], Mapping[str, float]],
+    *,
+    rules: Sequence[CombinationRule] = DEFAULT_RULES,
+    max_states: int = 200_000,
+) -> dict[str, Any]:
+    """默认链的 G（成桥态单值）+ 汽车（完整并发状态）设计组合。
+
+    只消费 ``data`` 给出的同一加载位置完整 N/My/Vz 影响线与 ``final_beam``
+    成桥态恒载内力，不重算 K·ΔU=R、不改 .dat、不污染 ``Solve2DResult`` 的
+    兼容包络表与 diagnostics。每个 (单元, 端) 的三条组合各自枚举永久不利/
+    有利模式与 6 个真实车辆加载布置，分量的 min/max 均来自同一完整状态向量。
+
+    返回可 JSON 序列化的 dict；截面键为 ``"<单元>.<端>"``。
+    """
+    if not rules:
+        raise LiveStateError("至少需要一个默认并发组合规则")
+    target_sections = {(int(eid), str(end)) for _lid, eid, end in data.targets}
+    sections = sorted(set(final_beam) & target_sections)
+    if not sections:
+        return {
+            "status": "no_common_sections", "source": DEFAULT_CONCURRENT_SOURCE,
+            "basis": data.basis, "rules": [], "sections": {},
+            "section_count": 0, "state_count": 0,
+            "note": "成桥态内力与完整状态影响线没有共同的梁端截面。",
+        }
+    rule_meta = [{
+        "key": r.key, "name": r.name,
+        "permanent_unfavorable": r.permanent_unfavorable,
+        "permanent_favorable": r.permanent_favorable,
+        "variable_coefficients": dict(r.variable_coefficients),
+        "basis": r.basis, "use": r.use,
+    } for r in rules]
+    out_sections: dict[str, dict[str, Any]] = {}
+    state_count = 0
+    for eid, end in sections:
+        g = final_beam[(eid, end)]
+        perm = EffectState("G:dead", {
+            key: float(g[key]) for key in FORCE_KEYS_3})
+        sec_out: dict[str, Any] = {}
+        for rule in rules:
+            if set(rule.variable_coefficients) != {"Q"}:
+                raise LiveStateError(
+                    f"默认并发组合规则 {rule.key} 的可变作用必须且只能是 Q")
+            raw = generate_linear_response_states(
+                data, eid, end, DEFAULT_FUNCTIONALS,
+                include_impact=(rule.key == "ultimate"))
+            env = combine_state_envelope(
+                {"G": [perm]}, {"Q": raw}, rule, max_states=max_states)
+            state_count += env.evaluated_states
+            sec_out[rule.key] = {
+                "min": {k: float(v) for k, v in env.min_values.items()},
+                "max": {k: float(v) for k, v in env.max_values.items()},
+                "permanent_mode_min": dict(env.permanent_mode_min),
+                "permanent_mode_max": dict(env.permanent_mode_max),
+                "permanent_factor_min": dict(env.permanent_factor_min),
+                "permanent_factor_max": dict(env.permanent_factor_max),
+                "min_states": dict(env.min_states),
+                "max_states": dict(env.max_states),
+                "variable_state_count": len(raw),
+                "evaluated_states": env.evaluated_states,
+            }
+        out_sections[f"{eid}.{end}"] = sec_out
+    return {
+        "status": "ok", "source": DEFAULT_CONCURRENT_SOURCE,
+        "basis": data.basis,
+        "note": (
+            "默认设计组合采用同一加载位置的完整 N/My/Vz 并发状态（永久作用 G "
+            "取成桥态单值，汽车 Q 由完整状态影响线逐位置布载）；基本组合 γ_G "
+            "同时枚举 1.2（不利）与 1.0（有利），不预设分量符号。频遇/准永久"
+            "组合汽车不计冲击。旧分量包络表仅作保守上界对照。"
+            "温度、沉降、风、疲劳、抗震未计入默认并发组合。"),
+        "rules": rule_meta, "sections": out_sections,
+        "section_count": len(sections), "state_count": state_count,
+    }
+
+
+def concurrent_combo_tables(result: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """把默认并发组合整理成界面/报告可直接渲染的表（每规则一表 + 汇总表）。"""
+    if result.get("status") != "ok" or not result.get("sections"):
+        return {}
+    sections: Mapping[str, Any] = result["sections"]
+    rules: list[dict[str, Any]] = list(result.get("rules") or [])
+    tables: dict[str, dict[str, Any]] = {}
+    for rule in rules:
+        key = str(rule["key"])
+        rows: list[list[Any]] = []
+        for sec_key in sorted(sections):
+            cell = sections[sec_key].get(key)
+            if cell is None:
+                continue
+            eid, end = sec_key.rsplit(".", 1)
+            mn, mx = cell["min"], cell["max"]
+            rows.append([
+                int(eid), end,
+                round(mn["N"] / 1e3, 1), round(mx["N"] / 1e3, 1),
+                round(mn["My"] / 1e3, 1), round(mx["My"] / 1e3, 1),
+                round(mn["Vz"] / 1e3, 1), round(mx["Vz"] / 1e3, 1),
+                cell["permanent_mode_max"].get("N", "—"),
+            ])
+        if not rows:
+            continue
+        tables[key] = {
+            "title": f"{rule['name']}：梁端并发设计内力",
+            "note": (
+                "N、My、Vz 单位分别为 kN、kN·m、kN；每分量极值取自同一"
+                "加载位置的完整状态向量，γ_G 不利 1.2 / 有利 1.0 同时枚举。"
+                "最后一列为控制 N 上界的永久作用模式。"
+                + str(result.get("note") or "")),
+            "headers": ["单元", "端", "NMin (kN)", "NMax (kN)",
+                        "MyMin (kN·m)", "MyMax (kN·m)",
+                        "VzMin (kN)", "VzMax (kN)", "γ_G 模式"],
+            "rows": rows,
+        }
+    return tables
+
+
+def concurrent_section_states(
+    data: LiveStateData,
+    permanent_state: EffectState,
+    elem: int,
+    end: str,
+    rule: CombinationRule,
+    *,
+    include_impact: bool | None = None,
+) -> list[EffectState]:
+    """逐完整状态组合（永久不利/有利 × 每个车辆布置），不拼分量角点。
+
+    供截面应力 / 承载力验算直接逐状态调用；每个返回状态的 N/My/Vz 均来自
+    同一加载位置并已乘 ``rule`` 的组合系数。``include_impact`` 缺省按
+    ``rule.key == "ultimate"`` 推断（基本组合含冲击，其余不含）。
+    """
+    if set(rule.variable_coefficients) != {"Q"}:
+        raise LiveStateError("默认并发验算要求规则只含可变作用 Q")
+    if set(permanent_state.components) != set(FORCE_KEYS_3):
+        raise LiveStateError("permanent_state 必须恰含 N/My/Vz 完整向量")
+    impact = (rule.key == "ultimate") if include_impact is None else bool(include_impact)
+    raw = generate_linear_response_states(
+        data, elem, end, DEFAULT_FUNCTIONALS, include_impact=impact)
+    out: list[EffectState] = []
+    q_coef = float(rule.variable_coefficients["Q"])
+    for mode_name, scalar in (("unfavorable", rule.permanent_unfavorable),
+                              ("favorable", rule.permanent_favorable)):
+        p_coef = float(rule.permanent_coefficients.get("G", {}).get(
+            mode_name, scalar))
+        for st in raw:
+            comps = {
+                c: p_coef * permanent_state.components[c]
+                + q_coef * st.components[c]
+                for c in FORCE_KEYS_3
+            }
+            out.append(EffectState(
+                f"G:{mode_name}({p_coef:g})+{st.state_id}", comps))
+    return out
+
+
 def _cli(argv: Sequence[str] | None = None) -> int:
     import argparse
     from artifact_lineage import atomic_write_text

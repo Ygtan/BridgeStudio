@@ -168,7 +168,8 @@ def _capacity_section(t: Any, m: Any) -> tuple[section_strength.CapacitySection 
 
 
 def evaluate(res: Any, spec: Any, gamma0: float = GAMMA0,
-             alpha1: float = ALPHA1, alpha3: float = ALPHA3) -> dict[str, Any]:
+             alpha1: float = ALPHA1, alpha3: float = ALPHA3,
+             use_concurrent: bool = False) -> dict[str, Any]:
     """从一次 2D 求解结果产出 Mu / Vu 承载力结论与表字典。
 
     只由 `solve_2d(..., capacity=True)` 调用；返回 ``{status, source, note,
@@ -186,17 +187,25 @@ def evaluate(res: Any, spec: Any, gamma0: float = GAMMA0,
     }
     final = getattr(res, "final_beam", None) or {}
     combos = res.combinations() if hasattr(res, "combinations") else []
-    if not final or spec is None or not combos:
+    concurrent = bool(
+        use_concurrent
+        and hasattr(res, "concurrent_section_states")
+        and (getattr(res, "concurrent_combos", None) or {}).get("status") == "ok")
+    if not final or spec is None or (not combos and not concurrent):
         out["note"] = status_text(out)
         return out
     ult = next((c for c in combos
                 if str(getattr(getattr(c, "spec", None), "key", "")) == "ultimate"),
                None)
-    if ult is None:
+    if ult is None and not concurrent:
         out["status"] = "no_ultimate"
         out["note"] = status_text(out)
         return out
-    out["has_live"] = bool(getattr(ult, "has_live", False))
+    if concurrent:
+        out["basis"] = "concurrent_state"
+        out["has_live"] = True
+    else:
+        out["has_live"] = bool(getattr(ult, "has_live", False))
 
     elem_by_id = {int(e.id): e for e in (getattr(spec, "elements", []) or [])}
     type_by_id = {int(t.id): t for t in (getattr(spec, "elem_types", []) or [])}
@@ -260,11 +269,44 @@ def evaluate(res: Any, spec: Any, gamma0: float = GAMMA0,
         return out
 
     # 逐端最不利（与 3D _capacity_cases 同源）：保留弯矩符号分槽，剪力取 |·|。
+    # use_concurrent=True 且并发状态可用时，改为逐完整状态验算：同一加载
+    # 位置的 N/My/Vz 同时进入 check_capacity，不把最不利 M± 与 V 拼角点。
     pairs: list[tuple[str, section_strength.CapacityResult]] = []
     calc_cases: list[section_strength.CalcCase] = []
     controls: list[dict[str, Any]] = []
     for label, sec, keys in caps:
         kset = set(keys)
+        if concurrent:
+            best: tuple[float, dict[str, Any], section_strength.CapacityResult] | None = None
+            for key in sorted(kset):
+                for st in res.concurrent_section_states(key, "ultimate") or []:
+                    my = float(st.components["My"])
+                    vd = abs(float(st.components["Vz"]))
+                    m_pos, m_neg = max(my, 0.0), max(-my, 0.0)
+                    if m_pos == 0.0 and m_neg == 0.0 and vd == 0.0:
+                        continue
+                    r = section_strength.check_capacity(
+                        sec, m_pos, vd, gamma0=out["gamma0"],
+                        alpha1=out["alpha1"], alpha3=out["alpha3"], Md_neg=m_neg)
+                    if best is None or r.util > best[0]:
+                        best = (r.util, {
+                            "label": label, "M_pos": m_pos, "M_neg": m_neg,
+                            "Vd": vd, "m_pos_key": list(key),
+                            "m_neg_key": list(key), "v_key": list(key),
+                            "state_id": st.state_id,
+                            "util": r.util, "control": r.control,
+                        }, r)
+            if best is None:
+                continue
+            _, ctrl, r = best
+            pairs.append((label, r))
+            calc_cases.append(section_strength.CalcCase(
+                label=label, chain="flex", sec=sec, result=r,
+                Md=ctrl["M_pos"], Md_neg=ctrl["M_neg"], Vd=ctrl["Vd"],
+                gamma0=out["gamma0"], alpha1=out["alpha1"],
+                alpha3=out["alpha3"], l0=None))
+            controls.append(ctrl)
+            continue
         m_pos, m_neg, vd = 0.0, 0.0, 0.0
         k_pos: tuple[int, str] | None = None
         k_neg: tuple[int, str] | None = None
@@ -324,6 +366,11 @@ def evaluate(res: Any, spec: Any, gamma0: float = GAMMA0,
             " 结论附注：" + "；".join(notes) + "。")
     for tb in tables.values():
         tb["note"] = str(tb.get("note", "")) + " " + TABLE_NOTE_EXTRA
+        if concurrent:
+            tb["note"] += (
+                " 本表按同一加载位置的并发完整状态逐点验算"
+                "（γ_G 不利 1.2 / 有利 1.0），未拼 M±/V 角点；"
+                "旧分量包络仅作保守上界对照。")
     out.update(status="ok", tables=tables, controls=controls)
     out["note"] = status_text(out)
     return out
