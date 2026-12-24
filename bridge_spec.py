@@ -313,6 +313,29 @@ class ElementTempDef(BaseModel):
     dT: float = Field(..., description="温差 ℃")
 
 
+class SettlementBoundaryDef(BaseModel):
+    """命名支座沉降工况中的单个约束位移增量（相对成桥永久基准）。"""
+
+    node: int
+    dof: int = Field(default=2, ge=1, le=3)
+    value: float = Field(default=0.0, allow_inf_nan=False)
+
+
+class SettlementActionDef(BaseModel):
+    """命名支座沉降 / 基础变位作用（JTG D60-2015 §4.1.5-2、§4.1.6）。
+
+    Python-only 设计输入，**不写进 .dat**：由 ``default_action_scope`` 自动
+    转为 ``SettlementAction2D`` 并入默认并发组合。每个工况给出一组
+    ``(node, dof, value)`` 相对位移增量（单位 m / rad），不猜测支座位置
+    或沉降量，留空则默认链不额外求解 S。
+    """
+
+    state_id: str = "S_1"
+    boundary_values: list[SettlementBoundaryDef] = Field(default_factory=list)
+    category: Literal["settlement_concrete", "settlement_steel"] = "settlement_concrete"
+    description: str = ""
+
+
 class StageLoadDef(BaseModel):
     """施工阶段节点荷载（`*STAGE_LOAD`）。"""
 
@@ -1186,6 +1209,8 @@ class BridgeSpec(BaseModel):
     self_weights: list[SelfWeightDef] = Field(default_factory=list)
     # 规范竖向温度梯度（`*TEMP_PROFILE`，双折线 T1/T2/A/B）
     temp_profiles: list[TempProfileDef] = Field(default_factory=list)
+    # 命名支座沉降作用（Python-only，不写 .dat，默认链自动并入并发组合）
+    settlement_actions: list[SettlementActionDef] = Field(default_factory=list)
     # 多自由度约束方程（`*CE`）与罚系数（`*CE_PARAMETER`）
     ces: list[ConstraintEquationDef] = Field(default_factory=list)
     ce_penalty: float = 0.0

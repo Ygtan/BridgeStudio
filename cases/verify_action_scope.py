@@ -63,6 +63,24 @@ def offline_contracts() -> None:
           and "default_action_scope.build_action_scope" in src)
     check("默认并发规则集合仍为三条（不破坏既有守卫）",
           "DEFAULT_RULES" in (ROOT / "live_state_concurrent.py").read_text(encoding="utf-8"))
+    from bridge_spec import SettlementActionDef, SettlementBoundaryDef
+    s_mock = SimpleNamespace(
+        lanes=[1], boundaries=[], stages=[], temp_profiles=[],
+        element_temperatures=[], uniform_temperature=None,
+        settlement_actions=[SettlementActionDef(
+            state_id="S_1",
+            boundary_values=[SettlementBoundaryDef(node=11, dof=2, value=-0.01)])])
+    det = das.detect_spec_actions(s_mock)
+    s_act = das._settlement_action(s_mock)
+    check("命名沉降输入被默认作用检测识别",
+          any(x.get("source") == "settlement_actions" for x in det["S"]))
+    check("命名沉降转为完整状态 SettlementAction2D",
+          s_act is not None and s_act.key == "S"
+          and s_act.cases[0].boundary_values == {(11, 2): -0.01})
+    check("默认开启 2D 应力与承载力开关（可手动关闭）",
+          'value=True, key="strength2d_opt"' in (ROOT / "app.py").read_text(encoding="utf-8")
+          and 'value=True, key="capacity2d_opt"' in (ROOT / "app.py").read_text(encoding="utf-8")
+          and 'value=False, key="axialcapacity2d_opt"' in (ROOT / "app.py").read_text(encoding="utf-8"))
 
 
 def live_checks() -> None:
@@ -132,6 +150,21 @@ def live_checks() -> None:
               and {"S", "W"} <= set(r_sw.action_scope["included"]),
               str((r_sw.extended_actions or {}).get("error") or "")[:120])
         check("沉降/风扩展组合不改变 .dat 字节", r_sw.dat_text == r_def.dat_text)
+
+        # 阶段 B：模型顶层命名沉降无需 extra_variable_actions 即默认并入
+        from bridge_spec import SettlementActionDef, SettlementBoundaryDef
+        spec_s = base_spec()
+        spec_s.settlement_actions = [SettlementActionDef(
+            state_id="S_1",
+            boundary_values=[SettlementBoundaryDef(node=11, dof=2, value=-0.01)])]
+        r_s = solve_2d(spec_s, out_dir=root / "settle", dat_name="t.dat")
+        check("默认链自动纳入模型命名沉降 S",
+              (r_s.extended_actions or {}).get("status") == "ok"
+              and "S" in r_s.action_scope["included"]
+              and r_s.action_scope["actions"]["S"]["status"] == "included",
+              str((r_s.extended_actions or {}).get("error") or "")[:120])
+        check("自动沉降合并未改变 .dat 字节", r_s.dat_text == r_def.dat_text)
+        check("自动沉降合并未污染默认 diagnostics", r_s.diagnostics == r_off.diagnostics)
 
 
 def main() -> int:

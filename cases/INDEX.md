@@ -309,3 +309,16 @@ G（γ_G 1.2/1.0 分支）+ 汽车并发设计组合、2D 应力/承载力逐完
 锁定刚域/单向连接语义持久化；`verify_psc_closed_loop.py`（13/13）与
 `verify_graphical_modeling.py`（11/11）锁定 PSC 三阶段应力闭环与图形建模
 基础层。有内核时真跑端到端，无内核 CI 如实 SKIP。
+
+## 10. 阶段 B 默认口径收口（第 199 条，2026-12-24）
+
+`cases/verify_action_scope.py`（27/27）在既有作用清单守卫上增锁 2D 默认
+开启应力/承载力开关与模型顶层命名沉降 `settlement_actions` 自动并入默认
+并发组合（.dat / diagnostics 逐位不变）；`cases/verify_concurrent_3d.py`
+（15/15）锁定 3D 默认 GUI 完整状态并发设计值、`iter_concurrent_vectors`
+与 `combine_state_envelope` 数值同源、应力/承载力逐并发状态验算，以及
+总长 L/600 只作量级对照、活载 L₁/600 为条文判定。
+
+`cases/verify_midas_continuous_beam_design.py` 为连续梁 Midas 施工图级
+对拍的在线入口（不注册 CI）：Midas GUI/API 客户端未连接时返回退出码 2
+（BLOCKED），不写成 PASS，也不把「Midas 没算出来」写成「已对齐」。

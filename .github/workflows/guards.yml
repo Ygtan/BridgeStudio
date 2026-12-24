@@ -461,8 +461,11 @@ jobs:
       - name: 默认并发设计组合、推断确认门与 MCT 试算路由守卫
         run: python cases/verify_default_concurrent_combo.py
 
-      - name: 默认作用清单与未验清单守卫（T/S/W 扩展并发组合、F/E 未验）
+      - name: 默认作用清单与未验清单守卫（T/S 自动并入、F/E 未验、2D 默认应力/承载力）
         run: python cases/verify_action_scope.py
+
+      - name: 3D 默认并发组合与挠度口径守卫（完整状态并发设计值）
+        run: python cases/verify_concurrent_3d.py
 
       - name: 2D 配筋与牌号工程文件持久化守卫
         run: python cases/verify_design_attributes.py

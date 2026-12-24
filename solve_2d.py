@@ -1512,7 +1512,8 @@ def solve_2d(
     #    不改 .dat、不改①②的包络与组合输入。
     vehicle_load_2d.apply_vehicle_cases(spec, res, out)
 
-    # ②c 默认作用清单与未验清单：显式定义了温度/沉降/风输入时，用
+    # ②c 默认作用清单与未验清单：模型顶层温度/命名沉降（settlement_actions）
+    #     **默认自动**纳入，显式传入的沉降/风输入亦一并并入；用
     #     action_combinations_2d 求完整状态扩展并发组合（JTG 基本/频遇/准永久）；
     #     F（疲劳）/E（抗震）在 2D 线性静力链无通道，一律进未验清单。
     #     **不改 .dat / .result / 兼容包络表 / diagnostics**。

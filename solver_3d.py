@@ -1101,6 +1101,7 @@ def solve(
     dat_name: str | None = None,
     diagram_tables: bool = False,
     loss_profile_detail: bool = False,
+    concurrent_3d: bool = False,
 ) -> SolveResult:
     """求解一个 ModelSpec3D，返回统一的 SolveResult。
 
@@ -1298,6 +1299,16 @@ def solve(
     # 不改 .dat、不改梁系/模态/动力结果。无工况时直接返回，逐位不变。
     from plate_shell_3d import apply_plate_cases
     apply_plate_cases(model, res)
+    # 阶段 B / P1：默认 GUI 路径产出完整状态并发设计值（N/My/Vz 同加载位置），
+    # 供应力与承载力校核消费；默认 False 时严格回归与归档结果逐位不变。
+    if concurrent_3d:
+        import concurrent_3d as _c3d
+
+        payload = _c3d.solve_concurrent_3d(model, out)
+        res.concurrent_3d = payload
+        res.meta["concurrent_3d_status"] = payload["status"]
+        res.meta.setdefault("notes", []).append(
+            "3D 并发设计状态：" + payload["status"] + "；" + payload["note"])
     if diagram_tables:
         res.diagram = {"status": "ok", "source": dg_tables.SOURCE}
     if not res.stats.get("nodes"):

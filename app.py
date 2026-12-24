@@ -849,13 +849,15 @@ if doc.kind != "beam" and _cap.get("solve2d"):
     else:
         st.caption("2D 模态明细需先勾选上方「2D 自振频率与线性屈曲」。")
 
-    # 2D 截面应力验算同为 opt-in：只做应力；承载力 Mu / Vu 由下方
-    # 另一个独立 opt-in 开关负责，两者边界措辞按 res.capacity 状态选择。
-    # 模型未显式给 grade/kind/AW/板厚时应力章整章拒绝。
+    # 阶段 B（2026-12-24 放行）：2D 截面应力验算与 Mu / Vu 承载力改为默认
+    # 开启（仍可手动关闭），与审核「二维默认打开应力与承载力」一致；两章均
+    # 消费并发 EffectState，缺 grade/kind/AW/板厚或配筋时整章中文拒绝、不补零。
+    # 求解选项仍只由 app.py 传入，ModelDoc.solve / solve_2d 的签名默认值保持
+    # False，冻结归档回归的命令行与 .dat / .result 逐位不变。
     _strength2d_on = st.checkbox(
-        "同时输出 2D 截面应力验算（默认关闭，承载力另有开关）",
-        value=False, key="strength2d_opt",
-        help="只从成桥态内力与 JTG D60 组合取值，不解析内核「单元应力」段。"
+        "同时输出 2D 截面应力验算（默认开启，可关闭）",
+        value=True, key="strength2d_opt",
+        help="只从成桥态内力与 JTG D60 并发组合取值，不解析内核「单元应力」段。"
              "需模型显式给出材料等级 grade、构件类型 kind、腹板面积 AW"
              "与钢材板厚；缺任一项会在结果里整章写明原因，不补零。")
     if not _cap.get("strength2d"):
@@ -1049,11 +1051,12 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         st.session_state.doc.build()
 
     _capacity2d_on = st.checkbox(
-        "同时输出 2D 正截面抗弯 / 斜截面抗剪承载力 Mu、Vu（默认关闭，需填配筋）",
-        value=False, key="capacity2d_opt",
-        help="只走 flex 链：效应取基本组合逐端最不利 M_pos / M_neg / Vd，"
-             "复用 section_strength.check_capacity。压弯 / 轴压由下面独立的"
-             "「2D 压弯 / 轴压」勾选框负责（需活载轴力包络与 l0）。"
+        "同时输出 2D 正截面抗弯 / 斜截面抗剪承载力 Mu、Vu（默认开启，需填配筋）",
+        value=True, key="capacity2d_opt",
+        help="只走 flex 链：优先逐完整并发状态调用 section_strength.check_capacity，"
+             "缺并发状态时回退旧分量包络并标明「分量包络上界」。"
+             "压弯 / 轴压由下面独立的「2D 压弯 / 轴压」勾选框负责"
+             "（需活载轴力包络与 l0，仍默认关闭）。"
              "参数留空或模型无混凝土 grade 时整章中文拒绝，不补零。")
     _capacity2d_cfg = ""
     if _capacity2d_on:

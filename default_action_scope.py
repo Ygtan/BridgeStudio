@@ -10,8 +10,9 @@
    规范依据；\"未计入\"项全部进入 ``unverified`` 列表，封面与计算书直接消费
    ``cover`` 文本，不把\"没做\"写成\"通过\"。
 2. **扩展并发组合（``solve_default_action_scope``）**：模型显式定义了温度
-   （``uniform_temperature`` / ``element_temperatures`` / ``temp_profiles``）、
-   沉降（``settlement_actions``）或风（``wind_actions``）时，调用
+   （``uniform_temperature`` / ``element_temperatures`` / ``temp_profiles``）
+   或命名沉降（``settlement_actions``）时**默认自动**纳入并发组合；显式传入
+   沉降/风命名作用（``extra_variable_actions``）时同样并入。调用
    ``action_combinations_2d.solve_action_combinations_2d`` 在同一组完整
    N/My/Vz 状态上按 JTG D60-2015 基本/频遇/准永久规则求解，结果存入
    ``Solve2DResult.extended_actions``；不定义就不额外求解，也不虚构效应。
@@ -124,6 +125,9 @@ def detect_spec_actions(spec: Any) -> dict[str, list[dict[str, Any]]]:
     tp = _attr(spec, "temp_profiles", None) or []
     if tp:
         detected["T"].append({"source": "temp_profiles", "count": len(tp)})
+    sa = _attr(spec, "settlement_actions", None) or []
+    if sa:
+        detected["S"].append({"source": "settlement_actions", "count": len(sa)})
     base_bc = _bc_map(_attr(spec, "boundaries", None) or [])
     if any(abs(v) > 1e-12 for v in base_bc.values()):
         detected["S"].append({"source": "boundary_value", "count": sum(
@@ -191,7 +195,9 @@ def build_action_scope(
             elif ext_status == "failed" and defined:
                 item["status"] = "failed"
                 item["note"] = str(ext.get("error") or "扩展并发组合求解失败")[:300]
-            elif key == "S" and defined and not ext_actions:
+            elif (key == "S" and defined and not ext_actions
+                  and not any(x.get("source") == "settlement_actions"
+                              for x in det.get("S") or [])):
                 # 施工阶段支座增减已计入最终阶段累计永久状态 G，不重复作为可变作用叠加。
                 item["status"] = "included_in_permanent"
                 item["note"] = ("阶段边界变化已随最终阶段累计永久状态 G 计入，"
@@ -262,6 +268,39 @@ def _temperature_action(spec: Any) -> Any:
                                category="temperature")
 
 
+def _settlement_action(spec: Any) -> Any:
+    """把模型显式定义的命名沉降工况转为 ``SettlementAction2D``（不修改原 spec）。"""
+    from action_combinations_2d import SettlementAction2D, SettlementCase2D
+
+    raw = _attr(spec, "settlement_actions", None) or []
+    cases: list[SettlementCase2D] = []
+    category = "settlement_concrete"
+    desc = "模型顶层命名沉降作用（默认链自动纳入）"
+    for idx, act in enumerate(raw, start=1):
+        vals = {}
+        for item in _attr(act, "boundary_values", None) or []:
+            nd = int(getattr(item, "node", 0) or 0)
+            dof = int(getattr(item, "dof", 2) or 2)
+            val = float(getattr(item, "value", 0.0) or 0.0)
+            if nd <= 0 or dof not in (1, 2, 3) or not (val == val and abs(val) != float("inf")):
+                raise ValueError(f"settlement_actions[{idx}] 的 (node, dof, value) 非法")
+            if (nd, dof) in vals:
+                raise ValueError(f"settlement_actions[{idx}] 重复定义 ({nd}, dof={dof})")
+            vals[(nd, dof)] = val
+        if not vals:
+            raise ValueError(f"settlement_actions[{idx}] 的 boundary_values 不能为空")
+        sid = str(_attr(act, "state_id", "") or f"S_{idx}").strip()
+        cases.append(SettlementCase2D(state_id=sid, boundary_values=vals))
+        if idx == 1:
+            category = str(_attr(act, "category", category) or category)
+            if _attr(act, "description", ""):
+                desc = str(_attr(act, "description"))
+    if not cases:
+        return None
+    return SettlementAction2D(key="S", cases=tuple(cases),
+                              description=desc, category=category)
+
+
 def solve_default_action_scope(
     spec: Any,
     concurrent_combos: Mapping[str, Any] | None = None,
@@ -288,6 +327,13 @@ def solve_default_action_scope(
     t_act = _temperature_action(spec)
     if t_act is not None:
         actions.append(t_act)
+    explicit = list(settlement_actions) + list(wind_actions)
+    explicit_keys = {str(getattr(a, "key", "")) for a in explicit}
+    # 默认链自动纳入模型顶层命名沉降作用；显式传入 S 时以显式为准，不重复叠加。
+    if "S" not in explicit_keys:
+        s_act = _settlement_action(spec)
+        if s_act is not None:
+            actions.append(s_act)
     # 命名作用求解要求基准模型不含顶层温度（否则与 TemperatureAction2D 重复计入）；
     # 复制一份剥离顶层温度，原 spec 与写出的 .dat 完全不变。
     base = spec.model_copy(deep=True) if hasattr(spec, "model_copy") else copy.deepcopy(spec)
@@ -295,7 +341,7 @@ def solve_default_action_scope(
         base.uniform_temperature = None
         base.element_temperatures = []
         base.temp_profiles = []
-    for act in list(settlement_actions) + list(wind_actions):
+    for act in explicit:
         actions.append(act)
     if not actions:
         return None

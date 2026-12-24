@@ -1137,6 +1137,14 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
         f"求解器：`{solver_name}`　｜　工况：{case}"
         f"　｜　能力自述：{', '.join(k for k, v in cap.items() if v) or '—'}")
 
+    # 阶段 B / P1：默认产出完整状态并发设计值（N/My/Vz 同加载位置），
+    # 应力与承载力校核逐并发状态调用；关闭后按旧分量包络上界并明确标注。
+    _concurrent3d_on = st.checkbox(
+        "按完整状态并发组合验算（默认开启，可关闭）",
+        value=True, key="concurrent3d_opt",
+        help="调用 action_combinations_3d 产出 JTG 基本/频遇/准永久并发状态，"
+             "应力与承载力逐状态验算；无车道或非梁格时如实标 not_defined / "
+             "not_supported，不把分量包络角点冒充并发设计值。")
     if st.button(f"求解（{KIND_LABELS[doc.kind]}）", type="primary",
                  key="r3d_solve",
                  disabled=not bool(st.session_state.get("nl_solve_gate", True))):
@@ -1144,10 +1152,12 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
             try:
                 _opts = wc.solve_options(cfg)
                 _run_dir = RUNS_ROOT / uuid.uuid4().hex / doc.kind
-                _res = doc.solve(out_dir=str(_run_dir), **_opts)
+                _res = doc.solve(out_dir=str(_run_dir),
+                                 concurrent_3d=_concurrent3d_on, **_opts)
                 st.session_state[SS_RESULT] = _res
                 st.session_state[SS_WORKBENCH_FP] = wc.dump_config(cfg)
                 st.session_state[SS_PARAMS_SHA] = doc.content_sha256
+                st.session_state["r3d_concurrent3d"] = _concurrent3d_on
             except Exception as e:                  # noqa: BLE001
                 st.session_state.pop(SS_RESULT, None)
                 st.session_state.pop(SS_PARAMS_SHA, None)
@@ -1177,6 +1187,9 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
         return
     if str(st.session_state.get(SS_WORKBENCH_FP, "")) != wc.dump_config(cfg):
         st.warning("高级输入配置已修改，结果来自上一次求解，已隐藏。请重新点求解。")
+        return
+    if bool(st.session_state.get("r3d_concurrent3d", False)) != _concurrent3d_on:
+        st.warning("并发组合求解开关已修改，结果来自上一次求解，已隐藏。请重新点求解。")
         return
     _expected_opts = dict(wc.solve_options(cfg))
     _lineage = res.lineage_status(expected_analysis_options=_expected_opts)

@@ -511,6 +511,9 @@ class SolveResult:
     # （no_optimization_requested / no_opt_section），校核按 info 处理，
     # 不能凭空多一条"不通过"。空 dict = 旧序列化结果，不产生校核。
     cable_opt: dict[str, Any] = field(default_factory=dict)
+    # 阶段 B / P1：完整状态并发设计值（N/My/Vz 同加载位置），由
+    # concurrent_3d.solve_concurrent_3d 产出；None 表示默认旧口径。
+    concurrent_3d: dict[str, Any] | None = None
 
     diagnostics: list[str] = field(default_factory=list)
 
@@ -1712,6 +1715,15 @@ class SolveResult:
         if ult is None:
             return []
 
+        concurrent = _concurrent_state_cases(self, secs)
+        if concurrent is not None:
+            ranked, basis_note = concurrent
+            ranked.sort(key=lambda t: -t[0])
+            shown = [t for t in ranked if t[0] >= 0.02][:3] or ranked[:1]
+            out = self._strength_check_rows(shown, len(ranked), basis_note)
+            out.extend(self._checks_capacity(model, ult))
+            return out
+
         # 先算每个截面，再按利用率排序取前 3。模型有 3 个梁截面时逐截面
         # 出三条就是 9 条，其中大半是"利用率 0.00"——那不是校核，是噪音。
         # 读者要的是"哪里最危险"，不是"处处多安全"。
@@ -1745,10 +1757,24 @@ class SolveResult:
             return []
         ranked.sort(key=lambda t: -t[0])
 
-        out: list[Check] = []
         # 利用率 < 2% 的截面不单列：横梁、隔板在纵向弯曲里基本不参与，
         # 把它们写成"利用率 0.000"的校核条目，等于用零信息占三行版面。
         shown = [t for t in ranked if t[0] >= 0.02][:3] or ranked[:1]
+        out = self._strength_check_rows(
+            shown, len(ranked),
+            "效应口径：分量包络上界（N/My/Vz 分别取各加载位置极值，"
+            "不保证来自同一车辆位置；不是精细并发设计值）。")
+        out.extend(self._checks_capacity(model, ult))
+        return out
+
+    def _strength_check_rows(
+        self,
+        shown: list[tuple[float, str, Any, list[tuple[int, str, Any]]]],
+        total_sections: int,
+        basis_note: str,
+    ) -> list[Check]:
+        """把排序后的截面应力用例渲染成校核条目（并发与包络两路共用）。"""
+        out: list[Check] = []
         for top, label, sec, cases in shown:
             steel = sec.kind == "steel"
             # 三项各找自己的控制截面：轴力极值与弯矩极值不在同一处，
@@ -1801,14 +1827,14 @@ class SolveResult:
                 "（规范靠承载力与裂缝宽度控制），故 0.5fck 只作量级判据、"
                 "不构成「验算通过」；正截面/斜截面承载力验算见下方条目。",
                 level="info"))
-        if len(ranked) > len(shown):
+        if total_sections > len(shown):
             out.append(Check(
                 "应力验算覆盖范围", True,
-                f"模型含 {len(ranked)} 个梁截面，上列只给利用率最高的 "
-                f"{len(shown)} 个；其余 {len(ranked) - len(shown)} 个截面的"
+                f"模型含 {total_sections} 个梁截面，上列只给利用率最高的 "
+                f"{len(shown)} 个；其余 {total_sections - len(shown)} 个截面的"
                 "利用率更低（横梁、隔板在纵向弯曲中基本不参与）。",
                 level="info"))
-        out.extend(self._checks_capacity(model, ult))
+        out.append(Check("3D 应力效应口径", True, basis_note, level="info"))
         return out
 
     def _checks_capacity(self, model: Any, ult: Any) -> list[Check]:
@@ -1825,7 +1851,10 @@ class SolveResult:
         """
         # 分派只做一次：工程校核（这里）与计算书明细表（tables）共用同一份
         # `_capacity_cases`，避免两条链路各自判断"受弯还是压弯"而漂移。
-        cases = _capacity_cases(model, ult)
+        c3d = getattr(self, "concurrent_3d", None) or {}
+        concurrent_on = str(c3d.get("status")) == "ok"
+        cases = _capacity_cases_concurrent(model, c3d) if concurrent_on \
+            else _capacity_cases(model, ult)
         if not cases:
             return []
 
@@ -1922,6 +1951,14 @@ class SolveResult:
             "钢筋）。稳定系数 φ 按长细比查表 5.3.1（矩形用 l0/b、箱形用 "
             "l0/i）、二阶效应 η 按 §5.3.9；未提供计算长度 l0 时按短柱 "
             "φ=1、η=1（不静默，λ 标注为「未计」）。",
+            level="info"))
+        out.append(Check(
+            "3D 承载力效应口径", True,
+            ("完整状态并发设计值：逐 N/My/Vz 同加载位置状态调用 "
+             "section_strength.check_capacity，不拼分量包络角点。"
+             if concurrent_on else
+             "分量包络上界：N/My/Vz 分别取最不利值，不保证来自同一车辆位置；"
+             "仅作保守上界，非并发设计值。"),
             level="info"))
         return out
 
@@ -2382,10 +2419,13 @@ class SolveResult:
             # 这里的分母用结构总长（三跨连续），偏保守，只作量级判据。
             lim = L / 600.0
             out.append(Check(
-                "竖向挠度 ≤ L/600（JTG D60）", abs(mvd[1]) <= lim,
+                "全量竖向挠度量级对照（结构总长 L/600，非条文判定）",
+                abs(mvd[1]) <= lim,
                 f"|{mvd[1] * 1000:.2f}| mm ≤ {lim * 1000:.1f} mm"
-                f"（L={L:.0f} m，节点 {mvd[0]}）",
-                value=abs(mvd[1]), limit=lim, unit="m", level="warn"))
+                f"（L={L:.0f} m 为结构总长，非计算跨径；节点 {mvd[0]}）。"
+                "本条只作量级对照，不计为规范通过；条文判定见下方"
+                "「活载挠度 ≤ L₁/600」。",
+                value=abs(mvd[1]), limit=lim, unit="m", level="info"))
 
         # 活载挠度单独校核：规范限值针对的是**车道荷载产生的挠度**，
         # 不是恒载 + 活载的总量。上面那条拿全量对 L/600，只能当量级判据；
@@ -3546,6 +3586,101 @@ def _capacity_cases(model: Any, ult: Any) -> list[_CapacityCaseRow]:
             rows.append(_CapacityCaseRow(
                 sec=sec, chain="flex", result=r,
                 Md=M_pos, Md_neg=M_neg, Vd=Vd, alpha3=1.1, **common))
+    return rows
+
+
+def _concurrent_state_cases(
+    res: Any, secs: Sequence[tuple[str, Any, set[int]]],
+) -> tuple[list[tuple[float, str, Any, list[tuple[int, str, Any]]]], str] | None:
+    """从完整状态并发设计值直接产出逐状态应力验算用例（不拼分量角点）。"""
+    c3d = getattr(res, "concurrent_3d", None) or {}
+    if str(c3d.get("status")) != "ok":
+        return None
+    sections = c3d.get("sections") or {}
+    uls_rules = c3d.get("uls_rules") or []
+    if not sections or not uls_rules:
+        return None
+    ranked: list[tuple[float, str, Any, list[tuple[int, str, Any]]]] = []
+    for label, sec, eids in secs:
+        cases: list[tuple[int, str, Any]] = []
+        for sec_key, by_rule in sections.items():
+            try:
+                eid = int(str(sec_key).split(",")[0].strip("( "))
+            except ValueError:
+                continue
+            if eid not in eids:
+                continue
+            end = str(sec_key).split(",")[1].strip(" )'\"") if "," in str(sec_key) else "i"
+            for rule_key in uls_rules:
+                for vec in (by_rule.get(rule_key) or []):
+                    cases.append((eid, end, section_strength.check(
+                        sec, float(vec["N"]), float(vec["My"]), float(vec["Vz"]))))
+        if cases:
+            ranked.append((max(t[2].util for t in cases), label, sec, cases))
+    if not ranked:
+        return None
+    note = ("效应口径：完整状态并发设计值（N/My/Vz 同加载位置，"
+            "JTG D60 基本组合 γ_G 不利 1.2 / 有利 1.0、γ_Q=1.4）；"
+            "旧 beam_combinations 分量包络上界仅作对照。")
+    return ranked, note
+
+
+def _capacity_cases_concurrent(
+    model: Any, c3d: Mapping[str, Any],
+) -> list[_CapacityCaseRow]:
+    """逐完整并发状态调用承载力判据，每个截面标签只保留利用率最大者。"""
+    cap_secs = _capacity_sections(model)
+    sections = c3d.get("sections") or {}
+    uls_rules = c3d.get("uls_rules") or []
+    if not sections or not uls_rules:
+        return []
+    rows: list[_CapacityCaseRow] = []
+    for label, sec, eids in cap_secs:
+        try:
+            fcd = code_material.concrete(sec.concrete_grade).fcd
+            n_axial = fcd * sec.b * sec.h
+        except Exception:
+            n_axial = 0.0
+        best: _CapacityCaseRow | None = None
+        for sec_key, by_rule in sections.items():
+            try:
+                eid = int(str(sec_key).split(",")[0].strip("( "))
+            except ValueError:
+                continue
+            if eid not in eids:
+                continue
+            end = str(sec_key).split(",")[1].strip(" )'\"") if "," in str(sec_key) else "i"
+            for rule_key in uls_rules:
+                for vec in (by_rule.get(rule_key) or []):
+                    n, my, vz = (float(vec["N"]), float(vec["My"]), float(vec["Vz"]))
+                    common = dict(label=label, wn=(max(-n, 0.0), eid, end),
+                                  wm_ctrl=((my, eid, end) if my >= 0 else (-my, eid, end)),
+                                  wv=(abs(vz), eid, end))
+                    nc = max(-n, 0.0)
+                    if nc > 0.05 * n_axial:
+                        e0 = abs(my) / nc if nc > 0 else float("inf")
+                        if e0 < 0.01 * (sec.h / 1000.0):
+                            r = section_strength.check_axial(sec, nc, gamma0=1.0)
+                            row = _CapacityCaseRow(
+                                sec=sec, chain="axial", result=r, N=nc, **common)
+                        else:
+                            r = section_strength.check_eccentric(
+                                sec, nc, abs(my), gamma0=1.0)
+                            row = _CapacityCaseRow(
+                                sec=sec, chain="eccentric", result=r,
+                                N=nc, M=abs(my), **common)
+                    else:
+                        r = section_strength.check_capacity(
+                            sec, max(my, 0.0), vz, gamma0=1.0,
+                            alpha1=1.0, alpha3=1.1, Md_neg=max(-my, 0.0))
+                        row = _CapacityCaseRow(
+                            sec=sec, chain="flex", result=r,
+                            Md=max(my, 0.0), Md_neg=max(-my, 0.0),
+                            Vd=vz, alpha3=1.1, **common)
+                    if best is None or row.result.util > best.result.util:
+                        best = row
+        if best is not None:
+            rows.append(best)
     return rows
 
 

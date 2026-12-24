@@ -3673,7 +3673,8 @@ class ModelDoc:
               axial_capacity_2d: bool = False,
               length_2d_detail: bool = False, opt_2d_detail: bool = False,
                compact_2d_dat: bool = False, diagram_tables: bool = False,
-               loss_profile_detail: bool = False):
+               loss_profile_detail: bool = False,
+               concurrent_3d: bool = False):
         """求解的唯一入口，按维度路由到对应内核。
 
         三维 → `solver_3d.solve`（SolveResult）；二维桥型 → `solve_2d.solve_2d`
@@ -3752,6 +3753,11 @@ class ModelDoc:
         它是**求解选项**而不是模型参数：不进 DEFAULTS / FIELDS，三维与单梁
         分支忽略。默认 False 时写盘 `.dat` / `.result` / 默认 HTML 逐位不变。
 
+        `concurrent_3d`（阶段 B / P1，默认 False；GUI 默认开启）通过
+        `concurrent_3d.solve_concurrent_3d` 调用 `action_combinations_3d`
+        产出 N/My/Vz 同加载位置的完整状态并发设计值，供 3D 应力与承载力
+        校核消费；不写 .dat、不改兼容 `beam_combinations` 表与冻结归档。
+
         `diagram_tables`（P1-UI 工作台 opt-in，默认 False）把 SFD/BMD 统一
         明细表开关传给 `solve_2d` / `solver_3d`。它只整理内核已输出的单元
         端值或包络，不做单元内插值、不写 `.dat`、不改默认报告与黄金哈希。
@@ -3797,13 +3803,15 @@ class ModelDoc:
                     self.model, out_dir=out, kind="stage_nl",
                     dat_name=dat_name or "stage_nl.dat",
                     diagram_tables=bool(diagram_tables),
-                    loss_profile_detail=bool(loss_profile_detail))
+                    loss_profile_detail=bool(loss_profile_detail),
+                    concurrent_3d=bool(concurrent_3d))
             # 不硬传 kind：悬臂施工的斜拉桥（staged）摘掉了 cable_bridge，按
             # detect_kind 该走线性阶段内核（grillage3d），而不是成桥态内核
             # （cable_stayed）。内核键由模型自述决定，不靠 self.kind 猜。
             return solve_3d_model(self.model, out_dir=out, dat_name=dat_name,
                                   diagram_tables=bool(diagram_tables),
-                                  loss_profile_detail=bool(loss_profile_detail))
+                                  loss_profile_detail=bool(loss_profile_detail),
+                                  concurrent_3d=bool(concurrent_3d))
 
         if self.kind == "beam":
             raise ValueError(

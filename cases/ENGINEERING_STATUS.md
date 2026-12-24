@@ -8025,3 +8025,38 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       2D 线性索按可压桁架计算（G22）；图形建模不是 Midas 级交互式 CAD；
       PSC 无钢束-混凝土协同与裂缝宽度计算，不替代施工图签章计算书。
 
+199. **【阶段 B 默认口径收口：2D 默认应力/承载力、命名沉降自动并入、3D 并发与挠度口径（2026-12-24）】**
+
+    按推荐顺序推进审核 §7 阶段 B 剩余主链项；保持 `.dat` / `.result` /
+    兼容包络表 / 冻结归档报告文本与字节指纹逐位不变，仅 GUI 默认选项与
+    实时校核口径改变：
+
+    - **2D 默认打开应力与承载力**：`app.py` 的 `strength2d_opt` /
+      `capacity2d_opt` 默认 `True`（仍可手动关闭），`axialcapacity2d_opt`
+      保持默认 False；配筋/牌号缺失时两章仍整章中文拒绝、不补零。
+      `ModelDoc.solve` / `solve_2d` 的函数签名默认值保持 False，故严格回归
+      与归档黄金值不受影响。
+    - **命名沉降自动并入默认组合**：`BridgeSpec` 新增 Python-only
+      `settlement_actions: list[SettlementActionDef]`（不写 `.dat`）；
+      `default_action_scope` 新增 `_settlement_action`，与顶层温度一样默认
+      自动转为 `SettlementAction2D` 并入 JTG 完整状态扩展并发组合；显式
+      `extra_variable_actions` 传入 S 时不重复叠加。W/F/E 仍无物理通道，
+      列未验清单。
+    - **3D 并发组合与挠度口径对齐**：新增 `concurrent_3d.py`，通过
+      `action_combinations_3d.solve_action_combinations_3d` 与
+      `iter_concurrent_vectors`（与 `combine_state_envelope` 数值同源）产出
+      N/My/Vz 同加载位置的并发设计值；`solver_3d.solve` /
+      `ModelDoc.solve` 增 `concurrent_3d=False`（GUI 默认 `True`），
+      `result_3d._checks_strength` / `_checks_capacity` 逐并发状态调用
+      `section_strength.check*`；关闭时明确标注「分量包络上界」。
+      `_checks_grillage` 的结构总长 L/600 条目改为 `info` 量级对照，
+      车道活载 L₁/600 保留为条文判定。
+    - **守卫与 CI**：`verify_action_scope.py` 27/27、
+      `verify_concurrent_3d.py` 15/15，均注册 `.github/workflows/guards.yml`。
+    - **Midas 施工图级对拍（受阻，未宣称完成）**：新增在线入口
+      `cases/verify_midas_continuous_beam_design.py`（CB01/CB02/CB03 连续梁，
+      不注册 CI）。本机 Midas Civil NX 云端 API 返回 `404 client does not
+      exist`（GUI 未运行 / 客户端未连接），脚本如实返回退出码 2（BLOCKED）；
+      内力/位移/支座反力施工图级对拍与并发组合/挠度逐值对拍均待 Midas
+      GUI 在线后执行，不把「Midas 没算出来」写成「已对齐」。
+
