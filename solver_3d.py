@@ -143,6 +143,31 @@ def _adapt_grillage(model: Any, raw: dict, res: SolveResult) -> None:
         res.meta["solver_solves"] = si.get("solves")
         if si.get("fallback_reason"):
             res.meta["solver_fallback_reason"] = si["fallback_reason"]
+        if si.get("tension_only") and si["tension_only"] != "off":
+            # parse_summary 会把纯数字 token 统一转 float（deactivated=2 → 2.0）；
+            # 诊断里索号与轮数应按整数 ID 回显，不把 "2.0" 当索号。
+            def _int_ids(v: Any) -> str:
+                if v is None or str(v).strip() in ("", "-", "None"):
+                    return ""
+                parts: list[str] = []
+                for tok in str(v).replace(";", ",").split(","):
+                    tok = tok.strip()
+                    if not tok:
+                        continue
+                    try:
+                        f = float(tok)
+                        parts.append(str(int(f)) if f.is_integer() else tok)
+                    except ValueError:
+                        parts.append(tok)
+                return ",".join(parts)
+
+            res.meta["solver_tension_only"] = si["tension_only"]
+            try:
+                res.meta["solver_tension_only_rounds"] = int(float(si["rounds"]))
+            except (TypeError, ValueError):
+                res.meta["solver_tension_only_rounds"] = si.get("rounds")
+            res.meta["solver_tension_only_deactivated"] = _int_ids(si.get("deactivated"))
+            res.meta["solver_tension_only_min_active_n"] = si.get("min_active_n")
     st = model.stats() if hasattr(model, "stats") else {}
     res.stats = {**st, "dofs": _dofs(model)}
     res.converged = True                       # 线性求解，无迭代
@@ -157,8 +182,27 @@ def _adapt_grillage(model: Any, raw: dict, res: SolveResult) -> None:
             f"求解器实际后端 {si.get('backend', '未记录')}、回退 "
             f"{'是' if si.get('fallback') else '否'}、最大相对残差 "
             f"{si.get('residual')}、回代次数 {si.get('solves')}{_fb}。")
-    if any(str(getattr(e, "type", "")).upper() == "CABLE"
-           for e in getattr(model, "elements", []) or []):
+    _tension_only = str(res.meta.get("solver_tension_only") or "")
+    if _tension_only:
+        res.iterations = int(res.meta.get("solver_tension_only_rounds") or 0)
+        res.converged = (_tension_only == "converged")
+    # ModelSpec3D 的 Element3D 用 etype 引用 ElemTypeDef3D.kind，而不是自带 type；
+    # 兼容直接给 type 的其它模型契约，两种口径都要能识别 CABLE。
+    _kind_by_etype = {int(t.id): str(getattr(t, "kind", "")).upper()
+                      for t in getattr(model, "etypes", []) or []}
+    _has_cable = any(
+        str(getattr(e, "type", "")).upper() == "CABLE"
+        or _kind_by_etype.get(int(getattr(e, "etype", -1))) == "CABLE"
+        for e in getattr(model, "elements", []) or [])
+    if _tension_only and _has_cable:
+        res.diagnostics.append(
+            f"本模型启用线性只受拉活动集迭代（状态={_tension_only}，"
+            f"轮数={res.meta.get('solver_tension_only_rounds')}，"
+            f"受压退出索={res.meta.get('solver_tension_only_deactivated') or '无'}，"
+            f"末轮激活索最小轴力={res.meta.get('solver_tension_only_min_active_n')} N）："
+            "受压 CABLE 退出刚度后重解；仍不含垂度/Ernst 等效模量与几何非线性，"
+            "不替代 cable_stayed 成桥态只受拉+垂度链。")
+    elif _has_cable:
         res.diagnostics.append(
             "本模型含 CABLE 单元：三维线性求解按可压桁架计算（不读无应力索长 L0，"
             "无垂度、无只受拉退出），与 Midas 只受拉索不等价；"
@@ -191,7 +235,7 @@ def _adapt_grillage(model: Any, raw: dict, res: SolveResult) -> None:
                 "模型未定义车道荷载（LANE_3D），无活载内力，荷载组合只出恒载项。")
     elif res.meta.get("f1_vertical"):
         res.diagnostics.append(_impact_note(res.meta).lstrip("，") + "。")
-    if any(t.kind == "CABLE" for t in getattr(model, "etypes", [])):
+    if not _tension_only and any(t.kind == "CABLE" for t in getattr(model, "etypes", [])):
         res.diagnostics.append(
             "模型含 CABLE 单元，但线性内核把它们当 TRUSS 处理（可压）。"
             "要按只受拉 + 垂度算成桥态，请走 cable_stayed 内核。")
@@ -986,6 +1030,13 @@ def detect_kind(model: Any) -> str:
     "有没有 main_cable"来判，是因为 main_cable 为空时 also 说明不了问题——
     那是一个**该报错**的模型，不该被默默当成斜拉桥去算。
     """
+    if getattr(model, "cable_tension_only", False):
+        if getattr(model, "stages", None) or getattr(model, "cable_bridge", None):
+            raise ValueError(
+                "cable_tension_only=True 与施工阶段/非线性成桥（cable_bridge）互斥："
+                "请走 cable_stayed 共转列式内核，线性只受拉活动集只用于"
+                "无阶段、无垂度 W= / 无应力索长 L0= 的静力模型。")
+        return "grillage3d"
     cb = getattr(model, "cable_bridge", None)
     if cb is None:
         return "grillage3d"

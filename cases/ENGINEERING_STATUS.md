@@ -8085,3 +8085,40 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       包络；Q 为一个固定布置状态，不主张覆盖 JTG 车道全包络。施工/非线性
       路径仍未做 Midas 数值对拍，PSC 施工图签章计算书边界不变。
 
+201. **【阶段 C 第一组：线性三维 CABLE 只受拉（G22）+ JTG 3362 §6.4 RC 裂缝宽度（2026-12-25）】**
+
+    按「按推荐顺序完善」与「继续」推进推荐清单阶段 C/D 第一组，两项均默认
+    opt-in、既有 `.dat`/`.result`/冻结归档与默认 HTML 逐位不变：
+
+    - **G22 线性三维 CABLE 只受拉受压退出**：`ModelSpec3D.cable_tension_only`
+      导出 `*CABLE_TENSION_ONLY [MAX_ITER=...] [TOL=...]`；FEM-Eigen
+      `solveModel3D()` 活动集迭代按 `cableAxialForce3D()` 判激活 CABLE 轴力，
+      受压退出刚度/等效荷载/初应变后重解，单调删刚度至无受压索；结果摘要
+      输出 `tension_only / rounds / deactivated / min_active_n`。`solver_3d.py`
+      把摘要里被通用解析器转成浮点的索号/轮数规范回整数，联动
+      `converged/iterations`，并用活动集诊断替换「按可压桁架计算」旧措辞。
+      含垂度 `W=`、无应力索长 `L0=`、`*STAGE`、`cable_bridge` 或无 CABLE 单元
+      显式拒绝并路由 `cable_stayed`。FEM-Eigen CTest **58/58**（新增
+      `cable_tension_only_active_set_3d`）、`cases/verify_cable_tension_only.py`
+      **19/19**（三索汇交闭式：受压索 2 退出后水平位移翻倍至 500/EA；
+      两轮收敛、最小激活轴力 500 N）。
+    - **JTG 3362 §6.4 RC 受弯最大裂缝宽度**：新增 `crack_width_3362.py`，
+      以作用频遇组合并发设计状态算 σss、准永久组合算 C2，按
+      `Wcr=C1·C2·C3·(σss/Es)·(c+d)/(0.30+1.4ρte)` 与表 6.4.2 限值验算；
+      `c>50` 截断为 50、`ρte` 截断 [0.01,0.10]、Es 查 `code_material.rebar`；
+      `RebarSpec2D` 增 bar_diameter/cover/rebar_surface/exposure_class/
+      member_type 五个 Python-only 字段（不进 `.dat`），GUI 默认开启裂缝章，
+      缺 d/c/牌号整章中文拒绝；`solve_2d(..., crack_width=False)` 默认关闭，
+      `ModelDoc.solve(crack_width_2d=...)` 与 `export_html.py` 接入；
+      `psc_closed_loop.py` 未验清单收窄为「B 类 PSC 裂缝宽度验算」
+      （§6.4.4-11 需 N_p0/e_p/M_p2，不以 RC 公式或应力比替代）。
+      `cases/verify_crack_width_3362.py` **21/21**。
+    - **边界（如实保留）**：线性只受拉路径不含垂度/Ernst/几何非线性，未与
+      Midas `TENSTR` 逐值对拍（`cases/midas_feature_gap.md` §7.8 同步更新）；
+      RC 裂缝宽度无 Midas 逐值对拍，B 类 PSC 裂缝宽度、钢束-混凝土协同与
+      次内力分离、PSC 疲劳、反应谱/时程抗震物理通道仍未开展。
+    - **终验**：能力矩阵 **471/471**；源码指纹重冻结 547 文件（FEM HEAD
+      82f65de / Studio HEAD c9030a6，aggregate ff6d1049727b6503）；
+      严格回归 **45/45 FRESH**；独立包同步并复核 **39/39**；Midas 施工图级
+      在线对拍（第 200 条）结果不变。
+

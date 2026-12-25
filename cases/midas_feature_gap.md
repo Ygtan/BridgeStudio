@@ -556,3 +556,19 @@ C3 的索力 112578.7 全为正），所以对拍口径是"受拉线性状态"�
 `cases/midas_validation_report.md` §69.3）；② 找到能写入 `TENSTR` 的 payload，
 或改走 `.mct` 导入；③ 设计一个**明确含受压索**的算例（例如把 C2 的吊点改到固定点
 上方，向下加载使索受压），观察两侧是否出现"一侧有负轴力、一侧该索退出"的分岔。
+
+#### 2026-12-25 更新：线性三维 CABLE 只受拉（opt-in）已实现，Midas 逐值对拍仍未闭环
+
+- **能力变化**：`ModelSpec3D.cable_tension_only=True` 导出 `*CABLE_TENSION_ONLY
+  [MAX_ITER=...] [TOL=...]`；FEM-Eigen 线性三维内核 `solveModel3D()` 在每次解出
+  位移后按 `cableAxialForce3D()` 检查激活 CABLE 轴力（拉为正），受压者从刚度、
+  等效荷载与初应变中退出并重解，单调删刚度直到无受压索，诊断输出 `tension_only /
+  rounds / deactivated / min_active_n`。默认 `False`，全部既有 `.dat`/结果逐位不变。
+  守卫：`test_cable_tension_only.cpp`（CTest `cable_tension_only_active_set_3d`）
+  与 `cases/verify_cable_tension_only.py`（三索汇交算例，受压索退出后水平位移翻倍）。
+- **显式拒绝与路由**：带垂度 `W=`、无应力索长 `L0=`、`*STAGE`、`cable_bridge`
+  或无 CABLE 单元时拒绝并指向 `cable_stayed` 共转列式内核；线性只受拉路径**不含**
+  垂度 / Ernst 等效模量 / 几何非线性，不替代成桥态只受拉 + 垂度链。
+- **仍然未闭环（不升格）**：`/db/ELEM` 的 `TENSTR` 写入仍受 Midas API schema 限制，
+  故**没有与 Midas 只受拉索的逐值对拍**；上一段「G22 未验证」的结论就对拍而言
+  依然成立，只是「本程序线性内核不能只受拉」这一半已由 opt-in 通道补齐。

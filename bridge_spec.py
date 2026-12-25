@@ -105,6 +105,13 @@ class RebarSpec2D(BaseModel):
     l0: float = 0.0                    # 计算长度 mm（0=未提供；capacity_axial_2d 必填）
     hollow: bool = False                # 空心箱形（毛面积/回转半径用）
     outer_bf: float = 0.0              # 外轮廓宽 mm（0=按 bf 取）
+    # JTG 3362-2018 §6.4 裂缝宽度验算 opt-in 参数（Python-only，不进 .dat）。
+    # 默认 None：缺任一项则裂缝宽度章整章中文拒绝，不补零、不按应力比替代。
+    bar_diameter: float | None = None   # 纵向受拉钢筋直径 d（mm；束筋/钢绞线按等代直径）
+    cover: float | None = None          # 最外排纵筋保护层厚度 c（mm；>50 按 50 取）
+    rebar_surface: str = "ribbed"       # ribbed / plain / epoxy（C1=1.00 / 1.40 / 1.15）
+    exposure_class: str = "I"           # 环境类别 I~VII（表 6.4.2 限值）
+    member_type: str = "beam"           # beam / slab（板式受弯 C3=1.15）
 
 
 class TempSectionPoint(BaseModel):

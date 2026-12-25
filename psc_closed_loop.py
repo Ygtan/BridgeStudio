@@ -15,8 +15,8 @@
   基本/频遇/准永久并发设计内力，逐截面算上下缘应力、剪应力与承载力。
 
 明确边界：钢束仍以等效荷载/辅助筋单元表达，**未建钢束-混凝土协同单元**，
-不输出逐阶段次内力分离；裂缝宽度与疲劳未开展，进入未验清单；不宣称
-Midas PSC 施工图级签章计算书。
+不输出逐阶段次内力分离；RC 受弯裂宽见 `crack_width_3362.py`，B 类 PSC
+裂缝宽度与疲劳未开展，进入未验清单；不宣称 Midas PSC 施工图级签章计算书。
 """
 from __future__ import annotations
 
@@ -221,9 +221,11 @@ def evaluate(spec: Any, res: Any, *, design_attributes: Mapping[str, Any] | None
         })
 
     unverified = [
-        {"key": "crack_width", "name": "裂缝宽度验算",
+        {"key": "crack_width", "name": "B 类 PSC 裂缝宽度验算",
          "status": "not_supported",
-         "reason": "当前无 JTG 3362 裂缝宽度计算通道，不按应力比替代。"},
+         "reason": ("JTG 3362 §6.4.4-11 需 N_p0、e_p 与次弯矩 M_p2；"
+                    "crack_width_3362.py 仅覆盖 RC 受弯构件，"
+                    "B 类 PSC 不以 RC 公式或应力比替代。")},
         {"key": "tendon_concrete_bond", "name": "钢束-混凝土协同与次内力分离",
          "status": "not_supported",
          "reason": "钢束仍按等效荷载施加，未建独立钢束单元协同，"

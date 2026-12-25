@@ -1940,6 +1940,13 @@ class ModelSpec3D(BaseModel):
     # 罚系数 <=0 时内核按结构最大对角刚度*1e8 自适应。
     ces: list[ConstraintEquation3D] = Field(default_factory=list)
     ce_penalty: float = 1e12
+    # G22 opt-in：线性三维 CABLE 只受拉（受压退出）活动集迭代。默认 False →
+    # 不写 *CABLE_TENSION_ONLY，既有 .dat 与结果逐位不变。仅适用于无阶段、
+    # 无垂度 W= / 无应力索长 L0= 的静力模型；有这些语义时拒绝并路由到
+    # cable_stayed 共转列式内核，防止线性梁格静默算出错误索力。
+    cable_tension_only: bool = False
+    cable_tension_only_max_iter: int = 30
+    cable_tension_only_tol: float = 0.0
     stages: list[Stage3D] = Field(default_factory=list)
     # 分项预应力损失表：编号 → 参数。只有束写了 `loss_ref` 才会被引用；
     # 空表不输出任何内容，既有 .dat 逐位不变。
@@ -3315,6 +3322,35 @@ class ModelSpec3D(BaseModel):
                 L.append("*STABILITY_LOAD")
                 for _nl in cb.stab_loads:
                     L.append(f"{_nl.node} {_nl.dof} {fmt(_nl.value)}")
+
+        # G22 opt-in 只受拉活动集：显式拒绝垂度/Ernst/阶段/非线性成桥语义，
+        # 防止线性梁格静默算出与 Midas 只受拉索不等价的索力。
+        if self.cable_tension_only:
+            if nonlinear:
+                raise ValueError(
+                    "cable_tension_only=True 与 cable_bridge（非线性成桥/稳定链）互斥："
+                    "成桥态只受拉+垂度请直接使用 cable_stayed 内核，不要叠加线性只受拉标记。")
+            if self.stages:
+                raise ValueError(
+                    "cable_tension_only=True 不支持施工阶段模型（*STAGE 调索/张拉）："
+                    "请走 cable_stayed 共转列式内核。")
+            sag = [r.id for r in self.reals if (r.W or 0.0) > 0.0 or (r.L0 or 0.0) > 0.0]
+            if sag:
+                raise ValueError(
+                    f"cable_tension_only=True 不接受带垂度 W= / 无应力索长 L0= 的实常数 "
+                    f"{sag}：线性只受拉路径无垂度/Ernst 等效模量，"
+                    "请走 cable_stayed 共转列式内核。")
+            cable_etypes = {int(t.id) for t in self.etypes
+                            if str(getattr(t, "kind", "")).upper() == "CABLE"}
+            if not cable_etypes or not any(int(e.etype) in cable_etypes
+                                           for e in self.elements):
+                raise ValueError("cable_tension_only=True 要求模型至少含一根 CABLE 单元")
+            bits = ["*CABLE_TENSION_ONLY"]
+            if self.cable_tension_only_max_iter != 30:
+                bits.append(f"MAX_ITER={int(self.cable_tension_only_max_iter)}")
+            if self.cable_tension_only_tol != 0.0:
+                bits.append(f"TOL={fmt(self.cable_tension_only_tol)}")
+            L.append(" ".join(bits))
 
         # 约束方程（索鞍顶推等相对位移工况）。空列表时一段都不输出，
         # 既有 .dat 逐字节不变；非空时在 *END 前追加 *CE_PARAMETER + *CE。

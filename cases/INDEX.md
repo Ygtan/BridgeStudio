@@ -333,3 +333,16 @@ DL 位移/反力/梁端内力 **3/3 PASS、1069 项、最差 1.67e-6**）与新�
 活载挠度 L₁/600，**3/3 PASS、4340 项、最差 1.40e-4**，落盘
 `out/midas_design_combo/design_combo_report.json`）。边界：Midas 侧为等效
 组合节点荷载工况，非原生组合表/移动荷载包络；施工/非线性路径未对拍。
+
+## 12. 阶段 C 第一组：G22 只受拉与 RC 裂缝宽度（第 201 条，2026-12-25）
+
+`cases/verify_cable_tension_only.py`（19/19）锁定
+`*CABLE_TENSION_ONLY` 无阶段静力 opt-in 活动集迭代、受压索退出后位移翻倍、
+诊断轮数/退出索号/最小激活轴力，以及垂度 W= / 无应力索长 L0= / 阶段 /
+cable_bridge / 无 CABLE 的显式拒绝与 `cable_stayed` 路由；FEM-Eigen CTest
+**58/58**（新增 `cable_tension_only_active_set_3d`）。
+`cases/verify_crack_width_3362.py`（21/21）锁定 JTG 3362 §6.4 RC 受弯
+最大裂缝宽度公式复算、截断、缺 d/c/牌号整章拒绝、B 类 PSC 未验、
+HTML 默认不出现/启用出现与真实 `solve_2d` 联动。两项均不改默认 `.dat` /
+冻结归档；边界：未与 Midas `TENSTR` 或裂缝宽度逐值对拍，B 类 PSC 裂缝
+宽度、钢束-混凝土协同与次内力分离仍未验。

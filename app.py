@@ -1068,7 +1068,17 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  '"bf": 1200, "hf": 200, "as_": 60, "Asp": 0, '
                  '"asp": 40, "Asv": 200, "sv": 150, '
                  '"grade_rebar": "HRB400", "grade_stirrup": "HRB400"}}。'
-                 '尺寸 mm、面积 mm²，几何与配筋全部必填；不写进 .dat。')
+                 '尺寸 mm、面积 mm²，几何与配筋全部必填；不写进 .dat。'
+                 '裂缝宽度另需可选字段 bar_diameter（mm）、cover（mm）、'
+                 'rebar_surface（ribbed/plain/epoxy）、exposure_class（I~VII）、'
+                 'member_type（beam/slab），缺 d/c 则裂缝章整章拒绝。')
+    _crack2d_on = st.checkbox(
+        "同时输出 JTG 3362 §6.4 RC 受弯最大裂缝宽度（默认开启，需填钢筋直径 d 与保护层 c）",
+        value=True, key="crack2d_opt",
+        help="按作用频遇组合并发设计状态算 σss，准永久组合算长期系数 C2；"
+             "需 RebarSpec2D 显式给 bar_diameter / cover / grade_rebar 与截面几何，"
+             "缺任一项整章中文拒绝、不补零；含预应力束的 B 类 PSC 裂缝宽度"
+             "需 N_p0/e_p/M_p2，仍列未验清单，不以 RC 公式替代。")
     _cap2d_supported = hasattr(doc.model, "elem_types")
     if _cap2d_supported:
         for _t2 in doc.model.elem_types:
@@ -1268,7 +1278,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                    diagram_tables=wc.solve_options(wb_cfg)["diagram_tables"],
                                    loss_profile_detail=bool(
                                        wc.solve_options(wb_cfg).get(
-                                           "loss_profile_detail", False)))
+                                           "loss_profile_detail", False)),
+                                   crack_width_2d=_crack2d_on)
                 st.session_state.solve2d = {"dat_text": _dat_now_2d,
                                             "params_sha256": doc.content_sha256,
                                             "workbench_cfg": wc.dump_config(wb_cfg),
@@ -1286,6 +1297,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                             "newton2ddetail": _newton2d_on,
                                             "capacity2d": _capacity2d_on,
                                             "capacity2dcfg": _capacity2d_cfg,
+                                            "crack2d": _crack2d_on,
                                             "axialcapacity2d": _axial2d_on,
                                             "length2ddetail": _length2d_on,
                                             "length2dcfg": _length2d_cfg,
