@@ -572,3 +572,17 @@ C3 的索力 112578.7 全为正），所以对拍口径是"受拉线性状态"�
 - **仍然未闭环（不升格）**：`/db/ELEM` 的 `TENSTR` 写入仍受 Midas API schema 限制，
   故**没有与 Midas 只受拉索的逐值对拍**；上一段「G22 未验证」的结论就对拍而言
   依然成立，只是「本程序线性内核不能只受拉」这一半已由 opt-in 通道补齐。
+
+### §7.9 地震等效静力物理通道与 Midas 抗震对拍（2026-12-25 新增）
+
+- **已实现（3D opt-in）**：`*SEISMIC_EQUIV` 让内核模态段追加 `Q` 行输出
+  `Mφ`（6 自由度），`seismic_combination.py` 按 `p=ω²q·Mφ` 构造等效静力恢复力
+  送入 3D 六分量完整状态组合，按 JTG/T 2231-01—2020 §3.6/§5.1.3 做三向
+  SRSS 与永久+地震（系数 1.0、不计汽车活载、支座连接验算可计 50% 均匀温度）。
+  守卫 `test_seismic_equiv.cpp`（CTest `seismic_equivalent_inertia_3d`）与
+  `cases/verify_seismic_combination.py` **29/29**。
+- **仍未对拍（不升格）**：未与 Midas 反应谱工况 / 地震荷载组合做逐值对拍；
+  Midas 动力端点当前未接通（`cases/midas_feature_gap.md::G04`、
+  `dynamic_3d.DYNAMIC_SCOPE_NOTE`）。本通道不含设计反应谱表查询、E1/E2
+  重要性系数、γ_RE、支座/墩柱延性与能力保护、多点激励/行波/SSI/动水压力，
+  **不能替代施工图抗震设计或 Midas 抗震计算书**。

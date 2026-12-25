@@ -63,7 +63,7 @@ ACTION_PROJECT_VERSION = 1
 LIVE_IMPACT_MODES = frozenset({"include", "exclude"})
 ACTION_CATEGORIES_3D = frozenset({
     "vehicle", "temperature", "crowd", "wind", "other",
-    "settlement_concrete", "settlement_steel",
+    "settlement_concrete", "settlement_steel", "seismic",
 })
 _RELEASE_COMPONENT_MAP_3D = {
     "N": "N", "VY": "Vy", "VZ": "Vz",

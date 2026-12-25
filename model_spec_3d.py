@@ -1947,6 +1947,11 @@ class ModelSpec3D(BaseModel):
     cable_tension_only: bool = False
     cable_tension_only_max_iter: int = 30
     cable_tension_only_tol: float = 0.0
+    # 地震等效静力荷载 opt-in（与 spectrum_cases / time_history_cases 联用）：
+    # 内核在模态段追加 Q 行输出 Mφ 的 6 自由度分量，供 seismic_combination.py
+    # 构造与 K/M 完全同源的等效静力恢复力 p = ω²·q·Mφ 并并入 JTG 2231 地震组合。
+    # 默认 False → 不写 *SEISMIC_EQUIV，既有 .dat 与模态段逐位不变。
+    seismic_equiv: bool = False
     stages: list[Stage3D] = Field(default_factory=list)
     # 分项预应力损失表：编号 → 参数。只有束写了 `loss_ref` 才会被引用；
     # 空表不输出任何内容，既有 .dat 逐位不变。
@@ -3351,6 +3356,14 @@ class ModelSpec3D(BaseModel):
             if self.cable_tension_only_tol != 0.0:
                 bits.append(f"TOL={fmt(self.cable_tension_only_tol)}")
             L.append(" ".join(bits))
+
+        # 地震等效静力荷载 opt-in：要求同时声明动力工况，避免空开 Q 行段。
+        if self.seismic_equiv:
+            if not self.spectrum_cases and not self.time_history_cases:
+                raise ValueError(
+                    "seismic_equiv=True 要求至少声明一个 spectrum_cases 或 "
+                    "time_history_cases 动力工况")
+            L.append("*SEISMIC_EQUIV")
 
         # 约束方程（索鞍顶推等相对位移工况）。空列表时一段都不输出，
         # 既有 .dat 逐字节不变；非空时在 *END 前追加 *CE_PARAMETER + *CE。

@@ -64,14 +64,14 @@ ACTION_CATALOG: dict[str, dict[str, str]] = {
     "E": {
         "name": "地震作用",
         "category": "check_only",
-        "basis": "JTG 2230-2011 公路桥梁抗震设计规范",
+        "basis": "JTG/T 2231-01—2020 §3.6/§5.1.3；JTG D60-2015 §4.1.5-3",
     },
 }
 ACTION_ORDER = tuple(ACTION_CATALOG)
 UNSUPPORTED_REASON = {
     "F": "二维线性静力链无疲劳应力幅/循环次数通道，疲劳验算未开展（不是通过）。",
     "E": "二维线性静力链无反应谱/时程通道，抗震验算未开展（不是通过）；"
-         "反应谱后处理仅见 3D opt-in 链。",
+         "3D opt-in 链需开启 seismic_equiv=True 并运行 seismic_combination 才计入地震组合。",
 }
 
 
@@ -150,6 +150,7 @@ def build_action_scope(
     *,
     extended_result: Mapping[str, Any] | None = None,
     detected: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    seismic_result: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """把实际计入的作用与未验清单组织成可 JSON 序列化、可上封面的对象。
 
@@ -212,6 +213,18 @@ def build_action_scope(
             else:
                 item["status"] = "not_defined"
                 item["note"] = "模型未定义该作用输入，未虚构效应。"
+        elif key == "E" and seismic_result:
+            seis_status = str(seismic_result.get("status") or "failed")
+            item["source"] = "bridgestudio.seismic_combination"
+            if seis_status == "ok":
+                item["status"] = "included"
+                item["note"] = (
+                    "3D 地震等效静力组合已按 JTG/T 2231-01—2020 §3.6/§5.1.3 "
+                    "计入永久+地震（不计汽车活载），三向效应 SRSS；"
+                    + str(seismic_result.get("note") or ""))
+            else:
+                item["status"] = "failed"
+                item["note"] = str(seismic_result.get("error") or "地震等效静力组合求解失败")[:300]
         else:
             item["status"] = "not_supported"
             item["source"] = SOURCE + ".catalog"

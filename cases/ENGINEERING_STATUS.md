@@ -8122,3 +8122,48 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       严格回归 **45/45 FRESH**；独立包同步并复核 **39/39**；Midas 施工图级
       在线对拍（第 200 条）结果不变。
 
+202. **【阶段 C 第二组：地震等效静力物理通道与 JTG 抗震组合（2026-12-25）】**
+
+    第 201 条边界中「反应谱/时程抗震物理通道仍未开展」由本条补齐（仅 3D
+    opt-in，不改变既有 `.dat` / 模态段 / 归档报告任何字节）：
+
+    - **内核 Mφ 惯性力向量输出**：`FEM-Eigen` 新增 `*SEISMIC_EQUIV` opt-in 标志，
+      `modal_output_3d.hpp::formatModalSection3D` 在该标志下于模态段 `S` 行后
+      追加 `Q <i> <node> <q1..q6>` 行输出 `(M·φ)` 全 6 自由度分量。由
+      `Kφ=ω²Mφ` 保证等效静力恢复力 `p=ω²q·Mφ` 与内核 K/M 完全同源；默认关闭
+      时模态段逐位不变。新增 CTest `seismic_equivalent_inertia_3d`
+      （`test_seismic_equiv.cpp`），验证 Q 行与 `M·φ` 逐分量一致、φᵀ(Mφ)=mnorm、
+      自由自由度残差 `‖Kφ−ω²Mφ‖/‖Kφ‖<1e-6` 与默认无 Q 行。
+    - **等效静力地震荷载与 JTG 组合**：`ModelSpec3D.seismic_equiv` 导出
+      `*SEISMIC_EQUIV`（要求同时声明反应谱/时程工况）；新增
+      `seismic_combination.py`：反应谱按 `p_i=Γ_i·Sa_i·Mφ_i` 逐阶 SRSS/CQC
+      组合荷载幅值，线性时程按 `p(t)=Σ ω_i²·Γ_i·q̄_i(t)·Mφ_i` 逐分量取
+      `max|p|`；工况按 `LoadDeltaAction3D(key="E", category="seismic")` 送入
+      `action_combinations_3d` 在真实 3D 模型上求六分量完整状态，按
+      JTG/T 2231-01—2020 §3.6.1/3.6.2 与永久标准值组合（系数 1.0、不计汽车
+      活载、支座等连接构件验算可计 50% 均匀温度），§5.1.3 三向效应逐分量
+      SRSS `E=sqrt(E_X²+E_Y²+E_Z²)`，输出 `G±E` 逐梁端包络与两张报告表。
+      `modal_3d.py` 解析 Q 行、缺 Q 行显式拒绝（不退化集中质量近似或应力比）；
+      `default_action_scope.build_action_scope` 接收 `seismic_result` 后 E 由
+      `not_supported` 转 `included`，未算时仍列未验清单；E 依据更正为
+      JTG/T 2231-01—2020（原写 JTG 2230-2011 编号有误）。
+    - **界面与报告可达性**：`workbench_config.py` 动力页新增
+      `seismic_equiv` 开关与两张地震表键；`ui_workbench.py::_tab_dynamic` 增
+      3D opt-in 复选框；`ModelDoc.solve()` 3D 分支在开启时自动挂 `res.seismic`，
+      `result_3d.SolveResult.tables()` 出「地震等效静力工况汇总 / 逐梁端地震
+      组合六分量效应」两张表；`solver_3d.py` 增诊断提示（默认不出现）。
+    - **守卫与终验**：`cases/verify_seismic_combination.py` **29/29**（SDOF
+      反应谱 `p=m·Sa`、无阻尼阶跃时程峰值恢复力 `2·m·ag` rel=1.2e-6、缺 Q 行
+      与不同源拒绝、三向真跑端到端、作用清单 E 转 included、ModelDoc 与工作台
+      闭环）；FEM-Eigen CTest **59/59**；受影响守卫批次全绿（能力矩阵
+      **473/473**、Midas 差距 **76/76**、工作台 UI **83/83**、作用清单
+      **27/27**、动力后处理 **32/32**、`verify_workbench_ui` 断言同步兼容第
+      201 条 `crack_width` 参数）；源码指纹重冻结 550 文件（FEM HEAD de86e16 /
+      Studio HEAD c1ffd92，aggregate 3068cb0fdaf73154）；严格回归
+      **45/45 FRESH**；计算书合流 **46/46**；独立包同步并复核 **39/39**。
+    - **边界（如实保留）**：设计谱 Sa 由用户给定、不查 JTG 设计反应谱表；
+      不含 γ_RE、E1/E2 重要性系数、支座/墩柱延性与能力保护验算、多点激励、
+      行波、SSI、动水压力与塑性铰；未与 Midas 反应谱/地震组合逐值对拍，
+      不替代施工图抗震设计或 Midas 抗震计算书（`能力边界矩阵.md` 标 3D=P，
+      `cases/midas_feature_gap.md` §7.9 同步登记）。
+

@@ -28,7 +28,8 @@
         "profile": {"enabled": false, "paving": "asphalt_100", ...}
       },
       "boundary": {"releases": [], "midas_links": {...}},
-      "dynamic": {"spectrum_cases": [], "time_history_cases": []},
+      "dynamic": {"spectrum_cases": [], "time_history_cases": [],
+                  "seismic_equiv": False},
       "moving_load": {"cases": []},
       "tendons": {"items": [], "generator": {...}},
       "solver": {"diagram_tables": false, "loss_profile_detail": false},
@@ -85,6 +86,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "dynamic": {
         "spectrum_cases": [],
         "time_history_cases": [],
+        "seismic_equiv": False,
     },
     "moving_load": {"cases": [], "groups": []},
     "tendons": {
@@ -113,6 +115,7 @@ SECTIONS = tuple(k for k in DEFAULT_CONFIG if k != "schema")
 #: 这里只登记真实有产出的表键（2D/3D 结果层返回的键），不预留空名。
 ADVANCED_TABLE_KEYS: tuple[str, ...] = (
     "dynamic_summary_table", "spectrum_mode_table",
+    "seismic_summary_table", "seismic_section_table",
     "vehicle_envelope_table", "vehicle_tracer_table",
     "vehicle_state_envelope_table",
     "vehicle_group_envelope_table",
@@ -134,7 +137,8 @@ ADVANCED_TABLE_KEYS: tuple[str, ...] = (
 )
 
 TABLE_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("动力工况", ("dynamic_summary_table", "spectrum_mode_table")),
+    ("动力工况", ("dynamic_summary_table", "spectrum_mode_table",
+                "seismic_summary_table", "seismic_section_table")),
     ("车辆列阵", ("vehicle_envelope_table", "vehicle_tracer_table",
                 "vehicle_state_envelope_table",
                 "vehicle_group_envelope_table",
@@ -609,7 +613,11 @@ def apply_config(doc_or_holder: Any, raw: dict[str, Any] | str | None) -> dict[s
             from dynamic_3d import TimeHistoryCase as _Hist
             model.spectrum_cases = [_Spec(**r) for r in dyn["spectrum_cases"]]
             model.time_history_cases = [_Hist(**r) for r in dyn["time_history_cases"]]
+            model.seismic_equiv = bool(dyn.get("seismic_equiv", False))
             report["applied"].append("动力工况（反应谱 / 线性时程，不写 FEM .dat）")
+            if model.seismic_equiv:
+                report["applied"].append(
+                    "地震等效静力物理通道（*SEISMIC_EQUIV + JTG/T 2231-01 地震组合，opt-in）")
         else:
             report["notes"].append(
                 "当前 2D 模型没有动力工况入口，动力高级输入未启用。")

@@ -359,9 +359,20 @@ def _tab_dynamic(cfg: dict[str, Any]) -> None:
         }]
     else:
         dyn["time_history_cases"] = []
+    st.divider()
+    st.markdown("**地震等效静力与 JTG 抗震组合（3D，opt-in）**")
+    dyn["seismic_equiv"] = st.checkbox(
+        "输出 Mφ 并计算 JTG/T 2231-01 地震组合（永久+地震三向 SRSS，不计汽车活载）",
+        value=bool(dyn.get("seismic_equiv", False)),
+        key="wb_seismic_equiv",
+        help=("仅 3D 生效：内核 *SEISMIC_EQUIV 在模态段追加 Mφ，"
+              "按 p=ω²q·Mφ 构造等效静力恢复力进六分量完整状态组合。"
+              "谱由用户给定；不含 γ_RE/E1·E2 重要性系数、支座/墩柱延性验算，"
+              "不替代施工图抗震设计。"))
     if st.button("清空动力工况", key="wb_dyn_clear"):
         dyn["spectrum_cases"] = []
         dyn["time_history_cases"] = []
+        dyn["seismic_equiv"] = False
 
 
 def _tab_vehicle(cfg: dict[str, Any]) -> None:

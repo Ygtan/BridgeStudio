@@ -3799,19 +3799,37 @@ class ModelDoc:
             # 不会因为新键把结果藏起来。
             if (self.kind == "cable_stayed" and self.params.get("staged")
                     and self.params.get("nonlinear_stages")):
-                return solve_3d_model(
+                res = solve_3d_model(
                     self.model, out_dir=out, kind="stage_nl",
                     dat_name=dat_name or "stage_nl.dat",
                     diagram_tables=bool(diagram_tables),
                     loss_profile_detail=bool(loss_profile_detail),
                     concurrent_3d=bool(concurrent_3d))
-            # 不硬传 kind：悬臂施工的斜拉桥（staged）摘掉了 cable_bridge，按
-            # detect_kind 该走线性阶段内核（grillage3d），而不是成桥态内核
-            # （cable_stayed）。内核键由模型自述决定，不靠 self.kind 猜。
-            return solve_3d_model(self.model, out_dir=out, dat_name=dat_name,
-                                  diagram_tables=bool(diagram_tables),
-                                  loss_profile_detail=bool(loss_profile_detail),
-                                  concurrent_3d=bool(concurrent_3d))
+            else:
+                # 不硬传 kind：悬臂施工的斜拉桥（staged）摘掉了 cable_bridge，按
+                # detect_kind 该走线性阶段内核（grillage3d），而不是成桥态内核
+                # （cable_stayed）。内核键由模型自述决定，不靠 self.kind 猜。
+                res = solve_3d_model(self.model, out_dir=out, dat_name=dat_name,
+                                     diagram_tables=bool(diagram_tables),
+                                     loss_profile_detail=bool(loss_profile_detail),
+                                     concurrent_3d=bool(concurrent_3d))
+            # opt-in 地震等效静力物理通道：只有模型显式 seismic_equiv=True 才
+            # 生成 JTG/T 2231-01 地震组合并挂到 res.seismic；默认完全不变。
+            if getattr(self.model, "seismic_equiv", False):
+                from seismic_combination import solve_seismic_combination_3d
+                try:
+                    res.seismic = solve_seismic_combination_3d(
+                        self.model, res, Path(out) / "seismic_combo")
+                    res.diagnostics.append(
+                        "地震等效静力组合已按 JTG/T 2231-01—2020 §3.6/§5.1.3 "
+                        "计入永久+地震（不计汽车活载）："
+                        + str(res.seismic.get("note") or ""))
+                except Exception as _exc:                   # noqa: BLE001
+                    res.seismic = {"status": "failed", "error": f"{type(_exc).__name__}: {_exc}"}
+                    res.diagnostics.append(
+                        "地震等效静力组合未生成：" + str(_exc)
+                        + "；不得把静力结果写成抗震验算通过。")
+            return res
 
         if self.kind == "beam":
             raise ValueError(

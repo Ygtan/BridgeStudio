@@ -551,7 +551,8 @@ def main() -> int:
     checks.append(("solve 接收图表开关", "diagram_tables: bool = False" in md_txt))
     checks.append(("solve 传给 3D", "diagram_tables=bool(diagram_tables)" in md_txt))
     checks.append(("solve 传给 2D", "diagram_tables=bool(diagram_tables)," in md_txt
-                   and "loss_profile_detail=bool(loss_profile_detail))" in md_txt))
+                   and "loss_profile_detail=bool(loss_profile_detail)," in md_txt
+                   and "crack_width=bool(crack_width_2d))" in md_txt))
     from model_doc import ModelDoc
     from solve_2d import solve_2d
     from solver_3d import solve as solve_3d

@@ -346,3 +346,14 @@ cable_bridge / 无 CABLE 的显式拒绝与 `cable_stayed` 路由；FEM-Eigen CT
 HTML 默认不出现/启用出现与真实 `solve_2d` 联动。两项均不改默认 `.dat` /
 冻结归档；边界：未与 Midas `TENSTR` 或裂缝宽度逐值对拍，B 类 PSC 裂缝
 宽度、钢束-混凝土协同与次内力分离仍未验。
+
+## 13. 阶段 C 第二组：地震等效静力通道与 JTG 抗震组合（第 202 条，2026-12-25）
+
+`cases/verify_seismic_combination.py`（29/29）与 FEM-Eigen CTest
+`seismic_equivalent_inertia_3d`（全量 **59/59**）锁定 `*SEISMIC_EQUIV`
+opt-in 模态段 Q 行输出 Mφ、按 `p=ω²q·Mφ` 构造与内核 K/M 同源的等效静力
+恢复力、JTG/T 2231-01—2020 §3.6 地震组合规则（系数 1.0、不计汽车活载、
+可计 50% 均匀温度）与 §5.1.3 三向 SRSS、缺 Q 行显式拒绝、作用清单 E 转
+included 与工作台/ModelDoc 闭环。默认关闭时既有 `.dat`、模态段与归档逐位
+不变；边界：谱由用户给定不查规范表，不含 γ_RE / E1·E2 重要性系数 / 支座
+墩柱延性与能力保护，未与 Midas 抗震对拍，不能替代施工图抗震设计。

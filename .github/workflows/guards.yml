@@ -473,6 +473,9 @@ jobs:
       - name: JTG 3362 §6.4 RC 裂缝宽度验算守卫（缺参拒绝、PSC 未验）
         run: python cases/verify_crack_width_3362.py
 
+      - name: 3D 地震等效静力物理通道与 JTG 2231 地震组合守卫（opt-in）
+        run: python cases/verify_seismic_combination.py
+
       - name: 2D 配筋与牌号工程文件持久化守卫
         run: python cases/verify_design_attributes.py
 

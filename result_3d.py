@@ -418,6 +418,11 @@ class SolveResult:
     # 这里只存后处理结果，不改 modal / dat_text，也不反向影响静力结果。
     dynamic: dict[str, Any] = field(default_factory=dict)
 
+    # ---- opt-in 地震等效静力组合（JTG/T 2231-01—2020；不改静力/模态）----
+    # 空 dict = 未开启 *SEISMIC_EQUIV 或地震组合未生成；非空时形状见
+    # seismic_combination.solve_seismic_combination_3d。只存后处理结果。
+    seismic: dict[str, Any] = field(default_factory=dict)
+
     # ---- opt-in 板壳静力（§45；不改内核、不写 .dat）----------------------
     # 空 dict = 模型没有板壳工况；非空时形状见 plate_shell_3d.solve_plate_shell：
     #   {"kind":"plate_shell", "name", "grid", "w_field_m", "moments", ...}。
@@ -2535,6 +2540,10 @@ class SolveResult:
         # 结果没有 cases，这里不给表，由 checks/diagnostics 写明原因。
         if self.dynamic:
             out.update(dynamic_3d.dynamic_tables(self.dynamic))
+        if self.seismic:
+            from seismic_combination import seismic_tables as _seismic_tables
+
+            out.update(_seismic_tables(self.seismic))
         # 屈曲表：只在内核确实给出 λ 时给。no_compression / ERROR 段不给表，
         # 由 checks() 的 info/warn 写明原因，不摆一张只有表头的空表。
         bk = self.buckling or {}

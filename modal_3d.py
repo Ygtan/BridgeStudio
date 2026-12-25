@@ -20,6 +20,9 @@
     MASS X=<kg> Y=<kg> Z=<kg>           各方向平动总质量 rᵀ M r
     F <i> <f_Hz> <T_s> <mx> <my> <mz> <mnorm>
     S <i> <node> <ux> <uy> <uz>
+    Q <i> <node> <q1> ... <q6>       仅 *SEISMIC_EQUIV opt-in 时追加：(M·φ) 在
+                                    该节点 6 个自由度的分量，用于地震等效静力
+                                    恢复力 p = ω²·q·Mφ（与 K/M 完全同源）。
 
 自由度顺序 [u, v, w, θx, θy, θz]，故 **local 2 = w = 竖向 Z**；
 纯轴向（TRUSS/CABLE）节点只有 3 个平动自由度，内核 ``safeDof`` 已处理。
@@ -49,6 +52,7 @@ _RE_HEAD = re.compile(r"^NMODES=(\d+) NDOF=(\d+) BASIS=(\S+)$")
 _RE_MASS = re.compile(r"^MASS X=(\S+) Y=(\S+) Z=(\S+)$")
 _RE_F = re.compile(r"^F (\d+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+)$")
 _RE_S = re.compile(r"^S (\d+) (\d+) (\S+) (\S+) (\S+)$")
+_RE_Q = re.compile(r"^Q (\d+) (\d+) (\S+) (\S+) (\S+) (\S+) (\S+) (\S+)$")
 _RE_ERR = re.compile(r"^ERROR=(\S+)$")
 
 #: 内核给出的错误码 → 中文说明。不静默：解析不到模态时按这个写明原因。
@@ -84,8 +88,9 @@ def parse_modal_section(lines: Iterable[str]) -> dict[str, Any]:
         {"nmodes": int, "ndof": int, "basis": str,
          "mass": {"X": kg, "Y": kg, "Z": kg},
          "modes": [{"order": int, "f": Hz, "T": s,
-                    "mx": kg, "my": kg, "mz": kg, "mnorm": 1,
-                    "shape": {node: (ux, uy, uz)}}],
+         "mx": kg, "my": kg, "mz": kg, "mnorm": 1,
+         "shape": {node: (ux, uy, uz)},
+         "mphi": {node: (q1, ..., q6)}}],   # 仅 *SEISMIC_EQUIV 时非空
          "error": str}
 
     行格式不认识就跳过（向前兼容：内核以后加字段不会把旧解析弄崩），
@@ -117,7 +122,7 @@ def parse_modal_section(lines: Iterable[str]) -> dict[str, Any]:
             mode = {
                 "order": int(m.group(1)), "f": _f(m.group(2)), "T": _f(m.group(3)),
                 "mx": _f(m.group(4)), "my": _f(m.group(5)), "mz": _f(m.group(6)),
-                "mnorm": _f(m.group(7)), "shape": {},
+                "mnorm": _f(m.group(7)), "shape": {}, "mphi": {},
             }
             out["modes"].append(mode)
             by_order[mode["order"]] = mode
@@ -128,6 +133,13 @@ def parse_modal_section(lines: Iterable[str]) -> dict[str, Any]:
             if mode is not None:
                 mode["shape"][int(m.group(2))] = (
                     _f(m.group(3)), _f(m.group(4)), _f(m.group(5)))
+            continue
+        m = _RE_Q.match(line)
+        if m:
+            mode = by_order.get(int(m.group(1)))
+            if mode is not None:
+                mode["mphi"][int(m.group(2))] = tuple(
+                    _f(m.group(k)) for k in range(3, 9))
     return out
 
 

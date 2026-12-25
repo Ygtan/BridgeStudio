@@ -1346,6 +1346,18 @@ def solve(
     # opt-in 动力后处理：只在模型声明了反应谱/时程工况时动，既不改 .dat
     # 也不改静力/模态/屈曲结果。无工况时这一句直接返回，既有算例逐位不变。
     apply_dynamic_cases(model, res)
+    if getattr(model, "seismic_equiv", False):
+        _dyn_status = str((res.dynamic or {}).get("status") or "not_requested")
+        if _dyn_status == "ok":
+            res.diagnostics.append(
+                "本模型启用 *SEISMIC_EQUIV：模态段已输出 Mφ（Q 行），"
+                "并已生成反应谱/时程响应；地震等效静力物理通道与 JTG/T 2231-01 "
+                "地震组合需调用 seismic_combination.solve_seismic_combination_3d "
+                "得到逐梁端六分量完整状态组合（默认不自动叠加，避免重复计入 G）。")
+        else:
+            res.diagnostics.append(
+                "本模型启用 *SEISMIC_EQUIV，但动力结果状态为 " + _dyn_status
+                + "；地震组合未生成，不得将静力结果写成抗震验算通过。")
     # §45 opt-in 板壳静力后处理：只在模型声明 plate_cases 时求解，
     # 不改 .dat、不改梁系/模态/动力结果。无工况时直接返回，逐位不变。
     from plate_shell_3d import apply_plate_cases
