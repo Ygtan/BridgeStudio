@@ -8060,3 +8060,28 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       内力/位移/支座反力施工图级对拍与并发组合/挠度逐值对拍均待 Midas
       GUI 在线后执行，不把「Midas 没算出来」写成「已对齐」。
 
+200. **【Midas 连续梁施工图级在线对拍：单工况 + 设计组合 + 活载挠度（2026-12-25）】**
+
+    用户启动 Midas Civil NX GUI 并确认 API 连接后，按第 199 条预留的两个
+    在线入口实跑（均不注册 CI，离线返回退出码 2 / BLOCKED）：
+
+    - **`cases/verify_midas_continuous_beam_design.py`**：CB01 两跨 /
+      CB02 三跨 / CB03 自重，共 **3/3 PASS、1069 项逐值对拍、bad=0**，
+      最差相对偏差 `1.67e-6`；覆盖位移、支座反力、梁端内力（I[1] 与
+      1/4、2/4、3/4 截面；节点化 FEM 参考同源）。
+    - **`cases/verify_midas_design_combination.py`**（新增）：以
+      `midas_case_export.nodalize` 把原模型自重+均布荷载折算为一致节点力 G，
+      叠加跨中汽车等效节点力 Q；BridgeStudio 侧用
+      `solve_action_combinations_2d` 求并发设计状态（基本组合 γ_G=1.2/1.0、
+      γ_Q=1.4、频遇 γ_Q=0.7），Midas 侧用 `/db/STLD` + `/db/CNLD` 建
+      DL/LL/ULU/ULF/FREQ 五个等效组合节点荷载工况，一次 `/doc/anal` 后逐工况
+      读 `/post/table` 比对位移、反力、梁端内力。结果 **3/3 PASS、
+      4340 项逐值对拍、bad=0**，最差相对偏差 `1.40e-4`；并发组合包络
+      一致性 True，活载最大竖向挠度（CB01/CB03 1.48 mm ≤ L₁/600=33.33 mm；
+      CB02 1.27 mm ≤ 50.00 mm）均满足。报告落盘
+      `out/midas_design_combo/design_combo_report.json`。
+    - **边界（如实保留）**：Midas 侧重建的是等效组合节点荷载工况（线弹性
+      下与原生线性组合代数等价），非 Midas 原生荷载组合表或原生移动荷载
+      包络；Q 为一个固定布置状态，不主张覆盖 JTG 车道全包络。施工/非线性
+      路径仍未做 Midas 数值对拍，PSC 施工图签章计算书边界不变。
+

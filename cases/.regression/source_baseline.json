@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-24 11:41:34",
+  "created_at": "2026-12-25 10:30:55",
   "fem_head": "82f65de",
-  "studio_head": "db34cab",
-  "n_files": 542,
-  "aggregate": "9b5250016c9de1380f7c59446982881690beecef2dfd855112d60ac867c60fbb",
+  "studio_head": "f6addde",
+  "n_files": 543,
+  "aggregate": "a92b01a740344d31e9f1a1cb3b499da54c748a22007c26c43e58bb55900a0e56",
   "files": {
     "fem_kernel/beam_nl_probe.cpp": "5a32cc833a3ad9737eece3cb699167eda5a9dcf59b4f25941913489301832407",
     "fem_kernel/cable_sag_probe.cpp": "e2122414a809b5e5d638f998e7f753e737b43f15af60fa8481ee6afd62e30774",
@@ -481,7 +481,8 @@
     "cases_driver/verify_midas_cable_closure_dual.py": "7cba587674a38f48438620fecebac01ddaf920d1ee6c146a44ddb88372b19024",
     "cases_driver/verify_midas_cable_tuning.py": "ca4b1a3f2694d2ae576acfae02355c10bc9fdc3673330a92fd4bd1c7b3308f1c",
     "cases_driver/verify_midas_composite_stage.py": "ffca201e00b77f1364f4a65ecde39c42360e6faaeb0ba9a9fc18028ac3b776aa",
-    "cases_driver/verify_midas_continuous_beam_design.py": "a44e771381c3723fa598048132ec53d753adb57399e8c1068f1d6b3ea53e8ca9",
+    "cases_driver/verify_midas_continuous_beam_design.py": "4085c750ab7f2dbb1f728887e0ecbc417664642e24bcc36d0a356d99d13354f5",
+    "cases_driver/verify_midas_design_combination.py": "edcb8b42d79794d58aa9702075c2e9c983a261e21be41d966eafb1c4ca10fa3a",
     "cases_driver/verify_midas_dynamic_transfer.py": "1b90a25e94229d04230b9462e25bf033388d85433fced2e7b33b9874bc72f71c",
     "cases_driver/verify_midas_feature_gap.py": "55c9948dbb3e89b6e875221c1cd6990742faaffeae0a27c284a879e373ef129b",
     "cases_driver/verify_midas_gtmp.py": "6d816b7cc5b61f204e16ae64611d326c4cc50b07a947e57511eca8cf75ca2669",

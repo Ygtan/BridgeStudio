@@ -7,9 +7,9 @@
 **不注册进 CI**：Midas 云端 API 依赖本机 GUI 客户端连接，离线时返回退出码 2
 （BLOCKED），绝不写成 PASS，也不把「Midas 没算出来」写成「已对齐」。
 
-当前覆盖：内力、位移、支座反力（线弹性静力）。
-尚待扩展：Midas 荷载组合设计值与 BridgeStudio 并发设计值的逐值对拍、
-车道活载挠度 L₁/600 的施工图级对拍（需 Midas 在线后校准 /post/table 组合表）。
+当前覆盖：内力、位移、支座反力（线弹性静力单工况 DL）。
+设计组合（基本组合 γ_G=1.2/1.0、γ_Q=1.4，频遇组合）与活载挠度 L₁/600 的
+逐值对拍由配套在线入口 `cases/verify_midas_design_combination.py` 承担。
 """
 from __future__ import annotations
 

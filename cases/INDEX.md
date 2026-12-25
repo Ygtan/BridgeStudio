@@ -322,3 +322,14 @@ G（γ_G 1.2/1.0 分支）+ 汽车并发设计组合、2D 应力/承载力逐完
 `cases/verify_midas_continuous_beam_design.py` 为连续梁 Midas 施工图级
 对拍的在线入口（不注册 CI）：Midas GUI/API 客户端未连接时返回退出码 2
 （BLOCKED），不写成 PASS，也不把「Midas 没算出来」写成「已对齐」。
+
+## 11. Midas 连续梁施工图级在线对拍（第 200 条，2026-12-25）
+
+Midas Civil NX GUI/API 在线后实跑两个在线入口（均不注册 CI，离线退出码 2
+BLOCKED）：`verify_midas_continuous_beam_design.py`（CB01/CB02/CB03 单工况
+DL 位移/反力/梁端内力 **3/3 PASS、1069 项、最差 1.67e-6**）与新增
+`verify_midas_design_combination.py`（基本组合 γ_G=1.2/1.0、γ_Q=1.4 与频遇
+组合的等效组合节点荷载工况逐工况位移/反力/梁端内力 + 并发包络一致性 +
+活载挠度 L₁/600，**3/3 PASS、4340 项、最差 1.40e-4**，落盘
+`out/midas_design_combo/design_combo_report.json`）。边界：Midas 侧为等效
+组合节点荷载工况，非原生组合表/移动荷载包络；施工/非线性路径未对拍。
