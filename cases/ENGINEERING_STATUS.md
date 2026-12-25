@@ -8167,3 +8167,44 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       不替代施工图抗震设计或 Midas 抗震计算书（`能力边界矩阵.md` 标 3D=P，
       `cases/midas_feature_gap.md` §7.9 同步登记）。
 
+  - **第 203 条（2026-12-26，阶段 C 第三组：2D TENDON 协同主/次弯矩分离与
+    B 类 PSC 裂缝宽度，opt-in）**
+    - **缺口定位**：FEM-Eigen 2D 内核 `*PRESTRESS ... METHOD=TENDON` 早已实现
+      `CABLE` 筋单元 + `RIGID_PIN` 销接刚臂 + `istrn=Pe/(Ep·Ap)` 初应变协同
+      （`fem_2d.cpp::processPrestress`），但 BridgeStudio 从未把「仅预应力」工况
+      的次内力分离出来，导致 JTG 3362 §6.4.4-11 B 类 PSC 裂缝宽度所需的
+      `N_p0 / e_p / M_p2` 长期缺失。本组不改内核、不改默认数值路径。
+    - **次内力分离（`psc_secondary_2d.py`）**：克隆同一次模型，清空全部外荷载
+      （`*CLOAD` / `*ELEMENT_LOAD` / `*SELF_WEIGHT` / `*TEMPERATURE` /
+      `*ELEMENT_TEMPERATURE` / `*TEMP_PROFILE` / `gravity=0`），保留 TENDON 束、
+      初应变、截面与约束，真跑 `example_mixed.exe` 得原梁端弯矩 `M_r` 与自动
+      `CABLE` 协同轴力 `N_p`；按内核同源束线几何重建逐段偏心 `e_pn`，按
+      JTG 3362 §6.1.6 条文说明逐梁端分离 `M_1=−N_p·e_pn`、
+      `M_p2=M_r−M_1`。静定梁 `max|M_p2|/max|M_r|=1.70e-8`（数值舍入级），
+      两跨连续梁 `max|M_p2|=3549.6 kN·m`、`N_p=2952.0 kN ≠ P=3000 kN`
+      （真协同变形）；`METHOD=EQUIV`、阶段束与无束显式 `not_supported` /
+      `not_applicable`。
+    - **B 类 PSC 裂缝宽度（`crack_width_3362.py::_evaluate_psc`）**：按
+      §6.4.4-11 `σss=[Ms±Mp2−Np0(z−ep)]/[(Ap+As)z]`、§6.4.4-12
+      `e=ep+(Ms±Mp2)/Np0`、§6.4.4-5 `z=[0.87−0.12(1−γ'f)(h0/e)²]h0≤0.87h0`、
+      §6.4.3 `Wcr=C1·C2·C3·(σss/Ep)·(c+d)/(0.30+1.4ρte)` 与表 6.4.2 按束种
+      选列（预应力螺纹钢筋 / 钢丝钢绞线）；`M_p2` 取同批 `res.psc_secondary`
+      或 `psc_crack.Mp2` 显式值；`RebarSpec2D.psc_crack` 为 Python-only 契约，
+      缺 `d/c/牌号/Ap/Ep/Np0/ep/束种/Mp2` 任一项整章中文拒绝，不以 RC 公式或
+      应力比替代；σss≤0 时 W_cr=0；RC 路径逐位不变，并修复 `best["w_cr"]`
+      历史键名笔误（多频遇状态时触发）。
+    - **接入与可达性**：`solve_2d(psc_secondary=...)`、`ModelDoc.solve`、
+      `app.py` 2D 求解页新增 opt-in 复选框（默认关闭）；`export_html` 在启用时
+      渲染次弯矩表、协同束力表与 B 类裂宽表，默认输出空串不变。
+    - **守卫**：`cases/verify_psc_secondary_crack.py` **30/30**（静定/连续梁、
+      逐端 `M_r=M_1+M_p2`、协同束力、拒绝口径、§6.4.4-11/12/5 独立复算、
+      表 6.4.2 按束种选列与 V 类禁止、逐项缺参拒绝、端到端自动供 `M_p2`、
+      HTML 默认/启用、RC 路径回归）；`verify_crack_width_3362.py` **21/21**；
+      受影响守卫批次全绿（能力矩阵 **475/475**、Midas 差距 **76/76**、工作台
+      UI **83/83**、PSC 闭环 **13/13**、TENDON PSC **35/35**、作用清单
+      **27/27**）。
+    - **边界（如实保留）**：仅 2D 非阶段 `METHOD=TENDON` 线性静力；不含
+      时变次内力重分布、阶段束协同、A 类/全预应力抗裂与 PSC 疲劳；未与
+      Midas 原生次弯矩或裂缝宽度逐值对拍，不替代施工图 PSC 签章计算书
+      （`能力边界矩阵.md` 标 2D=P，`cases/midas_feature_gap.md` §7.10 同步登记）。
+

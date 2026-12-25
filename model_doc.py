@@ -3674,7 +3674,8 @@ class ModelDoc:
               length_2d_detail: bool = False, opt_2d_detail: bool = False,
                compact_2d_dat: bool = False, diagram_tables: bool = False,
                loss_profile_detail: bool = False,
-               concurrent_3d: bool = False, crack_width_2d: bool = False):
+               concurrent_3d: bool = False, crack_width_2d: bool = False,
+               psc_secondary_2d: bool = False):
         """求解的唯一入口，按维度路由到对应内核。
 
         三维 → `solver_3d.solve`（SolveResult）；二维桥型 → `solve_2d.solve_2d`
@@ -3853,7 +3854,8 @@ class ModelDoc:
                         compact_dat=bool(compact_2d_dat),
                         diagram_tables=bool(diagram_tables),
                         loss_profile_detail=bool(loss_profile_detail),
-                        crack_width=bool(crack_width_2d))
+                        crack_width=bool(crack_width_2d),
+                        psc_secondary=bool(psc_secondary_2d))
 
     # ------------------------------------------------------------ 展示
 

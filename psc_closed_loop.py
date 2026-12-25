@@ -14,9 +14,10 @@
 * **运营**：在成桥有效预应力基线上叠加 ``res.concurrent_combos`` 的
   基本/频遇/准永久并发设计内力，逐截面算上下缘应力、剪应力与承载力。
 
-明确边界：钢束仍以等效荷载/辅助筋单元表达，**未建钢束-混凝土协同单元**，
-不输出逐阶段次内力分离；RC 受弯裂宽见 `crack_width_3362.py`，B 类 PSC
-裂缝宽度与疲劳未开展，进入未验清单；不宣称 Midas PSC 施工图级签章计算书。
+明确边界：本闭环不另建钢束-混凝土协同力学，也不把次内力分离纳入三阶段
+应力追溯；RC 与 B 类 PSC 受弯裂宽见 `crack_width_3362.py`，TENDON 协同
+主/次弯矩分离见 `psc_secondary_2d.py`（均须显式 opt-in），未配置时 B 类
+PSC 裂缝宽度与疲劳仍进入未验清单；不宣称 Midas PSC 施工图级签章计算书。
 """
 from __future__ import annotations
 
@@ -223,13 +224,16 @@ def evaluate(spec: Any, res: Any, *, design_attributes: Mapping[str, Any] | None
     unverified = [
         {"key": "crack_width", "name": "B 类 PSC 裂缝宽度验算",
          "status": "not_supported",
-         "reason": ("JTG 3362 §6.4.4-11 需 N_p0、e_p 与次弯矩 M_p2；"
-                    "crack_width_3362.py 仅覆盖 RC 受弯构件，"
-                    "B 类 PSC 不以 RC 公式或应力比替代。")},
+         "reason": ("本闭环未开展 B 类 PSC 裂缝宽度；需显式开启 "
+                    "crack_width_2d + RebarSpec2D.psc_crack（N_p0/e_p/Ap/Ep/束种）"
+                    "与 psc_secondary_2d（METHOD=TENDON 协同分离 M_p2），"
+                    "不以 RC 公式或应力比替代。")},
         {"key": "tendon_concrete_bond", "name": "钢束-混凝土协同与次内力分离",
          "status": "not_supported",
-         "reason": "钢束仍按等效荷载施加，未建独立钢束单元协同，"
-                   "不把等效预加力二次效应拆成独立束力。"},
+         "reason": ("本闭环未把协同与次内力分离纳入三阶段应力追溯；"
+                    "内核 METHOD=TENDON 已建 CABLE+RIGID_PIN 初应变协同，"
+                    "可用 psc_secondary_2d opt-in 真跑仅预应力工况分离 M_p2，"
+                    "EQUIV 与阶段束仍不开展。")},
         {"key": "psc_fatigue", "name": "PSC 疲劳验算",
          "status": "not_supported",
          "reason": "无疲劳应力幅/循环次数通道。"},

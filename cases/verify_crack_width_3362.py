@@ -116,11 +116,13 @@ def main() -> int:
     check(st_norebar["status"] == "refused" and "配筋契约" in st_norebar["note"],
           "未挂配筋契约整章拒绝")
 
-    # 4) B 类 PSC 不以 RC 公式替代
+    # 4) B 类 PSC 不以 RC 公式替代；缺 psc_crack 契约整章拒绝并指明 §6.4.4-11
     st_psc = cw.evaluate(_FakeRes(ms, ml), _spec(rb, psc=True))
-    check(st_psc["status"] == "not_supported"
-          and any("§6.4.4-11" in u["reason"] for u in st_psc["unverified"]),
-          "含预应力束时 B 类 PSC 裂缝宽度列未验并指明 §6.4.4-11")
+    check(st_psc["status"] == "refused"
+          and "§6.4.4-11" in str(st_psc.get("basis") or "")
+          and "psc_crack" in str(st_psc.get("note") or "")
+          and not st_psc.get("checks"),
+          "含预应力束时按 §6.4.4-11 拒绝且不套 RC 公式")
 
     # 5) 默认不请求时 HTML 逐字节不变；启用后出中文章节
     with tempfile.TemporaryDirectory() as td:

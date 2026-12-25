@@ -182,14 +182,29 @@ def _psc_closed_loop_html(res: Any) -> str:
 
 
 def _crack_width_html(res: Any) -> str:
-    """JTG 3362 §6.4 RC 受弯裂缝宽度章；默认 not_requested 时输出空串。"""
+    """JTG 3362 §6.4 RC/B 类 PSC 裂缝宽度与次弯矩分离章；默认全空串。"""
     import crack_width_3362 as cw
+    import psc_secondary_2d as ps2
 
     state = getattr(res, "crack_width", None) or {}
-    if state.get("status") == "not_requested":
+    sec = getattr(res, "psc_secondary", None) or {}
+    if state.get("status") == "not_requested" and sec.get("status") != "ok":
         return ""
-    chunks = ["<h2>JTG 3362 §6.4 裂缝宽度验算</h2>",
-              f"<div class=\"note\">{html.escape(cw.status_text(state))}</div>"]
+    chunks = ["<h2>JTG 3362 §6.4 裂缝宽度验算</h2>"]
+    if sec.get("status") == "ok":
+        chunks.append(f"<div class=\"note\">{html.escape(ps2.status_text(sec))}</div>")
+        for t in (sec.get("tables") or {}).values():
+            chunks.append(f"<h3>{html.escape(str(t['title']))}</h3>")
+            chunks.append("<table><tr>" + "".join(
+                f"<th>{html.escape(str(h))}</th>" for h in t["headers"]) + "</tr>")
+            for row in t["rows"]:
+                chunks.append("<tr>" + "".join(
+                    f"<td>{html.escape(str(c))}</td>" for c in row) + "</tr>")
+            chunks.append("</table>")
+            chunks.append(f"<div class=\"note\">{html.escape(str(t['note']))}</div>")
+    if state.get("status") == "not_requested":
+        return "".join(chunks)
+    chunks.append(f"<div class=\"note\">{html.escape(cw.status_text(state))}</div>")
     for t in (state.get("tables") or {}).values():
         chunks.append(f"<h3>{html.escape(str(t['title']))}</h3>")
         chunks.append("<table><tr>" + "".join(

@@ -1073,12 +1073,17 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  'rebar_surface（ribbed/plain/epoxy）、exposure_class（I~VII）、'
                  'member_type（beam/slab），缺 d/c 则裂缝章整章拒绝。')
     _crack2d_on = st.checkbox(
-        "同时输出 JTG 3362 §6.4 RC 受弯最大裂缝宽度（默认开启，需填钢筋直径 d 与保护层 c）",
+        "同时输出 JTG 3362 §6.4 RC / B 类 PSC 受弯最大裂缝宽度（默认开启，需填钢筋直径 d 与保护层 c）",
         value=True, key="crack2d_opt",
-        help="按作用频遇组合并发设计状态算 σss，准永久组合算长期系数 C2；"
-             "需 RebarSpec2D 显式给 bar_diameter / cover / grade_rebar 与截面几何，"
-             "缺任一项整章中文拒绝、不补零；含预应力束的 B 类 PSC 裂缝宽度"
-             "需 N_p0/e_p/M_p2，仍列未验清单，不以 RC 公式替代。")
+        help="RC 按作用频遇组合并发设计状态算 σss，准永久组合算长期系数 C2；"
+             "B 类 PSC 按 §6.4.4-11 用 N_p0/e_p/M_p2，需 RebarSpec2D.psc_crack "
+             "显式给 Ap/Ep/Np0/ep/prestress_type，M_p2 取自同批 psc_secondary_2d "
+             "或显式 Mp2；缺任一项整章中文拒绝、不补零，不以 RC 公式替代 PSC。")
+    _psc2d_on = st.checkbox(
+        "分离 TENDON 协同主/次弯矩 M_p2（opt-in，默认关闭，真跑仅预应力工况）",
+        value=False, key="psc2d_opt",
+        help="仅 2D 非阶段 METHOD=TENDON 模型适用：清空外荷载后真跑同一内核，"
+             "按 M_p2=M_r−M_1 逐梁端分离次弯矩；METHOD=EQUIV 与阶段束拒绝。")
     _cap2d_supported = hasattr(doc.model, "elem_types")
     if _cap2d_supported:
         for _t2 in doc.model.elem_types:
@@ -1279,7 +1284,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                    loss_profile_detail=bool(
                                        wc.solve_options(wb_cfg).get(
                                            "loss_profile_detail", False)),
-                                   crack_width_2d=_crack2d_on)
+                                   crack_width_2d=_crack2d_on,
+                                   psc_secondary_2d=_psc2d_on)
                 st.session_state.solve2d = {"dat_text": _dat_now_2d,
                                             "params_sha256": doc.content_sha256,
                                             "workbench_cfg": wc.dump_config(wb_cfg),
@@ -1298,6 +1304,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                             "capacity2d": _capacity2d_on,
                                             "capacity2dcfg": _capacity2d_cfg,
                                             "crack2d": _crack2d_on,
+                                            "psc2d": _psc2d_on,
                                             "axialcapacity2d": _axial2d_on,
                                             "length2ddetail": _length2d_on,
                                             "length2dcfg": _length2d_cfg,

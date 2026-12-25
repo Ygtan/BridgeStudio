@@ -357,3 +357,14 @@ opt-in 模态段 Q 行输出 Mφ、按 `p=ω²q·Mφ` 构造与内核 K/M 同源
 included 与工作台/ModelDoc 闭环。默认关闭时既有 `.dat`、模态段与归档逐位
 不变；边界：谱由用户给定不查规范表，不含 γ_RE / E1·E2 重要性系数 / 支座
 墩柱延性与能力保护，未与 Midas 抗震对拍，不能替代施工图抗震设计。
+
+## 14. 阶段 C 第三组：2D TENDON 协同主/次弯矩分离与 B 类 PSC 裂缝宽度（第 203 条，2026-12-26）
+
+`cases/verify_psc_secondary_crack.py`（30/30）锁定：克隆模型清空外荷载后
+真跑 `example_mixed.exe` 分离仅预应力 `M_r` 与协同束力 `N_p`，按
+JTG 3362 §6.1.6 `M_p2=M_r−M_1` 逐梁端分离（静定相对 1.70e-8、两跨连续
+3549.6 kN·m）；B 类 PSC 按 §6.4.4-11/12/5、§6.4.3 与表 6.4.2 按束种选列
+验算，缺 `N_p0/e_p/Ap/Ep/束种/M_p2` 或 RC 参数整章拒绝、不套 RC 公式。
+默认 `psc_secondary=False` 且 `crack_width` 的 PSC 分支未配置 `psc_crack`
+时保持零污染；边界：仅 2D 非阶段 METHOD=TENDON，无时变次内力重分布、
+无 A 类/全预应力抗裂与 PSC 疲劳，未与 Midas 次弯矩或裂缝宽度对拍。

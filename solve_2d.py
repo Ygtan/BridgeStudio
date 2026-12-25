@@ -124,6 +124,7 @@ import prestress_stage_state
 import strength_2d
 import psc_closed_loop
 import crack_width_3362
+import psc_secondary_2d
 from stage_lifecycle import (final_status_text, lifecycle_report_table,
                              lifecycle_summary)
 import vehicle_load_2d
@@ -255,11 +256,16 @@ class Solve2DResult:
     strength: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": strength_2d.SOURCE, "tables": {}})
-    # JTG 3362 §6.4 RC 受弯裂缝宽度（opt-in）：只消费并发频遇/准永久状态，
-    # 默认 "not_requested"；缺 d/c/牌号整章拒绝，B 类 PSC 列未验。
+    # JTG 3362 §6.4 RC / B 类 PSC 受弯裂缝宽度（opt-in）：只消费并发频遇/
+    # 准永久状态，默认 "not_requested"；缺 d/c/牌号/PSC 参数整章拒绝。
     crack_width: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": crack_width_3362.SOURCE, "tables": {}})
+    # 2D TENDON 协同主/次弯矩分离（opt-in）：真跑仅预应力求 M_p2，
+    # 默认 "not_applicable"；EQUIV/阶段束显式 not_supported。
+    psc_secondary: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_applicable",
+                                 "source": psc_secondary_2d.SOURCE, "tables": {}})
     # 2D 分项预应力损失明细（opt-in）：loss2d.parse_loss_txt 的结果。
     # 默认 "not_requested"；不重算 σl、不由 Python 反算 σpe、缺段不补零。
     prestress_loss: dict[str, Any] = field(
@@ -898,6 +904,7 @@ def solve_2d(
     loss_profile_detail: bool = False,
     extra_variable_actions: Sequence[Any] = (),
     crack_width: bool = False,
+    psc_secondary: bool = False,
 ) -> Solve2DResult:
     """求解一个 BridgeSpec，返回 `Solve2DResult`。
 
@@ -1848,7 +1855,11 @@ def solve_2d(
     # ⑤ PSC 三阶段应力与 JTG 3362 验算闭环：只消费同批已算结果，
     #    不改 .dat / .result / diagnostics / 旧组合表。
     res.psc_closed_loop = psc_closed_loop.evaluate(spec, res)
-    # ⑥ JTG 3362 §6.4 RC 受弯裂缝宽度（opt-in，纯 Python，不重算 K·ΔU=R）：
+    # ⑥ 2D TENDON 协同主/次弯矩分离（opt-in，真跑仅预应力工况，不触碰主解）：
+    if psc_secondary:
+        res.psc_secondary = psc_secondary_2d.evaluate(spec, out_dir=out)
+        res.diagnostics.append(psc_secondary_2d.status_text(res.psc_secondary))
+    # ⑦ JTG 3362 §6.4 RC / B 类 PSC 受弯裂缝宽度（opt-in，纯 Python，不重算 K·ΔU=R）：
     if crack_width:
         res.crack_width = crack_width_3362.evaluate(res, spec, use_concurrent=True)
         res.diagnostics.append(crack_width_3362.status_text(res.crack_width))

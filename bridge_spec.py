@@ -112,6 +112,9 @@ class RebarSpec2D(BaseModel):
     rebar_surface: str = "ribbed"       # ribbed / plain / epoxy（C1=1.00 / 1.40 / 1.15）
     exposure_class: str = "I"           # 环境类别 I~VII（表 6.4.2 限值）
     member_type: str = "beam"           # beam / slab（板式受弯 C3=1.15）
+    # JTG 3362-2018 §6.4.4-11 B 类 PSC 裂缝宽度契约（Python-only，不进 .dat）。
+    # 全为显式必填，缺任一项整章拒绝；不补零、不按 RC 公式或应力比替代。
+    psc_crack: dict[str, Any] | None = None
 
 
 class TempSectionPoint(BaseModel):
