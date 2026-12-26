@@ -2310,7 +2310,8 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                    kind_label: str | None = None,
                    opt: dict[str, Any] | None = None,
                    curvature_txt: str | None = None,
-                   l2_profile: dict[str, Any] | None = None) -> Report:
+                   l2_profile: dict[str, Any] | None = None,
+                   parity_report: Any | None = None) -> Report:
     """把 SolveResult 拼成与排版无关的报告结构。
 
     `kind_label` 可覆盖「桥型」标签：大跨拱桥（arch_3d）走线性阶段内核，
@@ -2328,6 +2329,11 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     时只有 ``res.prestress_loss_profile`` 已请求才自动消费，默认仍无任何
     块/表、既有报告逐位不变。只展开内核同批中间量，不重算、不接进
     σpe / Pe，状态非 ok 显式写中文。
+
+    `parity_report` 是 2D/3D 平行差异诊断的 opt-in 入参（由
+    ``dim_parity.diagnose()`` 或其 ``to_dict()`` 给出）。默认 ``None`` 时
+    不追加任何块、既有报告逐位不变；非 None 时在文末追加「2D / 3D 平行差异
+    显式诊断」附录，只列静态口径差异与建议，不改动上述任何数值。
     """
     out_dir = Path(out_dir or "out") / f"report_{res.kind}"
     figs = figures(res, model, out_dir)
@@ -3039,6 +3045,13 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         blocks.append({"type": "h1", "text": "明细表"})
         for key in rest:
             blocks.append({"type": "table", "key": key})
+
+    if parity_report is not None:
+        import dim_parity
+
+        _pr = dim_parity.as_report(parity_report)
+        if _pr is not None:
+            blocks.extend(_pr.to_blocks())
 
     return Report(title=title, subtitle=bridge_label, kind=res.kind, meta=meta,
                   blocks=blocks, figures=figs, tables=tabs,

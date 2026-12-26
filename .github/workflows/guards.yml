@@ -488,6 +488,9 @@ jobs:
       - name: 能力判定诊断与斜拉桥 Word 结论口径守卫
         run: python cases/verify_capability_diagnostics.py
 
+      - name: 2D/3D 平行差异显式诊断与 opt-in 对齐守卫
+        run: python cases/verify_dim_parity.py
+
       - name: 2D 配筋与牌号工程文件持久化守卫
         run: python cases/verify_design_attributes.py
 

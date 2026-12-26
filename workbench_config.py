@@ -34,7 +34,8 @@
       "tendons": {"items": [], "generator": {...}},
       "solver": {"diagram_tables": false, "loss_profile_detail": false},
       "construction": {"method": "SPAN_2D"},
-      "performance": {"real_run": false}
+      "performance": {"real_run": false},
+      "dimension_parity": {"enabled": false, "strict": false}
     }
 """
 from __future__ import annotations
@@ -107,6 +108,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "solver": {"diagram_tables": False, "loss_profile_detail": False},
     "construction": {"method": "SPAN_2D"},
     "performance": {"real_run": False},
+    # 2D/3D 平行差异显式诊断与 opt-in 严格对齐守卫：
+    # 默认全关，不改变任何 .dat / 报告 / 求解分流；strict=True 时仅对
+    # 显式送入 dim_parity.require_aligned() 的跨维度引用生效。
+    "dimension_parity": {"enabled": False, "strict": False},
 }
 
 SECTIONS = tuple(k for k in DEFAULT_CONFIG if k != "schema")
@@ -232,6 +237,11 @@ def normalize_config(raw: str | bytes | dict[str, Any] | None) -> dict[str, Any]
         if not isinstance(links.get(key), list):
             raise WorkbenchConfigError(
                 f"高级配置 boundary.midas_links.{key} 必须是数组")
+    parity = cfg["dimension_parity"]
+    for pkey in ("enabled", "strict"):
+        if not isinstance(parity.get(pkey), bool):
+            raise WorkbenchConfigError(
+                f"高级配置 dimension_parity.{pkey} 必须是布尔值")
     return cfg
 
 

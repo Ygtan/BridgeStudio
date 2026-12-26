@@ -813,6 +813,29 @@ def render_advanced_results(doc: Any, res: Any, cfg: dict[str, Any]) -> None:
     tables = wc.collect_advanced_tables(
         res, doc.model, is_3d=bool(getattr(doc, "is_3d", False)))
     st.markdown("### 专业结果视图（opt-in）")
+    _dp = cfg.get("dimension_parity") or {}
+    if st.checkbox("显示 2D/3D 平行差异显式诊断（opt-in）",
+                   value=bool(_dp.get("enabled")),
+                   key="wb_dim_parity"):
+        import dim_parity
+
+        st.caption("静态读取同一工程 2D 与 3D .dat，不重算力学、不改默认结果；"
+                   "strict 模式仅对显式跨维度引用生效。")
+        c2, c3 = st.columns(2)
+        f2 = c2.file_uploader("2D .dat", type=["dat"], key="wb_parity_dat_2d")
+        f3 = c3.file_uploader("3D .dat", type=["dat"], key="wb_parity_dat_3d")
+        if f2 is not None and f3 is not None:
+            _rep = dim_parity.diagnose(
+                f2.getvalue().decode("utf-8", errors="replace"),
+                f3.getvalue().decode("utf-8", errors="replace"))
+            st.markdown(_rep.to_markdown())
+            try:
+                dim_parity.require_aligned(_rep,
+                                           strict=bool(_dp.get("strict")))
+            except dim_parity.ParityViolation as exc:
+                st.error(str(exc))
+        else:
+            st.info("请同时给出 2D 与 3D 两份 .dat 以进行口径诊断。")
     if st.checkbox("显示图形建模视图（模型树 / 钢束绘制 / 阶段动画，opt-in）",
                    value=False, key="wb_graphical_modeling"):
         import graphical_modeling as gm

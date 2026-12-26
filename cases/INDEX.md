@@ -406,3 +406,13 @@ Envelope/ABS/SRSS 与原生组合设计验算，不升格 Y。
 明确不构成规范验算结论，删除「满足规范」绝对表述。守卫
 `cases/verify_capability_diagnostics.py` **23/23**（含故障注入与真实 Word
 渲染文本核对），已注册 CI。默认 `.dat` 与能力矩阵零污染。
+
+## 18. 2D/3D 平行差异显式诊断与 opt-in 对齐开关（第 207 条，2026-12-26）
+
+`dim_parity.py` 静态读取同一工程 2D/3D 两份 `.dat`，逐项诊断输入身份、
+重力默认、索单元物理、平面约定、阶段荷载语义五类差异，给出判据、口径、
+影响与对齐建议；`require_aligned(strict=True)` 仅对高危差异阻止跨维度引用。
+`workbench_config.py` 新增默认关闭的 `dimension_parity` 开关，`ui_workbench.py`
+与 `report_3d.py` / `report_2d.py` opt-in 接线展示差异清单，默认 `.dat` 与
+报告逐位不变。守卫 `cases/verify_dim_parity.py` **29/29**（注册 CI）。
+输入身份守卫已于阶段 A 对齐；**本模块不宣称 2D≡3D，不提供自动数值变换**。

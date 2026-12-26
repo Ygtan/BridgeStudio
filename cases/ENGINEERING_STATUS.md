@@ -8292,3 +8292,30 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       表格文案、默认 `.dat` 零污染），已注册 CI。边界：该诊断只覆盖能力自述
       路由，不改变三维内核选择与求解分流；Word 结论口径收口不替代施工图
       斜拉桥规范验算与组合计算。
+
+207. **2D/3D 平行差异显式诊断与 opt-in 对齐守卫（2026-12-26，外部审核建设性意见第三条）**：
+    - **背景与现状核对**：2D 与 3D 是两套平行产品，平面约定、重力默认、
+      索单元物理、重复编号守卫、阶段荷载语义不一致。核对源码确认输入身份
+      守卫（重复节点/单元、非有限坐标、`*DO` 次数上限与语法错误）已在阶段 A
+      对齐并非零退出；仍存在的真实差异为：2D 内核 `gy=-9.81` vs 3D `g=(0,0,0)`、
+      2D 线性 CABLE 按线弹性杆 vs 3D 线性可压 TRUSS（G22 `*CABLE_TENSION_ONLY`
+      仅 opt-in）、2D x-y（y 竖向）vs 3D Z-up（G19）+ 竖柱局部轴 −90°（G16）、
+      阶段卸荷与阶段重力语义不同（§7.2/§7.6、第 167/171 条）。
+    - **显式诊断层（纯 Python，零污染）**：新增 `dim_parity.py`，静态读取同一
+      工程 2D 与 3D 两份 `.dat`，输出五类 `ParityItem`
+      （`aligned` / `differs` / `requires_opt_in` / `invalid_input`），逐项给出
+      判据、2D/3D 口径、影响与对齐建议；提供 `require_aligned(strict=)` 高危
+      差异中文守卫（`strict=True` 抛 `ParityViolation`，只拦显式跨维度引用）、
+      `to_markdown()` / `to_blocks()` / `as_report()`。**不宣称 2D≡3D**，
+      平面约定与 Z-up 只作显式提示、不提供数值变换。
+    - **opt-in 接线与默认不变**：`workbench_config.py` 新增
+      `dimension_parity: {enabled: false, strict: false}`（含布尔类型校验）；
+      `ui_workbench.py` 勾选后上传两份 `.dat` 展示差异表与严格模式错误；
+      `report_3d.build_document()` / `report_2d.build_2d_document()` 新增
+      `parity_report=None`，非 None 时在报告文末追加「2D / 3D 平行差异显式诊断」
+      附录，默认 None 时既有报告逐位不变。
+    - **守卫与边界**：新增 `cases/verify_dim_parity.py` **29/29**（五类判定、
+      重力/索/输入违规/阶段正负例、`*DO` 循环体不误报、严格模式、报告往返、
+      配置与报告默认零污染），已注册 CI。边界：诊断只核对输入口径，不重算
+      力学、不改内核、不自动把 2D/3D 数值对齐；跨维度引用数值仍须按单项
+      口径逐项核对。

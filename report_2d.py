@@ -600,7 +600,8 @@ def attach_vehicle_group_tracer_figures(
 
 def build_2d_document(res: Any, spec: Any,
                       *, l2_profile: dict[str, Any] | None = None,
-                      l2_stage_profile: dict[str, Any] | None = None) -> R.Report:
+                      l2_stage_profile: dict[str, Any] | None = None,
+                      parity_report: Any | None = None) -> R.Report:
     """把 2D 求解结果装配成 `report_3d.Report`；四出口只读这一份。
 
     本函数**不写文件、不改 res / spec、不调内核**。章节完全由 `blocks`
@@ -612,6 +613,9 @@ def build_2d_document(res: Any, spec: Any,
     `l2_stage_profile` 是 2D 阶段沿程分布（`parse_stage_profile_2d`）；两者
     为 None 时各自自动消费 `res.prestress_loss_profile` /
     `res.prestress_stage_loss_profile`，默认 not_requested 时报告无痕。
+    `parity_report` 是 2D/3D 平行差异诊断的 opt-in 入参（由
+    ``dim_parity.diagnose()`` 或其 ``to_dict()`` 给出）；默认 None 时
+    不追加任何块、既有报告逐位不变。
     """
     title = str(getattr(spec, "title", "")
                 or getattr(res, "title", "") or "二维桥梁")
@@ -1033,6 +1037,12 @@ def build_2d_document(res: Any, spec: Any,
         ("计算书", "Report 中间结构 → HTML / DOCX / CSV / PDF"),
         ("生成时间", now),
     ]
+    if parity_report is not None:
+        import dim_parity
+
+        _pr = dim_parity.as_report(parity_report)
+        if _pr is not None:
+            blocks.extend(_pr.to_blocks())
     return R.Report(
         title=title, subtitle="二维桥梁",
         kind=str(getattr(res, "kind", "2d") or "2d"),
