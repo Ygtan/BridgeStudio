@@ -8208,30 +8208,35 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       Midas 原生次弯矩或裂缝宽度逐值对拍，不替代施工图 PSC 签章计算书
       （`能力边界矩阵.md` 标 2D=P，`cases/midas_feature_gap.md` §7.10 同步登记）。
 
-204. **Midas 原生荷载组合表 `/db/LCOM` 契约层与在线对拍准备（2026-12-26，阶段 D）**：
+204. **Midas 原生荷载组合表 `/db/LCOM-GEN` 在线逐值对拍（2026-12-26，阶段 D）**：
     - **背景**：`verify_midas_design_combination.py`（4340 项、3/3 PASS）在
       Midas 侧重建的是等效组合节点荷载工况，不是原生组合表；本条把原生
-      `/db/LCOM` 的契约层与在线对拍入口补齐，仍不升格为 Y。
+      `/db/LCOM-GEN` 的契约层与在线对拍入口补齐，仍不升格为 Y。
     - **离线契约层**：新增 `midas_native_combination.py`，按官方
-      `[LCOM] Load Combinations` 构造/回读 `Assign`/`vCOMB`，`LCNAME` 与
+      `Load Combinations - General` 构造/回读 `Assign`/`vCOMB`，`LCNAME` 与
       `/db/STLD` 逐字相同且不带 `(ST)`；`from_case_factors` 与既有
       `COMB_FACTORS` 同源，ULU=1.2DL+1.4LL、ULF=DL+1.4LL、FREQ=DL+0.7LL；
-      `result_case_names` 按 `(ST)` → 无后缀探测组合结果表查询键。拒绝空表、
-      非法 iTYPE/KIND/ACTIVE、空/重复组合名、带 `(ST)` 的 LCNAME、NaN/Inf
-      系数与非 Add 组合回读。
-    - **离线守卫**：`cases/verify_midas_native_combination.py` **26/26**，
-      CB01 真跑 558 项线性叠加 worst_rel=5.00e-7（`.dat` 6 位有效数字），
-      已注册 CI。
-    - **在线对拍入口与阻塞**：新增
-      `cases/verify_midas_native_combination_live.py`（不注册 CI），只建
-      `DL`/`LL` 静力工况 + `/db/LCOM` 原生组合表，回读系数后 `/doc/anal`，
-      逐组合读 DISPLACEMENTG/REACTIONG/BEAMFORCE 与 FEM 逐值比对。本轮探针
-      与脚本均返回 `HTTP 404 client does not exist`（Midas GUI 会话已断开），
-      按约定退出码 2（BLOCKED），**未取得在线逐值对拍，不写 PASS**。
-      重连 Midas GUI 后在「工具 → API 设置」确认已连接，再执行该脚本即可
-      完成在线对拍并落盘 `out/midas_native_combo/native_combo_report.json`。
+      `result_case_names` 按 `(CB)` → 无后缀 → `(ST)` 探测组合结果表查询键。
+      拒绝空表、非法 iTYPE/KIND/ACTIVE、空/重复组合名、带 `(ST)` 的 LCNAME、
+      NaN/Inf 系数与非 Add 组合回读。离线守卫
+      `cases/verify_midas_native_combination.py` **27/27**（CB01 真跑 558 项
+      线性叠加 worst_rel=5.00e-7，`.dat` 6 位有效数字），已注册 CI。
+    - **NX 2026 实测口径（补录坑清单）**：旧端点 `/db/LCOM` 返回 404；真实
+      通用组合表为 `/db/LCOM-GEN`，POST 顶层 `Assign`、GET 按编号
+      `/db/LCOM-GEN/<NO>` 回读顶层 `LCOM-GEN`；General 组合结果表键为
+      `ULU(CB)` / `ULF(CB)` / `FREQ(CB)`。
+    - **在线对拍（3/3 PASS）**：`cases/verify_midas_native_combination_live.py`
+      （不注册 CI，未连接返回 BLOCKED 2）只建 `DL`/`LL` 静力工况 +
+      `/db/LCOM-GEN` 原生组合表，逐编号回读分项系数后 `/doc/anal`，
+      逐组合读 DISPLACEMENTG/REACTIONG/BEAMFORCE 与 FEM 逐值比对：
+      CB01 747 项（worst 6.79e-7）、CB02 1110 项（worst 1.04e-6）、
+      CB03 747 项（worst 1.404e-4），合计 **2604 项、bad=0**，
+      报告 `out/midas_native_combo/native_combo_report.json`。同日复核既有
+      `verify_midas_continuous_beam_design.py`（3/3、1069 项、worst 1.67e-6）
+      与 `verify_midas_design_combination.py`（3/3、4340 项、worst 1.40e-4）
+      均 PASS。
     - **边界（如实保留）**：仅 Add（iTYPE=0）线性组合；不含 Midas 原生移动
       荷载包络、Envelope/ABS/SRSS 组合、原生组合设计验算与阶段/非线性路径
-      逐值对拍；`能力边界矩阵.md` 标 2D=P，`cases/midas_feature_gap.md`
-      §7.11 同步登记。
+      逐值对拍；Q 为固定布置的等效节点力，不主张覆盖 JTG 车道全包络；
+      `能力边界矩阵.md` 标 2D=P，`cases/midas_feature_gap.md` §7.11 同步登记。
 

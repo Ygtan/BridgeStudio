@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Midas 原生荷载组合表 ``/db/LCOM`` 在线逐值对拍（不注册 CI）。
+"""Midas 原生荷载组合表 ``/db/LCOM-GEN`` 在线逐值对拍（不注册 CI）。
 
 与 ``verify_midas_design_combination.py``（Midas 侧用等效组合节点荷载工况）
 不同，本脚本在 Midas 侧只建 ``DL`` / ``LL`` 两个静力工况，再用官方
-``/db/LCOM`` 建**原生组合表** ULU=1.2DL+1.4LL、ULF=DL+1.4LL、FREQ=DL+0.7LL，
+``/db/LCOM-GEN`` 建**原生组合表** ULU=1.2DL+1.4LL、ULF=DL+1.4LL、FREQ=DL+0.7LL，
 一次 ``/doc/anal`` 后用 ``/post/table`` 读组合工况的位移/反力/梁端内力，
 与 BridgeStudio 按 ``midas_native_combination`` 同系数真跑的 FEM 解逐值比对。
 
+NX 2026 实测口径（坑清单）：
+- 旧端点 ``/db/LCOM`` 返回 404；General 组合表为 ``/db/LCOM-GEN``，
+  POST 请求体顶层为 ``Assign``，GET 按编号 ``/db/LCOM-GEN/<NO>`` 回读，
+  返回体顶层为 ``LCOM-GEN``；
+- General 组合结果表查询键为 ``ULU(CB)`` / ``ULF(CB)`` / ``FREQ(CB)``。
+
 边界（如实）：
-- 组合结果表查询键按 ``ULU(ST)`` → ``ULU`` 顺序探测，记录实际命中键；
 - 汽车活载 Q 仍是一个固定布置状态的等效节点力，非 Midas 原生移动荷载包络；
 - 未连接 Midas 时返回退出码 2（BLOCKED），绝不写成 PASS。
 """
@@ -26,7 +31,7 @@ sys.path.insert(0, str(ROOT / "cases"))
 import midas_native_combination as mnc  # noqa: E402
 import verify_midas_design_combination as vdc  # noqa: E402
 
-CASES = ("CB01",)
+CASES = vdc.CASES
 COMB_NAMES = ("ULU", "ULF", "FREQ")
 
 
@@ -34,7 +39,7 @@ def _write_midas_base_loads(api, case: str, g, q):
     """只建 DL/LL 两个静力工况与按节点合并的 CNLD（坑清单 §2）。"""
     api._req("DELETE", "/db/STLD", {}, timeout=60)
     api._req("DELETE", "/db/CNLD", {}, timeout=60)
-    api._req("DELETE", "/db/LCOM", {}, timeout=60)
+    api._req("DELETE", mnc.LCOM_ENDPOINT, {}, timeout=60)
     r = api.post("/db/STLD", {"Assign": {
         "1": {"NAME": "DL", "TYPE": "D", "DESC": f"{case}:G"},
         "2": {"NAME": "LL", "TYPE": "D", "DESC": f"{case}:Q"},
@@ -121,17 +126,22 @@ def main() -> int:
         mbc.build_model(api, spec, case)
         _write_midas_base_loads(api, case, g, q)
         payload = mnc.build_lcom_payload({nm: table[nm] for nm in COMB_NAMES})
-        r = api.post(mnc.LCOM_ENDPOINT, payload)
-        if "error" in r:
-            raise RuntimeError(f"LCOM: {r['error']}")
-        rr = api.get(mnc.LCOM_ENDPOINT)
-        if "error" in rr:
-            raise RuntimeError(f"LCOM GET: {rr['error']}")
-        # 回读可能带额外默认字段，只核对组合名与分项系数
-        readback = mnc.parse_lcom_payload(rr)
+        st, d = api.post(mnc.LCOM_ENDPOINT, payload)
+        if "error" in d:
+            raise RuntimeError(f"LCOM-GEN POST: {d['error']}")
+        # /db/LCOM-GEN 只支持按编号 GET；逐编号回读后核对组合名与分项系数
+        got: dict[str, Any] = {}
+        for cid in payload["Assign"]:
+            st, d = api.get_raw(f"{mnc.LCOM_ENDPOINT}/{cid}")
+            if st >= 400 or "error" in d:
+                raise RuntimeError(f"LCOM-GEN GET/{cid}: HTTP {st} {str(d)[:200]}")
+            block = d.get("LCOM-GEN")
+            if isinstance(block, dict):
+                got.update(block)
+        readback = mnc.parse_lcom_payload({"LCOM-GEN": got})
         for nm in COMB_NAMES:
             if readback.get(nm) != table[nm]:
-                raise RuntimeError(f"LCOM 回读不一致：{nm} {readback.get(nm)} vs {table[nm]}")
+                raise RuntimeError(f"LCOM-GEN 回读不一致：{nm} {readback.get(nm)} vs {table[nm]}")
 
         mcb_path = ROOT / "out" / f"midas_{case.lower()}_lcom.mcb"
         api.post("/doc/saveas", {"Argument": str(mcb_path)})

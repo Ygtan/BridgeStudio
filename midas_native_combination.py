@@ -1,23 +1,26 @@
 # -*- coding: utf-8 -*-
-"""Midas Civil NX 原生荷载组合表 ``/db/LCOM`` 契约层（离线，opt-in）。
+"""Midas Civil NX 原生荷载组合表 ``/db/LCOM-GEN`` 契约层（离线，opt-in）。
 
-官方端点（Midas Civil NX API Manual / ``[LCOM] Load Combinations``）：
+官方端点（Midas Civil NX API Manual / ``Load Combinations - General``）：
 
-    POST, GET, PUT, DELETE {{Base Url}}/db/LCOM
+    POST, GET, PUT, DELETE {{Base Url}}/db/LCOM-GEN
+    GET {{Base Url}}/db/LCOM-GEN/<组合编号>
 
-    {"Assign": {"1": {"NAME": "ULU", "KIND": "GEN", "ACTIVE": "ACTIVE",
+    {"Assign": {"1": {"NAME": "ULU", "ACTIVE": "ACTIVE",
                       "iTYPE": 0, "DESC": "...",
                       "vCOMB": [{"ANAL": "ST", "LCNAME": "DL", "FACTOR": 1.2},
                                 {"ANAL": "ST", "LCNAME": "LL", "FACTOR": 1.4}]}}}
 
 - ``iTYPE``：0=Add、1=Envelope、2=ABS、3=SRSS。
-- ``KIND``：GEN / STRENGTH / SERVICE；``ACTIVE``：ACTIVE / INACTIVE。
+- ``ACTIVE``：ACTIVE / INACTIVE；设计类别由端点区分（GEN/CONC/STEEL/...），
+  本模块只覆盖 General 组合表 ``/db/LCOM-GEN``（旧版 ``/db/LCOM`` 在 NX 2026
+  实测返回 404）。
 - ``LCNAME`` 与静力工况 ``/db/STLD`` 的 ``NAME`` **逐字相同**（不带 ``(ST)``
-  后缀；``(ST)`` 只用于结果表查询，见 ``cases/midas_feature_gap.md`` 坑清单）。
+  后缀；``(ST)``/``(CB)`` 只用于结果表查询，见 ``cases/midas_feature_gap.md`` 坑清单）。
 
 本模块只构造/解析 payload 并校验与 BridgeStudio 组合系数的代数等价性；
 **不调用 Midas API、不宣称 FEM≡Midas 原生组合表已逐值对拍**。在线对拍入口
-见 ``cases/verify_midas_native_combination.py``（未连接时返回 BLOCKED 2）。
+见 ``cases/verify_midas_native_combination_live.py``（未连接时返回 BLOCKED 2）。
 """
 from __future__ import annotations
 
@@ -25,9 +28,9 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-LCOM_ENDPOINT = "/db/LCOM"
+LCOM_ENDPOINT = "/db/LCOM-GEN"
 SUMMATION_METHODS = {"Add": 0, "Envelope": 1, "ABS": 2, "SRSS": 3}
-KINDS = frozenset({"GEN", "STRENGTH", "SERVICE"})
+KINDS = frozenset({"GEN"})
 ACTIVES = frozenset({"ACTIVE", "INACTIVE"})
 ANALYSIS_TYPES = frozenset({"ST", "CS", "MV", "SM", "RS", "TH", "CB"})
 
@@ -99,7 +102,6 @@ def build_lcom_payload(
                           "FACTOR": _finite(factor, f"组合 {nm} 的 {lc} 系数")})
         assign[str(idx)] = {
             "NAME": nm,
-            "KIND": kind,
             "ACTIVE": active,
             "iTYPE": itype,
             "DESC": str(desc.get(nm, "")),
@@ -109,8 +111,16 @@ def build_lcom_payload(
 
 
 def parse_lcom_payload(payload: Mapping[str, Any]) -> dict[str, dict[str, float]]:
-    """回读 ``/db/LCOM`` payload，返回 ``组合名 -> {工况名: 系数}``。"""
-    assign = payload.get("Assign") if isinstance(payload, Mapping) else None
+    """回读 ``/db/LCOM-GEN`` payload，返回 ``组合名 -> {工况名: 系数}``。
+
+    兼容 POST 请求/回显的 ``{"Assign": {...}}`` 与 GET 单编号回读的
+    ``{"LCOM-GEN": {"1": {...}}}`` 两种形态。
+    """
+    if not isinstance(payload, Mapping):
+        raise NativeCombinationError("/db/LCOM-GEN 回读不是对象")
+    assign = payload.get("Assign")
+    if assign is None:
+        assign = payload.get("LCOM-GEN")
     if not isinstance(assign, Mapping) or not assign:
         raise NativeCombinationError("/db/LCOM 缺少非空 Assign")
     out: dict[str, dict[str, float]] = {}
@@ -184,17 +194,18 @@ def combine_nodal_loads(
 
 
 def result_case_names(names: Sequence[str]) -> list[str]:
-    """结果表查询键候选：Midas 组合表结果可能带 ``(ST)`` 或不带后缀。"""
+    """结果表查询键候选：General 组合结果可能带 ``(CB)``、``(ST)`` 或不带后缀。"""
     out: list[str] = []
     for nm in names:
-        for cand in (f"{nm}(ST)", nm):
+        for cand in (f"{nm}(CB)", nm, f"{nm}(ST)"):
             if cand not in out:
                 out.append(cand)
     return out
 
 
 SCOPE_NOTE = (
-    "本模块只构造/解析 Midas /db/LCOM 原生组合表 payload 并校验线性代数等价性；"
-    "在线逐值对拍见 cases/verify_midas_native_combination.py，未连接时 BLOCKED，"
-    "不宣称 FEM≡Midas 原生组合表已对拍；不含 Midas 移动荷载包络与原生组合设计验算。"
+    "本模块只构造/解析 Midas /db/LCOM-GEN 原生组合表 payload 并校验线性代数等价性；"
+    "在线逐值对拍见 cases/verify_midas_native_combination_live.py（未连接时 BLOCKED，"
+    "2026-12-26 在线 3/3 PASS、2604 项、bad=0、worst_rel=1.404e-4）；"
+    "不含 Midas 移动荷载包络、Envelope/ABS/SRSS 与原生组合设计验算。"
 )

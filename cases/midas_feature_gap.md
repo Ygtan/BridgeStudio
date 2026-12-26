@@ -600,18 +600,24 @@ C3 的索力 112578.7 全为正），所以对拍口径是"受拉线性状态"�
   对拍；不含阶段束时变次内力重分布、A 类/全预应力抗裂与 PSC 疲劳，
   **不替代 Midas PSC 施工图签章计算书**（`能力边界矩阵.md` 标 2D=P）。
 
-### §7.11 Midas 原生荷载组合表 `/db/LCOM` 契约层与在线对拍准备（2026-12-26 新增）
+### §7.11 Midas 原生荷载组合表 `/db/LCOM-GEN` 在线逐值对拍（2026-12-26）
 
-- **已实现（离线契约层，opt-in）**：按官方 `[LCOM] Load Combinations` 的
-  `POST/GET/PUT/DELETE /db/LCOM` 与 `Assign/vCOMB` schema 构造并回读组合表
+- **已实现（离线契约层，opt-in）**：按官方 `Load Combinations - General` 的
+  `POST/GET/PUT/DELETE /db/LCOM-GEN` 与 `Assign/vCOMB` schema 构造并回读组合表
   （`midas_native_combination.py`），`LCNAME` 与 `/db/STLD` 的 `NAME` 逐字相同
   且不带 `(ST)`；ULU/ULF/FREQ 系数与既有设计组合对拍同源。守卫
-  `cases/verify_midas_native_combination.py` **26/26**（CB01 真跑 558 项线性
+  `cases/verify_midas_native_combination.py` **27/27**（CB01 真跑 558 项线性
   叠加 worst_rel=5.00e-7，残差来自 `.dat` 6 位有效数字）。
-- **在线对拍状态（BLOCKED，不写 PASS）**：`cases/verify_midas_native_combination_live.py`
-  只建 `DL`/`LL` 静力工况并用 `/db/LCOM` 建原生组合表，逐组合探测结果表查询键
-  （`ULU(ST)` → `ULU`），与 FEM 逐值比对；本轮执行时 Midas 云端返回
-  `HTTP 404 client does not exist`（GUI 未连接/会话已断开），脚本按约定返回
-  退出码 2（BLOCKED），**不注册 CI、不宣称 FEM≡Midas 原生组合表已对拍**。
-- **仍未对拍（不升格）**：Midas 原生组合表在线逐值对拍、原生移动荷载包络、
-  Envelope/ABS/SRSS 求和方式与原生设计验算；与既有设计组合入口的边界一并保留。
+- **NX 2026 实测口径（坑清单补录）**：旧端点 `/db/LCOM` 返回 404；General
+  组合表为 `/db/LCOM-GEN`，POST 顶层 `Assign`、GET 按编号 `/db/LCOM-GEN/<NO>`
+  返回顶层 `LCOM-GEN`；组合结果表查询键为 `ULU(CB)` / `ULF(CB)` / `FREQ(CB)`。
+- **在线对拍（3/3 PASS）**：`cases/verify_midas_native_combination_live.py`
+  （不注册 CI，未连接返回 BLOCKED 2）只建 `DL`/`LL` 静力工况并用
+  `/db/LCOM-GEN` 建原生组合表，回读分项系数后 `/doc/anal`，逐组合读
+  DISPLACEMENTG / REACTIONG / BEAMFORCE 与 FEM 逐值比对；CB01 747 项、
+  CB02 1110 项、CB03 747 项，合计 **2604 项、bad=0、worst_rel=1.404e-4**，
+  报告落盘 `out/midas_native_combo/native_combo_report.json`。同日复核既有
+  `verify_midas_continuous_beam_design.py`（1069 项、worst 1.67e-6）与
+  `verify_midas_design_combination.py`（4340 项、worst 1.40e-4）均 3/3 PASS。
+- **仍未对拍（不升格）**：Midas 原生移动荷载包络、Envelope/ABS/SRSS 求和方式、
+  原生组合设计验算及阶段/非线性路径逐值对拍；与既有设计组合入口边界一并保留。

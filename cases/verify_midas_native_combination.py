@@ -13,8 +13,9 @@
    NaN/Inf 系数、非 Add 组合回读、引用未定义工况）；
 5. 默认零污染：不写任何默认 `.dat` 与报告。
 
-**不宣称 FEM≡Midas 原生组合表已逐值对拍**；在线入口为
-``cases/verify_midas_native_combination_live.py``（Midas 未连接时 BLOCKED 2）。
+**不宣称本离线守卫本身已完成在线对拍**；在线入口为
+``cases/verify_midas_native_combination_live.py``（Midas 未连接时 BLOCKED 2；
+2026-12-26 在线 3/3 PASS、2604 项、bad=0、worst_rel=1.404e-4）。
 """
 from __future__ import annotations
 
@@ -62,20 +63,22 @@ def main() -> int:
           and cases["ULF"] == {"DL": 1.0, "LL": 1.4}
           and cases["FREQ"] == {"DL": 1.0, "LL": 0.7})
     payload = mnc.build_lcom_payload(cases, desc={"ULU": "基本组合"})
-    check("端点与 Assign 结构", mnc.LCOM_ENDPOINT == "/db/LCOM"
+    check("端点与 Assign 结构", mnc.LCOM_ENDPOINT == "/db/LCOM-GEN"
           and set(payload) == {"Assign"} and len(payload["Assign"]) == 3)
     first = payload["Assign"]["1"]
-    check("官方字段齐备", {"NAME", "KIND", "ACTIVE", "iTYPE", "DESC", "vCOMB"} <= set(first)
-          and first["KIND"] == "GEN" and first["ACTIVE"] == "ACTIVE"
+    check("官方字段齐备", {"NAME", "ACTIVE", "iTYPE", "DESC", "vCOMB"} <= set(first)
+          and "KIND" not in first and first["ACTIVE"] == "ACTIVE"
           and first["iTYPE"] == 0 and first["DESC"] == "基本组合")
     check("vCOMB 逐项带 ANAL/LCNAME/FACTOR",
           first["vCOMB"] == [{"ANAL": "ST", "LCNAME": "DL", "FACTOR": 1.2},
                              {"ANAL": "ST", "LCNAME": "LL", "FACTOR": 1.4}])
     check("parse_lcom_payload 往返一致", mnc.parse_lcom_payload(payload) == cases)
-    check("求和方式与 KIND/ACTIVE 参数",
+    check("GET 单编号回读形态可解析",
+          mnc.parse_lcom_payload({"LCOM-GEN": {"1": dict(first, NO=1)}}) == {"ULU": cases["ULU"]})
+    check("求和方式与 ACTIVE 参数",
           mnc.build_lcom_payload({"E": {"X": 1.0, "Y": 0.3}}, summation="SRSS")["Assign"]["1"]["iTYPE"] == 3
-          and mnc.build_lcom_payload({"E": {"X": 1.0}}, kind="STRENGTH", active="INACTIVE")
-          ["Assign"]["1"]["KIND"] == "STRENGTH")
+          and mnc.build_lcom_payload({"E": {"X": 1.0}}, active="INACTIVE")
+          ["Assign"]["1"]["ACTIVE"] == "INACTIVE")
     check("起始编号可配置",
           "7" in mnc.build_lcom_payload({"ULU": cases["ULU"]}, start_id=7)["Assign"])
 
@@ -83,8 +86,8 @@ def main() -> int:
     _expect_error("空组合表拒绝", lambda: mnc.build_lcom_payload({}), "不能为空")
     _expect_error("非法 iTYPE 拒绝",
                   lambda: mnc.build_lcom_payload({"C": {"DL": 1.0}}, summation=9), "iTYPE")
-    _expect_error("非法 KIND 拒绝",
-                  lambda: mnc.build_lcom_payload({"C": {"DL": 1.0}}, kind="BAD"), "KIND")
+    _expect_error("非 GEN 类别拒绝",
+                  lambda: mnc.build_lcom_payload({"C": {"DL": 1.0}}, kind="STRENGTH"), "KIND")
     _expect_error("非法 ACTIVE 拒绝",
                   lambda: mnc.build_lcom_payload({"C": {"DL": 1.0}}, active="BAD"), "ACTIVE")
     _expect_error("空组合名拒绝", lambda: mnc.build_lcom_payload({"  ": {"DL": 1.0}}), "组合名")
@@ -164,9 +167,10 @@ def main() -> int:
           f"items={n_items} worst_rel={max_rel:.3e}")
 
     # 4) 结果表查询键候选与范围声明
-    check("结果表查询键候选覆盖带/不带 (ST)",
-          mnc.result_case_names(["ULU"]) == ["ULU(ST)", "ULU"])
-    check("范围声明不虚报在线对拍", "BLOCKED" in mnc.SCOPE_NOTE and "/db/LCOM" in mnc.SCOPE_NOTE)
+    check("结果表查询键候选覆盖 (CB)/无后缀/(ST)",
+          mnc.result_case_names(["ULU"]) == ["ULU(CB)", "ULU", "ULU(ST)"])
+    check("范围声明不虚报在线对拍",
+          "BLOCKED" in mnc.SCOPE_NOTE and "/db/LCOM-GEN" in mnc.SCOPE_NOTE)
 
     bad = [name for name, ok, _ in CHECKS if not ok]
     for name, ok, detail in CHECKS:
