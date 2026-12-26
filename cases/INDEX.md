@@ -382,3 +382,17 @@ JTG 3362 §6.1.6 `M_p2=M_r−M_1` 逐梁端分离（静定相对 1.70e-8、两�
 `out/midas_native_combo/native_combo_report.json`；同日复核既有两份在线对拍
 1069 项与 4340 项均 3/3 PASS。边界：仅 Add 线性组合，不含移动荷载包络、
 Envelope/ABS/SRSS 与原生组合设计验算，不升格 Y。
+
+## 16. Midas 反应谱 `/db/SPFC` + `/db/SPLC` 契约层与在线阻塞证据（第 205 条，2026-12-26）
+
+`midas_dynamic_transfer.py` 按 NX 2026 官方 User Type schema 补
+`/db/SPFC` 谱函数与 `/db/SPLC` 谱工况的 payload 构造/回读契约层，兼容
+`iTYPE=1/2` 单位口径与 GET 回读 `GRAV=0` 实测差异；离线守卫
+`cases/verify_midas_spectrum_payload.py` **38/38**（注册 CI）。
+在线入口 `cases/verify_midas_response_spectrum_live.py`（不注册 CI，未连接
+退出码 2）在 Midas 已连接下完成 SPFC/SPLC DB 回读一致，但写入 `/db/EIGV`
+后 `/doc/anal` 无反应谱结果，如实登记 `BLOCKED_BY_MIDAS_ANALYSIS` /
+`NOT_COMPARED`（退出码 2），落盘
+`out/midas_response_spectrum/spectrum_live_report.json`；删除 EIGV 后静力
+分析恢复。坑清单 `pitfalls.md` §30 记录实测端点与阻塞细节。
+**不宣称 FEM≡Midas 反应谱逐值一致。**

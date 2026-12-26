@@ -582,10 +582,19 @@ C3 的索力 112578.7 全为正），所以对拍口径是"受拉线性状态"�
   守卫 `test_seismic_equiv.cpp`（CTest `seismic_equivalent_inertia_3d`）与
   `cases/verify_seismic_combination.py` **29/29**。
 - **仍未对拍（不升格）**：未与 Midas 反应谱工况 / 地震荷载组合做逐值对拍；
-  Midas 动力端点当前未接通（`cases/midas_feature_gap.md::G04`、
-  `dynamic_3d.DYNAMIC_SCOPE_NOTE`）。本通道不含设计反应谱表查询、E1/E2
-  重要性系数、γ_RE、支座/墩柱延性与能力保护、多点激励/行波/SSI/动水压力，
-  **不能替代施工图抗震设计或 Midas 抗震计算书**。
+  本通道不含设计反应谱表查询、E1/E2 重要性系数、γ_RE、支座/墩柱延性与
+  能力保护、多点激励/行波/SSI/动水压力，**不能替代施工图抗震设计或 Midas
+  抗震计算书**。
+- **2026-12-26 补充（第 205 条）**：`midas_dynamic_transfer.py` 已按官方
+  schema 补 `/db/SPFC` + `/db/SPLC` 的 payload 构造/回读契约层（离线守卫
+  `cases/verify_midas_spectrum_payload.py` **38/38**）；在线入口
+  `cases/verify_midas_response_spectrum_live.py` 在 Midas 已连接下完成
+  SPFC/SPLC DB 回读一致，但写入 `/db/EIGV` 后 `/doc/anal` 无反应谱结果
+  （或返回 `Analysis is not allowed.`），如实登记 `BLOCKED_BY_MIDAS_ANALYSIS` /
+  `NOT_COMPARED`（退出码 2，`out/midas_response_spectrum/spectrum_live_report.json`），
+  删除 EIGV 后静力分析恢复。实测端点与阻塞细节见 `pitfalls.md` §30；
+  Midas 反应谱本体逐值对拍与质量矩阵口径对齐仍未闭环，G04 动力端点
+  维持「P（数据口径层）/ N（本体真跑）」。
 
 ### §7.10 2D TENDON 协同主/次弯矩分离与 B 类 PSC 裂缝宽度（2026-12-26 新增）
 

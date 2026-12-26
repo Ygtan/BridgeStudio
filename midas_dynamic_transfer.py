@@ -10,8 +10,9 @@ Midas 官方 API 的动力端点（见 Midas Civil NX API Manual 索引页）：
 
 本模块只做**数据口径转换**：把 Midas 导出的谱点 ``(T, Sa)`` 与加速度
 时程转成 :mod:`dynamic_3d` 已有的 ``SpectrumCase`` / ``TimeHistoryCase``，
-供既有后处理真跑。它不查规范谱表、不构造 Midas payload、不改内核、
-不改默认导出，也不宣称 FEM≡Midas 动力结果一致。
+供既有后处理真跑；另按官方 JSON Schema 提供 ``/db/SPFC`` 谱函数与
+``/db/SPLC`` 谱工况的 payload 构造/回读契约层（不调用 Midas API）。
+它不查规范谱表、不改内核、不改默认导出，也不宣称 FEM≡Midas 动力结果一致。
 
 铁律
 ----
@@ -27,7 +28,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
-from typing import Iterable, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 # 官方端点名（Midas Civil NX API Manual 索引页，2026-12-04 核对）
 SPECTRUM_ENDPOINTS = {"function": "/db/SPFC", "case": "/db/SPLC"}
@@ -199,3 +200,188 @@ class EndpointRegistry:
     spectrum_case: str = SPECTRUM_ENDPOINTS["case"]
     timehistory_case: str = TIMEHISTORY_ENDPOINTS["case"]
     timehistory_function: str = TIMEHISTORY_ENDPOINTS["function"]
+
+
+# ---------------------------------------------------------------------------
+# /db/SPFC + /db/SPLC 官方 schema 契约层（NX 2026 实测字段，离线，不调用 API）
+# ---------------------------------------------------------------------------
+
+# iTYPE=1 归一化加速度（VALUE×GRAV=Sa），iTYPE=2 加速度（VALUE=Sa，m/s²）
+SPFC_ACCEL_NORMALIZED = 1
+SPFC_ACCEL_ABSOLUTE = 2
+SPFC_MODAL_COMBINATIONS = frozenset({"SRSS", "CQC", "ABS", "Linear"})
+SPLC_DIRECTIONS = frozenset({"XY", "Z"})
+
+
+def _positive(value: Any, label: str, *, allow_zero: bool = False) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{label} 必须是有限数") from exc
+    if not isfinite(v) or v < 0.0 or (not allow_zero and v == 0.0):
+        raise ValueError(f"{label} 必须是{'非负' if allow_zero else '正'}的有限数")
+    return v
+
+
+def _payload_blocks(payload: Mapping[str, Any], key: str) -> dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        raise ValueError("Midas payload 必须是映射")
+    if "Assign" in payload:
+        blocks = payload["Assign"]
+    elif key in payload:
+        blocks = payload[key]
+    else:
+        raise ValueError(f"Midas payload 缺少 Assign 或 {key}")
+    if not isinstance(blocks, Mapping) or not blocks:
+        raise ValueError("Midas 荷载函数/工况表不能为空")
+    return blocks
+
+
+def build_spfc_payload(case, *, name: str | None = None, no: int = 1,
+                       i_type: int = SPFC_ACCEL_ABSOLUTE, scale: float = 1.0,
+                       grav: float = 9.80665, damping: float = 0.05,
+                       description: str = "") -> dict[str, Any]:
+    """按官方 ``/db/SPFC`` User Type schema 构造谱函数 payload。
+
+    ``case`` 可是 :class:`dynamic_3d.SpectrumCase`，也可是 ``(T, Sa)`` 序列；
+    谱点 ``Sa`` 的权威单位恒为 m/s²。``i_type=2`` 直接写 ``VALUE=Sa``；
+    ``i_type=1`` 写归一化 ``VALUE=Sa/GRAV``（回读时再乘 GRAV 还原）。
+    """
+    if i_type not in (SPFC_ACCEL_NORMALIZED, SPFC_ACCEL_ABSOLUTE):
+        raise ValueError(f"只支持加速度谱 iTYPE∈{{1,2}}，收到 {i_type!r}")
+    if not hasattr(case, "points"):
+        from dynamic_3d import SpectrumCase
+        case = SpectrumCase(name=name or "RS_FUNC", direction="X",
+                            points=list(case))
+    points = list(getattr(case, "points", []) or [])
+    if not points:
+        raise ValueError("反应谱至少要有一个谱点")
+    fname = str(name or getattr(case, "name", "") or "RS_FUNC").strip()
+    if not fname:
+        raise ValueError("反应谱函数名不能为空")
+    g = _positive(grav, "GRAV")
+    sc = _positive(scale, "SCALE")
+    dr = _positive(damping, "DRATIO", allow_zero=True)
+    if dr >= 1.0:
+        raise ValueError("DRATIO 必须小于 1")
+    if int(no) <= 0:
+        raise ValueError("谱函数编号必须为正整数")
+    rows: list[dict[str, float]] = []
+    prev_t = -1.0
+    for p in points:
+        t = _positive(getattr(p, "T", None), "周期 T")
+        sa = _positive(getattr(p, "sa", None), "谱加速度 Sa", allow_zero=True)
+        if t <= prev_t:
+            raise ValueError("反应谱周期必须严格递增且无重复")
+        prev_t = t
+        rows.append({"PERIOD": t,
+                     "VALUE": sa / g if i_type == SPFC_ACCEL_NORMALIZED else sa})
+    return {"Assign": {str(int(no)): {
+        "NAME": fname, "iTYPE": int(i_type), "iMETHOD": 0,
+        "SCALE": sc, "GRAV": g, "DRATIO": dr,
+        "DESC": str(description or ""), "aFUNC": rows,
+    }}}
+
+
+def parse_spfc_payload(payload: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """回读 ``/db/SPFC`` 的 Assign/SPFC 两种返回形态；输出 ``sa`` 恒为 m/s²。"""
+    out: dict[str, dict[str, Any]] = {}
+    for no, raw in _payload_blocks(payload, "SPFC").items():
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"SPFC/{no} 不是对象")
+        name = str(raw.get("NAME", "")).strip()
+        if not name or name in out:
+            raise ValueError(f"SPFC/{no} 组合名空或重复：{name!r}")
+        i_type = int(raw.get("iTYPE", 0))
+        if i_type not in (SPFC_ACCEL_NORMALIZED, SPFC_ACCEL_ABSOLUTE):
+            raise ValueError(f"SPFC/{no} 不支持的 iTYPE={i_type}（仅支持加速度谱 1/2）")
+        g_raw = raw.get("GRAV", 9.80665)
+        if i_type == SPFC_ACCEL_NORMALIZED:
+            g = _positive(g_raw, "GRAV")
+        else:
+            # NX 2026 实测：iTYPE=2（绝对加速度）回读时 GRAV 会被置 0，
+            # 该字段此时不参与 Sa 换算，只要非负有限即接受。
+            try:
+                g = float(g_raw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"SPFC/{no} GRAV 不是有限数") from exc
+            if not isfinite(g) or g < 0.0:
+                raise ValueError(f"SPFC/{no} GRAV 非法")
+        sc = _positive(raw.get("SCALE", 1.0), "SCALE")
+        dr = _positive(raw.get("DRATIO", 0.0), "DRATIO", allow_zero=True)
+        func = raw.get("aFUNC")
+        if not isinstance(func, list) or not func:
+            raise ValueError(f"SPFC/{no} 缺少 aFUNC 谱点")
+        pts: list[tuple[float, float]] = []
+        prev_t = -1.0
+        for pt in func:
+            if not isinstance(pt, Mapping):
+                raise ValueError(f"SPFC/{no} 谱点不是对象")
+            t = _positive(pt.get("PERIOD"), "PERIOD")
+            val = _positive(pt.get("VALUE"), "VALUE", allow_zero=True)
+            if t <= prev_t:
+                raise ValueError(f"SPFC/{no} 谱点周期非严格递增")
+            prev_t = t
+            sa = val * g if i_type == SPFC_ACCEL_NORMALIZED else val
+            pts.append((t, sa * sc))
+        out[name] = {"no": no, "iTYPE": i_type, "GRAV": g,
+                     "SCALE": sc, "DRATIO": dr, "points": pts}
+    return out
+
+
+def build_splc_payload(name: str, *, spectrum_names: Sequence[str],
+                       no: int = 1, direction: str = "XY", angle: float = 0.0,
+                       scale: float = 1.0, pmft: float = 1.0,
+                       combination: str = "SRSS", cqc_ratio: float = 0.0,
+                       add_sign: bool = False,
+                       description: str = "") -> dict[str, Any]:
+    """按官方 ``/db/SPLC`` schema 构造反应谱荷载工况 payload。"""
+    cname = str(name).strip()
+    if not cname:
+        raise ValueError("反应谱工况名不能为空")
+    funcs = [str(x).strip() for x in spectrum_names]
+    if not funcs or any(not x for x in funcs):
+        raise ValueError("aFUNCNAME 至少包含一个非空谱函数名")
+    if direction not in SPLC_DIRECTIONS:
+        raise ValueError(f"DIR 只支持 {sorted(SPLC_DIRECTIONS)}")
+    if combination not in SPFC_MODAL_COMBINATIONS:
+        raise ValueError(f"COMTYPE 只支持 {sorted(SPFC_MODAL_COMBINATIONS)}")
+    if int(no) <= 0:
+        raise ValueError("谱工况编号必须为正整数")
+    item: dict[str, Any] = {
+        "NAME": cname, "DIR": direction, "ANGLE": float(angle),
+        "SCALE": _positive(scale, "SCALE"), "PMFT": _positive(pmft, "PMFT"),
+        "aFUNCNAME": funcs, "INTERP": "LINEAR", "COMTYPE": combination,
+        "bADDSIGN": bool(add_sign), "DESC": str(description or ""),
+    }
+    if combination == "CQC":
+        cqc = _positive(cqc_ratio, "CQCRATIO")
+        if cqc >= 1.0:
+            raise ValueError("CQCRATIO 必须小于 1")
+        item["CQCRATIO"] = cqc
+    return {"Assign": {str(int(no)): item}}
+
+
+def parse_splc_payload(payload: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """回读 ``/db/SPLC`` 的 Assign/SPLC 两种返回形态。"""
+    out: dict[str, dict[str, Any]] = {}
+    for no, raw in _payload_blocks(payload, "SPLC").items():
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"SPLC/{no} 不是对象")
+        name = str(raw.get("NAME", "")).strip()
+        if not name or name in out:
+            raise ValueError(f"SPLC/{no} 工况名空或重复：{name!r}")
+        funcs = raw.get("aFUNCNAME")
+        if not isinstance(funcs, list) or not funcs:
+            raise ValueError(f"SPLC/{no} 缺少 aFUNCNAME")
+        combo = str(raw.get("COMTYPE", "CQC"))
+        if combo not in SPFC_MODAL_COMBINATIONS:
+            raise ValueError(f"SPLC/{no} 不支持 COMTYPE={combo!r}")
+        out[name] = {"no": no, "DIR": str(raw.get("DIR", "XY")),
+                     "ANGLE": float(raw.get("ANGLE", 0.0)),
+                     "SCALE": _positive(raw.get("SCALE", 1.0), "SCALE"),
+                     "PMFT": _positive(raw.get("PMFT", 1.0), "PMFT"),
+                     "aFUNCNAME": [str(x) for x in funcs],
+                     "COMTYPE": combo,
+                     "bADDSIGN": bool(raw.get("bADDSIGN", False))}
+    return out

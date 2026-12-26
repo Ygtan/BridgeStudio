@@ -8240,3 +8240,30 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       逐值对拍；Q 为固定布置的等效节点力，不主张覆盖 JTG 车道全包络；
       `能力边界矩阵.md` 标 2D=P，`cases/midas_feature_gap.md` §7.11 同步登记。
 
+
+205. **Midas 反应谱 `/db/SPFC` + `/db/SPLC` 官方契约层与在线阻塞证据（2026-12-26，阶段 D）**：
+    - **背景**：第 202 条已补 3D 抗震等效静力物理通道，但 §7.9 明确「未与 Midas
+      反应谱/地震组合逐值对拍」；`midas_dynamic_transfer.py` 此前只做 Midas
+      导出数据→FEM 工况转换，不构造 Midas payload。本条按第 204 条同样节奏
+      固化官方 schema 契约层，并如实登记在线阻塞，不升格为 Y。
+    - **官方 schema 契约层（离线，opt-in）**：`midas_dynamic_transfer.py` 新增
+      `build_spfc_payload` / `parse_spfc_payload` / `build_splc_payload` /
+      `parse_splc_payload`。按 NX 2026 实测字段构造 `/db/SPFC` User Type
+      （`iTYPE=1` 归一化 `Sa/GRAV`、`iTYPE=2` 绝对加速度 m/s²、`aFUNC` 谱点）
+      与 `/db/SPLC`（`DIR`/`PMFT`/`aFUNCNAME`/`COMTYPE`/CQC `CQCRATIO`），
+      兼容 GET 顶层 `SPFC`/`SPLC` 与 `iTYPE=2` 回读 `GRAV=0` 的实测差异；
+      周期重复、非法 iTYPE/COMTYPE/DIR、空谱/空函数名、非有限值显式拒绝。
+      离线守卫 `cases/verify_midas_spectrum_payload.py` **38/38**（含在线证据
+      锁定 5 项），已注册 CI。
+    - **NX 2026 在线实测与阻塞（不写成 PASS）**：`cases/verify_midas_response_spectrum_live.py`
+      （不注册 CI，未连接退出码 2）干净建 CB01 模型后写入 SPFC/SPLC 并逐项
+      回读一致；写入特征值控制 `/db/EIGV`（实测 `/db/EIGV-M1` 为 404）后，
+      `/doc/anal` 或返回 `Analysis is not allowed.`，或虽返回 `command complete`
+      但 `/post/table` 无任何结果（连 `DL(ST)` 也空）；`DELETE /db/EIGV` 后
+      静力分析立即恢复（21 行位移结果）。证据落盘
+      `out/midas_response_spectrum/spectrum_live_report.json`：
+      `status=BLOCKED_BY_MIDAS_ANALYSIS`、`verdict=NOT_COMPARED`，退出码 2。
+      坑清单补录 `pitfalls.md` §30。
+    - **边界（如实保留）**：Midas 反应谱本体逐值对拍、FEM 3D 质量矩阵与 Midas
+      质量口径对齐、地震组合与线性时程 Midas 本体结果仍全部未验；不宣称
+      FEM≡Midas 动力一致，不替代施工图抗震设计或 Midas 抗震计算书。
