@@ -8342,3 +8342,32 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       **124/124**。边界：仅维护文件数量口径，不自动替发布包决定新增/删除
       发货模块；`使用说明.txt` 位于独立包目录（不受 git 管理），由同步脚本
       按当前发货面量重建。
+
+209. **外部审核 P1 内核缺口收口：3D 非线性阶段重力 / 分布荷载 / 温度（2026-12-26）**：
+    - **背景**：`fem_3d_nl.hpp` 正装 `solveModel3DStagesNonlinear` 与倒拆
+      `solveModel3DStagesBackwardNonlinear` 此前显式拒绝线性阶段已支持的
+      `*STAGE_ELEMENT_LOAD` / `*STAGE_UNLOAD ELEM=`、`*STAGE_GRAVITY` /
+      `*STAGE_SELF_WEIGHT`、`*STAGE_TEMPERATURE` / `*STAGE_ELEMENT_TEMPERATURE`，
+      属外部审核 P1「线性阶段已支持的作用，非线性阶段仍要折算或改走线性」。
+    - **内核改动（FEM-Eigen）**：
+      ① `solveModel3DNonlinear` 的 `Fext` 增补机械等效节点荷载，与线性内核
+      `elementEquivalentLoad3D` 同源（覆盖阶段分布荷载、阶段重力/自重；
+      按参考构形冻结为保守外力/死荷载），清空温度与 κ0 字段避免与共转列式
+      内力侧重复；相关字段全空时整段早退。
+      ② 正装 `solveModel3DStagesNonlinear` 维护与节点荷载 `loadSum` 同口径的
+      累计快照：分布荷载按单元累计并处理 `*STAGE_UNLOAD ELEM=`，重力/自重
+      复用 `advanceStageGravity3D` 保证密度自重每单元只计一次；阶段均匀/逐单元
+      温度按 αΔT 初应变（`e.istrn`）与 αΔT/h 初曲率（`e.k0y`）固化到已激活
+      单元并跨阶段保留，与 `crMakeElemData` 的 `istrnEff`/`k0y` 同源。
+      ③ 倒拆 `solveModel3DStagesBackwardNonlinear` 复用
+      `buildStageCumulative3D` / `stageModelAt3D` 消费累计分布荷载与重力；
+      **阶段温度仍显式拒绝**（时变不可逆），错误文案对齐线性倒拆。
+    - **测试与口径**：`test_3d_nl.cpp` 原三条「显式拒绝」测试改写为解析解 +
+      线性阶段同口径正向对拍（悬臂 `qL⁴/(8EI)`、`wL⁴/(8EI)`、`αΔTL`、
+      `ELEM=` 卸荷回零、GRADIENT 自由热曲率端弯矩≈0、倒拆支持与温度拒绝）。
+      `test_3d_nl` **148/148**、CTest **59/59**；BridgeStudio `model_doc.py`
+      四处字段 help 文案同步更新；严格回归 **45/45 FRESH**，默认 `.dat` 与
+      结果哈希逐位不变。
+    - **边界（如实保留）**：非线性机械等效荷载按参考构形冻结（非跟随荷载）；
+      不含梁端释放、BEAM7 阶段重力/温度；倒拆不支持阶段温度；Midas 本体
+      几何非线性施工阶段仍无逐值对拍，不宣称 FEM≡Midas 非线性阶段一致。

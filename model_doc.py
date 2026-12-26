@@ -922,14 +922,16 @@ FIELDS: dict[str, list[list[Field]]] = {
                      "\"q1\":-5000,\"q2\":-5000}]；stage 为已有施工阶段号，elems 必须"
                      "为本阶段已激活的梁格普通 BEAM 单元，dir 取 GX/GY/GZ/LX/LY/LZ，"
                      "q1/q2 为单元 i/j 端线荷载 N/m。线性阶段内核转一致节点荷载，"
-                     "非线性阶段显式拒绝；留空不写 *STAGE_ELEMENT_LOAD，既有 .dat 逐位不变。"},
+                     "非线性阶段按参考构形冻结为保守外力（死荷载），与线性阶段同口径；"
+                     "留空不写 *STAGE_ELEMENT_LOAD，既有 .dat 逐位不变。"},
             {"key": "stage_gravity_json",
              "label": "阶段重力 JSON（留空=不启用）",
              "type": "text", "default": "",
              "when": lambda p: p.get("staged"),
              "help": "严格 JSON 数组，例 [{\"stage\":1,\"gx\":0,\"gy\":0,\"gz\":-9.81}]；"
                      "单位 m/s^2，自声明阶段起生效并延续到后续阶段，密度/附加质量自动自重"
-                     "按单元首次处于有重力阶段时只计一次。线性阶段内核原生消费，非线性拒绝；"
+                     "按单元首次处于有重力阶段时只计一次。线性/非线性阶段内核均原生消费"
+                     "（非线性按参考构形冻结为保守外力）；"
                      "既有 q 桥面恒载默认含自重，启用阶段重力时请从 q 中扣除自重避免重复；"
                      "留空不写 *STAGE_GRAVITY，既有 .dat 逐位不变。"},
             {"key": "stage_self_weights_json",
@@ -945,15 +947,19 @@ FIELDS: dict[str, list[list[Field]]] = {
              "type": "text", "default": "",
              "when": lambda p: p.get("staged"),
              "help": "严格 JSON 数组，例 [{\"stage\":1,\"dt\":15}]（℃）；按本阶段"
-                     "已激活单元增量施加、不跨阶段继承。启用时若梁实常数 ALPHA/H 为 0 "
-                     "自动补 ALPHA=1e-5、H=h；留空不写 *STAGE_TEMPERATURE，.dat 逐位不变。"},
+                     "已激活单元增量施加、不跨阶段继承。线性阶段转热固端力，非线性阶段"
+                     "按 αΔT 固化为共转初应变（倒拆仍拒绝温度）。启用时若梁实常数 "
+                     "ALPHA/H 为 0 自动补 ALPHA=1e-5、H=h；留空不写 "
+                     "*STAGE_TEMPERATURE，.dat 逐位不变。"},
             {"key": "stage_element_temperatures_json",
              "label": "阶段逐单元温度 JSON（留空=不启用）",
              "type": "text", "default": "",
              "when": lambda p: p.get("staged"),
              "help": "严格 JSON 数组，例 [{\"stage\":2,\"elems\":[1,2],\"kind\":\"GRADIENT\","
                      "\"dt\":10}]（℃）；kind 取 UNIFORM/GRADIENT，GRADIENT 仅 BEAM 且需 H；"
-                     "elems 必须为本阶段已激活梁格 BEAM；留空不写 *STAGE_ELEMENT_TEMPERATURE。"},
+                     "elems 必须为本阶段已激活梁格 BEAM；非线性阶段 UNIFORM 转初应变、"
+                     "GRADIENT 转初曲率 αΔT/h，倒拆仍拒绝温度；留空不写 "
+                     "*STAGE_ELEMENT_TEMPERATURE。"},
         ],
     ],
     "cable_stayed": [

@@ -630,3 +630,24 @@ C3 的索力 112578.7 全为正），所以对拍口径是"受拉线性状态"�
   `verify_midas_design_combination.py`（4340 项、worst 1.40e-4）均 3/3 PASS。
 - **仍未对拍（不升格）**：Midas 原生移动荷载包络、Envelope/ABS/SRSS 求和方式、
   原生组合设计验算及阶段/非线性路径逐值对拍；与既有设计组合入口边界一并保留。
+
+### 7.12 3D 非线性阶段荷载通道打通（第 209 条，2026-12-26）
+
+- **原缺口（外部审核 P1）**：`fem_3d_nl.hpp` 的正装/倒拆非线性阶段显式拒绝
+  `*STAGE_ELEMENT_LOAD` / `*STAGE_UNLOAD ELEM=`、`*STAGE_GRAVITY` /
+  `*STAGE_SELF_WEIGHT`、`*STAGE_TEMPERATURE` / `*STAGE_ELEMENT_TEMPERATURE`，
+  线性阶段已支持的作用在非线性阶段需折算或改走线性。
+- **已实现**：`solveModel3DNonlinear` 的 `Fext` 增补机械等效节点荷载
+  （与线性内核 `elementEquivalentLoad3D` 同源）；正装 `solveModel3DStagesNonlinear`
+  按累计快照传递阶段分布荷载、重力/自重，温度按 αΔT 初应变与 αΔT/h 初曲率
+  固化到共转列式内力侧（不进 Fext，避免与 `crMakeElemData` 重复）；倒拆
+  `solveModel3DStagesBackwardNonlinear` 复用 `buildStageCumulative3D` /
+  `stageModelAt3D` 消费累计分布荷载与重力。小变形极限与线性阶段同口径，
+  非线性等效荷载按参考构形冻结为保守外力（死荷载）；**倒拆仍显式拒绝阶段
+  温度**（时变不可逆）。
+- **验证**：`test_3d_nl.cpp` 原三条显式拒绝测试改为解析解 + 线性对拍正向测试，
+  `test_3d_nl` **148/148**、CTest **59/59**；BridgeStudio 严格回归
+  **45/45 FRESH**（默认 `.dat` 与结果哈希逐位不变）。
+- **仍未对拍（不升格）**：Midas 本体几何非线性施工阶段（含阶段重力/分布
+  荷载/温度）逐值结果仍无在线对拍；`CB3D14` 几何非线性在 Midas GUI/API 两侧
+  均未跑通，不宣称 FEM≡Midas 非线性阶段一致。
