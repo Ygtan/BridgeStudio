@@ -396,3 +396,13 @@ Envelope/ABS/SRSS 与原生组合设计验算，不升格 Y。
 `out/midas_response_spectrum/spectrum_live_report.json`；删除 EIGV 后静力
 分析恢复。坑清单 `pitfalls.md` §30 记录实测端点与阻塞细节。
 **不宣称 FEM≡Midas 反应谱逐值一致。**
+
+## 17. 能力判定诊断与斜拉桥 Word 结论口径（第 206 条，2026-12-26）
+
+`model_doc.py` 保持 `capability() -> dict[str, bool]` 契约不变，新增
+`capability_diagnostics()` 暴露 3D 路由异常阶段/类型/消息，`ui_3d.py`
+在内核不可用分支显示原始失败原因，不再吞异常；`report_docx.py` 第 5.3 节
+与第 7 章把斜拉桥最小索力安全系数限定为「恒载成桥态单工况量级判据」，
+明确不构成规范验算结论，删除「满足规范」绝对表述。守卫
+`cases/verify_capability_diagnostics.py` **23/23**（含故障注入与真实 Word
+渲染文本核对），已注册 CI。默认 `.dat` 与能力矩阵零污染。

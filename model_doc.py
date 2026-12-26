@@ -1733,6 +1733,10 @@ class ModelDoc:
             json.loads(json.dumps(design_attributes or {})))
         self._model: Any = None
         self._info: dict[str, Any] | None = None
+        self._capability_diag: dict[str, Any] = {
+            "ok": True, "stage": "not_checked", "error_type": None,
+            "error": None, "detail": None,
+        }
 
     # ------------------------------------------------------------ 构建
 
@@ -3589,6 +3593,12 @@ class ModelDoc:
         """能力自述：界面据此决定显示哪些区块，而不是写 `if 是桥`。"""
         from fem_eigen_export import fem_eigen_available
 
+        # 每次判定重置诊断，避免上一次的异常残留到下一次调用。
+        self._capability_diag = {
+            "ok": True, "stage": "not_checked", "error_type": None,
+            "error": None, "detail": None,
+        }
+
         if self.kind == "discrete":
             # 离散机构走 inerter_td_probe 动力时程 + 端口基频闭式（模态）。
             # 探针可用性即内核可用性；非线性 = 是否挂了位移相关变速比。
@@ -3605,14 +3615,29 @@ class ModelDoc:
             }
 
         if self.is_3d:
+            def _cap_fail(stage: str, exc: Exception) -> None:
+                # 不吞异常：返回值仍守 dict[str, bool] 契约，
+                # 原始类型/消息/阶段写入 capability_diagnostics()，供界面与守卫核对。
+                self._capability_diag = {
+                    "ok": False,
+                    "stage": stage,
+                    "error_type": type(exc).__name__,
+                    "error": str(exc),
+                    "detail": (f"三维能力判定在 {stage} 阶段失败："
+                               f"{type(exc).__name__}: {exc}"),
+                }
+
             # 三维只有一条路：三维内核，不做草算也不做第三方互校。
             try:
                 from solver_3d import capabilities, detect_kind
 
+                self._capability_diag["stage"] = "detect_kind"
                 sk = detect_kind(self.model)
+                self._capability_diag["stage"] = "capabilities"
                 ok3d = bool(capabilities().get(sk))
                 nonlinear = sk in ("cable_stayed", "suspension", "combo")
-            except Exception:
+            except Exception as exc:                        # noqa: BLE001
+                _cap_fail(self._capability_diag["stage"], exc)
                 ok3d = False
                 nonlinear = False
             has_cable = (self.kind in ("cable_stayed", "suspension")
@@ -3622,7 +3647,14 @@ class ModelDoc:
                 nonlinear = True
                 # `stage_nl` 已正式注册进 solver_3d，能力自述走注册表，
                 # 文档层不再自己拼 exe 路径（少一处硬编码补位）。
-                ok3d = bool(capabilities().get("stage_nl"))
+                try:
+                    from solver_3d import capabilities
+
+                    ok3d = bool(capabilities().get("stage_nl"))
+                    self._capability_diag["stage"] = "capabilities:stage_nl"
+                except Exception as exc:                    # noqa: BLE001
+                    _cap_fail("capabilities:stage_nl", exc)
+                    ok3d = False
             return {
                 "fem_eigen": ok3d,          # 实际内核是否可用
                 "matplotlib": False,
@@ -3663,6 +3695,15 @@ class ModelDoc:
             "nonlinear": str(getattr(self.model, "analysis", "LINEAR")).upper()
                          == "NONLINEAR",
         }
+
+    def capability_diagnostics(self) -> dict[str, Any]:
+        """最近一次 ``capability()`` 的判定诊断（只读副本）。
+
+        ``capability()`` 必须保持 ``dict[str, bool]`` 契约，无法在返回字典里
+        塞异常文本；三维路由的原始失败类型与消息经此接口暴露，界面据此显示
+        真实原因，不再把建模/导入异常统一伪装成「内核不可用」。
+        """
+        return dict(self._capability_diag)
 
     def solve(self, out_dir: str | Path | None = None, dat_name: str | None = None,
               modal_2d: bool = False, strength_2d: bool = False,

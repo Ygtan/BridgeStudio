@@ -1099,6 +1099,10 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
             f"未找到 {KIND_LABELS[doc.kind]}（{DIM_LABELS[doc.dimension]}）对应的三维内核，"
             f"本区块不可用。\n\n"
             f"可用环境变量 `FEM_EIGEN_DIR` 指向内核目录，然后编译对应目标。")
+        diag = doc.capability_diagnostics()
+        if not diag["ok"]:
+            st.error(f"三维能力判定原始失败原因（{diag['stage']}）："
+                     f"{diag['error_type']}: {diag['error']}")
         st.text("\n".join(doc.summary()["lines"]))
         return
 

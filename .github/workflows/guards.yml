@@ -485,6 +485,9 @@ jobs:
       - name: Midas 反应谱 /db/SPFC + /db/SPLC 契约层离线守卫（opt-in）
         run: python cases/verify_midas_spectrum_payload.py
 
+      - name: 能力判定诊断与斜拉桥 Word 结论口径守卫
+        run: python cases/verify_capability_diagnostics.py
+
       - name: 2D 配筋与牌号工程文件持久化守卫
         run: python cases/verify_design_attributes.py
 
