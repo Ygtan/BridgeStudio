@@ -479,6 +479,9 @@ jobs:
       - name: 3D 地震等效静力物理通道与 JTG 2231 地震组合守卫（opt-in）
         run: python cases/verify_seismic_combination.py
 
+      - name: Midas 原生荷载组合表 /db/LCOM 契约层离线守卫（opt-in）
+        run: python cases/verify_midas_native_combination.py
+
       - name: 2D 配筋与牌号工程文件持久化守卫
         run: python cases/verify_design_attributes.py
 

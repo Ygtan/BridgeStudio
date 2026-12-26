@@ -368,3 +368,14 @@ JTG 3362 §6.1.6 `M_p2=M_r−M_1` 逐梁端分离（静定相对 1.70e-8、两�
 默认 `psc_secondary=False` 且 `crack_width` 的 PSC 分支未配置 `psc_crack`
 时保持零污染；边界：仅 2D 非阶段 METHOD=TENDON，无时变次内力重分布、
 无 A 类/全预应力抗裂与 PSC 疲劳，未与 Midas 次弯矩或裂缝宽度对拍。
+
+## 15. 阶段 D：Midas 原生荷载组合表 `/db/LCOM` 契约层（第 204 条，2026-12-26）
+
+`midas_native_combination.py` 按官方 `/db/LCOM` Assign/vCOMB schema 构造并
+回读 ULU/ULF/FREQ 原生组合表，`LCNAME` 与 `/db/STLD` 逐字相同不带 `(ST)`，
+系数与既有设计组合对拍同源；离线守卫 `cases/verify_midas_native_combination.py`
+**26/26**（CB01 真跑 558 项线性叠加 worst_rel=5.00e-7）。在线入口
+`cases/verify_midas_native_combination_live.py` 在本轮因 Midas GUI 会话断开
+返回 `HTTP 404 client does not exist` → 退出码 2（BLOCKED），不注册 CI、
+不宣称原生组合表已在线逐值对拍；边界：仅 Add 线性组合，不含移动荷载包络、
+Envelope/ABS/SRSS 与原生组合设计验算。
