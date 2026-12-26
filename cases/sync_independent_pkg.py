@@ -6,7 +6,7 @@
 不受 git 管理。它由三块拼成：
 
     BridgeStudio-App/
-    ├── app/            # 前端 .py（发布子集，86 个）
+    ├── app/            # 前端 .py（发布子集，按实际发货面量发现）
     ├── solver/build/   # FEM-Eigen 求解器 exe
     └── runtime/        # 内嵌 python（含 pydantic / streamlit）
 
@@ -56,6 +56,7 @@ import argparse
 import ast
 import hashlib
 import os
+import re
 import shutil
 import sys
 import time
@@ -70,6 +71,8 @@ SEEDS = ("ui_3d.py", "model_doc.py", "model_spec_3d.py",
 SCOPES = ("full", "core")
 #: 独立包内求解器子目录（相对 App 根）。
 SOLVER_PARTS = ("solver", "build")
+#: 独立包导入自检跳过的界面/启动脚本（守卫 `IMPORT_CODE` 与说明口径共用）。
+IMPORT_SKIP = frozenset({"app", "ui_workbench", "ui_discrete", "set_key", "run_app"})
 
 
 def default_app_dir() -> Path:
@@ -128,11 +131,65 @@ def discover_required(src: Path, seeds: tuple[str, ...] = SEEDS) -> list[str]:
 def discover_shipped(src: Path, app: Path) -> list[str]:
     """独立包当前发货的 .py（App 目录里已有、且源里还存在的那部分）。
 
-    独立包是筛选过的发布子集（源 250 个 .py，独立包 86 个）。新增模块不会
-    因为源里有了就自动进发布面——那属于发布决策，不由同步脚本代劳。
+    独立包是筛选过的发布子集（数量随发货决策增长，不写死在代码里）。新增模块
+    不会因为源里有了就自动进发布面——那属于发布决策，不由同步脚本代劳。
     """
     return sorted(p.name for p in app.glob("*.py")
                   if p.is_file() and (src / p.name).is_file())
+
+
+#: 独立包根目录的说明文件（其中声明的 .py / .exe 数量由本脚本维护）。
+README_NAME = "使用说明.txt"
+_PY_COUNT_RE = re.compile(r"(BridgeStudio 核心程序（)(\d+)( 个 \.py）)")
+_EXE_COUNT_RE = re.compile(r"(FEM-Eigen 求解器（)(\d+)( 个 \.exe \+ 运行 DLL）)")
+_VERIFIED_RE = re.compile(r"(^- )(\d+)( 个核心模块全部导入成功；)", re.MULTILINE)
+
+
+def readme_declared_counts(path: Path) -> tuple[int | None, int | None, int | None]:
+    """读取 `使用说明.txt` 中声明的 (前端 .py 数, 求解器 .exe 数, 导入自检数)。
+
+    三处任一缺失返回 None，不猜测、不静默补默认值。
+    """
+    if not path.is_file():
+        return (None, None, None)
+    text = path.read_bytes().decode("utf-8")
+    out: list[int | None] = []
+    for pat in (_PY_COUNT_RE, _EXE_COUNT_RE, _VERIFIED_RE):
+        m = pat.search(text)
+        out.append(int(m.group(2)) if m else None)
+    return (out[0], out[1], out[2])
+
+
+def refresh_readme(path: Path, n_py: int, n_exe: int, n_import: int) -> bool:
+    """把 `使用说明.txt` 的三处文件数口径刷新为实际发货面量。
+
+    只替换数字本身，其余文字逐位不变；返回是否有改动。三处模式不全时抛
+    ValueError，避免把说明改写坏。``n_import`` 是导入自检覆盖的模块数
+    （不含界面/启动脚本），与 ``n_py`` 语义不同，不可混用。
+    """
+    if not path.is_file():
+        return False
+    text = path.read_bytes().decode("utf-8")
+    updated = text
+    for pat, value in ((_PY_COUNT_RE, n_py), (_EXE_COUNT_RE, n_exe),
+                       (_VERIFIED_RE, n_import)):
+        if not pat.search(updated):
+            raise ValueError(f"{path.name} 缺少文件数声明：{pat.pattern}")
+        updated = pat.sub(lambda m, v=int(value): f"{m.group(1)}{v}{m.group(3)}",
+                          updated, count=1)
+    if updated == text:
+        return False
+    path.write_bytes(updated.encode("utf-8"))
+    return True
+
+
+def check_readme(path: Path, n_py: int, n_exe: int,
+                 n_import: int) -> tuple[bool, str]:
+    """校验说明文件数与实际发货面量一致，返回 (ok, 描述)。"""
+    declared = readme_declared_counts(path)
+    want = (n_py, n_exe, n_import)
+    ok = declared == want
+    return ok, f"声明={declared}，实际={want}"
 
 
 def discover_orphans(src: Path, app: Path) -> list[str]:
@@ -370,9 +427,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL  求解器构建目录不存在：{solver_build}（用 --no-solver 跳过）")
         return 2
 
+    py_live = list(app.glob("*.py"))
+    n_py_live = len(py_live)
+    n_import_live = sum(1 for p in py_live if p.stem not in IMPORT_SKIP)
+    solver_live = app.parent / Path(*SOLVER_PARTS)
+    n_exe_live = len(list(solver_live.glob("*.exe"))) if solver_live.is_dir() else 0
+    readme = app.parent / README_NAME
+
     if args.check:
         ok, res = check_plan(plan)
         _report_check(res, plan)
+        r_ok, r_detail = check_readme(readme, n_py_live, n_exe_live, n_import_live)
+        if not r_ok:
+            print(f"  FAIL  使用说明文件数口径：{r_detail}")
+            ok = False
         n_all = res["py"]["n"] + res["exe"]["n"]
         n_bad = sum(len(res[k]["missing"]) + len(res[k]["mismatch"]) for k in res)
         print(f"{'PASS' if ok else 'FAIL'}  独立包校验："
@@ -403,6 +471,9 @@ def main(argv: list[str] | None = None) -> int:
     n_py, n_exe = len(result["py"]["verified"]), len(result["exe"]["verified"])
     print(f"PASS  逐字节复核：前端 {n_py}/{len(plan['py'])}"
           + (f"，求解器 {n_exe}/{len(plan['exe'])}" if plan["exe"] else "") + " 一致")
+    changed = refresh_readme(readme, n_py_live, n_exe_live, n_import_live)
+    print(f"{'PASS  刷新' if changed else 'PASS  核对'}使用说明文件数口径："
+          f"{n_py_live} 个 .py，{n_exe_live} 个 .exe，{n_import_live} 个导入模块")
     return 0
 
 

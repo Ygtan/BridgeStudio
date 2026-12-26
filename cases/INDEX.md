@@ -416,3 +416,12 @@ Envelope/ABS/SRSS 与原生组合设计验算，不升格 Y。
 与 `report_3d.py` / `report_2d.py` opt-in 接线展示差异清单，默认 `.dat` 与
 报告逐位不变。守卫 `cases/verify_dim_parity.py` **29/29**（注册 CI）。
 输入身份守卫已于阶段 A 对齐；**本模块不宣称 2D≡3D，不提供自动数值变换**。
+
+## 19. 独立包使用说明文件数口径自动维护（第 208 条，2026-12-26）
+
+`cases/sync_independent_pkg.py` 新增 `IMPORT_SKIP` 与 `readme_declared_counts()` /
+`refresh_readme()` / `check_readme()`，把 `BridgeStudio-App/使用说明.txt` 的
+三处数字口径绑定到实际发货面量（124 个 .py、12 个 .exe、121 个导入模块），
+同步自动刷新、`--check` 将漂移判 FAIL；刷新只改数字、保留 CRLF。`cases/
+verify_independent_pkg_sync.py` 新增临时目录闭环与实机口径检查，**48/48**
+（注册 CI）。第 197 条已收口自然语言推断字段强制确认页，本条不重复实现。

@@ -33,8 +33,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from sync_independent_pkg import (  # noqa: E402
-    SEEDS, build_plan, check, check_plan, discover_required, discover_solver_targets,
-    discover_targets, sha256, sync, sync_plan,
+    IMPORT_SKIP, README_NAME, SEEDS, SOLVER_PARTS, build_plan, check, check_plan,
+    check_readme,
+    discover_required, discover_solver_targets, discover_targets,
+    readme_declared_counts, refresh_readme, sha256, sync, sync_plan,
 )
 
 PASS: list[tuple[str, bool, str]] = []
@@ -165,6 +167,43 @@ def group_negative(src: Path, app: Path, backup_root: Path) -> None:
              and (Path(fixed["backup_dir"]) / "a.py").is_file())
 
 
+README_SAMPLE = (
+    "目录结构\r\n"
+    "  app\\                    BridgeStudio 核心程序（120 个 .py）\r\n"
+    "  solver\\build\\           FEM-Eigen 求解器（8 个 .exe + 运行 DLL）\r\n"
+    "已验证\r\n"
+    "- 120 个核心模块全部导入成功；内置 Python 运行时无需系统 Python。\r\n"
+)
+
+
+def group_readme() -> None:
+    print("\n[4b] 使用说明文件数口径（临时目录闭环）")
+    with tempfile.TemporaryDirectory(prefix="bs_sync_readme_") as tmp:
+        p = Path(tmp) / README_NAME
+        p.write_bytes(README_SAMPLE.encode("utf-8"))
+        check_it("三处声明数字可解析",
+                 readme_declared_counts(p) == (120, 8, 120),
+                 str(readme_declared_counts(p)))
+        check_it("文件数漂移被判不一致", not check_readme(p, 124, 12, 121)[0])
+        check_it("刷新返回有改动", refresh_readme(p, 124, 12, 121) is True)
+        check_it("刷新后口径一致", check_readme(p, 124, 12, 121)[0])
+        updated = p.read_bytes().decode("utf-8")
+        check_it("仅数字变化且 CRLF 保留",
+                 "\r\n" in updated and "\n" not in updated.replace("\r\n", "")
+                 and updated.replace("124", "120", 1)
+                       .replace("12 个 .exe", "8 个 .exe", 1)
+                       .replace("- 121 个核心", "- 120 个核心", 1) == README_SAMPLE)
+        check_it("重复刷新幂等", refresh_readme(p, 124, 12, 121) is False)
+        bad = Path(tmp) / "bad.txt"
+        bad.write_text("没有声明行\n", encoding="utf-8")
+        check_it("声明模式不全时报错不静默改",
+                 _raises(lambda: refresh_readme(bad, 1, 1, 1)))
+        missing = Path(tmp) / "missing.txt"
+        check_it("文件缺失返回空声明",
+                 readme_declared_counts(missing) == (None, None, None)
+                 and refresh_readme(missing, 1, 1, 1) is False)
+
+
 # ---------------------------------------------------------------------------
 # 实机（只读；无独立包/运行时/求解器时 SKIP，不判 FAIL）
 # ---------------------------------------------------------------------------
@@ -226,6 +265,15 @@ def group_live_parity(src: Path, app: Path) -> None:
         ok1 = d.is_file() and (src / name).read_bytes() == d.read_bytes()
         check_it(f"核心 {name} 逐字节一致", ok1, "" if ok1 else "缺失/不同")
 
+    readme = app.parent / README_NAME
+    py_live = list(app.glob("*.py"))
+    n_live_py = len(py_live)
+    n_live_import = sum(1 for p in py_live if p.stem not in IMPORT_SKIP)
+    solver_live = app.parent / Path(*SOLVER_PARTS)
+    n_live_exe = len(list(solver_live.glob("*.exe"))) if solver_live.is_dir() else 0
+    r_ok, r_detail = check_readme(readme, n_live_py, n_live_exe, n_live_import)
+    check_it("使用说明文件数与实际发货面量一致", r_ok, r_detail)
+
 
 DAT_CODE = r"""
 import hashlib, json
@@ -243,7 +291,7 @@ print("JSON " + json.dumps(out, sort_keys=True))
 
 IMPORT_CODE = r"""
 import importlib, json, pathlib
-skip = {"app", "ui_workbench", "ui_discrete", "set_key", "run_app"}
+skip = __SKIP_SET__
 names = sorted(p.stem for p in pathlib.Path("app").glob("*.py") if p.stem not in skip)
 bad = []
 for m in names:
@@ -357,7 +405,9 @@ def group_live_runtime(src: Path, app: Path) -> None:
         skip("内嵌 runtime 导入", "未找到 runtime/python.exe")
         skip(".dat 与主仓同哈希", "未找到 runtime/python.exe")
         return
-    code, out = _run(py, app.parent, IMPORT_CODE, _env(app))
+    code, out = _run(py, app.parent,
+                     IMPORT_CODE.replace("__SKIP_SET__", repr(set(IMPORT_SKIP))),
+                     _env(app))
     data = _json_of(out)
     check_it("内嵌 runtime 可导入全部发货模块",
              code == 0 and data is not None and not data["bad"],
@@ -419,6 +469,7 @@ def main() -> int:
         group_solver()
         group_sync(src, app, backup)
         group_negative(src, app, backup)
+        group_readme()
 
     live = live_app()
     if not live.is_dir():
