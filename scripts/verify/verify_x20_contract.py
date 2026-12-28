@@ -275,10 +275,11 @@ def field_mapping() -> None:
     check("G 缺失兜底必须带告警",
           "泊松比按 0.3 导出" in ef and "剪切刚度将与原模型不一致" in ef)
     check("IW / 弹性支承等有损项进 warnings",
-          all(k in ef for k in ("翘曲常数 IW", "只有刚性约束"))
+          all(k in ef for k in ("翘曲常数 IW", "弹性支承"))
           and ef.count("warnings.append") >= 3)
     check("线膨胀系数标为已知限制（不装作有）",
-          '"thermal_expansion": 0.0' in ef and "已知限制" in CONTRACT.read_text(encoding="utf-8"))
+          '"thermal_expansion": alpha' in ef
+          and "已知限制" in CONTRACT.read_text(encoding="utf-8"))
 
 
 def smoke_and_fixes() -> None:
