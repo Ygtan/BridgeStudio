@@ -1084,6 +1084,24 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         value=False, key="psc2d_opt",
         help="仅 2D 非阶段 METHOD=TENDON 模型适用：清空外荷载后真跑同一内核，"
              "按 M_p2=M_r−M_1 逐梁端分离次弯矩；METHOD=EQUIV 与阶段束拒绝。")
+    _fatigue_on = st.checkbox(
+        "计算 JTG D60 §4.3.7 疲劳荷载应力幅（opt-in，默认关闭，需 RC 配筋契约）",
+        value=False, key="fatigue_opt",
+        help="模型 I 为等效车道荷载 0.3q/0.7p（去冲击），模型 II 双车、模型 III 单车；"
+             "Δσs=ΔM/(0.87As·h0)。JTG 3362-2018 未设混凝土疲劳验算专章，"
+             "未给许用应力幅时只输出应力幅、不作规范合格判定；PSC 整章拒绝。")
+    _fatigue_model_on = None
+    _fatigue_limit_on = None
+    if _fatigue_on:
+        _fatigue_model_on = st.selectbox(
+            "疲劳荷载计算模型（JTG D60-2015 §4.3.7）",
+            ["I", "II", "III"], key="fatigue_model_opt",
+            help="模型 I 对应无限寿命等效车道荷载；模型 I 不满足时按模型 II 双车；"
+                 "桥面系构件用模型 III 单车。")
+        _fatigue_limit_in = st.number_input(
+            "RC 受拉纵筋许用应力幅 Δσ（MPa，0 = 不限值，仅算应力幅）",
+            min_value=0.0, value=0.0, step=10.0, key="fatigue_limit_opt")
+        _fatigue_limit_on = float(_fatigue_limit_in) if _fatigue_limit_in > 0.0 else None
     _cap2d_supported = hasattr(doc.model, "elem_types")
     if _cap2d_supported:
         for _t2 in doc.model.elem_types:
@@ -1284,6 +1302,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                    loss_profile_detail=bool(
                                        wc.solve_options(wb_cfg).get(
                                            "loss_profile_detail", False)),
+                                   fatigue_model=_fatigue_model_on,
+                                   fatigue_allowable_MPa=_fatigue_limit_on,
                                    crack_width_2d=_crack2d_on,
                                    psc_secondary_2d=_psc2d_on)
                 st.session_state.solve2d = {"dat_text": _dat_now_2d,
@@ -1305,6 +1325,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                             "capacity2dcfg": _capacity2d_cfg,
                                             "crack2d": _crack2d_on,
                                             "psc2d": _psc2d_on,
+                                            "fatigue_model": _fatigue_model_on,
+                                            "fatigue_limit": _fatigue_limit_on,
                                             "axialcapacity2d": _axial2d_on,
                                             "length2ddetail": _length2d_on,
                                             "length2dcfg": _length2d_cfg,
@@ -1343,6 +1365,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  or str(_s2d.get("length2dcfg", "")) != _length2d_cfg
                  or bool(_s2d.get("opt2ddetail", False)) != _opt2d_on
                  or str(_s2d.get("opt2dcfg", "")) != _opt2d_cfg
+                 or str(_s2d.get("fatigue_model", "")) != str(_fatigue_model_on or "")
+                 or _s2d.get("fatigue_limit") != _fatigue_limit_on
                  or bool(_s2d.get("compact2ddat", False)) != _compact2d_on):
         st.warning("模型参数、求解开关或求解器/产物已变化，下方结果来自上一次求解，"
                    "已隐藏。请重新点上方按钮。")

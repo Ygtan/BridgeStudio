@@ -471,6 +471,11 @@ def main(argv: list[str] | None = None) -> int:
     n_py, n_exe = len(result["py"]["verified"]), len(result["exe"]["verified"])
     print(f"PASS  逐字节复核：前端 {n_py}/{len(plan['py'])}"
           + (f"，求解器 {n_exe}/{len(plan['exe'])}" if plan["exe"] else "") + " 一致")
+    # 同步可能新增发货模块，必须在同步后重新统计实际发货面量，
+    # 否则说明口径会把新模块少算一次并在随后的 --check 中漂移。
+    py_live = list(app.glob("*.py"))
+    n_py_live = len(py_live)
+    n_import_live = sum(1 for p in py_live if p.stem not in IMPORT_SKIP)
     changed = refresh_readme(readme, n_py_live, n_exe_live, n_import_live)
     print(f"{'PASS  刷新' if changed else 'PASS  核对'}使用说明文件数口径："
           f"{n_py_live} 个 .py，{n_exe_live} 个 .exe，{n_import_live} 个导入模块")

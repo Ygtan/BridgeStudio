@@ -491,6 +491,9 @@ jobs:
       - name: 2D/3D 平行差异显式诊断与 opt-in 对齐守卫
         run: python cases/verify_dim_parity.py
 
+      - name: JTG D60 §4.3.7 疲劳荷载应力幅通道守卫（opt-in）
+        run: python cases/verify_fatigue_d60.py
+
       - name: 2D 配筋与牌号工程文件持久化守卫
         run: python cases/verify_design_attributes.py
 

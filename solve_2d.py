@@ -100,7 +100,7 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from artifact_lineage import (RESULT_SCHEMA, RESULT_SCHEMA_VERSION,
                               build_run_manifest, result_lineage_summary,
@@ -124,6 +124,7 @@ import prestress_stage_state
 import strength_2d
 import psc_closed_loop
 import crack_width_3362
+import fatigue_d60
 import psc_secondary_2d
 from stage_lifecycle import (final_status_text, lifecycle_report_table,
                              lifecycle_summary)
@@ -261,6 +262,11 @@ class Solve2DResult:
     crack_width: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": crack_width_3362.SOURCE, "tables": {}})
+    # JTG D60 §4.3.7 疲劳荷载效应与 RC 受拉纵筋应力幅（opt-in）：默认
+    # "not_requested"；不写 .dat、不改 diagnostics，无限值时不作合格判定。
+    fatigue: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": "bridgestudio.fatigue_d60", "tables": {}})
     # 2D TENDON 协同主/次弯矩分离（opt-in）：真跑仅预应力求 M_p2，
     # 默认 "not_applicable"；EQUIV/阶段束显式 not_supported。
     psc_secondary: dict[str, Any] = field(
@@ -905,6 +911,7 @@ def solve_2d(
     extra_variable_actions: Sequence[Any] = (),
     crack_width: bool = False,
     psc_secondary: bool = False,
+    fatigue: Mapping[str, Any] | None = None,
 ) -> Solve2DResult:
     """求解一个 BridgeSpec，返回 `Solve2DResult`。
 
@@ -1863,6 +1870,17 @@ def solve_2d(
     if crack_width:
         res.crack_width = crack_width_3362.evaluate(res, spec, use_concurrent=True)
         res.diagnostics.append(crack_width_3362.status_text(res.crack_width))
+    # ⑧ JTG D60 §4.3.7 疲劳荷载物理通道（opt-in，纯 Python，只读同批影响线）：
+    #    None 时默认 .dat / diagnostics / 作用清单逐位不变。
+    if fatigue is not None:
+        import fatigue_d60 as _fat
+
+        cfg = dict(fatigue) if isinstance(fatigue, Mapping) else {}
+        res.fatigue = _fat.evaluate(res, spec, **cfg)
+        res.diagnostics.append(_fat.status_text(res.fatigue))
+        res.action_scope = default_action_scope.build_action_scope(
+            spec, res.concurrent_combos, extended_result=_ext,
+            fatigue_result=res.fatigue)
     return res
 
 

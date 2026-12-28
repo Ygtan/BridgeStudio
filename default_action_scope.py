@@ -17,8 +17,11 @@
    N/My/Vz 状态上按 JTG D60-2015 基本/频遇/准永久规则求解，结果存入
    ``Solve2DResult.extended_actions``；不定义就不额外求解，也不虚构效应。
 
-边界：2D 线性静力链没有疲劳损伤与反应谱/时程通道，F（疲劳）与 E（抗震）
-一律标 ``not_supported`` 并进未验清单；抗震谱/时程由 3D opt-in 链
+边界：2D 线性静力链默认没有疲劳损伤与反应谱/时程通道，F（疲劳）与 E（抗震）
+一律标 ``not_supported`` 并进未验清单；疲劳荷载效应与 RC 受拉纵筋应力幅由
+opt-in 链（``fatigue_d60.py``，JTG D60 §4.3.7 模型 I/II/III）承担，
+但 JTG 3362-2018 无混凝土疲劳验算专章，故即使真跑也只是 ``evaluated_check_only``，
+既不混入设计组合已计入集合，也不写成规范合格；抗震谱/时程由 3D opt-in 链
 （``dynamic_3d.py``）承担，不能把 2D 静力结果写成抗震验算通过。
 """
 from __future__ import annotations
@@ -59,7 +62,7 @@ ACTION_CATALOG: dict[str, dict[str, str]] = {
     "F": {
         "name": "疲劳作用",
         "category": "check_only",
-        "basis": "JTG D60-2015 §4.2.6、JTG 3362 疲劳验算章节",
+        "basis": "JTG D60-2015 §4.3.7、§4.1.7；JTG 3362-2018 §6.4.4-2 应力同口径",
     },
     "E": {
         "name": "地震作用",
@@ -69,7 +72,9 @@ ACTION_CATALOG: dict[str, dict[str, str]] = {
 }
 ACTION_ORDER = tuple(ACTION_CATALOG)
 UNSUPPORTED_REASON = {
-    "F": "二维线性静力链无疲劳应力幅/循环次数通道，疲劳验算未开展（不是通过）。",
+    "F": "二维线性静力链默认无疲劳应力幅/循环次数通道，疲劳验算未开展（不是通过）；"
+         "opt-in 可开启 fatigue_d60（JTG D60 §4.3.7 模型 I/II/III）计算 RC 应力幅，"
+         "但 JTG 3362-2018 未设混凝土疲劳专章，不构成规范合格判定。",
     "E": "二维线性静力链无反应谱/时程通道，抗震验算未开展（不是通过）；"
          "3D opt-in 链需开启 seismic_equiv=True 并运行 seismic_combination 才计入地震组合。",
 }
@@ -151,6 +156,7 @@ def build_action_scope(
     extended_result: Mapping[str, Any] | None = None,
     detected: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     seismic_result: Mapping[str, Any] | None = None,
+    fatigue_result: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """把实际计入的作用与未验清单组织成可 JSON 序列化、可上封面的对象。
 
@@ -213,6 +219,23 @@ def build_action_scope(
             else:
                 item["status"] = "not_defined"
                 item["note"] = "模型未定义该作用输入，未虚构效应。"
+        elif key == "F" and fatigue_result:
+            f_status = str(fatigue_result.get("status") or "refused")
+            item["source"] = "bridgestudio.fatigue_d60"
+            if f_status in ("ok", "fail", "stress_range_only"):
+                # 疲劳是 check_only 作用：不进设计组合已计入集合，也不写成规范合格。
+                item["status"] = "evaluated_check_only"
+                item["note"] = (
+                    "已按 JTG D60-2015 §4.3.7 模型 "
+                    + str(fatigue_result.get("model") or "I")
+                    + " 计算 RC 受拉纵筋应力幅（"
+                    + ("与显式限值对照见疲劳表" if f_status in ("ok", "fail")
+                       else "未给许用限值，不作合格判定")
+                    + "）；JTG 3362-2018 未设混凝土疲劳验算专章，"
+                    "不构成规范验算通过，故仍列未验清单。")
+            else:
+                item["status"] = "not_supported"
+                item["note"] = str(fatigue_result.get("note") or UNSUPPORTED_REASON["F"])[:300]
         elif key == "E" and seismic_result:
             seis_status = str(seismic_result.get("status") or "failed")
             item["source"] = "bridgestudio.seismic_combination"

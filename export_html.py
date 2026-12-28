@@ -220,6 +220,30 @@ def _crack_width_html(res: Any) -> str:
     return "".join(chunks)
 
 
+def _fatigue_html(res: Any) -> str:
+    """JTG D60 §4.3.7 疲劳荷载应力幅章；默认 not_requested 时返回空串。"""
+    import fatigue_d60 as fd
+
+    state = getattr(res, "fatigue", None) or {}
+    if state.get("status") == "not_requested":
+        return ""
+    chunks = ["<h2>JTG D60-2015 §4.3.7 疲劳荷载应力幅</h2>",
+              f"<div class=\"note\">{html.escape(fd.status_text(state))}</div>"]
+    for t in (state.get("tables") or {}).values():
+        chunks.append(f"<h3>{html.escape(str(t['title']))}</h3>")
+        chunks.append("<table><tr>" + "".join(
+            f"<th>{html.escape(str(h))}</th>" for h in t["headers"]) + "</tr>")
+        for row in t["rows"]:
+            chunks.append("<tr>" + "".join(
+                f"<td>{html.escape(str(c))}</td>" for c in row) + "</tr>")
+        chunks.append("</table>")
+        chunks.append(f"<div class=\"note\">{html.escape(str(t['note']))}</div>")
+    for u in state.get("unverified") or []:
+        chunks.append(f"<div class=\"note\">未验项：{html.escape(str(u['name']))}"
+                      f"（{html.escape(str(u['reason']))}）</div>")
+    return "".join(chunks)
+
+
 def write_2d_html(res, spec, out_path: str | Path) -> Path:
     """二维桥梁 HTML。只列求解结果里已有的成桥内力、挠度和规范组合。"""
     title = str(getattr(spec, "title", "") or getattr(res, "title", "") or "二维桥梁")
@@ -666,6 +690,7 @@ def write_2d_html(res, spec, out_path: str | Path) -> Path:
 {_action_scope_html(res)}
 {_psc_closed_loop_html(res)}
 {_crack_width_html(res)}
+{_fatigue_html(res)}
 <h2>规范组合（控制弯矩）</h2>
 <div class="note">下表为各分量分别取极值得到的「分量包络上界」，
 不保证同一车辆位置并发；并发设计值见上方「并发设计组合」章。</div>

@@ -8371,3 +8371,42 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     - **边界（如实保留）**：非线性机械等效荷载按参考构形冻结（非跟随荷载）；
       不含梁端释放、BEAM7 阶段重力/温度；倒拆不支持阶段温度；Midas 本体
       几何非线性施工阶段仍无逐值对拍，不宣称 FEM≡Midas 非线性阶段一致。
+
+210. **JTG D60-2015 §4.3.7 疲劳荷载物理通道（opt-in，2026-12-28，外部审核 P2 疲劳缺口）**：
+    - **背景与规范核对**：放行清单中 F（疲劳）长期为 `not_supported`，且
+      `default_action_scope.ACTION_CATALOG["F"]` 原把依据误标为
+      「JTG D60 §4.2.6、JTG 3362 疲劳验算章节」。核对交通运输部官方
+      JTG D60-2015 与 JTG 3362-2018 全文确认：疲劳荷载计算模型在
+      **JTG D60-2015 §4.3.7**（模型 I 等效车道荷载 0.7Pk/0.3qk、模型 II 双车
+      40/60/105/80/80/80 kN 轴距 2.0/2.5/7.0/1.4/1.4 m 且中心距≥40 m、
+      模型 III 单车 4×120 kN 轴距 1.2/6.0/1.2 m），§4.1.7 规定抗疲劳取标准值、
+      分项系数 1.0；**JTG 3362-2018 全文无混凝土构件疲劳验算专章**
+      （第 6 章仅 §6.1~§6.5，第 7 章 §7.1~§7.2）。
+    - **物理通道（纯 Python，默认零污染）**：新增 `fatigue_d60.py`，只读同批
+      `solve_2d` 已算出的 `_live_state.txt` 与 `_influence_lane<id>.txt`：
+      模型 I 用 `dataclasses.replace` 把车道影响线缩为 0.3q/0.7p 并去冲击
+      （`impact→1.0`，factor 校验仍成立），复用
+      `generate_linear_response_states`；模型 II/III 按 §4.3.7 轴列构造
+      `MovingLoadCase2D`，复用 `moving_load_state_response` 扫描。逐梁端在
+      真实加载位置集合上取 ΔN/ΔMy/ΔVz，RC 受拉纵筋按与 JTG 3362 §6.4.4-2
+      同口径的 `Δσs=ΔM/(0.87 As h0)` 输出应力幅。**默认不设规范限值**：
+      无显式 `allowable_MPa` 时 `status=stress_range_only`，不作合格判定；
+      显式给出正有限限值时才逐端对照（ok/fail，限值来源须由使用方说明）。
+      PSC、缺 As/h/as_ 配筋契约、缺影响线或非法参数整章中文拒绝，不补零、
+      不按 RC 公式替代 PSC、不按应力比替代。
+    - **接线与清单口径**：`solve_2d` 新增 `fatigue=None` 参数与
+      `Solve2DResult.fatigue`；`model_doc.solve` 新增 `fatigue_model` /
+      `fatigue_allowable_MPa`；`app.py` 新增默认关闭的 opt-in 复选框与模型/限值
+      控件（含缓存失效判断）；`export_html.py` 新增 `_fatigue_html`，默认空串。
+      `default_action_scope.ACTION_CATALOG["F"]` 依据更正为 §4.3.7；
+      `build_action_scope(..., fatigue_result=)` 在真跑时把 F 标为
+      `evaluated_check_only`——**不进设计组合已计入集合，仍列未验清单并说明
+      不构成 JTG 3362 规范合格判定**，默认 `fatigue_result=None` 时 F 仍
+      `not_supported`，作用清单与封面逐位不变。
+    - **守卫与边界**：新增 `cases/verify_fatigue_d60.py` **40/40**（规范常量、
+      模型 I 缩放与原对象不变、模型 II 中心距 40 m、模型 III 轴重、整章拒绝、
+      CB01 拒绝路径、40 m 两跨连续梁三模型真跑与量纲锚定、显式限值通过/失败、
+      `.dat` 与既有 diagnostics 逐位不变、默认 HTML 零污染），已注册 CI。
+      边界：只覆盖 RC 受弯纵筋应力幅（不含 PSC、钢筋连接细节、S-N/Miner
+      累积损伤、恒载应力比限值表），未与 Midas 疲劳结果逐值对拍，不升格能力
+      矩阵为 Y，不替代施工图疲劳验算。

@@ -435,3 +435,14 @@ FEM-Eigen `fem_3d_nl.hpp` 打通外部审核 P1 缺口：机械等效节点荷�
 `test_3d_nl` 三条拒绝测试改为解析解 + 线性对拍正向测试，**148/148**、CTest
 **59/59**、BridgeStudio 严格回归 **45/45 FRESH**。Midas 本体非线性阶段逐值
 对拍仍未取得，不升格能力矩阵。
+
+## 21. JTG D60 §4.3.7 疲劳荷载物理通道（第 210 条，2026-12-28）
+
+`fatigue_d60.py` 纯 Python opt-in 复用同批影响线，实现疲劳荷载模型 I（0.3q/
+0.7p 去冲击）、II（双车中心距≥40 m）、III（单车 4×120 kN）真跑与 RC
+受拉纵筋应力幅 `Δσs=ΔM/(0.87 As h0)`；默认不设规范限值（仅输出应力幅，
+不作合格判定），显式给 `allowable_MPa` 才逐端对照，PSC 整章拒绝。
+`solve_2d` / `model_doc.solve` / `app.py` / `export_html.py` opt-in 接线，
+默认 `.dat`、diagnostics、HTML 与作用清单零污染；F 真跑时标
+`evaluated_check_only` 且仍列未验清单（JTG 3362-2018 无混凝土疲劳专章）。
+守卫 `cases/verify_fatigue_d60.py` **40/40**（注册 CI）。
