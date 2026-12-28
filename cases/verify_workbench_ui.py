@@ -491,7 +491,19 @@ def main() -> int:
     # ---- UI 接入文本守卫 ----
     app_txt = (ROOT / "app.py").read_text(encoding="utf-8")
     ui3_txt = (ROOT / "ui_3d.py").read_text(encoding="utf-8")
+    if ui3_txt.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui3_txt.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui3_txt = _impl.read_text(encoding="utf-8")
     uw_txt = (ROOT / "ui_workbench.py").read_text(encoding="utf-8")
+    if uw_txt.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = uw_txt.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            uw_txt = _impl.read_text(encoding="utf-8")
     md_txt = (ROOT / "model_doc.py").read_text(encoding="utf-8")
     checks.append(("data_editor 参数正确", "column_config=columns" in uw_txt
                    and "columns=columns" not in uw_txt))

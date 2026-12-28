@@ -138,8 +138,20 @@ def offline() -> None:
 
     print("\n[3] Streamlit 接线与源码契约")
     ui_src = (ROOT / "ui_action_combinations.py").read_text(encoding="utf-8")
+    if ui_src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui_src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui_src = _impl.read_text(encoding="utf-8")
     app_src = (ROOT / "app.py").read_text(encoding="utf-8")
     ui3_src = (ROOT / "ui_3d.py").read_text(encoding="utf-8")
+    if ui3_src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui3_src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui3_src = _impl.read_text(encoding="utf-8")
     check("面板提供运行/四表/JSON/计算书下载",
           all(s in ui_src for s in (
               "运行命名作用组合", "下载组合审计 JSON", "生成四出口计算书",

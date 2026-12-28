@@ -142,6 +142,12 @@ def main() -> int:
 
     # ---- 6) UI 接线：显示原始失败原因 ----
     ui_src = (ROOT / "ui_3d.py").read_text(encoding="utf-8")
+    if ui_src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui_src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui_src = _impl.read_text(encoding="utf-8")
     block = ui_src.split('if not cap["fem_eigen"]:', 1)[1].split("return", 1)[0]
     check("ui_3d 内核不可用分支读取能力诊断",
           "capability_diagnostics()" in block, block[:200])
@@ -150,6 +156,12 @@ def main() -> int:
 
     # ---- 7) 斜拉桥 Word 结论口径（真实渲染文本） ----
     rd_src = (ROOT / "report_docx.py").read_text(encoding="utf-8")
+    if rd_src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = rd_src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            rd_src = _impl.read_text(encoding="utf-8")
     check("源码不再出现旧「满足规范不小于」绝对结论",
           "满足规范不小于" not in rd_src)
     check("源码不再出现「安全系数满足 JTG」绝对结论",

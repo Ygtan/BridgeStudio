@@ -179,7 +179,19 @@ def main() -> int:
     except wc.WorkbenchConfigError:
         check("normalize_config 拒绝非布尔开关", True)
     src3 = (ROOT / "report_3d.py").read_text(encoding="utf-8")
+    if src3.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = src3.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            src3 = _impl.read_text(encoding="utf-8")
     src2 = (ROOT / "report_2d.py").read_text(encoding="utf-8")
+    if src2.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = src2.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            src2 = _impl.read_text(encoding="utf-8")
     check("report_3d 默认 None 不改既有报告",
           "parity_report: Any | None = None" in src3
           and "if parity_report is not None:" in src3)
@@ -187,6 +199,12 @@ def main() -> int:
           "parity_report: Any | None = None" in src2
           and "if parity_report is not None:" in src2)
     ui_src = (ROOT / "ui_workbench.py").read_text(encoding="utf-8")
+    if ui_src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui_src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui_src = _impl.read_text(encoding="utf-8")
     check("工作台 opt-in 接线严格模式与诊断",
           "dim_parity.diagnose" in ui_src
           and "dim_parity.require_aligned" in ui_src

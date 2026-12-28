@@ -389,6 +389,12 @@ def offline_checks() -> None:
           and c5["passed"] and c6["status"] == "mismatch"
           and raises(lambda: esl.backcheck_response_3d({}, fake_solve), ValueError))
     uw_txt = (ROOT / "ui_workbench.py").read_text(encoding="utf-8")
+    if uw_txt.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = uw_txt.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            uw_txt = _impl.read_text(encoding="utf-8")
     check("工作台专业结果视图提供 JSON 与单组 Midas 静力工况下载入口",
           "import equivalent_static_loads as _esl" in uw_txt
           and "_esl.from_result(res" in uw_txt

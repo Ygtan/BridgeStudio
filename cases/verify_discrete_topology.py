@@ -82,6 +82,12 @@ def main() -> None:
 
     # ---- 4. 界面接入（静态确认拓扑区块在求解按钮之前）----
     ui = (ROOT / "ui_discrete.py").read_text(encoding="utf-8")
+    if ui.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui = _impl.read_text(encoding="utf-8")
     i_topo = ui.index("机构拓扑（求解前核对）")
     i_solve = ui.index("求解（离散机构）")
     check("拓扑区块在求解按钮之前", i_topo < i_solve, f"{i_topo} vs {i_solve}")

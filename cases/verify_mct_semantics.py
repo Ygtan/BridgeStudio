@@ -134,6 +134,12 @@ def main() -> int:
           and conflict.get("stage_conflict") is True
           and "不可同用" in conflict.get("note", ""))
     src = (ROOT / "ui_3d.py").read_text(encoding="utf-8")
+    if src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            src = _impl.read_text(encoding="utf-8")
     check("界面不再声称工程 JSON 不保存连接元数据",
           "工程 JSON 已通过顶层 mct_semantics 持久化" in src)
 

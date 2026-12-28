@@ -240,11 +240,23 @@ def main() -> int:
     check("非法配置逐项抛 WorkbenchConfigError",
           all(raises_value(lambda o=o: wc.normalize_config(o)) for o in bad_cases))
     src3 = (ROOT / "report_3d.py").read_text(encoding="utf-8")
+    if src3.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = src3.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            src3 = _impl.read_text(encoding="utf-8")
     check("report_3d 默认 None 且 opt-in 追加附录",
           "shear_lag_report: Any | None = None" in src3
           and "if shear_lag_report is not None:" in src3
           and "slr.as_report(shear_lag_report)" in src3)
     ui_src = (ROOT / "ui_workbench.py").read_text(encoding="utf-8")
+    if ui_src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui_src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui_src = _impl.read_text(encoding="utf-8")
     check("工作台 opt-in 展示且不补默认截面",
           "wb_shear_lag_report" in ui_src
           and "slr.build_shear_lag_report" in ui_src

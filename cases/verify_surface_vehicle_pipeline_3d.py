@@ -534,11 +534,20 @@ def offline_checks() -> None:
     target_id = next(n.id for n in m_opt.nodes
                      if abs(n.x - 15.0) < 1e-9 and abs(n.y) < 1e-9)
     doc = SimpleNamespace(kind="beam_bridge", is_3d=True, model=m_opt)
+    def _read_ui_optins() -> str:
+        _t = (ROOT / "ui_optins.py").read_text(encoding="utf-8")
+        if _t.startswith('"""兼容 shim：'):
+            # B3c-3：根目录 shim → bridgestudio/ui/ 实现文件
+            _tg = _t.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+            if (ROOT / _tg).is_file():
+                return (ROOT / _tg).read_text(encoding="utf-8")
+        return _t
+
     check("专项面板登记 vehicles 文本字段且默认空、高度可配",
           any(f["key"] == "vehicles" and f["type"] == "text"
               and f["default"] == "" and f.get("height") == 150
               for f in O.BY_KEY["lane_surface"].fields)
-          and 'f.get("height"' in (ROOT / "ui_optins.py").read_text(encoding="utf-8"))
+          and 'f.get("height"' in _read_ui_optins())
     cfg_a = O.default_config()
     cfg_a["items"]["lane_surface"].update({
         "enabled": True,

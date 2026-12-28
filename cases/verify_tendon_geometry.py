@@ -600,8 +600,26 @@ def main() -> int:
                    _raises(lambda: ModelSpec3D(**dup.model_dump()), "序号重复")))
 
     src_model = (ROOT / "model_spec_3d.py").read_text(encoding="utf-8")
+    if src_model.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/spec/ 实现文件
+        _target = src_model.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            src_model = _impl.read_text(encoding="utf-8")
     src_res = (ROOT / "result_3d.py").read_text(encoding="utf-8")
+    if src_res.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = src_res.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            src_res = _impl.read_text(encoding="utf-8")
     src_rep = (ROOT / "report_3d.py").read_text(encoding="utf-8")
+    if src_rep.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = src_rep.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            src_rep = _impl.read_text(encoding="utf-8")
     checks.append(("模型字段声明", "tendons: list[TendonDef]" in src_model))
     checks.append(("结果层接入", "tendon_geometry.tables" in src_res))
     checks.append(("报告章接入", "钢束几何与 PSC 辅助表" in src_rep))

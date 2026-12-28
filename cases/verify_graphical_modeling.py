@@ -74,6 +74,12 @@ def main() -> int:
           and "不替代 Midas 交互式 CAD 前后处理" in panel)
 
     wb = (ROOT / "ui_workbench.py").read_text(encoding="utf-8")
+    if wb.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = wb.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            wb = _impl.read_text(encoding="utf-8")
     check("工作台 opt-in 接入图形建模与 PSC 闭环",
           "gm.render_workbench_panel(_model)" in wb
           and "psc_closed_loop" in wb)

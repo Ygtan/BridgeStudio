@@ -50,6 +50,12 @@ def offline_contracts() -> None:
           '"crack_width"' in txt and '"tendon_concrete_bond"' in txt
           and '"not_supported"' in txt)
     html_src = (ROOT / "export_html.py").read_text(encoding="utf-8")
+    if html_src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = html_src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            html_src = _impl.read_text(encoding="utf-8")
     check("2D 计算书 HTML 接入 PSC 闭环章",
           "_psc_closed_loop_html(res)" in html_src
           and "PSC 三阶段应力与 JTG 3362 验算闭环" in html_src)

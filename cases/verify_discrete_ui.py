@@ -73,7 +73,13 @@ def guard_route() -> None:
           f"discrete@{i_dis} is_3d@{i_3d}")
     check("app.py 引入 ui_discrete", "import ui_discrete" in src)
     # AST 检查代码本身（模块 docstring 里解释根因时会提到这些词，不能用全文匹配）。
-    tree = ast.parse((ROOT / "ui_discrete.py").read_text(encoding="utf-8"))
+    _ud = (ROOT / "ui_discrete.py").read_text(encoding="utf-8")
+    if _ud.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/ui/ 实现文件
+        _t = _ud.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        if (ROOT / _t).is_file():
+            _ud = (ROOT / _t).read_text(encoding="utf-8")
+    tree = ast.parse(_ud)
     imports_3d = [n for n in ast.walk(tree)
                   if isinstance(n, ast.ImportFrom) and n.module == "model_spec_3d"]
     attrs_mat = [n for n in ast.walk(tree)

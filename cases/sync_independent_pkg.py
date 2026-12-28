@@ -97,7 +97,8 @@ def shim_impl_path(src: Path, name: str) -> Path:
 
     互操作层 20 个模块已迁入 ``bridgestudio/interop/``、spec 层 6 个模块
     已迁入 ``bridgestudio/spec/``、solve 层 7 个模块已迁入
-    ``bridgestudio/solve/``（2026-12-28），根目录只留薄 shim；
+    ``bridgestudio/solve/``、result/report/ui 层 11 个模块已迁入
+    ``bridgestudio/{result,report,ui}/``（2026-12-28），根目录只留薄 shim；
     独立包保持扁平布局，同步时以**实现文件**为源、扁平文件名为目标，
     使 App 内 ``import mct_io`` 等顶级名导入继续工作。非 shim 返回原路径。
     """
@@ -108,7 +109,7 @@ def shim_impl_path(src: Path, name: str) -> Path:
         head = p.read_text(encoding="utf-8")[:400]
     except (UnicodeDecodeError, OSError):
         return p
-    for pkg in ("interop", "spec", "solve"):
+    for pkg in ("interop", "spec", "solve", "result", "report", "ui"):
         impl = src / "bridgestudio" / pkg / name
         if impl.is_file() and f"bridgestudio.{pkg}." + p.stem in head:
             return impl

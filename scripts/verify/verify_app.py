@@ -157,7 +157,9 @@ def main() -> int:
     print("\n[超时守卫自检]")
     timeout_guard_checks()
 
-    at = _guard(AppTest.from_file("app.py", default_timeout=APP_TIMEOUT)).run()
+    at = _guard(AppTest.from_file(
+        str(Path(__file__).resolve().parents[2] / "app.py"),  # B3a 迁入 scripts/verify/ 后给绝对路径
+        default_timeout=APP_TIMEOUT)).run()
 
     print("\n[首次加载]")
     check("无异常", not _errors(at), _errors(at)[:1])
@@ -263,6 +265,11 @@ def main() -> int:
     _btn = next((b for b in at.button if b.key == "r3d_solve"), None)
     check("三维求解按钮存在", _btn is not None)
     if _btn is not None:
+        if _btn.disabled:
+            # 推断确认门（P1）：含推断字段时须显式勾选确认后才开放求解
+            at.session_state["nl_infer_ack"] = True
+            at.run()
+            _btn = next((b for b in at.button if b.key == "r3d_solve"), None)
         _btn.click().run()
         _ui_err = _errors(at) + [str(e.value) for e in at.error]
         check("求解无异常", not _ui_err, _ui_err[:1])
@@ -393,6 +400,12 @@ def main() -> int:
                   f"CSV={_wb_csv}，配置={_wb_cfg}")
             _u3src = (Path(__file__).resolve().parents[2] / "ui_3d.py").read_text(
                 encoding="utf-8")
+            if _u3src.startswith('"""兼容 shim：'):
+                # B3c-3：根目录 shim → bridgestudio/ui/ 实现文件
+                _t = _u3src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+                _rt = Path(__file__).resolve().parents[2]
+                if (_rt / _t).is_file():
+                    _u3src = (_rt / _t).read_text(encoding="utf-8")
             check("ui_3d 含 APDL 只读导入面板（不覆盖 doc）",
                   'key="apdl_upload"' in _u3src
                   and "parse_apdl" in _u3src
@@ -475,6 +488,11 @@ def main() -> int:
     _btn = next((b for b in at.button if b.key == "r3d_solve"), None)
     check("斜拉桥求解按钮存在", _btn is not None)
     if _btn is not None:
+        if _btn.disabled:
+            # 推断确认门（P1）：含推断字段时须显式勾选确认后才开放求解
+            at.session_state["nl_infer_ack"] = True
+            at.run()
+            _btn = next((b for b in at.button if b.key == "r3d_solve"), None)
         _btn.click().run()
         _ui_err = _errors(at) + [str(e.value) for e in at.error]
         check("求解无异常", not _ui_err, _ui_err[:1])
@@ -587,6 +605,11 @@ def main() -> int:
 
     _btn = next((b for b in at.button if b.key == "r3d_solve"), None)
     if _btn is not None:
+        if _btn.disabled:
+            # 推断确认门（P1）：含推断字段时须显式勾选确认后才开放求解
+            at.session_state["nl_infer_ack"] = True
+            at.run()
+            _btn = next((b for b in at.button if b.key == "r3d_solve"), None)
         _btn.click().run()
         _ui_err = _errors(at) + [str(e.value) for e in at.error]
         check("悬索桥求解无异常", not _ui_err, _ui_err[:1])

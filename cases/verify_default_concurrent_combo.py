@@ -177,6 +177,12 @@ def workflow_guards() -> None:
     print("\n[3] 自然语言推断确认门与 MCT 试算路由")
     app = (ROOT / "app.py").read_text(encoding="utf-8")
     ui3 = (ROOT / "ui_3d.py").read_text(encoding="utf-8")
+    if ui3.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui3.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui3 = _impl.read_text(encoding="utf-8")
     mct = (ROOT / "bridgestudio" / "interop" / "mct_io_import.py").read_text(encoding="utf-8")  # 2026-12-28 拆分后断言目标在此
     check("自然语言含推断字段时设置求解门",
           "st.session_state[\"nl_solve_gate\"]" in app

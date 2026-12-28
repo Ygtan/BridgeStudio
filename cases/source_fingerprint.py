@@ -118,6 +118,14 @@ def collect() -> dict[str, str]:
             if p.is_file() and p.name != "__init__.py":
                 out["studio_py/" + p.name] = _sha256(p)
 
+    # bridgestudio/{result,report,ui}/（2026-12-28 B3c-3 自根目录迁入，键名保持不变）
+    for _pkg in ("result", "report", "ui"):
+        _d = ROOT / "bridgestudio" / _pkg
+        if _d.is_dir():
+            for p in sorted(_d.glob("*.py")):
+                if p.is_file() and p.name != "__init__.py":
+                    out["studio_py/" + p.name] = _sha256(p)
+
     for pat in SOURCE_GROUPS["cases_driver"]:
         for p in sorted(HERE.glob(pat)):
             if p.is_file():

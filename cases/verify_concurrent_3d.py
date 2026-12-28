@@ -52,10 +52,22 @@ def offline_checks() -> None:
     check("model_doc.solve 默认 concurrent_3d=False",
           inspect.signature(model_doc.ModelDoc.solve).parameters["concurrent_3d"].default is False)
     ui = (ROOT / "ui_3d.py").read_text(encoding="utf-8")
+    if ui.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = ui.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            ui = _impl.read_text(encoding="utf-8")
     check("3D GUI 默认开启并发组合且可关闭",
           'value=True, key="concurrent3d_opt"' in ui
           and "concurrent_3d=_concurrent3d_on" in ui)
     r3d = (ROOT / "result_3d.py").read_text(encoding="utf-8")
+    if r3d.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/{result,report,ui}/ 实现文件
+        _target = r3d.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            r3d = _impl.read_text(encoding="utf-8")
     check("应力与承载力消费并发状态并标注口径",
           "_concurrent_state_cases" in r3d
           and "_capacity_cases_concurrent" in r3d

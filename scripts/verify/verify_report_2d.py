@@ -61,6 +61,16 @@ OUT = ROOT / "out" / "verify_report_2d"
 PASS: list[tuple[str, bool, str]] = []
 
 
+def _read_report_2d() -> str:
+    """B3c-3：report_2d.py 已迁 bridgestudio/report/，根目录为 shim，跟随到实现。"""
+    _t = Path(ROOT / "report_2d.py").read_text(encoding="utf-8")
+    if _t.startswith('"""兼容 shim：'):
+        _tg = _t.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        if (ROOT / _tg).is_file():
+            return (ROOT / _tg).read_text(encoding="utf-8")
+    return _t
+
+
 def check(name: str, ok: bool, detail: str = "") -> None:
     PASS.append((name, bool(ok), detail))
     print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
@@ -151,7 +161,7 @@ def contract() -> None:
           "write_text" not in src and "open(" not in src
           and "to_dat" not in src and "solve_3d(" not in src
           and "subprocess" not in src)
-    mod = Path(ROOT / "report_2d.py").read_text(encoding="utf-8")
+    mod = _read_report_2d()
     check("口径层不解析内核「单元应力 (Pa)」段",
           "parse_result" not in mod and "单元应力 (Pa)" in mod)
     check("口径层不重算力学（无 K/M、无 T=1/f）",
@@ -442,6 +452,12 @@ def pdf_failure() -> None:
           issubclass(R.PDFExportError, RuntimeError))
     src = Path(ROOT / "app.py").read_text(encoding="utf-8")
     cli = Path(ROOT / "export_html.py").read_text(encoding="utf-8")
+    if cli.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/report/ 实现文件
+        _target = cli.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            cli = _impl.read_text(encoding="utf-8")
     check("界面捕获 PDFExportError 且给中文告警",
           "except PDFExportError" in src and "PDF 计算书未生成" in src)
     check("界面失败时保留另外三份下载按钮",
@@ -480,6 +496,12 @@ def invariants() -> None:
         check(f"12 格默认 .dat 黄金哈希：{builder}",
               h == DEFAULT_DAT_SHA[builder], h)
     cli = Path(ROOT / "export_html.py").read_text(encoding="utf-8")
+    if cli.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/report/ 实现文件
+        _target = cli.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            cli = _impl.read_text(encoding="utf-8")
     app = Path(ROOT / "app.py").read_text(encoding="utf-8")
     check("CLI 四出口是 opt-in 的 store_true（默认关闭）",
           '--four-exports' in cli and 'action="store_true"' in cli)
@@ -496,7 +518,7 @@ def invariants() -> None:
           "2D 报告不含振型" in app and "Mu、Vu" in app and "云图" in app)
     check("build_and_write 返回 (Report, paths) 二元组",
           "return rep, write_2d_all(rep, out_dir, stem=stem, pdf=pdf)"
-          in Path(ROOT / "report_2d.py").read_text(encoding="utf-8"))
+          in _read_report_2d())
 
 
 # ---------------------------------------------------------------- 文档口径
@@ -521,8 +543,7 @@ def docs() -> None:
     check("能力矩阵登记第十一次 [NEWTON2D] 闭环",
           "[NEWTON2D]" in mat and "第十一次闭环记录" in mat)
     check("report_2d 有 2D Newton 边界 note",
-          "NEWTON_BOUNDARY_NOTE" in
-          (ROOT / "report_2d.py").read_text(encoding="utf-8"))
+          "NEWTON_BOUNDARY_NOTE" in _read_report_2d())
     check("能力矩阵仍写前端默认出口不变",
           "一个字节不改" in mat and "`write_2d_html`" in mat
           and "默认 `.dat` 与 12 格黄金哈希" in mat)
@@ -544,7 +565,7 @@ def docs() -> None:
           or "其余 3 项" in spec)
     # 第十二次：2D 承载力 Mu / Vu 章与四出口同源，压弯 / 轴压仍不做。
     check("能力矩阵登记第十二次闭环记录", "第十二次闭环记录" in mat)
-    r2src = (ROOT / "report_2d.py").read_text(encoding="utf-8")
+    r2src = _read_report_2d()
     check("report_2d 有承载力章、边界 note 与唯一取数口",
           "CAPACITY_BOUNDARY_NOTE" in r2src
           and "import capacity_2d" in r2src
@@ -560,7 +581,8 @@ def docs() -> None:
             ("verify_b_class_spec.py", "sum(1 for ok, _, _ in RESULTS if ok)"),
             ("verify_strength_2d.py", "sum(1 for _, ok, _ in PASS if ok)"),
             ("verify_validate_2d.py", "sum(1 for _, ok, _ in PASS if ok)")):
-        t = Path(ROOT / name).read_text(encoding="utf-8")
+        # B3a：守卫脚本已迁 scripts/verify/
+        t = Path(ROOT / "scripts" / "verify" / name).read_text(encoding="utf-8")
         check(f"既有守卫 {name} 汇总按布尔位统计（不假绿）", expr in t)
 
 
@@ -569,8 +591,14 @@ def length_2d_wiring() -> None:
     mat = (ROOT / "能力边界矩阵.md").read_text(encoding="utf-8")
     spec = (ROOT / "B类后续项接入规格.md").read_text(encoding="utf-8")
     guide = (ROOT / "开发使用手册.md").read_text(encoding="utf-8")
-    r2src = (ROOT / "report_2d.py").read_text(encoding="utf-8")
+    r2src = _read_report_2d()
     cli = (ROOT / "export_html.py").read_text(encoding="utf-8")
+    if cli.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/report/ 实现文件
+        _target = cli.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            cli = _impl.read_text(encoding="utf-8")
     check("report_2d 有 import length_2d / LENGTH_BOUNDARY_NOTE",
           "import length_2d" in r2src
           and "LENGTH_BOUNDARY_NOTE" in r2src)
