@@ -35,7 +35,12 @@
       "solver": {"diagram_tables": false, "loss_profile_detail": false},
       "construction": {"method": "SPAN_2D"},
       "performance": {"real_run": false},
-      "dimension_parity": {"enabled": false, "strict": false}
+      "dimension_parity": {"enabled": false, "strict": false},
+      "shear_lag_report": {
+        "enabled": false, "system": "continuous", "spans": [],
+        "positions": ["mid", "support", "transition"],
+        "x_fraction": 1.0, "flange": "both"
+      }
     }
 """
 from __future__ import annotations
@@ -112,6 +117,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # 默认全关，不改变任何 .dat / 报告 / 求解分流；strict=True 时仅对
     # 显式送入 dim_parity.require_aligned() 的跨维度引用生效。
     "dimension_parity": {"enabled": False, "strict": False},
+    # 箱梁翼缘有效宽度（剪力滞）可审查报告层（JTG 3362 §4.3.4）：
+    # 默认全关，不接回求解、不改 A/IY/IZ 与冻结报告；spans 为空时不生成表。
+    "shear_lag_report": {
+        "enabled": False,
+        "system": "continuous",
+        "spans": [],
+        "positions": ["mid", "support", "transition"],
+        "x_fraction": 1.0,
+        "flange": "both",
+    },
 }
 
 SECTIONS = tuple(k for k in DEFAULT_CONFIG if k != "schema")
@@ -242,6 +257,33 @@ def normalize_config(raw: str | bytes | dict[str, Any] | None) -> dict[str, Any]
         if not isinstance(parity.get(pkey), bool):
             raise WorkbenchConfigError(
                 f"高级配置 dimension_parity.{pkey} 必须是布尔值")
+    sl = cfg["shear_lag_report"]
+    if not isinstance(sl.get("enabled"), bool):
+        raise WorkbenchConfigError("高级配置 shear_lag_report.enabled 必须是布尔值")
+    if sl.get("system") not in ("simple", "cantilever", "continuous"):
+        raise WorkbenchConfigError(
+            "高级配置 shear_lag_report.system 必须为 simple / cantilever / continuous")
+    spans = sl.get("spans")
+    if not isinstance(spans, list):
+        raise WorkbenchConfigError("高级配置 shear_lag_report.spans 必须是数组")
+    for s in spans:
+        if isinstance(s, bool) or not isinstance(s, (int, float)) \
+                or not math.isfinite(float(s)) or float(s) <= 0:
+            raise WorkbenchConfigError(
+                "高级配置 shear_lag_report.spans 元素必须为有限正数（m）")
+    positions = sl.get("positions")
+    if not isinstance(positions, list) or not positions or any(
+            p not in ("mid", "support", "transition") for p in positions):
+        raise WorkbenchConfigError(
+            "高级配置 shear_lag_report.positions 必须由 mid / support / transition 组成且非空")
+    xf = sl.get("x_fraction")
+    if isinstance(xf, bool) or not isinstance(xf, (int, float)) \
+            or not math.isfinite(float(xf)) or not (0.0 < float(xf) <= 1.0):
+        raise WorkbenchConfigError(
+            "高级配置 shear_lag_report.x_fraction 必须落在 (0, 1]")
+    if sl.get("flange") not in ("both", "top", "bottom"):
+        raise WorkbenchConfigError(
+            "高级配置 shear_lag_report.flange 必须为 both / top / bottom")
     return cfg
 
 

@@ -836,6 +836,48 @@ def render_advanced_results(doc: Any, res: Any, cfg: dict[str, Any]) -> None:
                 st.error(str(exc))
         else:
             st.info("请同时给出 2D 与 3D 两份 .dat 以进行口径诊断。")
+    _sl = cfg.get("shear_lag_report") or {}
+    if st.checkbox("显示箱梁翼缘有效宽度（剪力滞）可审查表（opt-in）",
+                   value=bool(_sl.get("enabled")),
+                   key="wb_shear_lag_report"):
+        import shear_lag_report as slr
+
+        st.caption("JTG 3362-2018 §4.3.4 设计辅助量；不接回求解、不改 A/IY/IZ/It。"
+                   "截面与跨径须显式填写，本层不推断、不补默认。")
+        c1, c2 = st.columns(2)
+        spans_txt = c1.text_input(
+            "计算跨径（m，逗号分隔）",
+            value=", ".join(str(x) for x in (_sl.get("spans") or [])),
+            key="wb_sl_spans")
+        _sys = _sl.get("system") or "continuous"
+        _sys_opts = ("continuous", "simple", "cantilever")
+        system = c2.selectbox(
+            "结构体系", _sys_opts,
+            index=_sys_opts.index(_sys) if _sys in _sys_opts else 0,
+            key="wb_sl_system")
+        c3, c4, c5 = st.columns(3)
+        h_txt = c3.text_input("截面外高 h (m)", key="wb_sl_h")
+        b_bot_txt = c4.text_input("底板外宽 B_bot (m)", key="wb_sl_bbot")
+        b_top_txt = c5.text_input("顶板外宽 B_top (m，省略=B_bot)", key="wb_sl_btop")
+        c6, c7 = st.columns(2)
+        tw_txt = c6.text_input("外腹板厚 tw (m)", key="wb_sl_tw")
+        nc_txt = c7.text_input("箱室数 n_cells", key="wb_sl_ncells")
+        if st.button("生成有效宽度表", key="wb_sl_run"):
+            try:
+                spans = [float(p.strip()) for p in spans_txt.split(",") if p.strip()]
+                sec = {"h": float(h_txt), "B_bot": float(b_bot_txt),
+                       "tw": float(tw_txt), "n_cells": int(nc_txt)}
+                if b_top_txt.strip():
+                    sec["B_top"] = float(b_top_txt)
+                rep = slr.build_shear_lag_report(
+                    sec, spans=spans, system=system,
+                    positions=tuple(_sl.get("positions") or
+                                    ("mid", "support", "transition")),
+                    x_fraction=float(_sl.get("x_fraction") or 1.0),
+                    flange=str(_sl.get("flange") or "both"))
+                st.markdown(rep.to_markdown())
+            except Exception as exc:
+                st.error(f"有效宽度表生成失败：{exc}")
     if st.checkbox("显示图形建模视图（模型树 / 钢束绘制 / 阶段动画，opt-in）",
                    value=False, key="wb_graphical_modeling"):
         import graphical_modeling as gm

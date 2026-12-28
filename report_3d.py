@@ -2311,7 +2311,8 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                    opt: dict[str, Any] | None = None,
                    curvature_txt: str | None = None,
                    l2_profile: dict[str, Any] | None = None,
-                   parity_report: Any | None = None) -> Report:
+                   parity_report: Any | None = None,
+                   shear_lag_report: Any | None = None) -> Report:
     """把 SolveResult 拼成与排版无关的报告结构。
 
     `kind_label` 可覆盖「桥型」标签：大跨拱桥（arch_3d）走线性阶段内核，
@@ -2334,6 +2335,12 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     ``dim_parity.diagnose()`` 或其 ``to_dict()`` 给出）。默认 ``None`` 时
     不追加任何块、既有报告逐位不变；非 None 时在文末追加「2D / 3D 平行差异
     显式诊断」附录，只列静态口径差异与建议，不改动上述任何数值。
+
+    `shear_lag_report` 是 JTG 3362 §4.3.4 箱梁翼缘有效宽度（剪力滞）的 opt-in
+    入参（由 ``shear_lag_report.build_shear_lag_report()`` 或其 ``to_dict()``
+    给出）。默认 ``None`` 时不追加任何块、既有报告逐位不变；非 None 时在文末
+    追加「箱梁翼缘有效宽度（剪力滞）可审查表」附录，只做设计辅助量展示、
+    不接回求解也不改任何截面特性。
     """
     out_dir = Path(out_dir or "out") / f"report_{res.kind}"
     figs = figures(res, model, out_dir)
@@ -3052,6 +3059,13 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         _pr = dim_parity.as_report(parity_report)
         if _pr is not None:
             blocks.extend(_pr.to_blocks())
+
+    if shear_lag_report is not None:
+        import shear_lag_report as slr
+
+        _sl = slr.as_report(shear_lag_report)
+        if _sl is not None:
+            blocks.extend(_sl.to_blocks())
 
     return Report(title=title, subtitle=bridge_label, kind=res.kind, meta=meta,
                   blocks=blocks, figures=figs, tables=tabs,

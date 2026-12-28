@@ -446,3 +446,15 @@ FEM-Eigen `fem_3d_nl.hpp` 打通外部审核 P1 缺口：机械等效节点荷�
 默认 `.dat`、diagnostics、HTML 与作用清单零污染；F 真跑时标
 `evaluated_check_only` 且仍列未验清单（JTG 3362-2018 无混凝土疲劳专章）。
 守卫 `cases/verify_fatigue_d60.py` **40/40**（注册 CI）。
+
+## 22. 箱梁翼缘有效宽度（剪力滞）可审查报告层（第 211 条，2026-12-28）
+
+`shear_lag_report.py` 唯一委托 `shear_lag_jtg.py`（JTG 3362-2018 §4.3.4），
+从 `BoxSection3D` / `GirderBoxSection3D` 或显式字典推导顶板与底板逐腹板
+翼缘宽 b_i（悬挑顶板计入两侧外腹板带），按简支 / 悬臂 / 连续梁逐跨输出
+跨中、支点与过渡段（c=0.1l）的 ρ、b_mi、有效宽合计与 `b_eff/B`；
+`h≥b_i/0.3` 取实际宽、ρ>1 截断、`b_i/l_i>0.25` 及非法输入显式拒绝。
+`report_3d.build_document`、`workbench_config.py`、`ui_workbench.py` 均默认
+关闭 opt-in 接线，默认报告零污染；守卫 `cases/verify_shear_lag_report.py`
+**31/31**（注册 CI）。只作设计辅助量展示，不接回求解、不改 A/IY/IZ/It，
+不含板梁耦合 / 剪力滞沿宽分布 / 局部应力，未与 Midas 对拍、不升格 Y。
