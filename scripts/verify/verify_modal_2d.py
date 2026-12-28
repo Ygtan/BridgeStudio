@@ -197,6 +197,10 @@ def offline_defaults() -> None:
     import model_doc
 
     src_solve = (ROOT / "solve_2d.py").read_text(encoding="utf-8")
+    if src_solve.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/solve/ 实现文件
+        _target = src_solve.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        src_solve = (ROOT / _target).read_text(encoding="utf-8")
     src_html = (ROOT / "export_html.py").read_text(encoding="utf-8")
     src_doc = (ROOT / "model_doc.py").read_text(encoding="utf-8")
     src_app = (ROOT / "app.py").read_text(encoding="utf-8")

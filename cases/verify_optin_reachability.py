@@ -56,7 +56,14 @@ def skip(name: str, why: str) -> None:
 
 
 def read(p: str) -> str:
-    return (ROOT / p).read_text(encoding="utf-8")
+    _text = (ROOT / p).read_text(encoding="utf-8")
+    if _text.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/{spec,solve}/ 实现文件
+        _target = _text.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            return _impl.read_text(encoding="utf-8")
+    return _text
 
 
 # ---------------------------------------------------------------- [1] 注册表

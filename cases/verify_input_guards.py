@@ -43,7 +43,10 @@ def source_guards() -> None:
     print("\n[1] FEM-Eigen 源码守卫")
     f2 = (FE_ROOT / "src" / "fem_2d.cpp").read_text(encoding="utf-8")
     h2 = (FE_ROOT / "include" / "fem" / "fem_2d.hpp").read_text(encoding="utf-8")
-    h3 = (FE_ROOT / "include" / "fem" / "fem_3d.hpp").read_text(encoding="utf-8")
+    h3 = "".join((FE_ROOT / "include" / "fem" / n).read_text(encoding="utf-8")
+                 for n in ("fem_3d.hpp", "fem_3d_model.hpp", "fem_3d_solve.hpp",
+                           "fem_3d_modal.hpp", "fem_3d_stages.hpp",
+                           "fem_3d_live.hpp", "fem_3d_input.hpp"))  # 2026-12-28 拆分后聚合读
     g3 = (FE_ROOT / "examples" / "example_3d_grillage.cpp").read_text(encoding="utf-8")
     check("2D *NODE 拒绝重复节点编号", "*NODE 重复节点编号" in f2)
     check("2D *NODE 拒绝非有限坐标", "*NODE 节点 " in f2 and "含非有限坐标" in f2)
@@ -107,6 +110,10 @@ def parse_and_status_guards() -> None:
     app = (ROOT / "app.py").read_text(encoding="utf-8")
     combo = (ROOT / "combination.py").read_text(encoding="utf-8")
     s3 = (ROOT / "solver_3d.py").read_text(encoding="utf-8")
+    if s3.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/solve/ 实现文件
+        _target = s3.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        s3 = (ROOT / _target).read_text(encoding="utf-8")
     check("主界面与组合层明确标注分量包络上界",
           "分量包络上界" in app and "分量包络上界" in combo
           and "不是并发设计状态" in combo)

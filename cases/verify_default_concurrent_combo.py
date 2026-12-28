@@ -91,6 +91,10 @@ def offline_contracts() -> None:
 
     # 源码级锚点：默认链不写 diagnostics，显式 True 才硬失败。
     s2 = (ROOT / "solve_2d.py").read_text(encoding="utf-8")
+    if s2.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/solve/ 实现文件
+        _target = s2.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        s2 = (ROOT / _target).read_text(encoding="utf-8")
     check("默认降级不污染 diagnostics",
           "if strict_live_state:\n" in s2
           and "res.concurrent_combos = (\n" in s2)
@@ -152,8 +156,11 @@ def live_checks() -> None:
               cc_max <= env_max * (1.0 + 1e-6),
               f"concurrent={cc_max:.6g} envelope={env_max:.6g}")
         # 显式 True 的硬要求语义：屏蔽 exe 后必须报错
-        orig = solve_2d._find_exe
-        solve_2d._find_exe = lambda _name: None
+        # 2026-12-28 B3c-2：solve_2d 已是根 shim，monkey-patch 必须打在
+        # 实现模块上（shim re-export 的函数其 __globals__ 属实现模块）
+        import bridgestudio.solve.solve_2d as _s2_impl
+        orig = _s2_impl._find_exe
+        _s2_impl._find_exe = lambda _name: None
         try:
             strict_failed = False
             try:
@@ -163,7 +170,7 @@ def live_checks() -> None:
                 strict_failed = True
             check("显式 live_state_influence=True 缺 exe 硬失败", strict_failed)
         finally:
-            solve_2d._find_exe = orig
+            _s2_impl._find_exe = orig
 
 
 def workflow_guards() -> None:

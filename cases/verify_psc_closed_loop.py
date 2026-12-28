@@ -54,6 +54,10 @@ def offline_contracts() -> None:
           "_psc_closed_loop_html(res)" in html_src
           and "PSC 三阶段应力与 JTG 3362 验算闭环" in html_src)
     solve_src = (ROOT / "solve_2d.py").read_text(encoding="utf-8")
+    if solve_src.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/solve/ 实现文件
+        _target = solve_src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        solve_src = (ROOT / _target).read_text(encoding="utf-8")
     check("solve_2d 默认产出 psc_closed_loop",
           "res.psc_closed_loop = psc_closed_loop.evaluate(spec, res)" in solve_src)
 

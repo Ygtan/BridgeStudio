@@ -114,8 +114,17 @@ def main() -> int:
                    and "import solve_2d" not in src))
     checks.append(("叠加模块不写 .dat",
                    "to_dat" not in src and "*BOUNDARY" not in src))
+    def _unshim(p: Path) -> str:
+        # B3c：根目录 shim → bridgestudio/{spec,solve}/ 实现文件（防假绿）
+        _t = p.read_text(encoding="utf-8", errors="ignore")
+        if _t.startswith('"""兼容 shim：'):
+            _tg = _t.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+            _i = ROOT / _tg
+            if _i.is_file():
+                return _i.read_text(encoding="utf-8", errors="ignore")
+        return _t
     checks.append(("默认路径不引用叠加模块", all(
-        "settlement_combo" not in p.read_text(encoding="utf-8", errors="ignore")
+        "settlement_combo" not in _unshim(p)
         for p in (ROOT / "bridge_spec.py", ROOT / "solve_2d.py",
                   ROOT / "app.py"))))
     checks.append(("叠加模块可独立 import", importlib.import_module(

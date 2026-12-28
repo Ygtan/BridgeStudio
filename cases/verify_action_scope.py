@@ -58,6 +58,10 @@ def offline_contracts() -> None:
           set(tables) == {"action_scope_table", "unverified_actions_table"}
           and len(tables["unverified_actions_table"]["rows"]) == 5)
     src = pathlib.Path(ROOT / "solve_2d.py").read_text(encoding="utf-8")
+    if src.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/solve/ 实现文件
+        _target = src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        src = (ROOT / _target).read_text(encoding="utf-8")
     check("solve_2d 默认接入作用清单与扩展并发组合",
           "default_action_scope.solve_default_action_scope" in src
           and "default_action_scope.build_action_scope" in src)

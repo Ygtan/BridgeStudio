@@ -71,10 +71,16 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 def read(p: Path) -> str:
-    try:
-        return p.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    if not p.is_file():
         return ""
+    _text = p.read_text(encoding="utf-8", errors="replace")
+    if _text.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/{interop,spec,solve}/ 实现文件
+        _target = _text.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            return _impl.read_text(encoding="utf-8", errors="replace")
+    return _text
 
 
 # ---------------------------------------------------------------- 样本
@@ -652,9 +658,10 @@ def docs() -> None:
           "verify_capacity_2d.py" in manual)
     for fname in ("verify_capability_matrix.py", "verify_b_class_spec.py",
                   "verify_report_2d.py", "verify_strength_2d.py"):
+        # B3a（2026-12-28）：verify 脚本已迁 scripts/verify/
         check(f"{fname} 有第十二次防漂移断言",
-              "verify_capacity_2d.py" in read(ROOT / fname)
-              or ("capacity_note_for" in read(ROOT / fname)
+              "verify_capacity_2d.py" in read(ROOT / "scripts" / "verify" / fname)
+              or ("capacity_note_for" in read(ROOT / "scripts" / "verify" / fname)
                   and fname == "verify_strength_2d.py"))
 
 
