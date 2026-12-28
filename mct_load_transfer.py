@@ -38,9 +38,9 @@ BEAM7 的 14 自由度暂不折算（显式拒绝，不静默少一项）；不�
 from __future__ import annotations
 
 import math
-from typing import Iterable, Sequence
+from typing import Iterable
 
-from model_spec_3d import ElemLoad3D, ModelSpec3D, NodalLoad3D
+from model_spec_3d import ModelSpec3D, NodalLoad3D
 
 Vec3 = tuple[float, float, float]
 

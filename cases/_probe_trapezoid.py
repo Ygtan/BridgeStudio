@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from mct_load_transfer import beam_load_nodal_forces, merge_nodal_loads
 from model_spec_3d import (Boundary3D, ElemLoad3D, Element3D, ElemTypeDef3D,
-                           Material3D, ModelSpec3D, NodalLoad3D, Node3D,
+                           Material3D, ModelSpec3D, Node3D,
                            RealConst3D, Stage3D)
 from solver_3d import solve
 

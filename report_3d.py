@@ -1827,8 +1827,8 @@ def _newton_paragraph(res: SolveResult) -> str:
     txt = (f"内核共记录 {len(trs)} 段共转列式平衡，合计 "
            f"{sum(len(newton_3d.load_step_groups(t)) for t in trs)} 个荷载步、"
            f"{sum(t.get('niter', 0) for t in trs)} 次 Newton 迭代。"
-           + (f"非线性施工阶段的每个阶段都是全量平衡，位移不能跨阶段累加；"
-              f"下表逐阶段独立列出。" if len(trs) > 1 else ""))
+           + ("非线性施工阶段的每个阶段都是全量平衡，位移不能跨阶段累加；"
+              "下表逐阶段独立列出。" if len(trs) > 1 else ""))
     txt += " " + newton_3d.status_note(last)
     txt += " " + newton_3d.mode_note(last)
     txt += " " + newton_3d.convergence_note(last)

@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import math
 import sys
 import tempfile
 from pathlib import Path
@@ -22,7 +21,7 @@ setup_console()
 import crack_width_3362 as cw
 import export_html
 import psc_secondary_2d as ps2
-from bridge_spec import (BridgeSpec, Lane2D, Prestress2D, PrestressLoss2D,
+from bridge_spec import (Lane2D, Prestress2D, PrestressLoss2D,
                          RebarSpec2D, Stage2D, StagePrestressDef,
                          build_beam_bridge)
 from solve_2d import solve_2d, static_solver_available

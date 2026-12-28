@@ -19,7 +19,7 @@ for p in (ROOT, HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-from midas_compare_gtmp import (A, ALPHA, DT, E, H, I, L, CASE,  # noqa: E402
+from midas_compare_gtmp import (ALPHA, DT, E, H, I, CASE,  # noqa: E402
                                 fem_spec, theory)
 
 EVIDENCE = ROOT / "out" / "midas_gtmp_result.json"

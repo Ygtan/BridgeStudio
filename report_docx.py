@@ -54,7 +54,7 @@ from typing import Any, Iterable, Sequence
 from docx import Document
 from docx.enum.section import WD_SECTION
 from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
@@ -2271,10 +2271,10 @@ def _susp_sec_3(w: _Writer, model, d: dict) -> None:
     w.p("令 V = 0 解出边跨长度：")
     w.formula("L = √(2·H·Δz / q)", "此时主缆在锚点恰好水平，锚点只受水平力")
     if d["is_self"]:
-        w.p(f"**这一条对自锚式是有约束力的**：锚点就在加劲梁端，梁端竖向支座"
-            f"不能承拉。若边跨短于上式给出的长度，主缆在锚点仍有向上的竖向"
-            f"分力，梁端会被拔起来，必须设抗拔支座或压重。本桥边跨按此式取值，"
-            f"主缆在锚点接近水平。")
+        w.p("**这一条对自锚式是有约束力的**：锚点就在加劲梁端，梁端竖向支座"
+            "不能承拉。若边跨短于上式给出的长度，主缆在锚点仍有向上的竖向"
+            "分力，梁端会被拔起来，必须设抗拔支座或压重。本桥边跨按此式取值，"
+            "主缆在锚点接近水平。")
     else:
         w.p("**地锚式不受这条约束**：锚碇靠自重与摩阻抗拔，V 为负（主缆向上"
             "拔锚碇）是常态，锚碇设计按抗拔与抗滑验算即可。因此地锚式的边跨"
@@ -2524,9 +2524,9 @@ def _susp_sec_7_erection(w: _Writer, model, d: dict, fig_erection) -> None:
 
     w.h1("施工阶段（从跨中吊装到成桥）")
     w.h2("7.1　施工顺序")
-    w.p(f"施工阶段按「分级找形」模拟：主缆下料长度 L_0 一旦固定，各阶段的"
-        f"主缆水平力 H 与矢高就不再是输入，而是由「二分 H 使整根主缆的无应力"
-        f"长度命中 L_0」反算出来的结果。施工顺序为：")
+    w.p("施工阶段按「分级找形」模拟：主缆下料长度 L_0 一旦固定，各阶段的"
+        "主缆水平力 H 与矢高就不再是输入，而是由「二分 H 使整根主缆的无应力"
+        "长度命中 L_0」反算出来的结果。施工顺序为：")
     w.bullet("空缆：只受主缆自重，矢高最小、H 最小。")
     w.bullet("吊装：主跨加劲梁自跨中向两侧对称吊装一期恒载 Q_1（钢箱梁自重，"
              "铰接，不产生加劲梁弯矩），每步对称吊 2×PANELS 段。")

@@ -53,7 +53,7 @@ def main() -> None:
     if not math.isclose(ratio, ALPHA, rel_tol=1e-8):
         raise SystemExit(f"CE ratio u3/u1={ratio:.12g} != {ALPHA}")
 
-    print(f"AOD CE (no secondary spring) == grounded INERTER")
+    print("AOD CE (no secondary spring) == grounded INERTER")
     print(f"  b = alpha^2*m2 = {ALPHA}^2*{M2:g} = {b:g} kg")
     print(f"  f_closed={expected:.12g} Hz  f_ansys={f_ansys:.12g} Hz  "
           f"f_kernel={f_kernel:.12g} Hz")

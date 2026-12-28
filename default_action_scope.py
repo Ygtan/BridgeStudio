@@ -356,7 +356,6 @@ def solve_default_action_scope(
         LiveLoadAction2D, jtg_d60_2015_basic_rules,
         jtg_d60_2015_frequent_rules, jtg_d60_2015_quasi_rules,
         solve_action_combinations_2d)
-    from load_combination import CombinationRule
 
     detected = detect_spec_actions(spec)
     actions: list[Any] = []

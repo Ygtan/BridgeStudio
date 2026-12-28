@@ -32,7 +32,7 @@ setup_console()
 import combination  # noqa: E402
 import live_state_concurrent as lsc  # noqa: E402
 import solve_2d  # noqa: E402
-from load_combination import CombinationRule, EffectState, combine_state_envelope  # noqa: E402
+from load_combination import EffectState, combine_state_envelope  # noqa: E402
 
 CHECKS: list[tuple[str, bool, str]] = []
 

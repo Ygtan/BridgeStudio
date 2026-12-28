@@ -893,7 +893,6 @@ def render_advanced_results(doc: Any, res: Any, cfg: dict[str, Any]) -> None:
     if str(_psc_loop.get("status") or "") != "not_applicable":
         with st.expander("PSC 三阶段应力与 JTG 3362 验算闭环（张拉 / 成桥 / 运营）",
                          expanded=False):
-            import psc_closed_loop as pcl
 
             for _key, _t in (_psc_loop.get("tables") or {}).items():
                 if _t.get("rows"):

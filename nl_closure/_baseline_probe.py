@@ -19,7 +19,6 @@ from ansys_bridge_cable import spec_mixed_to_apdl  # noqa: E402
 from bridge_spec import build_beam_bridge  # noqa: E402
 from ansys_bridge_3d import build_box_beam_3d  # noqa: E402
 from ansys_bridge_3d_loads import build_box_beam_3d_loads  # noqa: E402
-from ansys_bridge_cable import build_cable_stayed_3d, build_arch_bridge_3d  # noqa: E402
 from ansys_bridge_tower import build_cable_stayed_tower_3d  # noqa: E402
 
 CASES = BS / "cases"

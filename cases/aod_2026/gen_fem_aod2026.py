@@ -82,5 +82,5 @@ if __name__ == "__main__":
     (HERE / "fem_aod2026.dat").write_text(dat(), encoding="ascii")
     (HERE / "fem_aod2026.cfg").write_text(cfg(), encoding="ascii")
     print(f"generated fem_aod2026.dat/.cfg in {HERE}")
-    print(f"port eq: (1000+50*rm^2)u'' + 1600u' + 109000u = 10000*sin(4*pi*t)")
+    print("port eq: (1000+50*rm^2)u'' + 1600u' + 109000u = 10000*sin(4*pi*t)")
     print(f"rm rule: <= {D_LO} -> {R_LO}; {D_LO}~{D_HI} -> {R_LO}->{R_HI}; >= {D_HI} -> {R_HI}")

@@ -30,12 +30,11 @@ import action_combinations_3d as A3  # noqa: E402
 import ui_action_combinations as UI  # noqa: E402
 from bridge_spec import (NodalLoadDef, PrestressLoss2D, Stage2D,  # noqa: E402
                          StageBoundaryDef, StageCreepDef, StageLoadDef,
-                         StagePrestressDef, StageShrinkageDef, StageUnloadDef,
+                         StageShrinkageDef, StageUnloadDef,
                          TempProfileDef, TopCreepDef, _dof_set,
                          build_beam_bridge)
 from grillage_3d import build_box_grillage_3d  # noqa: E402
-from load_combination import (CombinationRule, EffectState,  # noqa: E402
-                              verify_controlling_state)
+from load_combination import (CombinationRule, verify_controlling_state)
 from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D,  # noqa: E402
                            Material3D, ModelSpec3D, NodalLoad3D, Node3D,
                            PrestressLoss3D, RealConst3D, Release3D, Stage3D,

@@ -62,16 +62,16 @@ import tempfile
 from pathlib import Path
 
 from artifact_lineage import build_run_manifest, file_meta, new_run_id, write_run_manifest
-from model_spec import ModelSpec, Support
+from model_spec import ModelSpec
 from section_lib import section_properties
 
 # ---------------------------------------------------------------- 路径配置
-# FEM-Eigen 内核目录自动探测（按优先级）。它搬过两次家：
-#   D:\AI-work\FEM-Eigen （2026-10-28 起的主家，P3 内核攻坚在此进行）
-#   C:\Users\Thinkpad\WorkBuddy AI\2026-10-06-17-19-31\FEM-Eigen （旧家，
-#     位于 WorkBuddy 会话目录内，已冻结为历史快照，仅作兜底）
-# 优先级：环境变量 FEM_EIGEN_DIR > 逐一探测候选目录。
+# FEM-Eigen 内核目录自动探测（按优先级）。
+# 优先级：环境变量 FEM_EIGEN_DIR > 应用包自带 solver > 双仓并排检出
+# （本地 D:\AI-work 与 GitHub Actions 均满足）> 约定主家 D:\AI-work\FEM-Eigen。
 # 判定标准：目录下存在 build/example_mixed.exe（或任一求解器候选）。
+# 2026-12-28 清理：删除两个历史机器特定兜底（Thinkpad WorkBuddy 会话目录、
+# D:\AI-work\前处理）——路径已不存在，留着只会在换机时静默命中过期内核。
 import os as _os
 
 _LOCAL_SOLVER_ROOT = Path(__file__).resolve().parent.parent / "solver"
@@ -82,11 +82,10 @@ _FEM_EIGEN_DIR_CANDIDATES = [
     # 绿色应用包自带 solver/build/*.exe：换机后不依赖外部 FEM-Eigen 源仓。
     # 主仓中该目录不存在，自动跳过，行为与改动前一致。
     _LOCAL_SOLVER_ROOT,
-    # 双仓并排检出（本地 D:\AI-work 与 GitHub Actions）优先于历史绝对路径。
+    # 双仓并排检出（本地 D:\AI-work 与 GitHub Actions）。
     _SIBLING_FEM_EIGEN,
+    # 约定主家（与并排检出在标准布局下同义，保留以兼容非标准检出位置）。
     Path(r"D:\AI-work\FEM-Eigen"),
-    Path(r"C:\Users\Thinkpad\WorkBuddy AI\2026-10-06-17-19-31\FEM-Eigen"),
-    Path(r"D:\AI-work\前处理\FEM-Eigen"),
 ]
 
 

@@ -18,7 +18,7 @@ import sys
 
 from cable_stayed_3d import build_cable_stayed_3d
 from model_spec_3d import (CableSpec3D, Boundary3D, Element3D, NodalLoad3D,
-                           Node3D, RealConst3D, validate_model_3d)
+                           Node3D, validate_model_3d)
 from result_3d import deck_node_ids, tower_node_groups
 
 PASS: list[tuple[str, bool, str]] = []

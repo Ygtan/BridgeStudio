@@ -37,7 +37,7 @@ BRIDGESTUDIO = HERE.parent
 sys.path.insert(0, str(BRIDGESTUDIO))
 os.environ["PATH"] = ENV.env()["PATH"]
 
-from ansys_bridge_completion import model_json, node_load  # noqa: E402
+from ansys_bridge_completion import model_json  # noqa: E402
 from ansys_bridge_limit_point import (  # noqa: E402
     CASE_ID, LIMIT_CASE_NAME, LIMIT_CFG, TOWER_SCALE, EPS, PINC,
     CTRL_DOF, CTRLTARGET, ARCTRM_U, ctrl_node, stab_keys, ANSYS_CASES,

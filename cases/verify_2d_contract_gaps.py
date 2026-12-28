@@ -217,7 +217,7 @@ def h0() -> None:
 def h0b() -> None:
     """自由度写法规范化：修「内核把 1-2-3 读成 1..2、静默丢转角」。"""
     print("\nH0b 自由度写法：1-2-3 必须等于 1-3（修静默丢转角）")
-    from bridge_spec import _dof_ranges, _dof_set
+    from bridge_spec import _dof_ranges
     bad_map = {k: _dof_ranges(k) for k in
                ("1-2-3", "1-3", "1-2", "2", "1,3", "1-2-3,9")}
     ok_val = {"1-2-3": "1-3", "1-3": "1-3", "1-2": "1-2", "2": "2",

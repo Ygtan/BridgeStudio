@@ -32,7 +32,6 @@ from __future__ import annotations
 import argparse
 import html as _html
 import json
-import math
 from pathlib import Path
 from typing import Any
 

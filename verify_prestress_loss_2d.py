@@ -525,7 +525,7 @@ def _stage_loss_text(basis: str = "2d_stage", np: int = 1,
 
 def stage_loss_contract() -> None:
     print("\n[6b] 第二十五次：2D 阶段分项损失契约（独立 opt-in，默认零污染）")
-    from bridge_spec import BridgeSpec, Stage2D, StagePrestressDef
+    from bridge_spec import StagePrestressDef
 
     # --- FE 源码契约 ---
     hpp = read(FE / "prestress_loss_output_2d.hpp")

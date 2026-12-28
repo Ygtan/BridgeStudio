@@ -19,7 +19,7 @@ for p in (str(BS), str(HERE)):
         sys.path.insert(0, p)
 
 from nl_case_parser import parse_number  # noqa: E402
-from case_registry import CaseDef, get  # noqa: E402
+from case_registry import CaseDef  # noqa: E402
 
 # 现有同源导出器（零改动复用）
 from bridge_spec import (BoundaryDef, NodalLoadDef,  # noqa: E402

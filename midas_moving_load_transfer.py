@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 from typing import Any, Iterable, Mapping, Sequence
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 
 from influence_surface_2d import SurfaceAxle, SurfaceVehicleCase
 from vehicle_load_2d import (Axle2D, MovingLoadCase2D,

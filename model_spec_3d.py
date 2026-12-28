@@ -3091,7 +3091,7 @@ class ModelSpec3D(BaseModel):
                 parts.append("PRESTRESS=" + body)
             L.append(" ".join(parts))
             for ld in s.loads:
-                L.append(f"*STAGE_LOAD")
+                L.append("*STAGE_LOAD")
                 L.append(f"{s.id} NODE={ld.node} DOF={ld.dof} VALUE={fmt(ld.value)}")
             for tp in s.temp_profiles:
                 bits = [f"T1={fmt(tp.T1)}", f"T2={fmt(tp.T2)}", f"A={fmt(tp.A)}"]

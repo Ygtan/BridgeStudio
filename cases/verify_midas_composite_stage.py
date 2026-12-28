@@ -18,7 +18,6 @@ sys.path.insert(0, str(ROOT))
 from fem_eigen_3d import fem_eigen_3d_available, solve_3d  # noqa: E402
 from midas_composite_stage import (  # noqa: E402
     SCOPE_NOTE, build_composite_stage_model, convert_midas_composite_stage,
-    parse_cscs_payload,
 )
 from model_spec_3d import (  # noqa: E402
     Boundary3D, ElemTypeDef3D, Element3D, Material3D, ModelSpec3D,

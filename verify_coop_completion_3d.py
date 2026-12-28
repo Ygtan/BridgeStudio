@@ -13,9 +13,7 @@
 """
 from __future__ import annotations
 
-import copy
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -26,7 +24,7 @@ sys.path.insert(0, str(ROOT / "cases"))
 from combo_3d import build_combo_3d  # noqa: E402
 from run_cases_combo import CASE_SPECS, read_cooperative  # noqa: E402
 from coop_completion_3d import (  # noqa: E402
-    iterate_completion_targets, read_cable_tensions, trace_text,
+    iterate_completion_targets, trace_text,
 )
 from fem_eigen_cable import cable_solver_available  # noqa: E402
 

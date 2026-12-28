@@ -309,7 +309,7 @@ def main() -> int:
                 "stct": STCT_NONLINEAR, "writes": log}
     (ROOT / "out" / "midas_stage_rebuild_result.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n[saved] out/midas_stage_rebuild_result.json")
+    print("\n[saved] out/midas_stage_rebuild_result.json")
     return 0
 
 

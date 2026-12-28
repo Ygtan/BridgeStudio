@@ -37,7 +37,7 @@ from model_spec_3d import (  # noqa: E402
     Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
     Node3D, NodalLoad3D, RealConst3D, validate_model_3d,
 )
-from ansys_bridge_3d import box_section_3d, parse_ansys_csv_3d  # noqa: E402
+from ansys_bridge_3d import box_section_3d  # noqa: E402
 
 DOF3_NAME = {1: "UX", 2: "UY", 3: "UZ",
              4: "ROTX", 5: "ROTY", 6: "ROTZ"}

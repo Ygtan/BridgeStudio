@@ -17,7 +17,6 @@
 运行：``python cases/_probe_doc_import.py``
 """
 from __future__ import annotations
-import json
 import sys
 import warnings
 from pathlib import Path

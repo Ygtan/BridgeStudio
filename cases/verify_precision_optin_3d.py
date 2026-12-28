@@ -51,10 +51,10 @@ for p in (str(ROOT), str(HERE)):
 from env_config import ENV                                        # noqa: E402
 from model_spec_3d import (                                       # noqa: E402
     Boundary3D, Element3D, ElemTypeDef3D, Material3D, ModelSpec3D,
-    NodalLoad3D, Node3D, RealConst3D, Stage3D,
+    Node3D, RealConst3D, Stage3D,
 )
 from fem_eigen_stage_nl import (                                  # noqa: E402
-    parse_nlstage, solve_stages_nonlinear,
+    solve_stages_nonlinear,
 )
 from unstressed_inverse_3d import Target, Variable, solve_inverse  # noqa: E402
 

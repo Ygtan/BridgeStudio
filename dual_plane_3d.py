@@ -54,17 +54,14 @@ from typing import Any
 
 from model_spec_3d import (
     Boundary3D,
-    CableBridge3D,
     CableSpec3D,
     ElemLoad3D,
     Element3D,
     ElemTypeDef3D,
     Influence3D,
-    Lane3D,
     ModelSpec3D,
     Node3D,
     NodalLoad3D,
-    SelfWeight3D,
     SuspPlane3D,
 )
 from grillage_3d import box_section

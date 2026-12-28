@@ -28,7 +28,6 @@ K·ΔU=R、不改 diagnostics、不污染默认并发组合与默认作用清单
 """
 from __future__ import annotations
 
-import math
 from dataclasses import replace
 from typing import Any, Mapping, Sequence
 

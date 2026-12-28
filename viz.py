@@ -13,7 +13,7 @@ from matplotlib import font_manager
 from matplotlib.patches import Polygon
 
 from model_spec import ModelSpec
-from section_lib import draw_section, section_properties
+from section_lib import draw_section
 
 # ---------- 中文字体 ----------
 # matplotlib 默认 DejaVu Sans 不含中文，图表标签会出现方框。

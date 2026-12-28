@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-import time
 from datetime import datetime
 from pathlib import Path
 
@@ -32,7 +31,6 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 
-from env_config import ENV  # noqa: E402
 from run_cases import _run, FEM_EXE, ANSYS_EXE, MSYS_BIN, MSYS_USR  # noqa: E402
 from nl_parser import parse_full  # noqa: E402
 from nl_to_bridge import model_spec_to_bridge  # noqa: E402

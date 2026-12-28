@@ -118,7 +118,7 @@ def wizard_db_to_cable_dat(db_dir: str | Path, out_dat: str | Path, *,
     lines: list[str] = []
     lines.append("# Midas /db -> cable_solver STATIC：逐索 L0/W 落位（数据传递，不侵入内核）")
     lines.append("*CABLE_BRIDGE")
-    lines.append(f"MODE=STATIC")
+    lines.append("MODE=STATIC")
     lines.append(f"NLSTEPS={max(1, int(nlsteps))}")
     lines.append(f"NEWTON={max(1, int(newton))}")
     lines.append(f"MAXITER={max(1, int(maxiter))}")

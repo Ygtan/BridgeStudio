@@ -42,12 +42,15 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: BridgeStudio/requirements.txt
+          cache-dependency-path: BridgeStudio/requirements.lock.txt
 
-      - name: 安装最小依赖（pydantic / requests / python-docx / matplotlib）
+      - name: 安装最小依赖（按 requirements.lock.txt 锁定版本，保证可复现）
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "pydantic>=2.5" "requests>=2.31" "python-docx>=1.1" "matplotlib>=3.7"
+          python -m pip install "pydantic==2.10.3" "requests==2.32.3" "python-docx==1.2.0" "matplotlib==3.10.0" "ruff==0.17.8"
+
+      - name: 1.5/9 ruff F 规则门禁（未定义名/重定义必须为 0）
+        run: python -m ruff check .
 
       - name: 1/9 编译全部已跟踪 Python 模块与守卫（Python 3.11）
         run: |

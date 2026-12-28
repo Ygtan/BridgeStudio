@@ -30,10 +30,8 @@ FEM-Eigen/tests/benchmark/nonlinear_ansys_3d/probes/）：
 """
 from __future__ import annotations
 
-from pathlib import Path
 
 from model_spec_3d import ModelSpec3D  # noqa: E402
-from ansys_bridge_3d import parse_ansys_csv_3d  # noqa: E402
 
 DOF3_NAME = {1: "UX", 2: "UY", 3: "UZ",
              4: "ROTX", 5: "ROTY", 6: "ROTZ"}

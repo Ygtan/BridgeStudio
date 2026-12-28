@@ -35,7 +35,7 @@ import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 from artifact_lineage import (PROJECT_INPUT_UNITS, PROJECT_SCHEMA,
                               PROJECT_SCHEMA_VERSION, atomic_write_text,

@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from discrete_nl import parse_discrete_nl, port_frequency  # noqa: E402
+from discrete_nl import parse_discrete_nl  # noqa: E402
 from discrete_solve import modal_frequency, probe_available  # noqa: E402
 from model_doc import ModelDoc  # noqa: E402
 

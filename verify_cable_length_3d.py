@@ -21,7 +21,6 @@
 
 from __future__ import annotations
 
-import math
 import subprocess
 import sys
 import tempfile
@@ -171,7 +170,7 @@ def offline_checks() -> None:
                       ("no_iteration_suspension_formfinding", "找形"),
                       ("no_length_section", "旧版内核")):
         e = CL.parse_cable_length_section(
-            [f"KIND=none STATUS=not_applicable ERRKIND=-",
+            ["KIND=none STATUS=not_applicable ERRKIND=-",
              "NCABLES=0 NITER=0 MAXITER=0 TOL=0 CONVERGED=0",
              f"ERROR={code}"])
         check(f"ERROR={code} 有中文说明且不静默",

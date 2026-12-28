@@ -253,7 +253,7 @@ def render_markdown(d: dict) -> str:
         "",
         f"- 对拍算例：**{s['cases']}** 个，其中 PASS **{s['pass']}** / FAIL **{s['fail']}**",
         f"- 全部算例最坏相对误差：**{s['global_worst_rel']:.3e}**（判定容差 {s['judge_tolerance']}）",
-        f"- 档位分布：" + "、".join(f"{k} 档 {v} 个" for k, v in sorted(s["grades"].items())),
+        "- 档位分布：" + "、".join(f"{k} 档 {v} 个" for k, v in sorted(s["grades"].items())),
         f"- 商业软件通道：{d['boundary']['commercial_software']}",
         f"- 桥型覆盖：**{s['bridge_types_covered']}/{s['bridge_types_total']}**"
         "（能力矩阵 6 桥型；桁架缺独立对拍算例，见下）",

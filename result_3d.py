@@ -38,7 +38,7 @@ import hashlib
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 from artifact_lineage import (RESULT_SCHEMA, RESULT_SCHEMA_VERSION,
                               result_lineage_summary)
@@ -1414,7 +1414,7 @@ class SolveResult:
                 level="warn" if dev <= 0.02 else "error"))
         elif n_temp:
             out.append(Check(
-                f"末阶段索力 vs 设计目标（0 根永久索）", True,
+                "末阶段索力 vs 设计目标（0 根永久索）", True,
                 f"全部 {n_temp} 根为临时索（合拢后 DEACTIVE 拆除），"
                 "末阶段卸载是正常施工物理，无永久索需要命中设计目标",
                 level="info"))

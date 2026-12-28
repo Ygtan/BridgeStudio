@@ -235,7 +235,7 @@ def _mct_text(
             "*LOAD-GROUP", "P",
             "*STLDCASE", "P, CS, Load",
             "*CONSTRAINT", "1, 111111, FIX",
-            f"*USE-STLD, P", "*CONLOAD",
+            "*USE-STLD, P", "*CONLOAD",
             f"2, 0, 0, {_g(-1000.0 * force_f)}, 0, 0, 0, P",
             "*STAGE",
             "  NAME=CS1, 5, YES, YES, NO, 5",
@@ -248,7 +248,7 @@ def _mct_text(
         if static_load:
             lines += [
                 "*STLDCASE", "DL, D, Load",
-                f"*USE-STLD, DL", "*CONLOAD",
+                "*USE-STLD, DL", "*CONLOAD",
                 f"2, 0, 0, {_g(-1000.0 * force_f)}, 0, 0, 0, DL",
             ]
     if include_tdn:

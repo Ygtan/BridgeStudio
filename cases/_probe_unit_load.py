@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from bridge_spec import NodalLoadDef, build_beam_bridge
 from env_config import ENV
 from solve_2d import solve_2d
-from verify_rc_prestress_lane import E, H, B, TW, TF, NELEM, L_SPAN, write_inp
+from verify_rc_prestress_lane import H, B, TW, TF, NELEM, L_SPAN, write_inp
 
 OUT = ROOT / "out" / "rc_prestress"
 sp = build_beam_bridge(span=L_SPAN * 3, n_spans=3, n_elem=NELEM, shape="box",

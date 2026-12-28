@@ -25,7 +25,6 @@ from console_utf8 import setup_console
 
 setup_console()
 
-import hashlib
 import sys
 from pathlib import Path
 

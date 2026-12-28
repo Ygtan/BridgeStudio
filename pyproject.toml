@@ -1,0 +1,17 @@
+# BridgeStudio 工程化配置（2026-12-28 阶段 A 引入）
+# 纪律：与 guards 体系一致——先约束真实错误（F821/F811 必须为 0），
+# 卫生类规则渐进收紧，不允许一次性噪音淹没既有代码。
+
+[tool.ruff]
+line-length = 160
+extend-exclude = ["out", "cases/.regression", "nl_closure/out"]
+
+[tool.ruff.lint]
+select = ["F"]
+# F841（未使用局部变量）存量 59 处待人工甄别（部分为对称解包占位），
+# 打开前需逐个确认无副作用，故暂不强制。
+ignore = ["F841"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

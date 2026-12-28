@@ -48,15 +48,13 @@ APDL 全 ASCII，阶段标题用英文。编排见 `cases/run_cases_limit_point.
 """
 from __future__ import annotations
 
-import math
 import re
-from pathlib import Path
 
 from cable_stayed_3d import build_cable_stayed_3d
 from ansys_bridge_nl import spec_nl_to_apdl, initial_cable_strain
 from ansys_bridge_completion import (
     COMPLETION_CFG, EPS0, dat_with_l0_and_stability, design_coords,
-    cable_elements, cable_l0, node_load, read_curve_csv,
+    cable_l0, node_load, read_curve_csv,
 )
 
 CASE_ID = "cb3d22_limit_point"

@@ -29,7 +29,6 @@ FEM-Eigen 3D 有两个独立入口，读**不同**的荷载段：
 """
 from __future__ import annotations
 
-import math
 import os
 import subprocess
 import sys
@@ -44,7 +43,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "cases"))
 
 from env_config import ENV  # noqa: E402  跨机路径解析
-from model_spec_3d import ModelSpec3D, NodalLoad3D, Stage3D  # noqa: E402
+from model_spec_3d import NodalLoad3D, Stage3D  # noqa: E402
 from truss_3d import build_truss_3d  # noqa: E402
 
 FEM_EIGEN = Path(ENV.fem_eigen_dir)

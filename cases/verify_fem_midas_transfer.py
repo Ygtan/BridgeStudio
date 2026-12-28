@@ -24,9 +24,8 @@ sys.path.insert(0, str(ROOT))
 
 from fem_midas_transfer import (  # noqa: E402
     CableLength, NonLenConvention, detect_convention,
-    eps0_to_l0, eps0_to_nonlen, fem_to_midas_db,
+    eps0_to_l0, fem_to_midas_db,
     l0_to_eps0, l0_to_nonlen, midas_db_to_fem, nonlen_to_l0,
-    nonlen_to_eps0,
 )
 
 WIZARD_DB = ROOT / "out" / "susp_gui_fem" / "wizard_api"

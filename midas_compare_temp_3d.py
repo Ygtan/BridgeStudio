@@ -24,7 +24,6 @@ import argparse
 import json
 import math
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -52,7 +51,7 @@ L = 10.0
 ATOL = 1e-8
 RTOL = 1e-6
 CASE = "TEMP_3D"
-MSYS_BIN = r"C:\msys64\mingw64\bin"
+MSYS_BIN = os.environ.get("MSYS_BIN", r"C:\msys64\mingw64\bin")
 
 
 def fixed_boundaries() -> list[Boundary3D]:

@@ -23,8 +23,6 @@ setup_console()
 
 import inspect
 import math
-import re
-import subprocess
 import sys
 from pathlib import Path
 

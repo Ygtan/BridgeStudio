@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from cable_stayed_3d import build_cable_stayed_3d  # noqa: E402
 from grillage_3d import build_box_grillage_3d  # noqa: E402
-from result_3d import Check, Metric, SolveResult  # noqa: E402
+from result_3d import Check, SolveResult  # noqa: E402
 from solver_3d import solve  # noqa: E402
 
 import report_3d as R  # noqa: E402

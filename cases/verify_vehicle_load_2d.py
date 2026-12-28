@@ -20,7 +20,6 @@ sys.path.insert(0, str(ROOT))
 from pydantic import ValidationError
 
 import vehicle_load_2d as vl
-from bridge_spec import BridgeSpec
 from solve_2d import Solve2DResult
 
 CHECKS: list[tuple[str, bool, str]] = []

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import json
-import math
 import sys
 import tempfile
 from pathlib import Path
@@ -335,7 +334,7 @@ def offline_checks() -> None:
         got3 = sorted((x.node, x.dof, round(x.value, 9)) for x in imp3.model.loads)
         check("3D Midas 单工况导出与回读荷载一致且不污染原模型",
               info3["load_case"] == "ESL3D_001_MAX" and imp3.ok and not imp3.errors
-              and f"ESL3D_001_MAX, D, BridgeStudio 导出的荷载工况" in txt3
+              and "ESL3D_001_MAX, D, BridgeStudio 导出的荷载工况" in txt3
               and "*CONLOAD" in txt3 and "*SELFWEIGHT" not in txt3
               and got3 == [(23, 3, 50000.0), (24, 3, 50000.0),
                            (33, 3, 50000.0), (34, 3, 50000.0)]

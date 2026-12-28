@@ -30,11 +30,10 @@ ModelSpec3D 的扩展字段，见 ``model_spec_3d.py``）。
 """
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from model_spec_3d import ModelSpec3D
-from ansys_bridge_3d import spec3d_to_apdl, parse_fem_report_3d, parse_ansys_csv_3d
+from ansys_bridge_3d import spec3d_to_apdl
 
 #: 单元级无应力曲率字段名（与 FEM-Eigen fem_3d.hpp::Element3D 同名）
 K0_FIELDS = ("k0y", "k0z")

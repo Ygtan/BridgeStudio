@@ -556,7 +556,6 @@ def online() -> None:
           not raw.get("stage_prestress_loss"), str(raw.get("stage_prestress_loss")))
 
     import solver_3d
-    from result_3d import SolveResult
     m = _beam_model()
     res = solver_3d.solve(m, out_dir="out/verify_prestress", kind="grillage3d")
     check("SolveResult.stage_prestress 承接",

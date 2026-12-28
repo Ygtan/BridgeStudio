@@ -31,7 +31,7 @@ setup_console()
 
 import export_formats as EF  # noqa: E402
 import mct_io  # noqa: E402
-from model_spec_3d import ElementTemp3D, validate_model_3d  # noqa: E402
+from model_spec_3d import ElementTemp3D  # noqa: E402
 
 CHECKS: list[tuple[str, bool, str]] = []
 E, A, IY, J, ALPHA, H = 2.0e11, 0.01, 1.0e-4, 2.0e-4, 1.2e-5, 1.0

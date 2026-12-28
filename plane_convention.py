@@ -63,10 +63,10 @@ Midas Civil       XZ          Z       −Z                      ——
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Sequence
+from typing import Iterable, Sequence
 
 from model_spec_3d import (
-    Boundary3D, ElemLoad3D, ModelSpec3D, NodalLoad3D, Node3D, Stage3D,
+    Boundary3D, ElemLoad3D, ModelSpec3D, NodalLoad3D,
 )
 
 __all__ = ["PLANE_XY", "PLANE_XZ", "detect_plane", "rotate_to_plane",

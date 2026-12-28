@@ -35,7 +35,6 @@ import argparse
 import csv
 import hashlib
 import json
-import re
 import subprocess
 import sys
 from datetime import datetime

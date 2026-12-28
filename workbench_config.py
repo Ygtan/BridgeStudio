@@ -49,7 +49,6 @@ import copy
 import inspect
 import json
 import math
-from pathlib import Path
 from typing import Any
 
 SCHEMA = "bridgestudio.workbench.v1"

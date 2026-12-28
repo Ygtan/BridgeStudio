@@ -19,6 +19,7 @@ import html
 import io
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import matplotlib
 matplotlib.use("Agg")

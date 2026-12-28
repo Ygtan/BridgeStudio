@@ -366,7 +366,7 @@ def build_composite_stage_model(
         model = copy.deepcopy(base_model)
 
     from model_spec_3d import (  # 局部导入，保持本模块可独立解析
-        Element3D, ElemTypeDef3D, Material3D, ModelSpec3D, RealConst3D, Stage3D,
+        ElemTypeDef3D, Material3D, ModelSpec3D, RealConst3D, Stage3D,
     )
     if not isinstance(model, ModelSpec3D):
         raise TypeError("base_model 必须是 ModelSpec3D")

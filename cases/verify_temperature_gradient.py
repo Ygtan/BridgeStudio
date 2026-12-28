@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import json
-import math
 import sys
 import tempfile
 from pathlib import Path
@@ -111,7 +110,7 @@ def group_width_profile() -> None:
 
 def group_2d() -> None:
     print("\n[3] 2D BridgeSpec 导出 / 阶段 / 零污染")
-    from bridge_spec import (BoundaryDef, Stage2D, TempProfileDef,
+    from bridge_spec import (TempProfileDef,
                              build_beam_bridge)
     default_tp = TempProfileDef(elements="AUTO", T1=14, T2=5.5)
     check("2D TempProfileDef 默认 A=0.10 且 AUTO 规范为 ALL",

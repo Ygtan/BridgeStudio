@@ -243,7 +243,7 @@ def main() -> tuple[int, str]:
     check("倒拆末项（初始）索力 = 0（无应力）",
           abs(Ts[-1][1]) <= 1e-6, f"T={Ts[-1][1]:.3e} N")
 
-    lines += [f"[模型 B] 单索 10 m，L0=9.9 m，两阶段",
+    lines += ["[模型 B] 单索 10 m，L0=9.9 m，两阶段",
               f"  L0 逐阶段 {[f'{s}:{v:.6f}' for s, v in l0s]}",
               f"  索力 {[f'{s}:{v:.3e}' for s, v in Ts]}", ""]
 

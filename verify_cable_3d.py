@@ -38,7 +38,6 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from cable_stayed_3d import build_cable_stayed_3d, cable_break_load
 from fem_eigen_cable import cable_solver_available, solve_cable_bridge
-from model_spec_3d import CableBridge3D
 from result_3d import deck_node_ids
 
 RESULTS: list[tuple[bool, str, str]] = []

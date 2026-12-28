@@ -214,7 +214,7 @@ def main() -> int:
     got_m = rc.final_beam.get((mid - 1, "j"), {}).get("My", 0.0)
     dv = abs(got_v - want_v) / abs(want_v)
     dm = abs(got_m - want_m) / want_m
-    print(f"\n[5] 10m 混凝土梁徐变到 10000 天")
+    print("\n[5] 10m 混凝土梁徐变到 10000 天")
     print(f"    v {got_v*1000:.4f} mm（弹性 {v0*1000:.4f} × (1+0.8×{phi:.3f})）"
           f"误差 {dv*100:.2f}%")
     print(f"    M {got_m/1e3:.2f} kN·m（加载时 {want_m/1e3:.2f}）误差 {dm*100:.3f}%")

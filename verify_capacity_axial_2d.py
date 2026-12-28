@@ -43,7 +43,6 @@ from __future__ import annotations
 
 import hashlib
 import inspect
-import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -64,7 +63,7 @@ import section_strength as SS
 from export_html import write_2d_html
 from model_doc import ModelDoc
 from solve_2d import Solve2DResult, _fem_eigen_dir, solve_2d
-from verify_capacity_2d import FINAL, REBAR, _res, _spec
+from verify_capacity_2d import REBAR, _res, _spec
 from verify_stage_tension_3d import DEFAULT_DAT_SHA
 
 FE = _fem_eigen_dir() or Path("D:/AI-work/FEM-Eigen")

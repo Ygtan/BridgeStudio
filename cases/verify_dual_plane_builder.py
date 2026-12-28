@@ -85,9 +85,9 @@ from arch_3d import build_arch_3d                               # noqa: E402
 from dual_plane_3d import mirror_to_dual_plane                  # noqa: E402
 from env_config import ENV                                      # noqa: E402
 from fem_eigen_stage_nl import solve_stages_nonlinear           # noqa: E402
-from model_spec_3d import Boundary3D, NodalLoad3D, Stage3D      # noqa: E402
+from model_spec_3d import NodalLoad3D      # noqa: E402
 from unstressed_inverse_3d import (                             # noqa: E402
-    GroupVariable, Target, plane_groups, solve_inverse, trace_text,
+    Target, plane_groups, solve_inverse, trace_text,
 )
 from verify_stage_tension_3d import DEFAULT_DAT_SHA             # noqa: E402
 

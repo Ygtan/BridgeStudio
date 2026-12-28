@@ -95,9 +95,7 @@ from __future__ import annotations
 
 import re
 import os
-import shutil
 import subprocess
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -124,7 +122,6 @@ import prestress_stage_state
 import strength_2d
 import psc_closed_loop
 import crack_width_3362
-import fatigue_d60
 import psc_secondary_2d
 from stage_lifecycle import (final_status_text, lifecycle_report_table,
                              lifecycle_summary)

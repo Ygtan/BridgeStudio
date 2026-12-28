@@ -24,7 +24,7 @@ setup_console()
 
 import action_combination_report as ACR  # noqa: E402
 import action_combinations_3d as AC  # noqa: E402
-from load_combination import EffectState, verify_controlling_state  # noqa: E402
+from load_combination import verify_controlling_state  # noqa: E402
 from grillage_3d import build_box_grillage_3d  # noqa: E402
 from model_spec_3d import NodalLoad3D  # noqa: E402
 

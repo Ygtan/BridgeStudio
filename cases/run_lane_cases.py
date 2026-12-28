@@ -29,7 +29,6 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 
-from env_config import ENV  # noqa: E402
 from nl_parser import parse_full  # noqa: E402
 from nl_to_bridge import model_spec_to_bridge  # noqa: E402
 from solve_2d import solve_2d  # noqa: E402

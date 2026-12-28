@@ -18,7 +18,6 @@ for p in (ROOT, HERE):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import midas_compare_cable_closure as mcc  # noqa: E402
 from cable_stage_audit import build_stage_audit  # noqa: E402
 from model_spec_3d import Stage3D  # noqa: E402
 from solver_3d import solvers  # noqa: E402

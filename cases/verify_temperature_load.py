@@ -20,8 +20,7 @@ ROOT = HERE.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from bridge_spec import (BridgeSpec, BoundaryDef, ElemDef, ElemLoadDef,  # noqa: E402
-                         ElemTypeDef, ElementTempDef, MaterialDef, NodeDef)
+from bridge_spec import (BridgeSpec, BoundaryDef, ElemDef, ElemTypeDef, ElementTempDef, MaterialDef, NodeDef)
 from model_spec import ElementTemperatureDef, ModelSpec, Section  # noqa: E402
 from nl_to_bridge import model_spec_to_bridge  # noqa: E402
 

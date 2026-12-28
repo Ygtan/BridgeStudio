@@ -14,7 +14,7 @@ setup_console()
 from bridge_spec import Prestress2D, PrestressLoss2D, build_beam_bridge
 from solve_2d import solve_2d
 import solve_2d as S2
-from tendon_profile import (TENDON_PROFILE_SCHEMA, TendonPoint, TendonProfile,
+from tendon_profile import (TendonPoint, TendonProfile,
                             TendonSegment, TendonGeometry,
                             apply_geometry_to_loss, apply_to_tendon,
                             geometry_table_2d, points_csv, preview_figure)

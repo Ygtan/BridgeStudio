@@ -62,7 +62,7 @@ from model_spec_3d import (                                       # noqa: E402
 )
 from fem_eigen_stage_nl import solve_stages_nonlinear             # noqa: E402
 from unstressed_inverse_3d import (                               # noqa: E402
-    GroupVariable, Target, Variable, mirror_groups, plane_groups,
+    Target, Variable, mirror_groups, plane_groups,
     solve_inverse, trace_text,
 )
 

@@ -121,7 +121,7 @@ def main():
         if a >= 0.2: return 5.0
         return 3.0 + (a - 0.05) / 0.15 * 2.0
     rule_err = [abs(rm_of(row[1]) - row[2]) for row in ux]
-    print(f"\n【变速比规则一致性】用 ANSYS ux1 序列按相同分段规则复算 rm:")
+    print("\n【变速比规则一致性】用 ANSYS ux1 序列按相同分段规则复算 rm:")
     print(f"  max|Δrm|={max(rule_err):.3e}（规则与 ANSYS 逐位一致）")
 
     # 早期（前12步）吻合度

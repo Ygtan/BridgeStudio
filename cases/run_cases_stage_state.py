@@ -39,7 +39,7 @@ os.environ["PATH"] = ENV.env()["PATH"]
 
 from ansys_stage_stability import (  # noqa: E402
     CASE_ID, CASE_NAME, STAGE_ID, STAGE_ACTIVE, STAGE_LOADS, PINC,
-    INC_NODES, CTRL_NODE, CTRL_DOF, CTRLTARGET, NODES, ELEMENTS,
+    CTRLTARGET, NODES, ELEMENTS,
     ANSYS_CASES, E_MODULUS, AREA, FIXED_X, FIXED_Z,
     fem_dat, ansys_inp, config_json, stage_constant_loads,
     stage_active_elements, parse_fem_stability, read_curve_csv,

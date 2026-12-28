@@ -34,13 +34,11 @@ FEM-Eigen 3D side (fem_3d.hpp, E-stage):
 from __future__ import annotations
 
 import math
-from pathlib import Path
 
 from model_spec_3d import (ElemLoad3D, ModelSpec3D, SelfWeight3D,
                            validate_model_3d)
-from ansys_bridge_3d import (DOF3_NAME, FORCE_KEYS, _dofs, _fmt, _num,
-                             build_box_beam_3d, parse_ansys_csv_3d,
-                             parse_fem_report_3d, spec3d_to_apdl)
+from ansys_bridge_3d import (FORCE_KEYS, _dofs, _num,
+                             build_box_beam_3d, spec3d_to_apdl)
 
 
 # --------------------------------------------------------------------------

@@ -38,7 +38,6 @@
 
 from __future__ import annotations
 
-import math
 
 from model_spec_3d import (
     Boundary3D,

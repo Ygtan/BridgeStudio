@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import math
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -135,7 +134,7 @@ def group_buckling() -> None:
         ratio = c["load_ratio"] / c["lambda1"]
         check(f"λ₁ 联动 ratio={target:.2f} 精确", near(ratio, target, 1e-12),
               f"{ratio:.12f}")
-        check(f"λ₁ 联动 amp 与闭式一致",
+        check("λ₁ 联动 amp 与闭式一致",
               near(c["amp"], g.pdelta_amplification(target)["amp"], 1e-12))
         rows.append({"load_ratio": c["load_ratio"], "ratio": ratio,
                      "amp": c["amp"], "P_kN": c["P_kN"]})

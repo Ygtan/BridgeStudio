@@ -72,7 +72,6 @@ def _decompose_check(sec: dict[str, Any], vals: dict[str, dict[str, float]],
     * 内腔差 < 0：倒角使真实内腔小于 P1 的净宽矩形，反而增加净面积。
     两项均由几何直接算出，恒等式残差应为机器精度。
     """
-    from dxf_section import ring_signed_area
     p = sec["PARAMS_EQ"]
     dxf_outer = sec["AREA_OUTER"]
     dxf_holes = dxf_outer - sec["A"]

@@ -33,7 +33,6 @@ from model_spec_3d import (
     Material3D,
     ModelSpec3D,
     Node3D,
-    RealConst3D,
 )
 
 PI = 3.14159265358979323846

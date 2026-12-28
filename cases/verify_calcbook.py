@@ -16,14 +16,12 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import html
 import json
-import sys
 from pathlib import Path
 
 from merge_calcbook import (
-    HERE, GOLDEN, TIER_MAP, TIER_INFO, case_tier, load_rows, parse_report, sha256_file,
+    HERE, TIER_MAP, TIER_INFO, case_tier, load_rows, parse_report, sha256_file,
 )
 
 
