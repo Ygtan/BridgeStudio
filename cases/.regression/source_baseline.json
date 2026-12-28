@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-28 21:55:51",
+  "created_at": "2026-12-28 22:07:20",
   "fem_head": "20d8c60",
-  "studio_head": "ec1b680",
+  "studio_head": "4a206e8",
   "n_files": 579,
-  "aggregate": "29b860a2b66130e7660a80a9e0b52d97aaa80b0681bfc7c5c107f7d76fa87b16",
+  "aggregate": "e20175d2a4db6523e4ee8050ad6d0fe70e63e8223106da7fe293d0e736d89606",
   "files": {
     "fem_kernel/buckling_output_3d.hpp": "d70fdddf96c97fffb1a71f0292ac99a02a1761099e8e7b4b03f581c7a1379e76",
     "fem_kernel/cable_length_output_2d.hpp": "a3528e3c40e5dfade33c003c079805def3ca71501fee1eb3323bcd5687cc58a2",
@@ -348,7 +348,7 @@
     "studio_py/verify_curvature_cr_ansys.py": "5e34c81667838a345e3cf5925e0b10a9a4ae2d2b8d21f793dcbe75e6a1feafce",
     "studio_py/verify_curvature_from_profile.py": "46f104ec607291c1ed1a0eb5d0a91218a869af5191e2cc2cdeb57345acf4aa25",
     "studio_py/verify_curvature_fullbridge.py": "e47371e3b22dd5f05f64239ff8c7f08d3ba0ab0cd60b2e1a7052591057bc8d59",
-    "studio_py/verify_dual_plane_3d.py": "e995b9c2952b1d08d547a6d1515daba295e4beb62bd757a6a3d1aa1dab876a03",
+    "studio_py/verify_dual_plane_3d.py": "bd17b97a9f0e57eafe0925a2a3ec4da26392a1e2ebf52ec912bd99617479f096",
     "studio_py/verify_dxf_section.py": "b3280f6f82aabf78b4aa9558d2893c88abc6082ae016724a7ec49dec68dd9266",
     "studio_py/verify_envelope_3d.py": "77d8a0ae4db16a3ea325e7a324d83a82b0184b76c555ee30939a49f92bf0838a",
     "studio_py/verify_export_formats.py": "0d3cdf739f9a6b28da1688a870b59f4964b46ade399167564a04ac3cdcb0d8de",

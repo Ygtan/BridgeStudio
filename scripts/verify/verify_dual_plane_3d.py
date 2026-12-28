@@ -124,11 +124,25 @@ def stage_geometry() -> None:
 
         single = _doc("三维空间斜拉桥。" + SINGLE_CS) if tag == "斜拉" else None
         if single is not None:
-            check("[斜拉] 节点/单元数量 = 双倍 + 横梁",
+            # 塔柱横梁（tower_strut_count 默认 3 道/塔，见 model_doc._tower_strut_count_of）
+            # 是双索面默认设计行为，不计入「双倍 + 横梁」口径。
+            struts = list(info.get("tower_strut_ids") or [])
+            check("[斜拉] 节点/单元数量 = 双倍 + 横梁 + 塔柱横梁",
                   len(m.nodes) == 2 * len(single.model.nodes)
-                  and len(m.elements) == 2 * len(single.model.elements) + len(cross),
+                  and len(m.elements) == 2 * len(single.model.elements)
+                  + len(cross) + len(struts)
+                  and len(struts) == 6,  # 双塔 × 默认 3 道
                   f"{len(m.nodes)}/{len(m.elements)} vs "
-                  f"{len(single.model.nodes)}/{len(single.model.elements)}+{len(cross)}")
+                  f"{len(single.model.nodes)}/{len(single.model.elements)}"
+                  f"+{len(cross)}+{len(struts)}")
+            # 塔柱横梁逐根连接两肢塔柱（同 x/z、跨 y）
+            nd2 = {n.id: n for n in m.nodes}
+            check("[斜拉] 塔柱横梁连接两肢塔柱",
+                  bool(struts) and all(
+                      abs(nd2[e.n1].x - nd2[e.n2].x) < 1e-6
+                      and abs(nd2[e.n1].z - nd2[e.n2].z) < 1e-6
+                      and abs(nd2[e.n1].y + nd2[e.n2].y) < 1e-6
+                      for e in m.elements if e.id in set(struts)))
             check("[斜拉] 索单元数量翻倍、荷载总量守恒",
                   _n_cable(m) == 2 * _n_cable(single.model)
                   and abs(_node_load_sum(m) - _node_load_sum(single.model))
@@ -170,6 +184,11 @@ def stage_report() -> None:
     check("_cover_facts 输出双索面说明",
           "双索面" in facts.get("索面", ""), facts.get("索面", ""))
     src = Path("report_docx.py").read_text(encoding="utf-8")
+    if src.startswith('"""兼容 shim：'):
+        # B3c-3：根目录 shim → bridgestudio/report/ 实现文件
+        _t = src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        if Path(_t).is_file():
+            src = Path(_t).read_text(encoding="utf-8")
     check("Word 报告两处 collect 均登记 cable_planes",
           src.count('"cable_planes": cable_plane_count(model)') >= 2)
     check("Word 封面按索面分支", 'data.get("cable_planes")' in src)
