@@ -48,4 +48,4 @@ def test_guard_archive_check():
 
 def test_guard_capability_matrix():
     """能力边界矩阵逐格守卫（477 项）。"""
-    _run_guard(["verify_capability_matrix.py"])
+    _run_guard(["scripts/verify/verify_capability_matrix.py"])

@@ -91,49 +91,49 @@ jobs:
 
       - name: 5b/9 B5 曲率口径守卫（纯离线，含四出口真渲染）
         run: |
-          python verify_curvature_3d.py
-          python verify_curvature_ansys.py
-          python verify_curvature_cr_ansys.py
+          python scripts/verify/verify_curvature_3d.py
+          python scripts/verify/verify_curvature_ansys.py
+          python scripts/verify/verify_curvature_cr_ansys.py
 
       - name: 5c/9 σl2(x) 沿程分布守卫（纯离线，真 benchmark + 负例）
         run: |
-          python verify_prestress_loss_profile_2d.py
-          python verify_prestress_loss_profile_3d.py
+          python scripts/verify/verify_prestress_loss_profile_2d.py
+          python scripts/verify/verify_prestress_loss_profile_3d.py
 
       - name: 5d/9 协作体系分担比例守卫（纯离线，独立闭式锚点 + 负例）
         run: |
-          python verify_combo_cooperative.py
-          python verify_coop_completion_3d.py
+          python scripts/verify/verify_combo_cooperative.py
+          python scripts/verify/verify_coop_completion_3d.py
 
       - name: 5e/9 箱梁截面特性守卫（纯离线，闭式解 + 独立 Cramer + 负例）
-        run: python verify_box_section_3d.py
+        run: python scripts/verify/verify_box_section_3d.py
 
       - name: 5f/9 箱梁截面交互图守卫（Node 交叉执行 JS↔Python + 自包含 + 负例）
-        run: python verify_section_diagram.py
+        run: python scripts/verify/verify_section_diagram.py
 
       - name: 5g/9 梯形腹板 + 剪力滞守卫（条带积分对拍 + JTG 手算锚点 + 负例）
-        run: python verify_box_section_advanced.py
+        run: python scripts/verify/verify_box_section_advanced.py
 
       - name: 5h/9 DXF 断面读入 + CAD 对拍守卫（三角扇独立对拍 + 形心/梁轴偏移 + 负例）
-        run: python verify_dxf_section.py
+        run: python scripts/verify/verify_dxf_section.py
 
       - name: 5i/9 真实箱梁截面+钢筋派生守卫（悬挑斜腹板 + 三角扇/闭式对拍 + 验算链贯通 + Node↔Python）
-        run: python verify_box_section_girder.py
+        run: python scripts/verify/verify_box_section_girder.py
 
       - name: 5j/9 B2a 制造线形反算 κ0 守卫（抛物线闭式锚点 + 负例 + 深拷贝零污染）
-        run: python verify_curvature_from_profile.py
+        run: python scripts/verify/verify_curvature_from_profile.py
 
       - name: 5k/9 B2b 全桥阶梯 κ0 对拍归档守卫（只读归档 + 口径边界）
-        run: python verify_curvature_fullbridge.py
+        run: python scripts/verify/verify_curvature_fullbridge.py
 
       - name: 5l/9 B1-B 内核级协作找形归档守卫（只读归档 + 逐值对拍 CB3D28）
-        run: python verify_combo_kernel_find.py
+        run: python scripts/verify/verify_combo_kernel_find.py
 
       - name: 5m/9 B3 3D Timoshenko 归档守卫（闭式 + BEAM188 真对拍）
-        run: python verify_timoshenko_3d.py
+        run: python scripts/verify/verify_timoshenko_3d.py
 
       - name: 5n/9 B2c dφ-κ0 龄期耦合归档守卫（两步闭式 + 默认口径边界）
-        run: python verify_creep_kappa_3d.py
+        run: python scripts/verify/verify_creep_kappa_3d.py
 
       - name: 5o/9 离散机构前处理守卫（数据模型/解析/回读纯离线，端到端探针 SKIP）
         run: |
@@ -157,10 +157,10 @@ jobs:
 
       - name: 5t/9 预应力专项守卫（损失/沿程/阶段张拉/阶段明细工作台，纯离线）
         run: |
-          python verify_prestress_loss_2d.py
-          python verify_stage_prestress.py
-          python verify_stage_tension_2d.py
-          python verify_stage_tension_3d.py
+          python scripts/verify/verify_prestress_loss_2d.py
+          python scripts/verify/verify_stage_prestress.py
+          python scripts/verify/verify_stage_tension_2d.py
+          python scripts/verify/verify_stage_tension_3d.py
 
       - name: 6/9 统一自然语言入口守卫（CB01~CB05 逐位复现冻结归档）
         run: |
@@ -453,7 +453,7 @@ jobs:
         run: python cases/verify_optin_reachability.py
 
       - name: 8az/9 可信发布守卫（失败隔离 / 活载轴力 / TLS / Word 路径）
-        run: python verify_reliability_hardening.py
+        run: python scripts/verify/verify_reliability_hardening.py
 
       - name: 3D CLI 异常处理守卫（main try/catch / 失败清单 / 真实 exe 快速失败）
         run: python cases/verify_3d_cli_errors.py
@@ -513,18 +513,18 @@ jobs:
         run: python cases/verify_graphical_modeling.py
 
       - name: 阶段 1 契约守卫（工程模式 v2 / 结果模式 / 运行清单回验）
-        run: python verify_phase1_contracts.py
+        run: python scripts/verify/verify_phase1_contracts.py
 
       - name: 阶段 2 完整状态组合引擎守卫（多作用/并发状态 ID/闭式对拍）
         run: |
-          python verify_load_combination.py
-          python verify_live_state_concurrent.py
+          python scripts/verify/verify_load_combination.py
+          python scripts/verify/verify_live_state_concurrent.py
 
       - name: 阶段 2 预应力 TENDON 协同主链守卫（有内核真跑，无内核离线负例）
-        run: python verify_psc_tendon_2d.py
+        run: python scripts/verify/verify_psc_tendon_2d.py
 
       - name: 阶段 2 预应力束控制点线形、几何损失与 2D 审计表守卫（LINE/PARABOLA/旧 E1E2F 兼容 + 转角/弧长联动）
-        run: python verify_tendon_profile.py
+        run: python scripts/verify/verify_tendon_profile.py
 
       - name: 9/9 合流确定性复核（重生成后 git 工作区应无差异）
         run: |

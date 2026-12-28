@@ -332,7 +332,7 @@ def main() -> int:
     cfg = LLMConfig.from_env()
     if cfg is None:
         print("未配置 DEEPSEEK_API_KEY / LLM_API_KEY。")
-        print("离线验证请用：python verify_bridge_llm.py")
+        print("离线验证请用：python scripts/verify/verify_bridge_llm.py")
         return 1
 
     if args.probe:

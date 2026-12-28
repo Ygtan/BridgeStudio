@@ -97,7 +97,8 @@ def parse_and_status_guards() -> None:
     check("info 且 ok=False 的 status 是 info 而非 pass",
           info_not_done.status == "info" and info_not_done.passed is True)
     for name in ("run_nl.py", "verify_app.py", "solver_3d.py"):
-        src = (ROOT / name).read_text(encoding="utf-8")
+        pth = (ROOT / "scripts" / "verify" / name) if name.startswith("verify_") else (ROOT / name)
+        src = pth.read_text(encoding="utf-8")
         check(f"{name} 不再用 not c.passed 计失败", "not c.passed" not in src)
     check("run_nl.py 按 status 分档且排除 info",
           'c.status == "fail"' in (ROOT / "run_nl.py").read_text(encoding="utf-8")

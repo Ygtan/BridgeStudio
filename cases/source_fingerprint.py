@@ -90,6 +90,13 @@ def collect() -> dict[str, str]:
         if p.is_file():
             out["studio_py/" + p.name] = _sha256(p)
 
+    # scripts/verify/ 下的守卫脚本（2026-12-28 自根目录迁入，键名保持不变）
+    sv = ROOT / "scripts" / "verify"
+    if sv.is_dir():
+        for p in sorted(sv.glob("*.py")):
+            if p.is_file():
+                out["studio_py/" + p.name] = _sha256(p)
+
     for pat in SOURCE_GROUPS["cases_driver"]:
         for p in sorted(HERE.glob(pat)):
             if p.is_file():

@@ -598,6 +598,7 @@ def fam_f() -> None:
     from combo_3d import build_combo_3d
 
     sys.path.insert(0, str(HERE))
+    sys.path.insert(0, str(ROOT / "scripts" / "verify"))  # verify_* 已迁入 scripts/verify（2026-12-28）
     from run_cases_combo import CASE_SPECS  # noqa: E402
 
     m25, _ = build_combo_3d(**CASE_SPECS["CB3D25"]["cfg"])

@@ -1170,7 +1170,7 @@ figures、没有振型 / 参与质量 / 承载力 Mu、Vu / 结构云图，默�
 
 因此：
 
-- 用 `python verify_x.py | tee log.txt` 或 `> log.txt` 都是安全的；
+- 用 `python scripts/verify/verify_x.py | tee log.txt` 或 `> log.txt` 都是安全的；
 - 若在 cmd.exe 里直接看，建议先 `chcp 65001`（或改用 Windows Terminal）；
 - **不要**在脚本里删掉那两行 setup——删了就又回到"偶尔崩在 emoji 上"。
 

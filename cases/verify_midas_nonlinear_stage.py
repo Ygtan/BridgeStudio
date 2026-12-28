@@ -10,7 +10,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-for p in (ROOT, HERE):
+for p in (ROOT, HERE, ROOT / "scripts" / "verify"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 

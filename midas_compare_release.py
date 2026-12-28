@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent
 CASES = ROOT / "cases"
 if str(CASES) not in sys.path:
     sys.path.insert(0, str(CASES))
+    sys.path.insert(0, str(ROOT / "scripts" / "verify"))  # verify_* 已迁入
 
 from ansys_bridge import parse_fem_result  # noqa: E402
 from midas_batch_compare import MidasAPI, _table_rows  # noqa: E402

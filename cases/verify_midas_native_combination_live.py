@@ -27,6 +27,7 @@ from typing import Any
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts" / "verify"))  # verify_* 已迁入 scripts/verify（2026-12-28）
 sys.path.insert(0, str(ROOT / "cases"))
 
 import midas_native_combination as mnc  # noqa: E402
