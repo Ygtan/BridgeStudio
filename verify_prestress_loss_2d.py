@@ -125,7 +125,7 @@ def loss_text(n: int = 1, basis: str = "2d_global", rows: list[str] | None = Non
 
 def fe_sources() -> None:
     print("\n[1] FE 源码契约：段格式、数值路径零改动、默认基线不刷新")
-    hpp = read(FE / "prestress_loss_output_2d.hpp")
+    hpp = read(FE / "include" / "fem" / "prestress_loss_output_2d.hpp")
     check("FE 新增 prestress_loss_output_2d.hpp", bool(hpp))
     check("段名 [PRESTRESSLOSS2D]", "[PRESTRESSLOSS2D]" in hpp)
     check("BASIS=2d_global", "BASIS=2d_global" in hpp)
@@ -159,7 +159,7 @@ def fe_sources() -> None:
           "不调用规范拟合函数兜底" in hpp and "C_SKIP=1" in hpp
           and "C2D=1" in hpp)
 
-    cpp = read(FE / "fem_2d.cpp")
+    cpp = read(FE / "src" / "fem_2d.cpp")
     check("数值路径零改动：loss 行仍走 effectivePrestressRatio",
           "loss = effectivePrestressRatio(lit->second);" in cpp)
     check("明细只取同源 computePrestressLosses",
@@ -168,11 +168,11 @@ def fe_sources() -> None:
     check("processPrestress 每次重建明细，不累加",
           "m.prestressLossDetails.clear();" in cpp)
 
-    hdr = read(FE / "fem_2d.hpp")
+    hdr = read(FE / "include" / "fem" / "fem_2d.hpp")
     check("Model2D 有 prestressLossDetails 容器", "prestressLossDetails" in hdr)
     check("fem_2d.hpp 显式 include tuple", "#include <tuple>" in hdr)
 
-    exe_src = read(FE / "example_mixed.cpp")
+    exe_src = read(FE / "examples" / "example_mixed.cpp")
     check("CLI 有 --loss-detail", '"--loss-detail"' in exe_src)
     check("CLI 有 --loss-detail-only", '"--loss-detail-only"' in exe_src)
     check("写出 <stem>.loss.txt", '".loss.txt"' in exe_src)
@@ -528,9 +528,9 @@ def stage_loss_contract() -> None:
     from bridge_spec import StagePrestressDef
 
     # --- FE 源码契约 ---
-    hpp = read(FE / "prestress_loss_output_2d.hpp")
-    cpp = read(FE / "fem_2d.cpp")
-    fhpp = read(FE / "fem_2d.hpp")
+    hpp = read(FE / "include" / "fem" / "prestress_loss_output_2d.hpp")
+    cpp = read(FE / "src" / "fem_2d.cpp")
+    fhpp = read(FE / "include" / "fem" / "fem_2d.hpp")
     check("FE 阶段格式函数独立于全局段",
           hpp.count("formatStagePrestressLossSection2D") == 1
           and hpp.count("formatPrestressLossSection2D") == 1)
@@ -744,10 +744,10 @@ def force_contract() -> None:
     from bridge_spec import StagePrestressDef  # noqa: F401
 
     # --- FE 源码契约 ---
-    hpp = read(FE / "prestress_loss_output_2d.hpp")
-    cpp = read(FE / "fem_2d.cpp")
-    fhpp = read(FE / "fem_2d.hpp")
-    stage_cpp = read(FE / "example_stage.cpp")
+    hpp = read(FE / "include" / "fem" / "prestress_loss_output_2d.hpp")
+    cpp = read(FE / "src" / "fem_2d.cpp")
+    fhpp = read(FE / "include" / "fem" / "fem_2d.hpp")
+    stage_cpp = read(FE / "examples" / "example_stage.cpp")
     check("FE 有效预加力段函数与段名独立",
           hpp.count("formatStagePrestressForceSection2D") == 1
           and "[PRESTRESSFORCE2D]" in hpp)

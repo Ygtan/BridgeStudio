@@ -129,8 +129,8 @@ check("FEM creep_kappa_probe 已编译", "fem_add_executable(creep_kappa_probe" 
 check("FEM 第 48 项 CTest 已注册", "creep_kappa_3d_benchmark" in cml)
 check("完成稳定性守卫同步 48 个 CTest",
       "48 个 CTest" in read(ROOT / "verify_completion_stability_3d.py"))
-hpp = read(FE / "fem_3d.hpp")
-nl = read(FE / "fem_3d_nl.hpp")
+hpp = read(FE / "include" / "fem" / "fem_3d.hpp")
+nl = read(FE / "include" / "fem" / "fem_3d_nl.hpp")
 check("内核解析 K0COUPLE/K0T", "K0COUPLE=" in hpp and "K0T=" in hpp)
 check("唯一 Eeff 入口", "effectiveModulus3D(m, e)" in hpp)
 check("共转链 κ0 固端矩同源", "double m0z = ed.Eeff * ed.Iz * ed.k0z" in nl)

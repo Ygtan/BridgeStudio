@@ -478,7 +478,7 @@ def zero_pollution() -> None:
     check("solve_2d 自检不带 capacity 开关",
           "res = solve_2d(spec)" in src_solve)
 
-    fe_src = read(FE / "example_mixed.cpp")
+    fe_src = read(FE / "examples" / "example_mixed.cpp")
     check("FE example_mixed.cpp 没有新增 --capacity 开关",
           "--capacity" not in fe_src)
     check("FE 侧没有 capacity_2d / RebarSpec2D 引用",

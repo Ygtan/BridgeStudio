@@ -20,7 +20,7 @@ BridgeStudio 只解析、不重算、不补零、不另求一组最优索力。
 - D parse_opt_txt() 正例（真实合法段全文）+ 负例段仍解析为 ok；
 - E 解析负例 27 类（status != ok / tables() == {} / 状态名精确）+ 不串段；
 - F BS 接线契约（bridge_spec / solve_2d / model_doc / app / export_html /
-  report_2d）+ 默认 HTML 逐字节 + 12 格 DEFAULT_DAT_SHA；
+  report_2d）+ 默认 HTML 逐字节 + 13 格 DEFAULT_DAT_SHA；
 - G 四出口同源（Report.tables / CSV / opt_tables()）；
 - H 两仓文档口径对拍（第十四次当前陈述 / 历史条目仍在 / 统计数字未提前改）。
 
@@ -167,10 +167,10 @@ ARTIFACTS = (
 
 def fe_sources() -> None:
     print("\n[A] FE 源码契约（读文本，不重算）")
-    hpp = read(FE / "fem_2d.hpp")
-    cpp = read(FE / "fem_2d.cpp")
-    out_h = read(FE / "cable_opt_output_2d.hpp")
-    mixed = read(FE / "example_mixed.cpp")
+    hpp = read(FE / "include" / "fem" / "fem_2d.hpp")
+    cpp = read(FE / "src" / "fem_2d.cpp")
+    out_h = read(FE / "include" / "fem" / "cable_opt_output_2d.hpp")
+    mixed = read(FE / "examples" / "example_mixed.cpp")
     cmp_py = read(FE / "tests" / "regression" / "compare_regression.py")
     dpos = read(FE / "verify_opt_2d.dat")
     dneg = read(FE / "verify_opt_2d_negative.dat")
@@ -627,7 +627,7 @@ def parser_negative() -> None:
 # ---------------------------------------------------------------- [F] BS 接线
 
 def wiring() -> None:
-    print("\n[F] BS 接线契约 + 默认零污染 + 12 格 DEFAULT_DAT_SHA")
+    print("\n[F] BS 接线契约 + 默认零污染 + 13 格 DEFAULT_DAT_SHA")
     src_b = read(ROOT / "bridge_spec.py")
     src_s = read(ROOT / "solve_2d.py")
     src_d = read(ROOT / "model_doc.py")
@@ -735,17 +735,19 @@ def wiring() -> None:
           and "平面索力优化" not in html0
           and "opt_2d_summary_table" not in html0)
 
-    # 12 格默认 .dat 黄金哈希：本轮没有改任何 DEFAULTS 模型契约字段。
-    check("DEFAULT_DAT_SHA 仍是 12 项", len(DEFAULT_DAT_SHA) == 12,
+    # 13 格默认 .dat 黄金哈希（12 桥型 + beam7；discrete 另有守卫）：
+    # 本轮没有改任何 DEFAULTS 模型契约字段。2026-12-28 修复陈旧计数：
+    # beam7 自 4a2d72c 进入 DEFAULT_DAT_SHA 后本检查误报 FAIL。
+    check("DEFAULT_DAT_SHA 仍是 13 项", len(DEFAULT_DAT_SHA) == 13,
           str(len(DEFAULT_DAT_SHA)))
     for (kind, dim), builder in BUILDERS.items():
         if builder == "discrete":
-            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 离散机构不在 DEFAULT_DAT_SHA 冻结范围；
             # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
             continue
         dat = ModelDoc(kind, dict(DEFAULTS[builder]), dimension=dim).to_dat()
         h16 = hashlib.sha256(dat.encode()).hexdigest()[:16]
-        check(f"12 格默认 .dat 黄金哈希：{builder}",
+        check(f"13 格默认 .dat 黄金哈希：{builder}",
               h16 == DEFAULT_DAT_SHA[builder], h16)
     check("DEFAULTS 不含 opt_2d_detail 求解选项",
           "opt_2d_detail" not in DEFAULTS)

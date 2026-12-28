@@ -86,7 +86,7 @@ LEN_3D = {(1, 1): 10.0}
 
 print("\n[1] 源码契约")
 src = read(HERE / "prestress_loss_profile_3d.py")
-cpp = read(FE / "example_3d_grillage.cpp")
+cpp = read(FE / "examples" / "example_3d_grillage.cpp")
 check("3D 模块不 import 内核公式",
       not any(s in src for s in ("computePrestressLosses(", "from prestress_loss import")))
 check("3D 模块复用 2D 唯一展开层",

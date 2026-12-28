@@ -78,7 +78,7 @@ def l2_text(row: str) -> str:
 
 print("\n[1] 源码契约")
 src = read(ROOT / "prestress_loss_profile_2d.py")
-hpp = read(FE / "prestress_loss_output_2d.hpp")
+hpp = read(FE / "include" / "fem" / "prestress_loss_output_2d.hpp")
 check("模块不 import 内核公式",
       not any(s in src for s in (
           "from prestress_loss import", "import prestress_loss",

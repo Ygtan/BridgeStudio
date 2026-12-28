@@ -131,7 +131,7 @@ def fe_contract() -> None:
     if fe is None:
         return
     fe = Path(fe)
-    hp = read(fe / "modal_output_2d.hpp")
+    hp = read(fe / "include" / "fem" / "modal_output_2d.hpp")
     check("modal_output_2d.hpp 存在且非空", bool(hp))
     for kw in ("[MODAL2D]", "BASIS=xy", "MASS X=", "formatModalSection2D",
                "assembleMassMatrix2D", "setprecision(10)",
@@ -143,7 +143,7 @@ def fe_contract() -> None:
     check("头文件只做向量内积、不求解特征值",
           "computeNaturalFrequencies2D" in hp
           and "GeneralizedSelfAdjointEigenSolver" not in hp)
-    em = read(fe / "example_modal.cpp")
+    em = read(fe / "examples" / "example_modal.cpp")
     for kw in ('#include "modal_output_2d.hpp"', "--modal-detail",
                "formatModalSection2D(model, modal)", "if (detail) out <<"):
         check(f"example_modal.cpp 登记：{kw}", kw in em)

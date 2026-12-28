@@ -156,10 +156,10 @@ SOLVE_FAILED_SEG = (
 
 def fe_sources() -> None:
     print("\n[1] FE 源码契约")
-    hpp = read(FE / "fem_2d.hpp")
-    cpp = read(FE / "fem_2d.cpp")
-    out_h = read(FE / "cable_length_output_2d.hpp")
-    mixed = read(FE / "example_mixed.cpp")
+    hpp = read(FE / "include" / "fem" / "fem_2d.hpp")
+    cpp = read(FE / "src" / "fem_2d.cpp")
+    out_h = read(FE / "include" / "fem" / "cable_length_output_2d.hpp")
+    mixed = read(FE / "examples" / "example_mixed.cpp")
     cmp_py = read(FE / "tests" / "regression" / "compare_regression.py")
 
     check("fem_2d.hpp 定义 Element::Lu 默认 0", "double Lu = 0.0;" in hpp)

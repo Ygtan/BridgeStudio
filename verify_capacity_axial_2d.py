@@ -187,8 +187,8 @@ def contract() -> None:
 
 def correction() -> None:
     print("\n[2] 调研纠偏：2D 本来就有活载轴力包络，BS 组合层没消费")
-    fem2d = read(FE / "fem_2d.cpp")
-    inf = read(FE / "example_influence.cpp")
+    fem2d = read(FE / "src" / "fem_2d.cpp")
+    inf = read(FE / "examples" / "example_influence.cpp")
     s2d = read(ROOT / "solve_2d.py")
     comb = read(ROOT / "combination.py")
     check("FE defaultEnvelopeSpecs 为每端登记 FORCE/N",
@@ -538,7 +538,7 @@ def zero_pollution() -> None:
           all("第十六次" not in read(FE / n)
               for n in ("CHANGELOG.md", "USER_MANUAL.md", "input_format_3d.md")))
     check("FE 源码不含 AXIAL_FRACTION / PlaneMct 之类新符号",
-          "AXIAL_FRACTION" not in read(FE / "fem_2d.cpp"))
+          "AXIAL_FRACTION" not in read(FE / "src" / "fem_2d.cpp"))
     check("默认 HTML 模板只新增一个同行占位符",
           read(ROOT / "export_html.py").count("{axial_html}") == 1)
 

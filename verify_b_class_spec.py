@@ -81,19 +81,19 @@ def fe_sources() -> None:
     cl = read(root / "CHANGELOG.md")
     check("CHANGELOG 明写全过程未覆盖",
           "本版本未覆盖" in cl and "不拿线弹性 λ 冒充" in cl)
-    cs = read(root / "cable_solver.cpp")
+    cs = read(root / "apps" / "cable_solver.cpp")
     check("cable_solver 仍写 nonlinear_state_not_supported ERROR 段",
           "nonlinear_state_not_supported" in cs)
     ifmt = read(root / "input_format_3d.md")
     check("input_format_3d 仍登记该 ERROR 段",
           "nonlinear_state_not_supported" in ifmt)
-    nl = read(root / "fem_3d_nl.hpp")
+    nl = read(root / "include" / "fem" / "fem_3d_nl.hpp")
     check("fem_3d_nl 标注无应力曲率属后续扩展", "无应力曲率" in nl)
     check("fem_3d_nl 主求解器仍是荷载控制 Newton",
           "solveModel3DNonlinear" in nl and "Ftarget" in nl)
     check("内核没有虚报弧长法 / Riks 实现",
           "Riks" not in nl and "arc-length" not in nl)
-    pl = read(root / "prestress_loss.hpp")
+    pl = read(root / "include" / "fem" / "prestress_loss.hpp")
     check("σl2 默认仍是直线式（22 键路径逐位不变）",
           "if (in.l2Anti == 0) {" in pl
           and "r.sigmaL2 = in.sumDeltaL / in.tendonLength * in.Ep;" in pl)
@@ -108,7 +108,7 @@ def fe_sources() -> None:
           "2.0 * r.deltaSigmaD * r.lf" in pl
           and "r.lf * r.lf / in.tendonLength + in.tendonLength" in pl
           and "int l2Branch = 0" in pl)
-    code = read(root / "code_loads.hpp")
+    code = read(root / "include" / "fem" / "code_loads.hpp")
     check("code_loads 自认规范表折减是查表用的",
           "查表用的" in code and "jtg3362NominalCreep" in code)
     um = read(root / "USER_MANUAL.md")
@@ -135,7 +135,7 @@ def fe_sources() -> None:
     check("USER_MANUAL 如实写明 σl6 附录 C opt-in 与拟合兜底边界",
           "C2D=1" in um and "附录 C 显式表值" in um
           and "不调用 `code_loads.hpp` 拟合值兜底" in um)
-    em = read(root / "example_modal.cpp")
+    em = read(root / "examples" / "example_modal.cpp")
     check("2D 模态内核写 == 自振频率 == 与屈曲条件段",
           "== 自振频率 ==" in em and "computeBucklingFactors2D" in em)
 
@@ -243,12 +243,12 @@ def no_new_capability() -> None:
           and "_COMBO_ARCH_RE" in src_combo)
     root = fe()
     if root:
-        cs = read(root / "cable_solver.cpp")
+        cs = read(root / "apps" / "cable_solver.cpp")
         ifmt = read(root / "input_format_3d.md")
         # 第十七次（2026-11-14）：B3 按 §2.3 两阶段规格 opt-in 接入。
         # 守卫不再禁止 [STABILITY]，改为锁住「默认全关 / 不改主求解器 /
         # 保留 BUCKLING ERROR / 独立锚点 / 仍 P 不 Y」的不虚报口径。
-        sout = read(root / "stability_output_3d.hpp")
+        sout = read(root / "include" / "fem" / "stability_output_3d.hpp")
         check("B3 opt-in：关键字与结果段已在源码登记",
               '"STABILITY"' in cs and "[STABILITY]" in ifmt
               and "stabilityErrorSection3D" in sout)
@@ -259,8 +259,8 @@ def no_new_capability() -> None:
         check("B3 opt-in：StabilityCfg 独立、主求解器零改动",
               "struct StabilityCfg" in cs
               and "NonlinearOptions3D nl;" in cs
-              and "solveModel3DNonlinear" in read(root / "fem_3d_nl.hpp")
-              and "Ftarget" in read(root / "fem_3d_nl.hpp"))
+              and "solveModel3DNonlinear" in read(root / "include" / "fem" / "fem_3d_nl.hpp")
+              and "Ftarget" in read(root / "include" / "fem" / "fem_3d_nl.hpp"))
         check("B3 opt-in：[BUCKLING] ERROR 段仍保留",
               '"nonlinear_state_not_supported"' in cs)
         check("B3 opt-in：独立守卫与矩阵状态在位（第二十二次 P→Y）",
@@ -268,7 +268,7 @@ def no_new_capability() -> None:
               and "stability_3d.py" in read(ROOT / "开发使用手册.md")
               and "| 非线性稳定全过程（路径跟踪 opt-in） | N | Y |"
               in read(ROOT / "能力边界矩阵.md"))
-        nl = read(root / "fem_3d_nl.hpp")
+        nl = read(root / "include" / "fem" / "fem_3d_nl.hpp")
         check("内核未新增第二套路径跟踪求解器（仍在独立头文件）",
               "solveEquilibriumPath3D" not in nl
               and "arc-length" not in nl and "Riks" not in nl)
@@ -673,7 +673,7 @@ def b3_five_mechanics() -> None:
     # 力学②已落地：只锁「如实登记实测收口 + 源码确有独立函数 + benchmark
     # 在档」，不检查能力是否可直接用于主链路（那会虚报）。
     fe = ROOT.parent / "FEM-Eigen"
-    sp3 = fe / "stability_path_3d.hpp"
+    sp3 = fe / "include" / "fem" / "stability_path_3d.hpp"
     bm = fe / "tests" / "benchmark" / "initial_imperfection_3d"
     check("第21次力学②：§6 实测收口在档",
           "力学②实测收口" in t and "任务 #161" in t
@@ -691,9 +691,9 @@ def b3_five_mechanics() -> None:
     # 力学③已落地：同样只锁「如实登记实测收口 + 源码确有纤维本构函数 +
     # benchmark 在档」，不检查能力是否可直接用于主链路（那会虚报）。
     bm3 = fe / "tests" / "benchmark" / "material_nonlinear_3d"
-    fnl = fe / "fem_3d_nl.hpp"
-    f3 = fe / "fem_3d.hpp"
-    sec = fe / "section.hpp"
+    fnl = fe / "include" / "fem" / "fem_3d_nl.hpp"
+    f3 = fe / "include" / "fem" / "fem_3d.hpp"
+    sec = fe / "include" / "fem" / "section.hpp"
     check("第21次力学③：§6 实测收口在档",
           "力学③实测收口" in t and "任务 #162" in t
           and "491/491" in t and "30/30" in t)
@@ -735,7 +735,7 @@ def b3_five_mechanics() -> None:
     # 力学⑤已落地：独立新模块，只锁「如实登记实测收口 + 源码确有
     # Newmark 时程函数 + benchmark 在档」，不检查主链路可用性（会虚报）。
     bm5 = fe / "tests" / "benchmark" / "dynamic_snapthrough_3d"
-    dyn = fe / "dynamic_newmark_3d.hpp"
+    dyn = fe / "include" / "fem" / "dynamic_newmark_3d.hpp"
     check("第21次力学⑤：§6 实测收口在档",
           "力学⑤实测收口" in t and "任务 #164" in t
           and "88/88" in t and "32/32" in t)
@@ -747,7 +747,7 @@ def b3_five_mechanics() -> None:
           and "solveNewmarkDynamic3D" in dyn.read_text(encoding="utf-8")
           and "denseMassMatrix3D" in dyn.read_text(encoding="utf-8")
           and "NewmarkOptions3D" in dyn.read_text(encoding="utf-8")
-          and (fe / "dyn_probe.cpp").is_file())
+          and (fe / "probes" / "dyn_probe.cpp").is_file())
     check("第21次力学⑤：第 32 项 benchmark 在档",
           (bm5 / "compare_dynamic_3d.py").is_file()
           and (bm5 / "build_reference.py").is_file()
@@ -801,8 +801,8 @@ def b5_curvature() -> None:
 
     root = fe()
     if root:
-        hpp = read(root / "fem_3d.hpp")
-        rpt = read(root / "example_3d_report.cpp")
+        hpp = read(root / "include" / "fem" / "fem_3d.hpp")
+        rpt = read(root / "examples" / "example_3d_report.cpp")
         ifmt = read(root / "input_format_3d.md")
         check("B5：FE Element3D 增 k0y/k0z（默认 0）",
               "double k0y = 0.0, k0z = 0.0;" in hpp)

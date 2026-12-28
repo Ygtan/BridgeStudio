@@ -86,10 +86,10 @@ def fe_contract() -> None:
     if root is None:
         check("定位 FEM-Eigen 源码目录", False, "未定位")
         return
-    sp = read(root / "stability_path_3d.hpp")
-    cs = read(root / "cable_solver.cpp")
-    out = read(root / "stability_output_3d.hpp")
-    nl = read(root / "fem_3d_nl.hpp")
+    sp = read(root / "include" / "fem" / "stability_path_3d.hpp")
+    cs = read(root / "apps" / "cable_solver.cpp")
+    out = read(root / "include" / "fem" / "stability_output_3d.hpp")
+    nl = read(root / "include" / "fem" / "fem_3d_nl.hpp")
     fmt = read(root / "input_format_3d.md")
 
     check("内核新增 ArcLengthState3D（u0 / F0 / Finc）",
@@ -355,8 +355,8 @@ def stage3_contract() -> None:
     if root is None:
         check("定位 FEM-Eigen 源码目录（③a）", False, "未定位")
         return
-    nl = read(root / "fem_3d_nl.hpp")
-    cs = read(root / "cable_solver.cpp")
+    nl = read(root / "include" / "fem" / "fem_3d_nl.hpp")
+    cs = read(root / "apps" / "cable_solver.cpp")
     bench = root / "tests" / "benchmark"
     b24 = bench / "completion_basis_3d"
     b25 = bench / "bridge_limit_point_3d"
@@ -487,9 +487,9 @@ def stage4_contract() -> None:
     if root is None:
         check("定位 FEM-Eigen 源码目录（③b）", False, "未定位")
         return
-    nl = read(root / "fem_3d_nl.hpp")
-    cs = read(root / "cable_solver.cpp")
-    out = read(root / "stability_output_3d.hpp")
+    nl = read(root / "include" / "fem" / "fem_3d_nl.hpp")
+    cs = read(root / "apps" / "cable_solver.cpp")
+    out = read(root / "include" / "fem" / "stability_output_3d.hpp")
     bench = root / "tests" / "benchmark"
     b26 = bench / "stage_stability_3d"
     check("③b NLStageResult3D 回传同源阶段模型 model",

@@ -102,7 +102,11 @@ def _detect_fem_eigen_dir() -> Path | None:
         for sub in ("build", "build_make", "build_local"):
             if (cand / sub / "example_mixed.exe").is_file():
                 return cand
-        if (cand / "fem_2d.cpp").is_file() or (cand / "fem_3d.hpp").is_file():
+        # 2026-12-28 起内核源码分层（src/ + include/fem/）；兼容旧布局。
+        if ((cand / "src" / "fem_2d.cpp").is_file()
+                or (cand / "include" / "fem" / "fem_3d.hpp").is_file()
+                or (cand / "fem_2d.cpp").is_file()
+                or (cand / "fem_3d.hpp").is_file()):
             return cand
     return None
 

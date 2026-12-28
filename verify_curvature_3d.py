@@ -204,12 +204,12 @@ def main() -> int:
     check("规格 §6 第 28 条在位", "第二十六次 **B5 无应力曲率" in spec)
     check("规格如实登记未覆盖（共转列式）", "CRElemData" in spec)
 
-    hpp = FE_ROOT / "fem_3d.hpp"
+    hpp = FE_ROOT / "include" / "fem" / "fem_3d.hpp"
     if hpp.exists():
         t_hpp = hpp.read_text(encoding="utf-8", errors="replace")
         check("FE Element3D 含 k0y/k0z", "double k0y = 0.0, k0z = 0.0;" in t_hpp)
         check("FE 解析 K0Y=/K0Z=", '"K0Y="' in t_hpp and '"K0Z="' in t_hpp)
-        rpt = FE_ROOT / "example_3d_report.cpp"
+        rpt = FE_ROOT / "examples" / "example_3d_report.cpp"
         t_rpt = rpt.read_text(encoding="utf-8", errors="replace")
         check("FE 有 --curvature-detail", '"--curvature-detail"' in t_rpt)
         check("FE 段头 [UNSTRESSED_CURVATURE] 一致",

@@ -116,10 +116,10 @@ ERROR_SEG = ("[NEWTON2D]\nBASIS=2d_global\n"
 
 def fe_sources() -> None:
     print("\n[1] FE 源码契约")
-    hpp = read(FE / "fem_2d.hpp")
-    cpp = read(FE / "fem_2d.cpp")
-    out_h = read(FE / "newton_output_2d.hpp")
-    mixed = read(FE / "example_mixed.cpp")
+    hpp = read(FE / "include" / "fem" / "fem_2d.hpp")
+    cpp = read(FE / "src" / "fem_2d.cpp")
+    out_h = read(FE / "include" / "fem" / "newton_output_2d.hpp")
+    mixed = read(FE / "examples" / "example_mixed.cpp")
     cmp_py = read(FE / "tests" / "regression" / "compare_regression.py")
 
     check("fem_2d.hpp 定义 NewtonStep2D", "struct NewtonStep2D" in hpp)
@@ -660,8 +660,8 @@ def docs() -> None:
           (ROOT / "verify_length_2d.py").is_file()
           and "verify_length_2d.py" in guide)
     check("FE cable_length_output_2d.hpp 段名带 2D 后缀",
-          "段名带 2D 后缀" in read(FE / "cable_length_output_2d.hpp")
-          and "[LENGTH2D]" in read(FE / "cable_length_output_2d.hpp"))
+          "段名带 2D 后缀" in read(FE / "include" / "fem" / "cable_length_output_2d.hpp")
+          and "[LENGTH2D]" in read(FE / "include" / "fem" / "cable_length_output_2d.hpp"))
     check("2D 段不等于 3D 三层迭代、[OPT] 不造占位",
           "三层迭代" in mat and "不等于 3D" in mat
           and "不造占位" in mat

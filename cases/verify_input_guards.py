@@ -41,10 +41,10 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 def source_guards() -> None:
     print("\n[1] FEM-Eigen 源码守卫")
-    f2 = (FE_ROOT / "fem_2d.cpp").read_text(encoding="utf-8")
-    h2 = (FE_ROOT / "fem_2d.hpp").read_text(encoding="utf-8")
-    h3 = (FE_ROOT / "fem_3d.hpp").read_text(encoding="utf-8")
-    g3 = (FE_ROOT / "example_3d_grillage.cpp").read_text(encoding="utf-8")
+    f2 = (FE_ROOT / "src" / "fem_2d.cpp").read_text(encoding="utf-8")
+    h2 = (FE_ROOT / "include" / "fem" / "fem_2d.hpp").read_text(encoding="utf-8")
+    h3 = (FE_ROOT / "include" / "fem" / "fem_3d.hpp").read_text(encoding="utf-8")
+    g3 = (FE_ROOT / "examples" / "example_3d_grillage.cpp").read_text(encoding="utf-8")
     check("2D *NODE 拒绝重复节点编号", "*NODE 重复节点编号" in f2)
     check("2D *NODE 拒绝非有限坐标", "*NODE 节点 " in f2 and "含非有限坐标" in f2)
     check("2D *EN/*ELEMENT 拒绝重复单元编号",
@@ -62,8 +62,8 @@ def source_guards() -> None:
           and "recordSolveDiagnostics3D" in h3)
     check("3D 结果摘要写出 solver info", "solver info" in g3
           and "backend=" in g3 and "fallback=" in g3 and "residual=" in g3)
-    t2 = (FE_ROOT / "test_input_guard_2d.cpp").read_text(encoding="utf-8")
-    t3 = (FE_ROOT / "test_input_guard_3d.cpp").read_text(encoding="utf-8")
+    t2 = (FE_ROOT / "tests" / "test_input_guard_2d.cpp").read_text(encoding="utf-8")
+    t3 = (FE_ROOT / "tests" / "test_input_guard_3d.cpp").read_text(encoding="utf-8")
     cm = (FE_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
     check("2D/3D 故障注入测试均注册", "test_input_guard_2d.cpp" in cm
           and "input_identity_and_macro_guard_2d" in cm

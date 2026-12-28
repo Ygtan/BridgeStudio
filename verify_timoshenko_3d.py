@@ -88,9 +88,9 @@ def main() -> int:
 
     fe_cml = (FE_ROOT / "CMakeLists.txt").read_text(
         encoding="utf-8", errors="replace")
-    fe_h = (FE_ROOT / "fem_3d.hpp").read_text(
+    fe_h = (FE_ROOT / "include" / "fem" / "fem_3d.hpp").read_text(
         encoding="utf-8", errors="replace")
-    fe_nl = (FE_ROOT / "fem_3d_nl.hpp").read_text(
+    fe_nl = (FE_ROOT / "include" / "fem" / "fem_3d_nl.hpp").read_text(
         encoding="utf-8", errors="replace")
     check("timoshenko_3d_benchmark" in fe_cml, "FEM 第 47 项 CTest 已注册")
     check("bool shear3d = false" in fe_h, "FEM 默认关闭")

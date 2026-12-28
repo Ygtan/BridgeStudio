@@ -71,7 +71,7 @@ BAD_DAT = """*NODE
 
 def source_guard() -> None:
     print("\n[1] FEM-Eigen 源码：main 不再让异常逃逸到 abort")
-    cpp = FE_ROOT / "example_3d_grillage.cpp"
+    cpp = FE_ROOT / "examples" / "example_3d_grillage.cpp"
     if not cpp.is_file():
         print("  SKIP  未检出 FEM-Eigen 源码")
         return

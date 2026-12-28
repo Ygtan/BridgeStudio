@@ -41,8 +41,12 @@ if hasattr(sys.stdout, "reconfigure"):
 # 纳入指纹的源码范围（保守全面，不假装知道哪些文件影响数值）。
 # 分三组报告，STALE 时列出具体变更文件供人工判断，而不是一概判错。
 SOURCE_GROUPS = {
-    # FEM-Eigen 内核根目录全部 C/C++ 源码（含 probe/bench/exe）
-    "fem_kernel": ("*.cpp", "*.hpp", "*.h"),
+    # FEM-Eigen 内核源码（2026-12-28 起分层：include/fem 头文件、src 库源、
+    # apps 求解器主程序、tests 断言测试、examples 示例、probes 探针/基准）
+    "fem_kernel": ("include/fem/*.hpp", "include/fem/*.h",
+                   "src/*.cpp", "apps/*.cpp",
+                   "tests/*.cpp", "tests/*.hpp",
+                   "examples/*.cpp", "probes/*.cpp"),
     # BridgeStudio 根目录全部 Python（建模/导出/求解包装/组合/报告）
     "studio_py": ("*.py",),
     # cases 下的驱动与守卫脚本（生成逻辑变化会改变归档）

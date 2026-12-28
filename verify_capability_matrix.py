@@ -532,11 +532,11 @@ def fourteenth() -> None:
                                    "opt_2d_moment_table"))
           and "APPLIED=1 只表示建议值被采纳" in o
           and "命中 T* 属 [LENGTH2D] 职责" in o)
-    check("第十四次：verify_opt_2d.py 在位、汇总按布尔位统计、12 格 DEFAULT_DAT_SHA 不刷新",
+    check("第十四次：verify_opt_2d.py 在位、汇总按布尔位统计、13 格 DEFAULT_DAT_SHA 不刷新",
           (ROOT / "verify_opt_2d.py").is_file()
           and "PASS.append((name, bool(ok), str(detail)))" in g
           and "sum(1 for _, ok, _ in PASS if ok)" in g
-          and "12 格 DEFAULT_DAT_SHA" in g and "不刷新" in g)
+          and "13 格 DEFAULT_DAT_SHA" in g and "不刷新" in g)
     bs = read(ROOT / "bridge_spec.py")
     s2d = read(ROOT / "solve_2d.py")
     mdpy = read(ROOT / "model_doc.py")

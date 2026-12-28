@@ -60,9 +60,9 @@ def fe_contract() -> None:
     if root is None:
         check("定位 FEM-Eigen 源码目录", False, "未定位")
         return
-    cs = read(root / "cable_solver.cpp")
-    out = read(root / "stability_output_3d.hpp")
-    nl = read(root / "fem_3d_nl.hpp")
+    cs = read(root / "apps" / "cable_solver.cpp")
+    out = read(root / "include" / "fem" / "stability_output_3d.hpp")
+    nl = read(root / "include" / "fem" / "fem_3d_nl.hpp")
     check("cable_solver 有 STABILITY=1 opt-in 分流",
           "if (cfg.stability.enabled)" in cs
           and "runStabilityMode" in cs)

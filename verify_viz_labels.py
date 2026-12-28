@@ -31,7 +31,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 FEM_ROOT = ROOT.parent / "FEM-Eigen"
-SRC = FEM_ROOT / "example_viz.cpp"
+SRC = FEM_ROOT / "examples" / "example_viz.cpp"
 EXE = FEM_ROOT / "build" / "example_viz.exe"
 
 PASS: list[tuple[str, bool, str]] = []

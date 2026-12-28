@@ -37,7 +37,7 @@ from model_spec_3d import (  # noqa: E402
     ModelSpec3D, NodalLoad3D, Node3D, RealConst3D, Stage3D, fmt,
     validate_model_3d)
 
-FEM = Path("D:/AI-work/FEM-Eigen")
+FEM = ROOT.parent / "FEM-Eigen"  # 双仓并排检出（2026-12-28 去硬编码绝对路径）
 OUT = Path(__file__).resolve().parent
 TMP = Path(tempfile.mkdtemp(prefix="keyparity_"))
 
@@ -113,7 +113,7 @@ _CFG_HEADS = [
 
 def scan_3d_reader() -> dict[str, set[str]]:
     """readModel3D：段 -> 段内键集合（空集表示该段只收位置参数）。"""
-    body = _slice(FEM / "fem_3d.hpp", r"inline Model3D readModel3D\(", "}")
+    body = _slice(FEM / "include" / "fem" / "fem_3d.hpp", r"inline Model3D readModel3D\(", "}")
     secs: dict[str, set[str]] = {}
     for name, blk in _blocks(body, _3D_HEADS):
         if not name:
@@ -123,7 +123,7 @@ def scan_3d_reader() -> dict[str, set[str]]:
             keys.add(m.group(1))
     # *PRESTRESS_LOSS 走共用解析器，键在 prestress_loss.hpp
     if "PRESTRESS_LOSS" in secs:
-        pl = (FEM / "prestress_loss.hpp").read_text(encoding="utf-8", errors="replace")
+        pl = (FEM / "include" / "fem" / "prestress_loss.hpp").read_text(encoding="utf-8", errors="replace")
         for m in re.finditer(r'p\.find\("([A-Z0-9_]+)"\)', pl):
             secs["PRESTRESS_LOSS"].add(m.group(1))
         for m in re.finditer(r'g\("([A-Z0-9_]+)",', pl):
@@ -137,7 +137,7 @@ def scan_3d_reader() -> dict[str, set[str]]:
 
 def scan_cable_cfg() -> dict[str, set[str]]:
     """cable_solver::readCfg：扩展段 -> 键集合。"""
-    body = _slice(FEM / "cable_solver.cpp", r"^Cfg readCfg\(", "}")
+    body = _slice(FEM / "apps" / "cable_solver.cpp", r"^Cfg readCfg\(", "}")
     secs: dict[str, set[str]] = {}
     for name, blk in _blocks(body, _CFG_HEADS):
         if not name:
