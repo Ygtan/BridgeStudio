@@ -141,6 +141,18 @@ def dimension_caps() -> None:
                 continue
             file, sym = f.split("::", 1)
             p = ROOT / file
+            # B3b：互操作层实现已迁 bridgestudio/interop/，根目录同名文件为
+            # 薄 shim；命中 shim 时以实现文件为准（矩阵文档引用名不变）。
+            impl = ROOT / "bridgestudio" / "interop" / file
+            if impl.is_file() and p.is_file():
+                try:
+                    _head = p.read_text(encoding="utf-8")[:400]
+                except OSError:
+                    _head = ""
+                if "bridgestudio.interop." + p.stem in _head:
+                    p = impl
+            elif not p.is_file() and impl.is_file():
+                p = impl
             if not p.is_file():
                 bad.append(f + "(文件缺)")
             elif sym not in read(p):

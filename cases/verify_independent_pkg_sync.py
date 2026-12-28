@@ -33,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from sync_independent_pkg import (  # noqa: E402
     IMPORT_SKIP, README_NAME, SEEDS, SOLVER_PARTS, build_plan, check, check_plan,
-    check_readme,
+    check_readme, shim_impl_path,
     discover_required, discover_solver_targets, discover_targets,
     readme_declared_counts, refresh_readme, sha256, sync, sync_plan,
 )
@@ -261,7 +261,7 @@ def group_live_parity(src: Path, app: Path) -> None:
 
     for name in SEEDS:
         d = app / name
-        ok1 = d.is_file() and (src / name).read_bytes() == d.read_bytes()
+        ok1 = d.is_file() and shim_impl_path(src, name).read_bytes() == d.read_bytes()
         check_it(f"核心 {name} 逐字节一致", ok1, "" if ok1 else "缺失/不同")
 
     readme = app.parent / README_NAME

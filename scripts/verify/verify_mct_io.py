@@ -408,7 +408,7 @@ def main() -> int:
     # _BENIGN 或 _LOSSY 里，否则会被 read_mct_text 的兜底循环报成"未识别"。
     # 直接扫 mct_io.py 源码，将来新加解析分支时这条会自动兜住。
     import re as _re
-    _src = (Path(__file__).resolve().parents[2] / "mct_io.py").read_text(encoding="utf-8")
+    _src = (Path(__file__).resolve().parents[2] / "bridgestudio" / "interop" / "mct_io.py").read_text(encoding="utf-8")
     _consumed = set(_re.findall(r's\.name\s*[!=]=\s*"([A-Za-z0-9_-]+)"', _src))
     _known = set(mct_io._BENIGN) | set(mct_io._LOSSY)       # noqa: SLF001
     _missing = sorted(_consumed - _known)

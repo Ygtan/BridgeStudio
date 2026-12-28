@@ -24,16 +24,16 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 REPORT = HERE / "midas_validation_report.md"
 SCRIPTS = [
-    ROOT / "midas_api_client.py",
-    ROOT / "midas_batch_compare.py",
-    ROOT / "midas_batch_compare_3d.py",
+    ROOT / "bridgestudio" / "interop" / "midas_api_client.py",
+    ROOT / "bridgestudio" / "interop" / "midas_batch_compare.py",
+    ROOT / "bridgestudio" / "interop" / "midas_batch_compare_3d.py",
     ROOT / "midas_compare_cb01.py",
     ROOT / "midas_compare_ind01.py",
-    ROOT / "midas_triangulate.py",
+    ROOT / "bridgestudio" / "interop" / "midas_triangulate.py",
     ROOT / "midas_compare_curvature.py",
     ROOT / "midas_compare_temperature.py",
     ROOT / "midas_compare_release.py",
-    ROOT / "midas_links.py",
+    ROOT / "bridgestudio" / "interop" / "midas_links.py",
     ROOT / "midas_compare_beam7.py",
     ROOT / "midas_compare_gtmp.py",
     ROOT / "midas_compare_sdsp.py",
@@ -42,11 +42,11 @@ SCRIPTS = [
     ROOT / "midas_compare_sdsp_combo.py",
     ROOT / "midas_compare_links_3d.py",
     ROOT / "midas_compare_temp_3d.py",
-    ROOT / "midas_tenscomp.py",
+    ROOT / "bridgestudio" / "interop" / "midas_tenscomp.py",
     ROOT / "midas_compare_tenscomp.py",
-    ROOT / "midas_dynamic_transfer.py",
+    ROOT / "bridgestudio" / "interop" / "midas_dynamic_transfer.py",
     ROOT / "midas_compare_dynamic.py",
-    ROOT / "midas_moving_load_transfer.py",
+    ROOT / "bridgestudio" / "interop" / "midas_moving_load_transfer.py",
     ROOT / "influence_surface_2d.py",
     ROOT / "midas_compare_moving_load.py",
     ROOT / "plate_influence_surface.py",
@@ -372,7 +372,7 @@ def main() -> int:
                        and "证据 5：Wizard 成桥态自洽性" in we))
 
     # §22 数据传递换算层守卫（2026-12-03）
-    transfer = ROOT / "fem_midas_transfer.py"
+    transfer = ROOT / "bridgestudio" / "interop" / "fem_midas_transfer.py"
     verify_transfer = HERE / "verify_fem_midas_transfer.py"
     checks.extend((
         ("§22 数据传递章节", "## 22. FEM↔Midas 专用数据传递换算层" in text),
@@ -382,7 +382,7 @@ def main() -> int:
         ("§22 往返误差", "1.422e-16" in text and "0.000e+00" in text),
     ))
 
-    adapter = ROOT / "midas_cable_solver_adapter.py"
+    adapter = ROOT / "bridgestudio" / "interop" / "midas_cable_solver_adapter.py"
     verify_nl = HERE / "verify_wizard_nonlinear_rebuild.py"
     checks.extend((
         ("§23 非线性重建章节", "## 23. Wizard 悬索 L0 落位与非线性重建" in text),
@@ -495,7 +495,7 @@ def main() -> int:
 
     # §29 Midas 连接 → FEM 3D 专项（2026-12-04）
     links_live = ROOT / "midas_compare_links_3d.py"
-    transfer_live = ROOT / "midas_link_transfer.py"
+    transfer_live = ROOT / "bridgestudio" / "interop" / "midas_link_transfer.py"
     verify_links = HERE / "verify_midas_links_3d.py"
     seg29 = text.split("## 29.", 1)[-1] if "## 29." in text else ""
     checks.extend((
@@ -552,7 +552,7 @@ def main() -> int:
         ("§31 TENS/COMP 章节", "## 31. TENS/COMP 只受拉/只受压连接" in text),
         ("§31 23/23 全绿", "**23/23 PASS、0 失败" in seg31),
         ("§31 脚本存在", tc_live.is_file() and verify_tc.is_file()
-         and (ROOT / "midas_tenscomp.py").is_file()),
+         and (ROOT / "bridgestudio" / "interop" / "midas_tenscomp.py").is_file()),
         ("§31 active-set 口径", "活动集" in seg31 and "g > tol" in seg31),
         ("§31 拉压解析锚点", "P/(k0+k1)" in seg31 and "P/k0" in seg31),
         ("§31 Midas 未验证边界", "不宣称 FEM≡Midas" in seg31),
@@ -578,7 +578,7 @@ def main() -> int:
         ("§32 动力数据口径章节", "## 32. Midas 动力数据口径" in text),
         ("§32 27/27 全绿", "**27/27 PASS、0 失败" in seg32),
         ("§32 脚本存在", dyn_live.is_file() and verify_dyn.is_file()
-         and (ROOT / "midas_dynamic_transfer.py").is_file()),
+         and (ROOT / "bridgestudio" / "interop" / "midas_dynamic_transfer.py").is_file()),
         ("§32 官方端点名", all(x in seg32 for x in
                               ("/db/SPFC", "/db/SPLC", "/db/THIS", "/db/THFC"))),
         ("§32 纠正旧端点", "/db/SPECTR" in seg32 and "并非官方端点" in seg32),
@@ -607,7 +607,7 @@ def main() -> int:
         ("§33 移动荷载章节", "## 33. Midas 移动荷载数据口径层与二维影响面" in text),
         ("§33 43/43 全绿", "**43/43 PASS、0 失败" in seg33),
         ("§33 脚本存在", ml_live.is_file() and verify_ml.is_file()
-         and (ROOT / "midas_moving_load_transfer.py").is_file()
+         and (ROOT / "bridgestudio" / "interop" / "midas_moving_load_transfer.py").is_file()
          and (ROOT / "influence_surface_2d.py").is_file()),
         ("§33 官方端点", all(x in seg33 for x in
                             ("/db/MVHL", "/db/SLANch", "/db/MVLDtr", "/db/SINF"))),

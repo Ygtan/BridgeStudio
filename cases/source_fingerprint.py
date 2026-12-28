@@ -97,6 +97,13 @@ def collect() -> dict[str, str]:
             if p.is_file():
                 out["studio_py/" + p.name] = _sha256(p)
 
+    # bridgestudio/interop/ 互操作层（2026-12-28 B3b 自根目录迁入，键名保持不变）
+    it = ROOT / "bridgestudio" / "interop"
+    if it.is_dir():
+        for p in sorted(it.glob("*.py")):
+            if p.is_file() and p.name != "__init__.py":
+                out["studio_py/" + p.name] = _sha256(p)
+
     for pat in SOURCE_GROUPS["cases_driver"]:
         for p in sorted(HERE.glob(pat)):
             if p.is_file():

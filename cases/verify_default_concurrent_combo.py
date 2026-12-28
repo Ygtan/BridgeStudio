@@ -170,7 +170,7 @@ def workflow_guards() -> None:
     print("\n[3] 自然语言推断确认门与 MCT 试算路由")
     app = (ROOT / "app.py").read_text(encoding="utf-8")
     ui3 = (ROOT / "ui_3d.py").read_text(encoding="utf-8")
-    mct = (ROOT / "mct_io.py").read_text(encoding="utf-8")
+    mct = (ROOT / "bridgestudio" / "interop" / "mct_io.py").read_text(encoding="utf-8")
     check("自然语言含推断字段时设置求解门",
           "st.session_state[\"nl_solve_gate\"]" in app
           and "nl_infer_ack" in app

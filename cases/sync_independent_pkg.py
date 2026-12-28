@@ -92,6 +92,25 @@ def default_solver_dir() -> Path:
     return ROOT.parent / "FEM-Eigen" / "build"
 
 
+def shim_impl_path(src: Path, name: str) -> Path:
+    """根目录 shim 的实现路径（2026-12-28 B3b interop 迁移模块）。
+
+    互操作层 20 个模块已迁入 ``bridgestudio/interop/``，根目录只留薄 shim；
+    独立包保持扁平布局，同步时以**实现文件**为源、扁平文件名为目标，
+    使 App 内 ``import mct_io`` 等顶级名导入继续工作。非 shim 返回原路径。
+    """
+    p = src / name
+    impl = src / "bridgestudio" / "interop" / name
+    if impl.is_file() and p.is_file():
+        try:
+            head = p.read_text(encoding="utf-8")[:400]
+        except (UnicodeDecodeError, OSError):
+            return p
+        if "bridgestudio.interop." + p.stem in head:
+            return impl
+    return p
+
+
 def discover_required(src: Path, seeds: tuple[str, ...] = SEEDS) -> list[str]:
     """从 seeds 递归发现项目内 import 闭包（纯发现，不筛选）。
 
@@ -117,7 +136,8 @@ def discover_required(src: Path, seeds: tuple[str, ...] = SEEDS) -> list[str]:
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 mods = [node.module.split(".")[0]]
             for mod in mods:
-                target = src / f"{mod}.py"
+                cand = src / f"{mod}.py"
+                target = shim_impl_path(src, f"{mod}.py") if cand.is_file() else cand
                 if target.is_file():
                     found.add(target.name)
                     scan(target)
@@ -261,7 +281,7 @@ def build_plan(src: Path, app: Path, *, scope: str = "full",
     """把「同步什么、从哪到哪」整理成清单：两条通道 + 孤儿文件。"""
     pys = discover_targets(src, app, scope=scope)
     plan: dict = {
-        "py": [(n, src / n, app / n) for n in pys],
+        "py": [(n, shim_impl_path(src, n), app / n) for n in pys],
         "exe": [],
         "orphans": discover_orphans(src, app),
         "scope": scope,
@@ -310,7 +330,7 @@ def check(src: Path, app: Path, files: list[str] | None = None
           ) -> tuple[bool, list[str], list[str]]:
     """只读校验前端通道：(是否全一致, 缺失文件, 不一致文件)。"""
     files = files if files is not None else discover_targets(src, app)
-    ok, res = check_plan({"py": [(f, src / f, app / f) for f in files],
+    ok, res = check_plan({"py": [(f, shim_impl_path(src, f), app / f) for f in files],
                           "exe": [], "orphans": []})
     return ok, res["py"]["missing"], res["py"]["mismatch"]
 

@@ -659,7 +659,7 @@ def group_g() -> None:
 
 def group_h() -> None:
     print("\n[H] 默认零污染与 3D 链路未动")
-    check("DEFAULT_DAT_SHA 仍是 12 项", len(DEFAULT_DAT_SHA) == 12,
+    check("DEFAULT_DAT_SHA 仍是 13 项", len(DEFAULT_DAT_SHA) == 13,
           str(len(DEFAULT_DAT_SHA)))
     for (kind, dim), builder in BUILDERS.items():
         if builder == "discrete":
@@ -668,17 +668,17 @@ def group_h() -> None:
             continue
         dat = ModelDoc(kind, dict(DEFAULTS[builder]), dimension=dim).to_dat()
         h16 = hashlib.sha256(dat.encode()).hexdigest()[:16]
-        check(f"12 格默认 .dat 黄金哈希：{builder}",
+        check(f"13 格默认 .dat 黄金哈希：{builder}",
               h16 == DEFAULT_DAT_SHA[builder], h16)
 
-    ef = read(ROOT / "export_formats.py")
+    ef = read(ROOT / "bridgestudio" / "interop" / "export_formats.py")
     check("export_formats.py 仍含未改的 to_canonical 签名",
           "def to_canonical(model: ModelSpec3D) -> tuple[dict[str, Any], list[str]]:" in ef)
     for fn in ("write_ansys_file", "write_abaqus_file", "write_midas_file"):
         check(f"3D {fn} 签名仍是 (model, path)",
               tuple(inspect.signature(getattr(export_formats, fn)).parameters)
               == ("model", "path"))
-    mct_src = read(ROOT / "mct_io.py")
+    mct_src = read(ROOT / "bridgestudio" / "interop" / "mct_io.py")
     check("mct_io.py 仍含 write_mct / read_mct_text / MctImport",
           all(k in mct_src for k in ("def write_mct(", "def read_mct_text(",
                                      "class MctImport")))

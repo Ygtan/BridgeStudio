@@ -51,7 +51,26 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  {detail}" if detail else ""))
 
 
+#: B3b 迁入 bridgestudio/interop/ 的互操作模块（read() 重映射用）
+_INTEROP_STEMS = frozenset({
+    "mct_io", "apdl_io", "export_formats", "fem_midas_transfer",
+    "midas_api_client", "midas_batch_compare", "midas_batch_compare_3d",
+    "midas_cable_solver_adapter", "midas_cable_tuning",
+    "midas_cable_tuning_closure", "midas_composite_stage",
+    "midas_dynamic_transfer", "midas_link_transfer", "midas_links",
+    "midas_moving_load_transfer", "midas_native_combination",
+    "midas_nonlinear_stage", "midas_tendon_profile", "midas_tenscomp",
+    "midas_triangulate",
+})
+
+
 def read(name: str) -> str:
+    # B3a/B3b：verify 脚本与互操作层已迁移，按新布局重映射（2026-12-28）
+    if name.startswith("verify_") and (ROOT / "scripts" / "verify" / name).is_file():
+        return (ROOT / "scripts" / "verify" / name).read_text(encoding="utf-8")
+    impl = ROOT / "bridgestudio" / "interop" / name
+    if impl.is_file() and name.split(".")[0] in _INTEROP_STEMS:
+        return impl.read_text(encoding="utf-8")
     return (ROOT / name).read_text(encoding="utf-8")
 
 
@@ -167,6 +186,10 @@ def unique_conversion() -> None:
     print("\n[3] 铁律 2：唯一转换点、签名不变、只消费不自建")
     files = sorted(p for p in ROOT.glob("*.py")
                    if p.name != "verify_x20_contract.py")
+    interop_dir = ROOT / "bridgestudio" / "interop"
+    if interop_dir.is_dir():  # B3b：实现已迁 interop，根目录 shim 不含 def
+        files += sorted(p for p in interop_dir.glob("*.py")
+                        if p.name != "__init__.py")
     definers = [p.name for p in files
                 if re.search(r"^def to_canonical\(", p.read_text(encoding="utf-8"),
                              re.M)]

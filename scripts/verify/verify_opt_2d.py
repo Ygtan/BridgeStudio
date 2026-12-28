@@ -910,7 +910,7 @@ def fifteenth() -> None:
     use = read(ROOT / "使用说明.md")
     guide = read(ROOT / "开发使用手册.md")
     e2d = read(ROOT / "export_2d_formats.py")
-    e3d = read(ROOT / "export_formats.py")
+    e3d = read(ROOT / "bridgestudio" / "interop" / "export_formats.py")
     check("第十五次：README 新章 + 0N+9P + B2 剩余 0 项",
           "### 2D 平行导出 / 导入链（2026-11-12，第十五次）" in rd
           and "0 个 `2D=N` + 9 个 `2D=P`" in rd

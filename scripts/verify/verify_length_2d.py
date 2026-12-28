@@ -23,7 +23,7 @@ BridgeStudio 只解析、不重算。
 - FE 端到端实跑：三组零污染（默认与 `--length-detail` 的 `.result` 逐位一致 /
   `--length-detail-only` 不写 `.result` / 去契约段写 `ERROR=no_length_request`
   不摆空表）+ `verify_length_2d.dat` 闭式解 oracle；
-- BS 契约（`LengthSpec2D` pydantic 边界、12 格 `DEFAULT_DAT_SHA`、
+- BS 契约（`LengthSpec2D` pydantic 边界、13 格 `DEFAULT_DAT_SHA`、
   `to_dat()` 带/不带契约逐位差只在新增段、`validate_model()` 四条中文拒绝、
   默认 `Solve2DResult.length`、`length_tables()` 默认空、model_doc 透传、app 控件）；
 - 解析层正例与十余类负例，一律显式中文状态、不摆空表、不补零；
@@ -531,15 +531,15 @@ def bs_contract() -> None:
     check("report_2d 不另写渲染器",
           "R.write_all(rep, out_dir, stem=stem, pdf=pdf)" in src_r)
 
-    # 12 格默认 .dat 黄金哈希：本轮没有改任何 DEFAULTS 模型契约字段。
+    # 13 格默认 .dat 黄金哈希（12 桥型 + beam7）：本轮没有改任何 DEFAULTS 模型契约字段。
     for (kind, dim), builder in BUILDERS.items():
         if builder == "discrete":
-            # 离散机构是第 13 格（非桥型），不在 12 格 DEFAULT_DAT_SHA 冻结范围；
+            # 离散机构不在 DEFAULT_DAT_SHA 冻结范围（13 格：12 桥型 + beam7）；
             # 其默认 .dat 由 verify_discrete_spec / verify_discrete_nl 锁定。
             continue
         dat = ModelDoc(kind, dict(DEFAULTS[builder]), dimension=dim).to_dat()
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]
-        check(f"12 格默认 .dat 黄金哈希：{builder}",
+        check(f"13 格默认 .dat 黄金哈希：{builder}",
               h == DEFAULT_DAT_SHA[builder], h)
     check("DEFAULTS 不含 length_2d_detail 求解选项",
           "length_2d_detail" not in DEFAULTS)
@@ -887,11 +887,11 @@ def fourteenth() -> None:
                                    "opt_2d_moment_table"))
           and "APPLIED=1 只表示建议值被采纳" in o
           and "命中 T* 属 [LENGTH2D] 职责" in o)
-    check("第十四次：verify_opt_2d.py 在位、汇总按布尔位统计、12 格 DEFAULT_DAT_SHA 不刷新",
+    check("第十四次：verify_opt_2d.py 在位、汇总按布尔位统计、13 格 DEFAULT_DAT_SHA 不刷新",
           (ROOT / "scripts" / "verify" / "verify_opt_2d.py").is_file()
           and "PASS.append((name, bool(ok), str(detail)))" in g
           and "sum(1 for _, ok, _ in PASS if ok)" in g
-          and "12 格 DEFAULT_DAT_SHA" in g and "不刷新" in g)
+          and "13 格 DEFAULT_DAT_SHA" in g and "不刷新" in g)
 
     cl = read(FE / "CHANGELOG.md")
     ifmt = read(FE / "input_format.md")
@@ -919,7 +919,7 @@ def fifteenth() -> None:
     use = read(ROOT / "使用说明.md")
     guide = read(ROOT / "开发使用手册.md")
     e2d = read(ROOT / "export_2d_formats.py")
-    e3d = read(ROOT / "export_formats.py")
+    e3d = read(ROOT / "bridgestudio" / "interop" / "export_formats.py")
     fe_dir = ROOT.parent / "FEM-Eigen"
     cl = read(fe_dir / "CHANGELOG.md")
     um = read(fe_dir / "USER_MANUAL.md")

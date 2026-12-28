@@ -346,7 +346,7 @@ def group_solve(m) -> None:
 # --------------------------------------------------------------- [11] 零污染
 def group_baseline() -> None:
     print("\n[11] 默认零污染锚点")
-    check("DEFAULT_DAT_SHA 仍是 12 项", len(DEFAULT_DAT_SHA) == 12,
+    check("DEFAULT_DAT_SHA 仍是 13 项", len(DEFAULT_DAT_SHA) == 13,
           str(len(DEFAULT_DAT_SHA)))
     for (kind, dim), builder in BUILDERS.items():
         # discrete（第 13 格）无 2D 默认 .dat 黄金哈希，不在表中，跳过。
@@ -357,7 +357,7 @@ def group_baseline() -> None:
         check(f"12 格默认 .dat 哈希：{builder}",
               h16 == DEFAULT_DAT_SHA[builder], h16)
 
-    src = (ROOT / "export_formats.py").read_text(encoding="utf-8")
+    src = (ROOT / "bridgestudio" / "interop" / "export_formats.py").read_text(encoding="utf-8")
     check("export_formats.write_ansys_file 签名未变",
           "def write_ansys_file(model: dict[str, Any], path: str) -> None:"
           in src)
@@ -447,7 +447,7 @@ def group_app() -> None:
     check("独立包已同步 apdl_io.py", p.is_file(), str(p))
     if not p.is_file():
         return
-    a = (ROOT / "apdl_io.py").read_bytes()
+    a = (ROOT / "bridgestudio" / "interop" / "apdl_io.py").read_bytes()  # B3b 实现已迁 interop
     b = p.read_bytes()
     check("独立包 apdl_io.py 与源一致", a == b, str(p))
     pu = appdir / "ui_3d.py"
