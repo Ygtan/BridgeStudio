@@ -406,9 +406,13 @@ def main() -> int:
           str([x for x in i6.losses if "BEAMLOAD" in x]))
     # 结构守卫：凡是 _parse_* 用 `s.name ==/!= "X"` 消费过的段名，都必须出现在
     # _BENIGN 或 _LOSSY 里，否则会被 read_mct_text 的兜底循环报成"未识别"。
-    # 直接扫 mct_io.py 源码，将来新加解析分支时这条会自动兜住。
+    # 直接扫 mct_io 源码，将来新加解析分支时这条会自动兜住。
+    # 2026-12-28 拆分后 _parse_* 在 mct_io_import.py，聚合读（mct_io.py 为聚合层）。
     import re as _re
-    _src = (Path(__file__).resolve().parents[2] / "bridgestudio" / "interop" / "mct_io.py").read_text(encoding="utf-8")
+    _it = Path(__file__).resolve().parents[2] / "bridgestudio" / "interop"
+    _src = "".join((_it / n).read_text(encoding="utf-8")
+                   for n in ("mct_io.py", "mct_io_common.py",
+                             "mct_io_export.py", "mct_io_import.py"))
     _consumed = set(_re.findall(r's\.name\s*[!=]=\s*"([A-Za-z0-9_-]+)"', _src))
     _known = set(mct_io._BENIGN) | set(mct_io._LOSSY)       # noqa: SLF001
     _missing = sorted(_consumed - _known)

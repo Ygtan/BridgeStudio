@@ -61,6 +61,8 @@ _INTEROP_STEMS = frozenset({
     "midas_moving_load_transfer", "midas_native_combination",
     "midas_nonlinear_stage", "midas_tendon_profile", "midas_tenscomp",
     "midas_triangulate",
+    # 2026-12-28 mct_io 拆分出的子模块（同走 shim 重映射）
+    "mct_io_common", "mct_io_export", "mct_io_import",
 })
 
 
@@ -195,7 +197,7 @@ def unique_conversion() -> None:
                              re.M)]
     check("只有 export_formats.py 定义 to_canonical",
           definers == ["export_formats.py"], str(definers))
-    mct = read("mct_io.py")
+    mct = read("mct_io_export.py")  # 2026-12-28 拆分后 write_mct_from_canonical 在此
     check("mct_io 局部 import to_canonical（不自建）",
           "from export_formats import to_canonical" in mct
           and "def to_canonical(" not in mct)

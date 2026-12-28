@@ -678,7 +678,9 @@ def group_h() -> None:
         check(f"3D {fn} 签名仍是 (model, path)",
               tuple(inspect.signature(getattr(export_formats, fn)).parameters)
               == ("model", "path"))
-    mct_src = read(ROOT / "bridgestudio" / "interop" / "mct_io.py")
+    mct_src = "".join(read(ROOT / "bridgestudio" / "interop" / n)
+                      for n in ("mct_io.py", "mct_io_export.py",
+                                "mct_io_import.py"))  # 2026-12-28 拆分后聚合读
     check("mct_io.py 仍含 write_mct / read_mct_text / MctImport",
           all(k in mct_src for k in ("def write_mct(", "def read_mct_text(",
                                      "class MctImport")))
