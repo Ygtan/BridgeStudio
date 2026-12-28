@@ -49,11 +49,22 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 def read(name: str) -> str:
-    return (ROOT / name).read_text(encoding="utf-8")
+    text = (ROOT / name).read_text(encoding="utf-8")
+    if text.startswith('"""兼容 shim：'):
+        # B3b/B3c：根目录 shim → bridgestudio/{interop,spec}/ 实现文件
+        target = text.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        impl = ROOT / target
+        if impl.is_file():
+            return impl.read_text(encoding="utf-8")
+    return text
 
 
 def fe_read(name: str) -> str:
-    return (FE_ROOT / name).read_text(encoding="utf-8")
+    # B2（2026-12-28）：内核头文件已迁 include/fem/
+    p = FE_ROOT / name
+    if not p.is_file():
+        p = FE_ROOT / "include" / "fem" / name
+    return p.read_text(encoding="utf-8")
 
 
 def two_d_builders() -> list[tuple[str, str, str]]:
@@ -269,8 +280,8 @@ def group_zero_pollution() -> None:
         h = hashlib.sha256(dat.encode()).hexdigest()[:16]
         check(f"默认 .dat 黄金哈希：{builder}",
               h == DEFAULT_DAT_SHA[builder], f"{h} / {DEFAULT_DAT_SHA[builder]}")
-    check("DEFAULT_DAT_SHA 仍是 12 项", len(DEFAULT_DAT_SHA) == 12,
-          str(len(DEFAULT_DAT_SHA)))
+    check("DEFAULT_DAT_SHA 仍是 13 项", len(DEFAULT_DAT_SHA) == 13,
+          str(len(DEFAULT_DAT_SHA)))  # 2026-12-28：beam7 为第 13 格，修正陈旧计数
     for (kind, dim), builder in model_doc.BUILDERS.items():
         if dim != "3d":
             continue
@@ -385,7 +396,8 @@ def group_docs() -> None:
         text = read(name)
         for token in tokens:
             check(f"{name} 写明 {token}", token in text)
-    contract = read("verify_x20_contract.py")
+    contract = (ROOT / "scripts" / "verify" / "verify_x20_contract.py").read_text(
+        encoding="utf-8")  # B3a（2026-12-28）：verify 脚本已迁 scripts/verify/
     check("ASSET_REGISTRY 登记 B6 且档位 B", '"B6": "B"' in contract)
     check("X20 §7 登记表含 B6 行",
           any(ln.strip().startswith("|") and "`B6`" in ln
@@ -394,7 +406,8 @@ def group_docs() -> None:
           "正交、平行、互不冒充" in read("X20_接入约定.md"))
     check("FE 仓 input_format.md 本轮未被改出 3D 表达式",
           "不支持**嵌套循环**" in fe_read("input_format.md"))
-    src = read("verify_compact_dat_2d.py")
+    src = (ROOT / "scripts" / "verify" / "verify_compact_dat_2d.py").read_text(
+        encoding="utf-8")  # B3a（2026-12-28）：verify 脚本已迁 scripts/verify/
     tail = src.rsplit("def main() -> int:", 1)[1]
     check("汇总按布尔位统计", "sum(1 for _, ok, _ in PASS if ok)" in tail)
     check("红项返回 rc=1", "return 0 if n_pass == len(PASS) else 1" in tail)

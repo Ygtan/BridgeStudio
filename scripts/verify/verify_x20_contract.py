@@ -66,6 +66,13 @@ _INTEROP_STEMS = frozenset({
 })
 
 
+#: 2026-12-28 B3c 迁入 bridgestudio/spec/ 的规格层模块（同走 shim 重映射）
+_SPEC_STEMS = frozenset({
+    "model_spec_3d", "surface_load_3d", "grillage_3d",
+    "optin_spec", "dual_plane_3d", "bridge_spec",
+})
+
+
 def read(name: str) -> str:
     # B3a/B3b：verify 脚本与互操作层已迁移，按新布局重映射（2026-12-28）
     if name.startswith("verify_") and (ROOT / "scripts" / "verify" / name).is_file():
@@ -73,6 +80,9 @@ def read(name: str) -> str:
     impl = ROOT / "bridgestudio" / "interop" / name
     if impl.is_file() and name.split(".")[0] in _INTEROP_STEMS:
         return impl.read_text(encoding="utf-8")
+    spec = ROOT / "bridgestudio" / "spec" / name
+    if spec.is_file() and name.split(".")[0] in _SPEC_STEMS:
+        return spec.read_text(encoding="utf-8")
     return (ROOT / name).read_text(encoding="utf-8")
 
 

@@ -52,7 +52,34 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 def read(p: Path) -> str:
-    return p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+    if not p.is_file():
+        return ""
+    _text = p.read_text(encoding="utf-8", errors="replace")
+    if _text.startswith('"""兼容 shim：'):
+        # B3b/B3c：根目录 shim → bridgestudio/{interop,spec}/ 实现文件
+        _target = _text.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            return _impl.read_text(encoding="utf-8", errors="replace")
+    return _text
+
+
+def read_fem3d(root: Path) -> str:
+    """fem_3d.hpp 已拆分为 umbrella+6 子文件（2026-12-28），聚合读。"""
+    d = root / "include" / "fem"
+    return "".join(read(d / n) for n in (
+        "fem_3d.hpp", "fem_3d_model.hpp", "fem_3d_solve.hpp",
+        "fem_3d_modal.hpp", "fem_3d_stages.hpp", "fem_3d_live.hpp",
+        "fem_3d_input.hpp"))
+
+
+def read_fem3d_nl(root: Path) -> str:
+    """fem_3d_nl.hpp 已拆分为 umbrella+5 子文件（2026-12-28），聚合读。"""
+    d = root / "include" / "fem"
+    return "".join(read(d / n) for n in (
+        "fem_3d_nl.hpp", "fem_3d_nl_cr.hpp", "fem_3d_nl_solve.hpp",
+        "fem_3d_nl_sensitivity.hpp", "fem_3d_nl_bridge.hpp",
+        "fem_3d_nl_decon.hpp"))
 
 
 def fe() -> Path | None:
@@ -94,7 +121,7 @@ def fe_sources() -> None:
     ifmt = read(root / "input_format_3d.md")
     check("input_format_3d 仍登记该 ERROR 段",
           "nonlinear_state_not_supported" in ifmt)
-    nl = read(root / "include" / "fem" / "fem_3d_nl.hpp")
+    nl = read_fem3d_nl(root)
     check("fem_3d_nl 标注无应力曲率属后续扩展", "无应力曲率" in nl)
     check("fem_3d_nl 主求解器仍是荷载控制 Newton",
           "solveModel3DNonlinear" in nl and "Ftarget" in nl)
@@ -266,8 +293,8 @@ def no_new_capability() -> None:
         check("B3 opt-in：StabilityCfg 独立、主求解器零改动",
               "struct StabilityCfg" in cs
               and "NonlinearOptions3D nl;" in cs
-              and "solveModel3DNonlinear" in read(root / "include" / "fem" / "fem_3d_nl.hpp")
-              and "Ftarget" in read(root / "include" / "fem" / "fem_3d_nl.hpp"))
+              and "solveModel3DNonlinear" in read_fem3d_nl(root)
+              and "Ftarget" in read_fem3d_nl(root))
         check("B3 opt-in：[BUCKLING] ERROR 段仍保留",
               '"nonlinear_state_not_supported"' in cs)
         check("B3 opt-in：独立守卫与矩阵状态在位（第二十二次 P→Y）",
@@ -275,7 +302,7 @@ def no_new_capability() -> None:
               and "stability_3d.py" in read(ROOT / "开发使用手册.md")
               and "| 非线性稳定全过程（路径跟踪 opt-in） | N | Y |"
               in read(ROOT / "能力边界矩阵.md"))
-        nl = read(root / "include" / "fem" / "fem_3d_nl.hpp")
+        nl = read_fem3d_nl(root)
         check("内核未新增第二套路径跟踪求解器（仍在独立头文件）",
               "solveEquilibriumPath3D" not in nl
               and "arc-length" not in nl and "Riks" not in nl)
@@ -698,7 +725,8 @@ def b3_five_mechanics() -> None:
     # 力学③已落地：同样只锁「如实登记实测收口 + 源码确有纤维本构函数 +
     # benchmark 在档」，不检查能力是否可直接用于主链路（那会虚报）。
     bm3 = fe / "tests" / "benchmark" / "material_nonlinear_3d"
-    fnl = fe / "include" / "fem" / "fem_3d_nl.hpp"
+    fnl = fe / "include" / "fem" / "fem_3d_nl_cr.hpp"  # 2026-12-28 拆分后纤维本构在此
+    f3_src = read_fem3d(fe)  # 2026-12-28 拆分后聚合读
     f3 = fe / "include" / "fem" / "fem_3d.hpp"
     sec = fe / "include" / "fem" / "section.hpp"
     check("第21次力学③：§6 实测收口在档",
@@ -713,8 +741,7 @@ def b3_five_mechanics() -> None:
           and "crFiberLocalTangent" in fnl.read_text(encoding="utf-8")
           and sec.is_file()
           and "gaussLegendreRule" in sec.read_text(encoding="utf-8")
-          and f3.is_file()
-          and 'matKind = "ELASTIC"' in f3.read_text(encoding="utf-8"))
+          and 'matKind = "ELASTIC"' in f3_src)
     check("第21次力学③：第 30 项 benchmark 在档",
           (bm3 / "compare_material_nl_3d.py").is_file()
           and (bm3 / "cases" / "cb3d27_material_nl.mat").is_file()
@@ -808,7 +835,7 @@ def b5_curvature() -> None:
 
     root = fe()
     if root:
-        hpp = read(root / "include" / "fem" / "fem_3d.hpp")
+        hpp = read_fem3d(root)  # 2026-12-28 拆分后聚合读
         rpt = read(root / "examples" / "example_3d_report.cpp")
         ifmt = read(root / "input_format_3d.md")
         check("B5：FE Element3D 增 k0y/k0z（默认 0）",

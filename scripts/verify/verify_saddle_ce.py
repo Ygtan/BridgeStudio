@@ -247,6 +247,12 @@ def group_app() -> None:
         return
     for name in ("suspension_3d.py", "model_doc.py", "model_spec_3d.py"):
         src = ROOT / name
+        if src.is_file():
+            _head = src.read_text(encoding="utf-8", errors="replace")[:400]
+            if _head.startswith('"""兼容 shim：'):
+                # B3c：根目录 shim → bridgestudio/spec/ 实现文件（同步以实现为源）
+                _target = _head.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+                src = ROOT / _target
         dst = APP_ROOT / "app" / name
         ok = dst.exists() and src.read_bytes() == dst.read_bytes()
         check(f"独立包 {name} 逐字节一致", ok,

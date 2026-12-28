@@ -113,7 +113,8 @@ _CFG_HEADS = [
 
 def scan_3d_reader() -> dict[str, set[str]]:
     """readModel3D：段 -> 段内键集合（空集表示该段只收位置参数）。"""
-    body = _slice(FEM / "include" / "fem" / "fem_3d.hpp", r"inline Model3D readModel3D\(", "}")
+    body = _slice(FEM / "include" / "fem" / "fem_3d_input.hpp",  # 2026-12-28 拆分后 readModel3D 在此
+                  r"inline Model3D readModel3D\(", "}")
     secs: dict[str, set[str]] = {}
     for name, blk in _blocks(body, _3D_HEADS):
         if not name:
@@ -363,6 +364,10 @@ def main() -> int:
     # ---------------------------------------------------------------- C2
     print("\n[C2] 声明可触达的键：字段真在类上 + 写出侧真出现该字面量")
     src = (ROOT / "model_spec_3d.py").read_text(encoding="utf-8")
+    if src.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/spec/ 实现文件
+        _target = src.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        src = (ROOT / _target).read_text(encoding="utf-8")
     bad_field, bad_write = [], []
     n_ok = 0
     for (sec, key), (cls, fld) in sorted(MAP3D.items()):

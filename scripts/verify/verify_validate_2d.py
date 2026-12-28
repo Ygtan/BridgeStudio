@@ -47,7 +47,16 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 def read(p: Path) -> str:
-    return p.read_text(encoding="utf-8")
+    if not p.is_file():
+        return ""
+    _text = p.read_text(encoding="utf-8", errors="replace")
+    if _text.startswith('"""兼容 shim：'):
+        # B3b/B3c：根目录 shim → bridgestudio/{interop,spec}/ 实现文件
+        _target = _text.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            return _impl.read_text(encoding="utf-8", errors="replace")
+    return _text
 
 
 def base() -> bs.BridgeSpec:

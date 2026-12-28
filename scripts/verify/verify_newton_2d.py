@@ -71,10 +71,16 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 def read(p: Path) -> str:
-    try:
-        return p.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    if not p.is_file():
         return ""
+    _text = p.read_text(encoding="utf-8", errors="replace")
+    if _text.startswith('"""兼容 shim：'):
+        # B3b/B3c：根目录 shim → bridgestudio/{interop,spec}/ 实现文件
+        _target = _text.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        _impl = ROOT / _target
+        if _impl.is_file():
+            return _impl.read_text(encoding="utf-8", errors="replace")
+    return _text
 
 
 # ---------------------------------------------------------------- 样本段
@@ -733,11 +739,11 @@ def fourteenth() -> None:
           and "只做 MINMAXM 目标与显式索力箱 TMIN/TMAX（BND_SRC=USER），不做 MINENERGY" in o
           and "APPLIED=1 只表示建议值被采纳" in o
           and "命中 T* 属 [LENGTH2D] 职责" in o)
-    check("第十四次：verify_opt_2d.py 在位、汇总按布尔位统计、12 格 DEFAULT_DAT_SHA 不刷新",
+    check("第十四次：verify_opt_2d.py 在位、汇总按布尔位统计、13 格 DEFAULT_DAT_SHA 不刷新",
           (ROOT / "scripts" / "verify" / "verify_opt_2d.py").is_file()
           and "PASS.append((name, bool(ok), str(detail)))" in g
           and "sum(1 for _, ok, _ in PASS if ok)" in g
-          and "12 格 DEFAULT_DAT_SHA" in g and "不刷新" in g)
+          and "13 格 DEFAULT_DAT_SHA" in g and "不刷新" in g)  # 2026-12-28：beam7 第 13 格，修正陈旧计数
     bs = read(ROOT / "bridge_spec.py")
     mdpy = read(ROOT / "model_doc.py")
     app = read(ROOT / "app.py")

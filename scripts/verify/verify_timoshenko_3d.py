@@ -95,16 +95,26 @@ def main() -> int:
 
     fe_cml = (FE_ROOT / "CMakeLists.txt").read_text(
         encoding="utf-8", errors="replace")
-    fe_h = (FE_ROOT / "include" / "fem" / "fem_3d.hpp").read_text(
+    fe_h = "".join((FE_ROOT / "include" / "fem" / n).read_text(
         encoding="utf-8", errors="replace")
-    fe_nl = (FE_ROOT / "include" / "fem" / "fem_3d_nl.hpp").read_text(
+        for n in ("fem_3d.hpp", "fem_3d_model.hpp", "fem_3d_solve.hpp",
+                  "fem_3d_modal.hpp", "fem_3d_stages.hpp",
+                  "fem_3d_live.hpp", "fem_3d_input.hpp"))  # 拆分后聚合读
+    fe_nl = "".join((FE_ROOT / "include" / "fem" / n).read_text(
         encoding="utf-8", errors="replace")
+        for n in ("fem_3d_nl.hpp", "fem_3d_nl_cr.hpp", "fem_3d_nl_solve.hpp",
+                  "fem_3d_nl_sensitivity.hpp", "fem_3d_nl_bridge.hpp",
+                  "fem_3d_nl_decon.hpp"))  # 拆分后聚合读
     check("timoshenko_3d_benchmark" in fe_cml, "FEM 第 47 项 CTest 已注册")
     check("bool shear3d = false" in fe_h, "FEM 默认关闭")
     check("validateShear3DModel" in fe_h and "validateShear3DModel" in fe_nl,
           "线性/共转链同源校验")
     ms = (ROOT / "model_spec_3d.py").read_text(
         encoding="utf-8", errors="replace")
+    if ms.startswith('"""兼容 shim：'):
+        # B3c：根目录 shim → bridgestudio/spec/ 实现文件
+        _target = ms.split("实现已迁至 ", 1)[1].split("（", 1)[0].strip()
+        ms = (ROOT / _target).read_text(encoding="utf-8", errors="replace")
     check("shear3d: bool = False" in ms and "ASY: float" in ms,
           "ModelSpec3D 字段在位")
     ab3 = (ROOT / "ansys_bridge_3d.py").read_text(
