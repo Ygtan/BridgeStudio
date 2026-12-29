@@ -50,6 +50,45 @@ def three_cables(*, tension_only: bool = False, W: float = 0.0,
     )
 
 
+def shrinkage_cable() -> ModelSpec3D:
+    """单索收缩 + 外拉：收缩项必须参与轴力恢复，保持激活且 N=+1e5 N。"""
+    return ModelSpec3D(
+        title="cable_tension_only_shrinkage",
+        nodes=[Node3D(id=1, x=0, y=0, z=0), Node3D(id=2, x=1, y=0, z=0)],
+        materials=[Material3D(id=1, E=200e9, dens=0.0)],
+        reals=[RealConst3D(id=1, A=0.01)],
+        etypes=[ElemTypeDef3D(id=1, kind="CABLE", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 3)),
+                    Boundary3D(node=2, dofs=(2, 3))],
+        loads=[NodalLoad3D(node=2, dof=1, value=100000.0)],
+        shrinkage_ecs=1e-4,
+        cable_tension_only=True,
+    )
+
+
+def redundant_four_cables() -> ModelSpec3D:
+    """四索冗余体系：索 4 退出后须重新激活，最终活动集为 {2,3,4}。"""
+    anchors = [(1, 0.22062072, 1.24756569, 0),
+               (2, -0.94193864, 0.80465423, 0),
+               (3, -0.46722349, -0.80827693, 0),
+               (4, 0.13528555, -1.22043602, 0),
+               (5, 0.0, 0.0, 0.0)]
+    return ModelSpec3D(
+        title="cable_tension_only_reactivation",
+        nodes=[Node3D(id=i, x=x, y=y, z=z) for i, x, y, z in anchors],
+        materials=[Material3D(id=1, E=200e9, dens=0.0)],
+        reals=[RealConst3D(id=1, A=0.01)],
+        etypes=[ElemTypeDef3D(id=1, kind="CABLE", mat=1, real=1)],
+        elements=[Element3D(id=i, etype=1, n1=i, n2=5) for i in range(1, 5)],
+        boundaries=[Boundary3D(node=i, dofs=(1, 3)) for i in range(1, 5)]
+                  + [Boundary3D(node=5, dofs=(3, 3))],
+        loads=[NodalLoad3D(node=5, dof=1, value=1.48388874e6),
+               NodalLoad3D(node=5, dof=2, value=6.3262964e5)],
+        cable_tension_only=True,
+    )
+
+
 def main() -> int:
     import solver_3d
 
@@ -111,6 +150,9 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as td:
         r0 = solver_3d.solve(m0, out_dir=pathlib.Path(td) / "off")
         r1 = solver_3d.solve(m1, out_dir=pathlib.Path(td) / "on")
+        rs = solver_3d.solve(shrinkage_cable(), out_dir=pathlib.Path(td) / "shrink")
+        rr = solver_3d.solve(redundant_four_cables(),
+                             out_dir=pathlib.Path(td) / "reactivate")
     check(abs(r0.final_disp[(4, 1)] - 500.0 / (2.0 * ea)) < 1e-10,
           "关闭时两根水平索共同分担 +X 荷载")
     check(abs(r1.final_disp[(4, 1)] - 500.0 / ea) < 1e-10,
@@ -129,6 +171,20 @@ def main() -> int:
           "诊断文本披露活动集语义")
     check(not any("按可压桁架计算" in d for d in r1.diagnostics),
           "启用只受拉时不再沿用「可压桁架」措辞")
+    check(rs.meta.get("solver_tension_only") == "converged"
+          and not rs.meta.get("solver_tension_only_deactivated")
+          and int(rs.meta.get("solver_tension_only_rounds") or 0) == 1,
+          "收缩/初应变项进入轴力判据，单索保持激活")
+    check(abs(rs.final_disp[(2, 1)] + 5e-5) < 1e-12
+          and abs(float(rs.meta.get("solver_tension_only_min_active_n")) - 1e5) < 1e-3,
+          "收缩单索位移 -5e-5 m、恢复拉力 +1e5 N")
+    check(rr.meta.get("solver_tension_only") == "converged"
+          and str(rr.meta.get("solver_tension_only_deactivated")) == "1"
+          and int(rr.meta.get("solver_tension_only_rounds") or 0) == 3,
+          "冗余四索经退出/重新激活三轮收敛，仅索 1 退出")
+    check(abs(rr.final_disp[(5, 1)] - 1.0017109008e-3) < 2e-8
+          and abs(rr.final_disp[(5, 2)] - 1.7459410163e-4) < 2e-8,
+          "重新激活后位移命中最终活动集闭式解")
     print(f"\n{N}/{N} 只受拉守卫通过")
     return 0
 
