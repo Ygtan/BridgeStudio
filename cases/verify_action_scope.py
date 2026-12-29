@@ -81,10 +81,18 @@ def offline_contracts() -> None:
     check("命名沉降转为完整状态 SettlementAction2D",
           s_act is not None and s_act.key == "S"
           and s_act.cases[0].boundary_values == {(11, 2): -0.01})
-    check("默认开启 2D 应力与承载力开关（可手动关闭）",
-          'value=True, key="strength2d_opt"' in (ROOT / "app.py").read_text(encoding="utf-8")
-          and 'value=True, key="capacity2d_opt"' in (ROOT / "app.py").read_text(encoding="utf-8")
-          and 'value=False, key="axialcapacity2d_opt"' in (ROOT / "app.py").read_text(encoding="utf-8"))
+    app_src = (ROOT / "app.py").read_text(encoding="utf-8")
+    check("默认开启 2D 应力、承载力与裂缝开关（可手动关闭）",
+          'value=True, key="strength2d_opt"' in app_src
+          and 'value=True, key="capacity2d_opt"' in app_src
+          and 'value=True, key="crack2d_opt"' in app_src
+          and 'value=False, key="axialcapacity2d_opt"' in app_src)
+    check("工作台明确回显本次自动请求的 2D 设计验算清单",
+          '本次求解自动请求的 2D 设计验算：' in app_src
+          and '(_strength2d_on, "截面应力")' in app_src
+          and '(_capacity2d_on, "抗弯/抗剪承载力")' in app_src
+          and '(_crack2d_on, "裂缝宽度")' in app_src
+          and '不补零' in app_src)
 
 
 def live_checks() -> None:

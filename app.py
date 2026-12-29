@@ -1079,6 +1079,15 @@ if doc.kind != "beam" and _cap.get("solve2d"):
              "B 类 PSC 按 §6.4.4-11 用 N_p0/e_p/M_p2，需 RebarSpec2D.psc_crack "
              "显式给 Ap/Ep/Np0/ep/prestress_type，M_p2 取自同批 psc_secondary_2d "
              "或显式 Mp2；缺任一项整章中文拒绝、不补零，不以 RC 公式替代 PSC。")
+    _requested_checks = [name for flag, name in (
+        (_strength2d_on, "截面应力"),
+        (_capacity2d_on, "抗弯/抗剪承载力"),
+        (_crack2d_on, "裂缝宽度"),
+    ) if flag]
+    if _requested_checks:
+        st.caption("本次求解自动请求的 2D 设计验算："
+                   + "、".join(_requested_checks)
+                   + "。缺配筋、钢筋直径或保护层时对应章整章拒绝，不补零。")
     _psc2d_on = st.checkbox(
         "分离 TENDON 协同主/次弯矩 M_p2（opt-in，默认关闭，真跑仅预应力工况）",
         value=False, key="psc2d_opt",
