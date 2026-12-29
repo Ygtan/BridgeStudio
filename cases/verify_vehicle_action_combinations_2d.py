@@ -23,7 +23,7 @@ from console_utf8 import setup_console  # noqa: E402
 
 setup_console()
 
-import action_combinations_2d as AC  # noqa: E402
+from bridgestudio.solve import action_combinations_2d as AC  # noqa: E402
 import action_combination_report as ACR  # noqa: E402
 from bridge_spec import InfluenceDef, NodalLoadDef, build_beam_bridge  # noqa: E402
 from load_combination import EffectState, verify_controlling_state  # noqa: E402

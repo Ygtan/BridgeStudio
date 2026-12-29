@@ -33,6 +33,9 @@ from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HERE))
+_VERIFY_DIR = Path(__file__).resolve().parent
+if str(_VERIFY_DIR) not in sys.path:
+    sys.path.insert(0, str(_VERIFY_DIR))
 
 import prestress_loss_profile_2d as P2
 import prestress_loss_profile_3d as P3
@@ -43,6 +46,7 @@ from fem_eigen_3d import fem_eigen_3d_available
 from fem_eigen_export import FEM_EIGEN_DIR
 from grillage_3d import build_box_grillage_3d
 from result_3d import SolveResult
+from _source_locator import read_studio_source  # noqa: E402
 
 FE = FEM_EIGEN_DIR or Path("D:/AI-work/FEM-Eigen")
 ANTI = FE / "tests" / "benchmark" / "prestress_loss_anti_2d" / "cases"
@@ -58,7 +62,7 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 def read(p: Path) -> str:
     try:
-        return p.read_text(encoding="utf-8", errors="replace")
+        return read_studio_source(p)
     except OSError:
         return ""
 
@@ -278,7 +282,8 @@ check("workbench 白名单/分组/取表口接通 3D 沿程表",
       and "prestress_loss_profile_tables" in wc._TABLE_METHODS_2D)
 ui3_src = read(HERE / "ui_3d.py")
 check("ui_3d 透传 solve_options 并纳入 lineage 对拍",
-      "doc.solve(out_dir=str(_run_dir), **_opts)" in ui3_src
+      "doc.solve(out_dir=str(_run_dir)," in ui3_src
+      and "concurrent_3d=_concurrent3d_on, **_opts)" in ui3_src
       and "_expected_opts = dict(wc.solve_options(cfg))" in ui3_src)
 
 if fem_eigen_3d_available():

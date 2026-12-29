@@ -24,8 +24,8 @@ from console_utf8 import setup_console  # noqa: E402
 setup_console()
 
 import action_combination_report as ACR  # noqa: E402
-import action_combinations_2d as A2  # noqa: E402
-import action_combinations_3d as A3  # noqa: E402
+from bridgestudio.solve import action_combinations_2d as A2  # noqa: E402
+from bridgestudio.solve import action_combinations_3d as A3  # noqa: E402
 import ui_action_combinations as UI  # noqa: E402
 from bridge_spec import ElemLoadDef, NodalLoadDef, build_beam_bridge  # noqa: E402
 from grillage_3d import build_box_grillage_3d  # noqa: E402

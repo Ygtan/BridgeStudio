@@ -8483,3 +8483,22 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       CRLF/CR 规范化为 LF 后再哈希；用 `git archive` 模拟 Linux 干净检出，
       579 个指纹键与 baseline 逐项一致，aggregate
       `bc6f4bb0fd0f3b43`。
+
+214. **B3/B2 后的 CI 守卫路径与离线替身收口（2026-12-29）**：
+    - **现象**：编译门禁与指纹通过后，CI 在曲率、徐变、沿程分布、阶段张紧、
+      车辆/永久/阶段组合、可信发布、3D CLI 异常、输入守卫、裂缝宽度和 Midas
+      原生组合等步骤失败；本机有求解器或只跑新脚本时不易暴露。
+    - **根因**：守卫存在三类重构遗留：① 直接读根目录 shim 文本；② 直读已拆
+      分的单一大头文件；③ 用 `import action_combinations_*` 取根 shim 后改
+      `_solve_variant`，实现模块的 `__globals__` 根本没被替换，导致 GitHub
+      无 exe 时仍真调求解器。
+    - **修复**：新增 `scripts/verify/_source_locator.py` 统一穿透 shim/聚合
+      主题头；相关曲率、徐变、沿程、阶段张紧、可信发布守卫接入该入口。
+      五个组合替身守卫改为直接 import `bridgestudio.solve.*`，并在 3D CLI
+      守卫中 patch 真实 `solver_3d.require`。裂缝宽度、Midas 原生组合、输入
+      守卫补足无 exe 时的明确 SKIP；不再让离线部分因缺内核崩溃。
+    - **验证**：Python 3.11 全仓 `py_compile` 595/595、ruff 全绿；
+      curvature 67/67 + cr 34/34、creep_kappa 46/46、profile 3D 71/71、
+      stage_tension_3d 133/133、车辆组合 14/14 + 15/15、永久分量 30/30、
+      阶段组合 47/47、生命周期 69/69、3D CLI 16/16、可信发布 23/23、
+      输入守卫 23/23、Midas 原生组合 23/23。

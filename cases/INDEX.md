@@ -476,3 +476,11 @@ PATH，`api-ms-win-*` / `ext-ms-win-*` 不打包。便携包现有 12 个 exe + 
 通过，`verify_report_2d` 151/151、`verify_action_scope` 27/27。
 源码指纹同时改为把 CRLF/CR 规范化为 LF 后哈希，消除 Windows 与 Linux
 Runner 的换行差异；干净 `git archive` 模拟对照 579/579 一致。
+
+## 25. B3/B2 后 CI 守卫路径与离线替身收口（第 214 条，2026-12-29）
+
+新增 `scripts/verify/_source_locator.py` 统一穿透 B3 shim 与 FEM 主题头；修正
+曲率、徐变、沿程、阶段张紧、可信发布守卫的旧路径读取，并把车辆/永久/阶段
+组合替身改为 patch `bridgestudio.solve.*` 实现模块。无 exe 时裂缝宽度、
+Midas 原生组合与输入守卫明确 SKIP，不再让离线部分崩溃。Python 3.11
+`py_compile` 595/595、ruff 全绿，相关守卫全部通过或按口径 SKIP。

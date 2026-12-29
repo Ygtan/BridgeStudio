@@ -35,8 +35,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HERE))
+_VERIFY_DIR = Path(__file__).resolve().parent
+if str(_VERIFY_DIR) not in sys.path:
+    sys.path.insert(0, str(_VERIFY_DIR))
 
 import curvature_3d as cv  # noqa: E402
+from _source_locator import read_fem_headers, read_studio_source  # noqa: E402
 
 FE_ROOT = HERE.parent / "FEM-Eigen"
 RESULTS: list[tuple[bool, str, str]] = []
@@ -157,7 +161,7 @@ def main() -> int:
     sig = __import__("inspect").signature(report_3d.build_document)
     check("build_document 有 curvature_txt opt-in 参数",
           "curvature_txt" in sig.parameters)
-    src = (HERE / "report_3d.py").read_text(encoding="utf-8")
+    src = read_studio_source(HERE / "report_3d.py")
     check("曲率章只在参数非 None 时进入",
           "if curvature_txt is not None:" in src)
     check("曲率章不摆空表（status 分支）",
@@ -213,7 +217,7 @@ def main() -> int:
 
     hpp = FE_ROOT / "include" / "fem" / "fem_3d.hpp"
     if hpp.exists():
-        t_hpp = hpp.read_text(encoding="utf-8", errors="replace")
+        t_hpp = read_fem_headers(FE_ROOT)
         check("FE Element3D 含 k0y/k0z", "double k0y = 0.0, k0z = 0.0;" in t_hpp)
         check("FE 解析 K0Y=/K0Z=", '"K0Y="' in t_hpp and '"K0Z="' in t_hpp)
         rpt = FE_ROOT / "examples" / "example_3d_report.cpp"

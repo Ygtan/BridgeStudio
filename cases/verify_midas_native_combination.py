@@ -110,61 +110,67 @@ def main() -> int:
     _expect_error("空组合系数表拒绝", lambda: mnc.from_case_factors({}), "不能为空")
 
     # 3) 真跑 CB01：原生组合表系数叠加 ≡ 线性叠加 FEM 解
-    from bridge_spec import BridgeSpec
-    from solve_2d import solve_2d
-    from ansys_bridge import parse_fem_result
-
-    cdir, stem = vdc.SOURCES["CB01"]
-    spec = BridgeSpec.model_validate(json.loads(
-        (ROOT / "cases" / cdir / f"{stem}.model.json").read_text(encoding="utf-8")))
-    nod, _q_loads, g, q = vdc._loads(spec)
-    loads = {"DL": g, "LL": q}
-    work = ROOT / "out" / "midas_native_combo_offline"
-    work.mkdir(parents=True, exist_ok=True)
-
-    base_sols = {}
-    for nm in ("DL", "LL"):
-        s = vdc._spec_with(nod, loads[nm])
-        r = solve_2d(s, out_dir=work / nm, dat_name=f"native_{nm.lower()}.dat")
-        base_sols[nm] = parse_fem_result(pathlib.Path(r.dat_path).with_suffix(".result"))
-
-    max_rel = 0.0
+    from bridgestudio.solve import solve_2d as s2mod
     n_items = 0
-    for nm, terms in cases.items():
-        mapping = mnc.combine_nodal_loads(loads, terms)
-        gg, gq = vdc.COMB_FACTORS[nm]
-        check(f"{nm} 组合节点力与既有口径逐项一致",
-              mapping == vdc._combined(g, q, gg, gq))
-        r = solve_2d(vdc._spec_with(nod, mapping), out_dir=work / nm,
-                     dat_name=f"native_{nm.lower()}.dat")
-        fem = parse_fem_result(pathlib.Path(r.dat_path).with_suffix(".result"))
-        for nid, du in fem["disp"].items():
-            for fld, key in (("u", "u"), ("v", "v"), ("rot", "rot")):
-                pred = gg * base_sols["DL"]["disp"][nid][key] + gq * base_sols["LL"]["disp"][nid][key]
-                act = du[fld]
-                denom = max(1e-9, abs(pred), abs(act))
-                max_rel = max(max_rel, abs(pred - act) / denom)
+    max_rel = 0.0
+    if not s2mod.static_solver_available():
+        print("  SKIP  真跑 CB01 线性叠加（无 example_mixed.exe）")
+    else:
+        from bridge_spec import BridgeSpec
+        from ansys_bridge import parse_fem_result
+        solve_2d = s2mod.solve_2d
+
+        cdir, stem = vdc.SOURCES["CB01"]
+        spec = BridgeSpec.model_validate(json.loads(
+            (ROOT / "cases" / cdir / f"{stem}.model.json").read_text(encoding="utf-8")))
+        nod, _q_loads, g, q = vdc._loads(spec)
+        loads = {"DL": g, "LL": q}
+        work = ROOT / "out" / "midas_native_combo_offline"
+        work.mkdir(parents=True, exist_ok=True)
+
+        base_sols = {}
+        for nm in ("DL", "LL"):
+            s = vdc._spec_with(nod, loads[nm])
+            r = solve_2d(s, out_dir=work / nm, dat_name=f"native_{nm.lower()}.dat")
+            base_sols[nm] = parse_fem_result(pathlib.Path(r.dat_path).with_suffix(".result"))
+
+        max_rel = 0.0
+        n_items = 0
+        for nm, terms in cases.items():
+            mapping = mnc.combine_nodal_loads(loads, terms)
+            gg, gq = vdc.COMB_FACTORS[nm]
+            check(f"{nm} 组合节点力与既有口径逐项一致",
+                  mapping == vdc._combined(g, q, gg, gq))
+            r = solve_2d(vdc._spec_with(nod, mapping), out_dir=work / nm,
+                         dat_name=f"native_{nm.lower()}.dat")
+            fem = parse_fem_result(pathlib.Path(r.dat_path).with_suffix(".result"))
+            for nid, du in fem["disp"].items():
+                for fld, key in (("u", "u"), ("v", "v"), ("rot", "rot")):
+                    pred = gg * base_sols["DL"]["disp"][nid][key] + gq * base_sols["LL"]["disp"][nid][key]
+                    act = du[fld]
+                    denom = max(1e-9, abs(pred), abs(act))
+                    max_rel = max(max_rel, abs(pred - act) / denom)
+                    n_items += 1
+            for key, rv in fem["reaction"].items():
+                pred = gg * base_sols["DL"]["reaction"].get(key, 0.0) \
+                    + gq * base_sols["LL"]["reaction"].get(key, 0.0)
+                denom = max(1e-6, abs(pred), abs(rv))
+                max_rel = max(max_rel, abs(pred - rv) / denom)
                 n_items += 1
-        for key, rv in fem["reaction"].items():
-            pred = gg * base_sols["DL"]["reaction"].get(key, 0.0) \
-                + gq * base_sols["LL"]["reaction"].get(key, 0.0)
-            denom = max(1e-6, abs(pred), abs(rv))
-            max_rel = max(max_rel, abs(pred - rv) / denom)
-            n_items += 1
-        for eid, ff in fem["force"].items():
-            bf = base_sols["DL"]["force"][eid]
-            lf = base_sols["LL"]["force"][eid]
-            for k in ("N1", "N2", "V1", "V2", "M1", "M2"):
-                pred = gg * bf[k] + gq * lf[k]
-                act = ff[k]
-                denom = max(1e-6, abs(pred), abs(act))
-                max_rel = max(max_rel, abs(pred - act) / denom)
-                n_items += 1
-    # .dat 节点力按 6 位有效数字写出（如 -6666.67 N），故真跑叠加残差上限
-    # 取 2e-6（仍远严于在线对拍 2e-4）；组合节点力的精确等价由上一项断言锁定。
-    check("原生组合表线性叠加与真跑 FEM 逐值一致",
-          n_items > 100 and max_rel < 2e-6,
-          f"items={n_items} worst_rel={max_rel:.3e}")
+            for eid, ff in fem["force"].items():
+                bf = base_sols["DL"]["force"][eid]
+                lf = base_sols["LL"]["force"][eid]
+                for k in ("N1", "N2", "V1", "V2", "M1", "M2"):
+                    pred = gg * bf[k] + gq * lf[k]
+                    act = ff[k]
+                    denom = max(1e-6, abs(pred), abs(act))
+                    max_rel = max(max_rel, abs(pred - act) / denom)
+                    n_items += 1
+        # .dat 节点力按 6 位有效数字写出（如 -6666.67 N），故真跑叠加残差上限
+        # 取 2e-6（仍远严于在线对拍 2e-4）；组合节点力的精确等价由上一项断言锁定。
+        check("原生组合表线性叠加与真跑 FEM 逐值一致",
+              n_items > 100 and max_rel < 2e-6,
+              f"items={n_items} worst_rel={max_rel:.3e}")
 
     # 4) 结果表查询键候选与范围声明
     check("结果表查询键候选覆盖 (CB)/无后缀/(ST)",

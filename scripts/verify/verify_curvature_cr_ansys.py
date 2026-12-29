@@ -25,7 +25,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HERE))
+_VERIFY_DIR = Path(__file__).resolve().parent
+if str(_VERIFY_DIR) not in sys.path:
+    sys.path.insert(0, str(_VERIFY_DIR))
 from console_utf8 import setup_console  # noqa: E402
+from _source_locator import read_fem_headers  # noqa: E402
 setup_console()
 
 FE = HERE.parent / "FEM-Eigen"
@@ -144,7 +148,7 @@ def main() -> int:
     else:
         check("CB3D26 对拍归档存在", False)
 
-    hpp = (FE / "include" / "fem" / "fem_3d_nl.hpp").read_text(encoding="utf-8")
+    hpp = read_fem_headers(FE)
     check("内核 CRElemData 有 k0y/k0z", "double k0y = 0.0, k0z = 0.0;" in hpp)
     check("内核共转局部力加 κ0 固端矩", "ed.Eeff * ed.Iz * ed.k0z" in hpp)
     check("κ0 + 材料非线性显式拒绝", "无应力曲率 K0 与材料非线性纤维梁组合" in hpp)

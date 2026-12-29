@@ -57,6 +57,7 @@ from grillage_3d import build_box_grillage_3d
 from model_doc import BUILDERS, DEFAULTS, ModelDoc
 from model_spec_3d import PrestressLoss3D, validate_model_3d
 import workbench_config as wc
+from _source_locator import read_studio_source  # noqa: E402
 
 OUT = Path(__file__).resolve().parents[2] / "out" / "verify_stage_tension_3d"
 RESULTS: list[tuple[bool, str, str]] = []
@@ -735,7 +736,7 @@ def doc_chain() -> None:
                                else 200.0 if key == "stage_tension_Ep_GPa"
                                else 1860.0)
         doc_psc.build()
-    ui3_src = ((Path(__file__).resolve().parents[2] / "ui_3d.py")).read_text(encoding="utf-8")
+    ui3_src = read_studio_source(Path(__file__).resolve().parents[2] / "ui_3d.py")
     check("3D 界面把参数指纹纳入结果失效判断",
           "SS_PARAMS_SHA" in ui3_src and "doc.content_sha256" in ui3_src
           and 'st.session_state.get(SS_PARAMS_SHA' in ui3_src)

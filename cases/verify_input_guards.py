@@ -125,7 +125,7 @@ def parse_and_status_guards() -> None:
 def real_exe_guards() -> None:
     print("\n[3] 真实exe故障注入（无内核时 SKIP）")
     exe2 = F.FEM_EIGEN_DIR / "build" / "example_mixed.exe" if F.FEM_EIGEN_DIR else None
-    exe3 = F._find_exe() if F.FEM_EIGEN_DIR else None
+    exe3 = F._find_exe() if F.fem_eigen_3d_available() else None
     if not (exe2 and exe2.is_file() and exe3 and exe3.is_file()):
         print("  SKIP  未检出 FEM-Eigen exe（源码/解析层检查已全跑）")
         return

@@ -21,6 +21,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[2]
 ROOT = HERE
+_VERIFY_DIR = Path(__file__).resolve().parent
+if str(_VERIFY_DIR) not in sys.path:
+    sys.path.insert(0, str(_VERIFY_DIR))
+from _source_locator import read_fem_headers  # noqa: E402
+
 CASE = HERE / "cases" / "CB3D31_creep_kappa"
 FE = HERE.parent / "FEM-Eigen"
 
@@ -136,8 +141,8 @@ check("FEM creep_kappa_probe 已编译", "fem_add_executable(creep_kappa_probe" 
 check("FEM 第 48 项 CTest 已注册", "creep_kappa_3d_benchmark" in cml)
 check("完成稳定性守卫同步 48 个 CTest",
       "48 个 CTest" in read(ROOT / "scripts" / "verify" / "verify_completion_stability_3d.py"))
-hpp = read(FE / "include" / "fem" / "fem_3d.hpp")
-nl = read(FE / "include" / "fem" / "fem_3d_nl.hpp")
+hpp = read_fem_headers(FE)
+nl = hpp
 check("内核解析 K0COUPLE/K0T", "K0COUPLE=" in hpp and "K0T=" in hpp)
 check("唯一 Eeff 入口", "effectiveModulus3D(m, e)" in hpp)
 check("共转链 κ0 固端矩同源", "double m0z = ed.Eeff * ed.Iz * ed.k0z" in nl)

@@ -24,8 +24,8 @@ setup_console()
 
 import fem_eigen_export as F
 import combination as C
-import midas_api_client as M
-import report_docx as D
+from bridgestudio.interop import midas_api_client as M
+from bridgestudio.report import report_docx as D
 from artifact_lineage import verify_run_manifest
 from result_3d import Check
 from result_3d import _combo_stress

@@ -26,7 +26,7 @@ from console_utf8 import setup_console  # noqa: E402
 setup_console()
 
 import fem_eigen_3d as F  # noqa: E402
-import solver_3d as S  # noqa: E402
+from bridgestudio.solve import solver_3d as S  # noqa: E402
 import artifact_lineage as A  # noqa: E402
 from artifact_lineage import verify_run_manifest  # noqa: E402
 

@@ -68,8 +68,7 @@ class _FakeRes:
 
 
 def main() -> int:
-    from solve_2d import solve_2d
-    from export_html import write_2d_html
+    from bridgestudio.solve import solve_2d as s2mod
     import tempfile
 
     # 1) 公式逐项复算（JTG 3362 §6.4.3 / 6.4.4-2 / 6.4.5-1）
@@ -125,6 +124,12 @@ def main() -> int:
           "含预应力束时按 §6.4.4-11 拒绝且不套 RC 公式")
 
     # 5) 默认不请求时 HTML 逐字节不变；启用后出中文章节
+    if not s2mod.static_solver_available():
+        print(f"SKIP  真实 solve_2d 联动（无 example_mixed.exe；已通过 {N} 项离线公式/拒绝检查）")
+        print(f"\n{N}/{N} 离线裂缝宽度守卫通过")
+        return 0
+    from bridgestudio.report.export_html import write_2d_html
+    solve_2d = s2mod.solve_2d
     with tempfile.TemporaryDirectory() as td:
         s_off = solve_2d(_spec(rb), out_dir=pathlib.Path(td) / "off",
                          dat_name="off.dat", crack_width=False)
