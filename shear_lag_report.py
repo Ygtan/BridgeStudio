@@ -24,7 +24,7 @@ import shear_lag_jtg as slj
 
 __all__ = [
     "ShearLagReport", "flange_strips_from_section", "build_shear_lag_report",
-    "as_report", "SYSTEM_LABELS", "POSITION_LABELS",
+    "as_report", "SYSTEM_LABELS", "POSITION_LABELS", "SIDE_LABELS",
 ]
 
 SYSTEM_LABELS = {
@@ -37,6 +37,7 @@ POSITION_LABELS = {
     "support": "支点段",
     "transition": "支点过渡段",
 }
+SIDE_LABELS = {"left": "左端", "right": "右端", "": "—"}
 _ALLOWED_SYSTEMS = tuple(SYSTEM_LABELS)
 _ALLOWED_POSITIONS = tuple(POSITION_LABELS)
 _GOVERN_LABELS = {
@@ -133,6 +134,7 @@ class SpanCase:
     """单个跨 / 位置 / 翼缘的有效宽度工况结果。"""
     span_index: int
     position: str
+    side: str
     system: str
     l: float
     li: float
@@ -154,6 +156,7 @@ class SpanCase:
 
     def to_dict(self) -> dict[str, Any]:
         return dict(span_index=self.span_index, position=self.position,
+                    side=self.side,
                     system=self.system, l=self.l, li=self.li,
                     li_support=self.li_support, x=self.x, c=self.c,
                     zone=self.zone, flange=self.flange, B=self.B,
@@ -180,21 +183,23 @@ class ShearLagReport:
 
     def to_markdown(self) -> str:
         lines = ["## 箱梁翼缘有效宽度（剪力滞）可审查表 · JTG 3362-2018 §4.3.4", ""]
-        lines.append("| 跨 | 位置 | 翼缘 | 计算跨径 l (m) | l_i 跨中 (m) | l_i 工况 (m) | "
+        lines.append("| 跨 | 位置 | 端 | 翼缘 | 计算跨径 l (m) | l_i 跨中 (m) | l_i 工况 (m) | "
                      "ρ 范围 | b_eff / B (m) | 有效宽比 | 控制口径 |")
-        lines.append("|---|---|---|---|---|---|---|---|---|---|")
+        lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
         for c in self.cases:
             rhos = [float(r["rho"]) for r in c.rows]
             li_used = c.li_support if c.position != "mid" else c.li
             lines.append(
                 f"| {c.span_index} | {POSITION_LABELS.get(c.position, c.position)} "
+                f"| {SIDE_LABELS.get(c.side, c.side)} "
                 f"| {'顶板' if c.flange == 'top' else '底板'} | {c.l:.3f} | "
                 f"{c.li:.3f} | {li_used:.3f} | {min(rhos):.4f}~{max(rhos):.4f} | "
                 f"{c.b_eff_total:.3f} / {c.B:.3f} | {c.ratio:.4f} | "
                 f"{c.govern_summary} |")
         lines.append("")
         lines.append("逐腹板明细：" + "；".join(
-            f"跨{c.span_index}-{POSITION_LABELS.get(c.position, c.position)}-"
+            f"跨{c.span_index}-{POSITION_LABELS.get(c.position, c.position)}"
+            f"-{SIDE_LABELS.get(c.side, c.side)}-"
             f"{'顶板' if c.flange == 'top' else '底板'}："
             + "/".join(
                 f"腹板{r['web'] + 1} b_i={r['bi']:.3f}, ρ={r['rho']:.4f}, "
@@ -223,6 +228,7 @@ class ShearLagReport:
             li_used = c.li_support if c.position != "mid" else c.li
             blocks.append({"type": "h2", "text": (
                 f"第 {c.span_index} 跨 · {POSITION_LABELS.get(c.position, c.position)} · "
+                f"{SIDE_LABELS.get(c.side, c.side)} · "
                 f"{'顶板' if c.flange == 'top' else '底板'}"
                 f"（l={c.l:.3f} m，l_i 跨中={c.li:.3f} m，l_i 工况={li_used:.3f} m）")})
             blocks.append({"type": "bullets", "items": [
@@ -249,7 +255,8 @@ _BOUNDARY_TEXT = (
 
 
 def _case(section_h: float, strips: dict[str, Any], flange: str,
-          *, span_index: int, position: str, l: float, system: str,
+          *, span_index: int, position: str, side: str, l: float,
+          system: str,
           mid_system: str, l_left: float | None, l_right: float | None,
           x: float) -> SpanCase:
     bi_values = strips[flange]
@@ -264,7 +271,7 @@ def _case(section_h: float, strips: dict[str, Any], flange: str,
         for web, bi in enumerate(bi_values):
             r = slj.effective_width_along_span(
                 bi, l=l, system=mid_system, x=x, l_left=l_left, l_right=l_right,
-                h=section_h)
+                h=section_h, support_system=system)
             rows.append(dict(web=web, bi=r["bi"], li=r["li"], r=r["r"],
                              li_support=r["li_support"], rho=r["rho"],
                              b_mi=r["b_mi"], govern=r["govern"],
@@ -276,14 +283,10 @@ def _case(section_h: float, strips: dict[str, Any], flange: str,
             li = li_mid
             zone = slj.ZONE_MID
             li_sup = li_mid
-        elif system == "continuous_support":
-            li = slj.theoretical_span(l, system="continuous_support",
+        else:
+            li = slj.theoretical_span(l, system=system,
                                       l_left=l_left, l_right=l_right)
             li_sup = li
-            zone = slj.ZONE_SUPPORT
-        else:
-            li = li_mid
-            li_sup = li_mid
             zone = slj.ZONE_SUPPORT
         rows = []
         for web, bi in enumerate(bi_values):
@@ -293,7 +296,8 @@ def _case(section_h: float, strips: dict[str, Any], flange: str,
                              govern=r["govern"], zone=r["zone"]))
         c = 0.1 * l
     b_eff = sum(float(r["b_mi"]) for r in rows)
-    return SpanCase(span_index=span_index, position=position, system=system,
+    return SpanCase(span_index=span_index, position=position, side=side,
+                    system=system,
                     l=l, li=li_mid, li_support=li_sup, x=x, c=c, zone=zone,
                     flange=flange, B=B, rows=tuple(rows),
                     b_eff_total=b_eff, ratio=b_eff / B, degraded=degraded)
@@ -309,6 +313,8 @@ def build_shear_lag_report(
 
     ``spans`` 为逐跨计算跨径（m）；``system`` 取 ``simple`` / ``cantilever`` /
     ``continuous``。``positions`` 可取 ``mid`` / ``support`` / ``transition``；
+    ``mid`` 每跨一条，``support`` / ``transition`` 同时输出左右端各一条（含
+    ``side=left/right``），内部支点显式使用相邻两跨。
     ``x_fraction`` ∈ (0, 1] 表示过渡段取 ``x = x_fraction · 0.1l``。
     ``flange`` 取 ``both`` / ``top`` / ``bottom``。
     """
@@ -331,34 +337,42 @@ def build_shear_lag_report(
     strips = flange_strips_from_section(section)
     flanges = ("top", "bottom") if flange == "both" else (flange,)
     cases: list[SpanCase] = []
+    n_span = len(span_vals)
     for i, l in enumerate(span_vals):
+        if system == "continuous":
+            mid_sys = "continuous_end" if (i == 0 or i == n_span - 1) \
+                else "continuous_mid"
+        else:
+            mid_sys = system
         for pos in pos_vals:
-            if system == "continuous":
-                mid_sys = "continuous_end" if (i == 0 or i == len(span_vals) - 1) \
-                    else "continuous_mid"
+            variants: list[tuple[str, str, float | None, float | None]] = []
+            if pos == "mid":
+                variants.append(("", mid_sys, None, None))
             else:
-                mid_sys = system
-            if pos in ("mid", "transition"):
-                sys_key = mid_sys
-                l_left = l_right = None
-            elif system != "continuous":
-                sys_key = mid_sys
-                l_left = l_right = None
-            elif i == 0:
-                sys_key = "continuous_end"
-                l_left = l_right = None
-            elif i == len(span_vals):
-                sys_key = "continuous_end"
-                l_left = l_right = None
-            else:
-                sys_key = "continuous_support"
-                l_left, l_right = span_vals[i - 1], span_vals[i]
+                for side in ("left", "right"):
+                    if system != "continuous":
+                        sup_sys, l_left, l_right = mid_sys, None, None
+                    elif side == "left":
+                        if i == 0:
+                            sup_sys, l_left, l_right = "continuous_end", None, None
+                        else:
+                            sup_sys = "continuous_support"
+                            l_left, l_right = span_vals[i - 1], l
+                    else:
+                        if i == n_span - 1:
+                            sup_sys, l_left, l_right = "continuous_end", None, None
+                        else:
+                            sup_sys = "continuous_support"
+                            l_left, l_right = l, span_vals[i + 1]
+                    variants.append((side, sup_sys, l_left, l_right))
             x = xf * 0.1 * l if pos == "transition" else 0.0
-            for fl in flanges:
-                cases.append(_case(
-                    strips["h"], strips, fl, span_index=i + 1, position=pos,
-                    l=l, system=sys_key, mid_system=mid_sys,
-                    l_left=l_left, l_right=l_right, x=x))
+            for side, sup_sys, l_left, l_right in variants:
+                for fl in flanges:
+                    cases.append(_case(
+                        strips["h"], strips, fl, span_index=i + 1,
+                        position=pos, side=side, l=l, system=sup_sys,
+                        mid_system=mid_sys, l_left=l_left, l_right=l_right,
+                        x=x))
     return ShearLagReport(strips=strips, spans=span_vals, system=system,
                           cases=tuple(cases), section_label=section_label)
 
@@ -372,11 +386,12 @@ def as_report(obj: ShearLagReport | dict[str, Any] | None) -> ShearLagReport | N
     if isinstance(obj, dict) and isinstance(obj.get("cases"), list):
         cases = tuple(
             c if isinstance(c, SpanCase) else SpanCase(**{
-                k: (tuple(c[k]) if k == "rows" else c[k])
-                for k in ("span_index", "position", "system", "l", "li",
+                k: (c.get("side", "") if k == "side" else
+                    tuple(c[k]) if k == "rows" else c[k])
+                for k in ("span_index", "position", "side", "system", "l", "li",
                           "li_support", "x", "c", "zone", "flange", "B",
                           "rows", "b_eff_total", "ratio", "degraded")
-                if k in c})
+                if k in c or k == "side"})
             for c in obj["cases"])
         return ShearLagReport(
             strips=dict(obj.get("strips") or {}),

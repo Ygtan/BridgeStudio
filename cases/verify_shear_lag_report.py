@@ -99,10 +99,11 @@ def main() -> int:
     # 3. 简支工况逐值锚点
     rep_s = slr.build_shear_lag_report(s1, spans=[50.0], system="simple",
                                        positions=("mid", "support", "transition"))
-    check("简支体系只出单跨且三位置齐全",
-          len(rep_s.cases) == 6
+    check("简支体系只出单跨且三位置/左右端齐全",
+          len(rep_s.cases) == 10
           and {c.position for c in rep_s.cases}
           == {"mid", "support", "transition"}
+          and {c.side for c in rep_s.cases} == {"", "left", "right"}
           and {c.flange for c in rep_s.cases} == {"top", "bottom"})
     mid = next(c for c in rep_s.cases if c.position == "mid" and c.flange == "top")
     expect = slj.effective_width(3.0, 50.0, zone="mid", h=2.5)
@@ -111,19 +112,27 @@ def main() -> int:
           and close(mid.rows[0]["b_mi"], expect["b_mi"])
           and close(mid.b_eff_total, 2 * expect["b_mi"])
           and close(mid.ratio, 2 * expect["b_mi"] / 6.0))
-    sup = next(c for c in rep_s.cases if c.position == "support" and c.flange == "top")
+    sup_left = next(c for c in rep_s.cases if c.position == "support"
+                    and c.side == "left" and c.flange == "top")
+    sup_right = next(c for c in rep_s.cases if c.position == "support"
+                     and c.side == "right" and c.flange == "top")
     expect_s = slj.effective_width(3.0, 50.0, zone="support", h=2.5)
-    check("简支支点段 ρ_s 与规范公式逐值一致",
-          close(sup.rows[0]["rho"], expect_s["rho"])
-          and close(sup.b_eff_total, 2 * expect_s["b_mi"]))
-    tr = next(c for c in rep_s.cases if c.position == "transition" and c.flange == "top")
+    check("简支左右支点段 ρ_s 与规范公式逐值一致",
+          all(close(c.rows[0]["rho"], expect_s["rho"])
+              and close(c.b_eff_total, 2 * expect_s["b_mi"])
+              for c in (sup_left, sup_right)))
+    tr_left = next(c for c in rep_s.cases if c.position == "transition"
+                   and c.side == "left" and c.flange == "top")
+    tr_right = next(c for c in rep_s.cases if c.position == "transition"
+                    and c.side == "right" and c.flange == "top")
     expect_t = slj.effective_width_along_span(3.0, l=50.0, system="simple",
                                               x=5.0, h=2.5)
-    check("过渡段 c=0.1l 与线性插值逐值一致",
-          close(tr.x, 5.0) and close(tr.c, 5.0)
-          and close(tr.rows[0]["rho"], expect_t["rho"])
-          and close(tr.rows[0]["b_mi"], expect_t["b_mi"])
-          and close(tr.rows[0]["t"], 1.0))
+    check("左右过渡段 c=0.1l 与线性插值逐值一致",
+          all(close(c.x, 5.0) and close(c.c, 5.0)
+              and close(c.rows[0]["rho"], expect_t["rho"])
+              and close(c.rows[0]["b_mi"], expect_t["b_mi"])
+              and close(c.rows[0]["t"], 1.0)
+              for c in (tr_left, tr_right)))
 
     # 4. 连续梁跨中 / 中间支点 / 过渡段理论跨径
     rep_2 = slr.build_shear_lag_report(
@@ -143,24 +152,43 @@ def main() -> int:
           and close(c2_mid.li, 0.6 * 60.0)
           and c1_mid.system == "continuous_end"
           and c2_mid.system == "continuous_mid")
-    c2_sup = next(c for c in rep_c.cases
-                  if c.span_index == 2 and c.position == "support" and c.flange == "top")
-    expect_sup = slj.effective_width(3.0, 0.2 * (50.0 + 60.0),
-                                     zone="support", h=2.5)
-    check("连续梁中间支点 l_i=0.2(l1+l2) 且 ρ_s 逐值一致",
-          close(c2_sup.li_support, 22.0)
-          and close(c2_sup.rows[0]["rho"], expect_sup["rho"])
-          and close(c2_sup.b_eff_total, 2 * expect_sup["b_mi"]))
-    c2_tr = next(c for c in rep_c.cases
-                 if c.span_index == 2 and c.position == "transition"
-                 and c.flange == "top")
-    expect_c2_tr = slj.effective_width_along_span(
-        3.0, l=60.0, system="continuous_mid", x=3.0, h=2.5)
-    check("连续梁过渡段 x_fraction=0.5 与降级标注",
-          close(c2_tr.x, 3.0) and close(c2_tr.c, 6.0)
-          and close(c2_tr.rows[0]["t"], 0.5)
-          and close(c2_tr.rows[0]["rho"], expect_c2_tr["rho"])
-          and c2_tr.degraded is True)
+    sup_cases = {(c.span_index, c.side): c for c in rep_c.cases
+                 if c.position == "support" and c.flange == "top"}
+    expect_li = {
+        (1, "left"): 40.0, (1, "right"): 22.0,
+        (2, "left"): 22.0, (2, "right"): 26.0,
+        (3, "left"): 26.0, (3, "right"): 56.0,
+    }
+    check("三跨左右六个支点理论跨径逐点正确（含末跨右端 0.8l）",
+          set(sup_cases) == set(expect_li)
+          and all(close(sup_cases[k].li_support, v)
+                  for k, v in expect_li.items()))
+    c2_sup_left = sup_cases[(2, "left")]
+    expect_sup = slj.effective_width(3.0, 22.0, zone="support", h=2.5)
+    check("连续梁中间支点 ρ_s 逐值一致",
+          close(c2_sup_left.rows[0]["rho"], expect_sup["rho"])
+          and close(c2_sup_left.b_eff_total, 2 * expect_sup["b_mi"]))
+    tr_cases = {(c.span_index, c.side): c for c in rep_c.cases
+                if c.position == "transition" and c.flange == "top"}
+    expect_c2_left = slj.effective_width_along_span(
+        3.0, l=60.0, system="continuous_mid", x=3.0,
+        l_left=50.0, l_right=60.0, h=2.5,
+        support_system="continuous_support")
+    expect_c2_right = slj.effective_width_along_span(
+        3.0, l=60.0, system="continuous_mid", x=3.0,
+        l_left=60.0, l_right=70.0, h=2.5,
+        support_system="continuous_support")
+    check("连续梁中间跨左右过渡段使用真实相邻跨且不降级",
+          set(tr_cases) == set(expect_li)
+          and all(close(tr_cases[k].li_support, v)
+                  for k, v in expect_li.items())
+          and close(tr_cases[(2, "left")].rows[0]["rho"], expect_c2_left["rho"])
+          and close(tr_cases[(2, "right")].rows[0]["rho"], expect_c2_right["rho"])
+          and close(tr_cases[(2, "left")].x, 3.0)
+          and close(tr_cases[(2, "left")].c, 6.0)
+          and not tr_cases[(2, "left")].degraded
+          and not tr_cases[(2, "right")].degraded
+          and not any(c.degraded for c in rep_c.cases))
 
     # 5. 高度口径 / ρ>1 截断 / 超范围拒绝
     rep_h = slr.build_shear_lag_report(
@@ -198,18 +226,32 @@ def main() -> int:
     # 6. 报告对象往返、Markdown / blocks / HTML 渲染
     d = rep_c.to_dict()
     back = slr.as_report(d)
+    first = rep_c.cases[3]
+    first_back = next(c for c in back.cases
+                      if (c.span_index, c.position, c.side, c.flange)
+                      == (first.span_index, first.position, first.side, first.flange))
     check("to_dict / as_report 往返一致",
           back is not None and len(back.cases) == len(rep_c.cases)
-          and close(back.cases[3].b_eff_total, rep_c.cases[3].b_eff_total)
+          and first_back.side == first.side
+          and close(first_back.b_eff_total, first.b_eff_total)
           and back.spans == rep_c.spans)
+    legacy = {"section_label": d["section_label"], "strips": d["strips"],
+              "spans": d["spans"], "system": d["system"],
+              "cases": [{k: v for k, v in c.items() if k != "side"}
+                        for c in d["cases"]]}
+    back_legacy = slr.as_report(legacy)
+    check("旧版无 side 字典可回读并补空端标记",
+          back_legacy is not None
+          and all(c.side == "" for c in back_legacy.cases))
     md = rep_c.to_markdown()
     check("Markdown 含规范口径、有效宽比与边界",
           "JTG 3362-2018 §4.3.4" in md and "有效宽比" in md
-          and "不含板梁耦合" in md)
+          and "左端" in md and "右端" in md and "不含板梁耦合" in md)
     blocks = rep_c.to_blocks()
     check("blocks 结构与文案齐全",
           blocks[0]["type"] == "h1" and "§4.3.4" in str(blocks[0]["text"])
           and any(b["type"] == "bullets" for b in blocks)
+          and any("右端" in str(b.get("text", "")) for b in blocks)
           and blocks[-1]["type"] == "note"
           and "0.25" in str(blocks[-1]["text"]))
     html = report_3d.render_html(report_3d.Report(

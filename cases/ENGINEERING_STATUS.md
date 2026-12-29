@@ -8502,3 +8502,17 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       stage_tension_3d 133/133、车辆组合 14/14 + 15/15、永久分量 30/30、
       阶段组合 47/47、生命周期 69/69、3D CLI 16/16、可信发布 23/23、
       输入守卫 23/23、Midas 原生组合 23/23。
+
+215. **剪力滞有效宽度连续梁支点/过渡段完善（2026-12-29）**：
+    - **修正**：`shear_lag_jtg.effective_width_along_span()` 新增可选
+      `support_system`，保持旧调用兼容，同时允许“跨中用 0.8l/0.6l、支点用
+      `0.2(l_left+l_right)`”分别取值；`build_shear_lag_report()` 对每个
+      `support` / `transition` 工况输出 `side=left/right`，连续梁内部支点
+      传入真实左右跨，最后跨右端恢复为外边支点 0.8l。删除不可达的
+      `i == len(span_vals)` 分支，完整报告不再出现降级标注。
+    - **兼容性**：`SpanCase` 新增 `side` 字段，`to_dict` / `as_report` /
+      Markdown / HTML 块同步输出；旧字典缺少 `side` 时按空端标记回读。
+    - **验证**：`verify_shear_lag_report` **33/33**（三跨六个支点与六个过渡段
+      逐点理论跨径、末跨右端 0.8l、左右过渡非降级、旧字典兼容）；
+      `verify_box_section_advanced` **121/121**；便携包两个剪力滞模块已同步，
+      仍不接回求解、不升格能力矩阵。

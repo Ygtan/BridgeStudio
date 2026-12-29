@@ -484,3 +484,11 @@ Runner 的换行差异；干净 `git archive` 模拟对照 579/579 一致。
 组合替身改为 patch `bridgestudio.solve.*` 实现模块。无 exe 时裂缝宽度、
 Midas 原生组合与输入守卫明确 SKIP，不再让离线部分崩溃。Python 3.11
 `py_compile` 595/595、ruff 全绿，相关守卫全部通过或按口径 SKIP。
+
+## 26. 剪力滞连续梁支点/过渡段完善（第 215 条，2026-12-29）
+
+`shear_lag_jtg.effective_width_along_span()` 支持独立 `support_system`；
+`shear_lag_report.py` 对支点与过渡段按 `side=left/right` 输出，内部支点传真实
+相邻跨，末跨右端恢复 0.8l 外边支点，三跨报告不再降级；旧字典缺 `side`
+仍可回读。`verify_shear_lag_report` 33/33、`verify_box_section_advanced`
+121/121，仍为设计辅助报告层。

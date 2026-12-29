@@ -125,13 +125,15 @@ def effective_width(
 def effective_width_along_span(
     bi: float, *, l: float, system: str,
     x: float, l_left: float | None = None, l_right: float | None = None,
-    h: float | None = None,
+    h: float | None = None, support_system: str | None = None,
 ) -> dict[str, Any]:
     """过渡段直线插入（§4.3.4 注 3/4）。
 
     ``x`` 为距支点的距离（m），``c = 0.1 l``：x≤c 时从支点值 ρ_s·b_i
-    线性过渡到跨中值 ρ_f·b_i；x>c 取跨中值。返回同 :func:`effective_width`
-    并附 ``x/c/zone``。
+    线性过渡到跨中值 ρ_f·b_i；x>c 取跨中值。``system`` 决定跨中理论跨径；
+    ``support_system`` 可单独指定支点体系（如边跨内支点用
+    ``continuous_support``），缺省时保持旧口径。返回同
+    :func:`effective_width` 并附 ``x/c/zone``。
     """
     l = float(l)
     x = float(x)
@@ -140,7 +142,10 @@ def effective_width_along_span(
     li_mid = theoretical_span(l, system=system, l_left=l_left, l_right=l_right)
     mid = effective_width(bi, li_mid, zone=ZONE_MID, h=h)
     degraded = False
-    if system == "continuous_end" or not system.startswith("continuous"):
+    if support_system is not None:
+        li_sup = theoretical_span(
+            l, system=support_system, l_left=l_left, l_right=l_right)
+    elif system == "continuous_end" or not system.startswith("continuous"):
         # 边跨：边支点 0.8 l 与跨中相同；简支/悬臂：支点跨中同为 l / 1.5 l
         li_sup = li_mid
     elif l_left is not None and l_right is not None:
