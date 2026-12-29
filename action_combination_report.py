@@ -488,6 +488,12 @@ def action_combination_tables(
     note = ("每个最小值/最大值均来自同一完整状态；状态 ID 记录该控制状态下实际参与的"
             f"永久作用与各可变作用，禁止把不同状态的 {force_label} 边际极值拼成伪并发角点。"
             "永久作用有利/不利系数在各控制状态下独立选择。")
+    if any("E_SRSS:" in str(cell)
+           for row in control_rows for cell in row[5:7]):
+        note += (
+            " 地震三向 SRSS 结果中的 E=E_SRSS:<控制方向>:<minus|plus> 为合成追溯标签，"
+            "不对应 actions 中单个地震状态 ID；真实逐方向状态见结果 cases 与 "
+            "directional_audit，禁止将该标签直接送入通用状态响应重算。")
     if truncated:
         note += f" 表格仅显示前 {max_control_rows} 行，完整结果见 JSON。"
     control_table = {

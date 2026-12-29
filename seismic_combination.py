@@ -555,11 +555,32 @@ def solve_seismic_combination_3d(
         "note": ("combination_result.sections 是唯一最终地震组合包络；"
                  "逐方向原始线性组合仅保存在 directional_audit，"
                  "不得作为最终设计结果消费。"),
+        "state_id_traceability": {
+            "synthetic_prefix": "E_SRSS:",
+            "real_seismic_state_ids": [
+                f"{seismic_key}:{c['direction']}:{c['name']}" for c in cases
+            ],
+            "note": (
+                "min_states/max_states 中的 E=E_SRSS:<分量控制方向>:<minus|plus> "
+                "是三向 SRSS 合成追溯标签，不对应 actions 中任何单个地震状态 ID，"
+                "也不在 directional_audit.linear_combination.sections 的控制状态"
+                "集合中；minus/plus 仅表示 G∓(E_srss+T_50) / G±(E_srss+T_50) 的"
+                "包络侧，不表示单一方向惯性力正负。真实逐方向地震状态 ID 见 "
+                "real_seismic_state_ids 与 cases；三向分量来源见 "
+                "directional_audit.direction_components。当某分量三向地震幅值"
+                "均为 0 时控制方向记为「—」，同样不对应任何方向工况。禁止把"
+                "该合成标签直接送入通用状态响应重算（recompute_state_response）。"),
+        },
     }
     boundaries = list(final_combination.get("boundaries") or [])
     boundaries.append(
         "combination_result.sections 是唯一最终地震组合结果；"
         "directional_audit 仅保留逐方向线性组合审计，不得作为最终设计包络。")
+    boundaries.append(
+        "min_states/max_states 中的 E=E_SRSS:<控制方向>:<minus|plus> 为三向 "
+        "SRSS 合成追溯标签，不是单个原始地震状态 ID；逐方向真实状态 ID 见 "
+        "cases 与 directional_audit，禁止把它直接送入通用状态响应重算"
+        "（recompute_state_response）。")
     final_combination["boundaries"] = boundaries
 
     directional_audit = {

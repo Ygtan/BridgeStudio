@@ -221,6 +221,36 @@ def main() -> int:
                   audit.get("role") == "audit_only"
                   and bool((audit.get("linear_combination") or {}).get("sections"))
                   and set(audit_secs) == set(secs))
+            trace = (combo.get("synthesis") or {}).get("state_id_traceability") or {}
+            real_ids = set(trace.get("real_seismic_state_ids") or [])
+            check("真跑：合成 E_SRSS 状态 ID 标注追溯口径且不与真实状态混同",
+                  trace.get("synthetic_prefix") == "E_SRSS:"
+                  and "不对应 actions 中任何单个地震状态 ID"
+                  in str(trace.get("note") or "")
+                  and real_ids == {f"E:{c['direction']}:{c['name']}"
+                                   for c in out["cases"]}
+                  and bool(envs)
+                  and all(
+                      (e.get("min_states") or {}).get(c, {}).get("E", "").startswith("E_SRSS:")
+                      and (e.get("min_states") or {}).get(c, {}).get("E", "").endswith(":minus")
+                      and (e.get("min_states") or {}).get(c, {}).get("E", "").split(":")[1]
+                      in (*dirs, "—")
+                      and (e.get("max_states") or {}).get(c, {}).get("E", "").startswith("E_SRSS:")
+                      and (e.get("max_states") or {}).get(c, {}).get("E", "").endswith(":plus")
+                      and (e.get("max_states") or {}).get(c, {}).get("E", "").split(":")[1]
+                      in (*dirs, "—")
+                      and (e.get("min_states") or {}).get(c, {}).get("E", "") not in real_ids
+                      and (e.get("max_states") or {}).get(c, {}).get("E", "") not in real_ids
+                      for e in envs if isinstance(e, dict) for c in sc.COMPONENTS_3D))
+            check("真跑：结果边界声明合成状态 ID 不得用于通用状态重算",
+                  any("E_SRSS" in str(b) and "recompute_state_response" in str(b)
+                      for b in combo.get("boundaries") or []))
+            from action_combination_report import action_combination_tables
+
+            rep_note = action_combination_tables(
+                combo)["combination_control_table"]["note"]
+            check("真跑：通用组合报告标注 E_SRSS 合成状态 ID 口径",
+                  "E_SRSS" in rep_note and "不对应 actions" in rep_note)
             check("真跑：E_srss 由 directional_audit 三向分量平方和开方得到",
                   bool(secs) and all(
                       abs(e["seismic"]["E_srss"][c] - math.sqrt(sum(
