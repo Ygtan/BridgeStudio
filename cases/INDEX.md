@@ -474,3 +474,5 @@ PATH，`api-ms-win-*` / `ext-ms-win-*` 不打包。便携包现有 12 个 exe + 
 `action_cover_html`，兼容 Python 3.11（PEP 701 之前的语法限制）；GitHub 工作流
 继续保留 Python 3.11 全仓 `py_compile` 门禁。Python 3.11.15 全仓 595/595
 通过，`verify_report_2d` 151/151、`verify_action_scope` 27/27。
+源码指纹同时改为把 CRLF/CR 规范化为 LF 后哈希，消除 Windows 与 Linux
+Runner 的换行差异；干净 `git archive` 模拟对照 579/579 一致。

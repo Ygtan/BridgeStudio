@@ -57,11 +57,15 @@ SOURCE_GROUPS = {
 
 
 def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
+    """源码统一按 LF 字节取哈希，消除 Windows CRLF / Linux LF 平台差异。
+
+    ``.gitattributes`` 会把源码在 Linux 检出为 LF，而 Windows 工作区中经
+    编辑器保存的文件可能暂时仍是 CRLF；二者内容相同，不应让跨平台 CI 将
+    同一提交判成 STALE。仅正常化物理换行，不改空白、编码或文件内容。
+    """
+    data = path.read_bytes()
+    data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return hashlib.sha256(data).hexdigest()
 
 
 def _git_head(repo: Path) -> str | None:

@@ -8477,3 +8477,9 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       通过 `py_compile`；`verify_action_scope` 27/27；`verify_report_2d`
       151/151（含 HTML 逐字节同源、空结果与四出口回归）；源码指纹重冻结
       FRESH。该案例已沉淀为用户技能 `python311-fstring-backslash`。
+    - **跨平台指纹连带修复**：Python 编译门禁放行后，Linux Runner 按
+      `.gitattributes` 检出 LF，而 Windows 工作区部分源码仍是 CRLF，原
+      `_sha256()` 直接哈希物理字节导致同一提交被判 STALE。现统一把源码
+      CRLF/CR 规范化为 LF 后再哈希；用 `git archive` 模拟 Linux 干净检出，
+      579 个指纹键与 baseline 逐项一致，aggregate
+      `bc6f4bb0fd0f3b43`。
