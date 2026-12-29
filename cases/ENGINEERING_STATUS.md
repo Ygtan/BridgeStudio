@@ -8552,3 +8552,23 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       与请求清单回显守卫）、`verify_workbench_ui` **83/83**、Python 3.11
       全仓编译 **656/656**、ruff 全仓通过；`verify_independent_pkg_sync`
       **57/57**，便携包已同步。
+
+219. **FEM-Eigen CTest 60/60 跨 Runner 数值回归收口（2026-12-29）**：
+    - **11:10 失败根因**：`bcdbc8c` 运行在 `Setup MINGW64 toolchain` 失败，
+      MSYS2 MINGW64 仓库已不再提供 `suitesparse` / `python-numpy`；改用仓库
+      现有 MINGW64 包并设 `FEM_USE_CHOLMOD=OFF`，保留 `solver_audit_cholmod_3d`
+      对显式 CHOLMOD 请求的拒绝审计。
+    - **跨 Runner 浮点末位/残差**：GitHub Runner 与开发机在非线性/稳定性路径
+      存在 ~1e-13 级舍入或 ~1e-10 N 级力残差差异；`frame_postbuckling_3d` 的
+      `k0` 锚点改 `1e-10` 相对容差，`completion_bridge_3d` /
+      `completion_stability_3d` / `completion_basis_3d` / `stable_path_3d` /
+      `snap_through_ansys_3d` 的 CLI 重跑改按冻结归档 sha256 锁原证据、重跑输出
+      用 `replay_tolerance.compare_numeric_output` 或字段感知容差（结构严格、
+      整数精确、`RES/RES0/RESFIRST/RESLAST` 0.1 N 绝对、路径量 1e-7~1e-9
+      相对）；物理判据未被放宽。
+    - **CI 诊断**：CTest 失败时以注解输出失败用例与失败行后 5 行上下文，并上传
+      `ctest-results.xml` / `LastTest.log` 诊断产物。
+    - **验证**：本机完整 CTest **60/60**；私有 GCC 16.2.0-9 + Python 3.14.11
+      下六项稳定性基准 **6/6**；远端 `FEM-Eigen CTest - main (18227b1)`
+      **success（60/60）**。相关 FEM 提交：`bcdbc8c`、`71b497d`、`3161ef1`、
+      `e224a8f`、`65d86c1`、`25966d4`、`18227b1`。

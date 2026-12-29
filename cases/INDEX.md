@@ -511,3 +511,12 @@ FEM `test_cable_tension_only` 29/29、BridgeStudio 端到端 23/23，覆盖单�
 按用户决定取消强制报告边界：2D 截面应力、承载力与裂缝宽度默认开启，工作台
 在开关下明确列出本次自动请求的验算项；缺参数时对应章整章拒绝、不补零。
 `verify_action_scope` 28/28、`verify_workbench_ui` 83/83，便携包已同步。
+
+## 30. FEM-Eigen CTest 60/60 跨 Runner 数值回归收口（第 219 条，2026-12-29）
+
+11:10 邮件对应 `bcdbc8c` 的 Setup MINGW64 toolchain 失败（MSYS2 已不提供
+`suitesparse`/`python-numpy`），改用可用 MINGW64 包与 CHOLMOD-off。GitHub Runner
+与开发机的稳定性路径末位/力残差差异通过 `replay_tolerance.compare_numeric_output`
+及字段感知容差（RES 0.1 N、路径量 1e-7~1e-9 相对）收口，冻结 sha256 与物理
+判据不变。本机 CTest 60/60、私有 GCC 16.2.0-9 下六项稳定性基准 6/6，远端
+`FEM-Eigen CTest - main (18227b1)` 60/60 success。
