@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,7 +36,8 @@ from sync_independent_pkg import (  # noqa: E402
     IMPORT_SKIP, README_NAME, SEEDS, SOLVER_PARTS, build_plan, check, check_plan,
     check_readme, shim_impl_path,
     discover_required, discover_solver_targets, discover_targets,
-    readme_declared_counts, refresh_readme, sha256, sync, sync_plan,
+    discover_runtime_dll_closure, readme_declared_counts, refresh_readme,
+    sha256, sync, sync_plan,
 )
 
 PASS: list[tuple[str, bool, str]] = []
@@ -83,7 +85,7 @@ def group_discovery(src: Path, app: Path) -> None:
 
 
 def group_solver() -> None:
-    print("\n[2] 求解器范围发现（面量 → 构建目录）")
+    print("\n[2] 求解器范围与运行 DLL 闭包发现")
     with tempfile.TemporaryDirectory(prefix="bs_sync_solver_") as tmp:
         base = Path(tmp)
         src, app = base / "src", base / "approot" / "app"
@@ -93,6 +95,11 @@ def group_solver() -> None:
         write(src / "m.py", 'EXE = "x.exe"\nNOTBUILT = "y.exe"\n')
         write(app / "m.py", 'EXE = "x.exe"\n')
         (sb / "x.exe").write_bytes(b"new build")
+        dll_root = base / "toolchain-bin"
+        dll_root.mkdir()
+        (dll_root / "a.dll").write_bytes(b"dll-a")
+        (dll_root / "b.dll").write_bytes(b"dll-b")
+        (dll_root / "api-ms-win-crt-runtime-l1-1-0.dll").write_bytes(b"os-api-set")
         app_solver = app.parent / "solver" / "build"
         app_solver.mkdir(parents=True)
         (app_solver / "x.exe").write_bytes(b"old build")
@@ -103,7 +110,29 @@ def group_solver() -> None:
         check_it("发货面量 + 已发货 exe 合并",
                  set(names) == {"x.exe", "z.exe"}, ", ".join(names))
 
-        plan = build_plan(src, app, solver_build=sb, app_solver=app_solver)
+        fake_imports = {"x.exe": ["a.dll"], "a.dll": ["b.dll"],
+                        "b.dll": [], "z.exe": []}
+        read_imports = lambda p: fake_imports.get(p.name, [])
+        dlls, missing = discover_runtime_dll_closure(
+            [sb / "x.exe"], [dll_root], imports_of=read_imports)
+        check_it("PE 导入闭包递归到二级依赖",
+                 [n for n, _p in dlls] == ["a.dll", "b.dll"] and not missing,
+                 ", ".join(n for n, _p in dlls))
+        dlls_bad, missing_bad = discover_runtime_dll_closure(
+            [sb / "x.exe"], [dll_root],
+            imports_of=lambda p: ["c.dll"] if p.name == "x.exe" else [])
+        check_it("未解析 DLL 显式进入 missing",
+                 not dlls_bad and missing_bad == ["c.dll"], ", ".join(missing_bad))
+        dlls_api, missing_api = discover_runtime_dll_closure(
+            [sb / "x.exe"], [dll_root],
+            imports_of=lambda p: ["api-ms-win-crt-runtime-l1-1-0.dll"]
+            if p.name == "x.exe" else [])
+        check_it("Windows API-set 不随开发机缓存误打包",
+                 not dlls_api and not missing_api,
+                 f"dlls={dlls_api}, missing={missing_api}")
+
+        plan = build_plan(src, app, solver_build=sb, app_solver=app_solver,
+                          dll_search_dirs=(dll_root,), _imports_of=read_imports)
         ok, res = check_plan(plan)
         check_it("求解器漂移被判不一致",
                  not ok and res["exe"]["mismatch"] == ["x.exe"],
@@ -111,6 +140,9 @@ def group_solver() -> None:
         check_it("源里没构建的已发货 exe 只报源缺失",
                  res["exe"]["no_source"] == ["z.exe"] and res["exe"]["missing"] == [],
                  f"no_source={res['exe']['no_source']}")
+        check_it("DLL 闭包缺失时整计划判 FAIL",
+                 not ok and set(res["dll"]["missing"]) == {"a.dll", "b.dll"},
+                 f"missing_dll={res['dll']['missing']}")
         out = sync_plan(plan, backup_root=base / "bak", app=app)
         check_it("求解器同步逐字节复核通过",
                  not out["exe"]["failed"] and out["exe"]["verified"] == ["x.exe"],
@@ -118,6 +150,18 @@ def group_solver() -> None:
         check_it("求解器旧构建备份到 solver-build/",
                  (Path(out["backup_dir"]) / "solver-build" / "x.exe").read_bytes()
                  == b"old build", str(out["backup_dir"]))
+        check_it("DLL 与 exe 同批同步并逐字节复核",
+                 out["dll"]["verified"] == ["a.dll", "b.dll"]
+                 and not out["dll"]["failed"]
+                 and (app_solver / "b.dll").read_bytes() == b"dll-b",
+                 f"verified={out['dll']['verified']}")
+
+        bad_plan = build_plan(src, app, solver_build=sb, app_solver=app_solver,
+                              dll_search_dirs=(dll_root,),
+                              _imports_of=lambda p: ["missing.dll"])
+        ok_bad, _ = check_plan(bad_plan)
+        check_it("任一运行 DLL 未解析时计划不得通过",
+                 not ok_bad and bad_plan["dll_missing"] == ["missing.dll"])
 
 
 def group_sync(src: Path, app: Path, backup_root: Path) -> None:
@@ -169,7 +213,7 @@ def group_negative(src: Path, app: Path, backup_root: Path) -> None:
 README_SAMPLE = (
     "目录结构\r\n"
     "  app\\                    BridgeStudio 核心程序（120 个 .py）\r\n"
-    "  solver\\build\\           FEM-Eigen 求解器（8 个 .exe + 运行 DLL）\r\n"
+    "  solver\\build\\           FEM-Eigen 求解器（8 个 .exe + 2 个运行 DLL）\r\n"
     "已验证\r\n"
     "- 120 个核心模块全部导入成功；内置 Python 运行时无需系统 Python。\r\n"
 )
@@ -180,27 +224,35 @@ def group_readme() -> None:
     with tempfile.TemporaryDirectory(prefix="bs_sync_readme_") as tmp:
         p = Path(tmp) / README_NAME
         p.write_bytes(README_SAMPLE.encode("utf-8"))
-        check_it("三处声明数字可解析",
-                 readme_declared_counts(p) == (120, 8, 120),
+        check_it("四处声明数字可解析",
+                 readme_declared_counts(p) == (120, 8, 2, 120),
                  str(readme_declared_counts(p)))
-        check_it("文件数漂移被判不一致", not check_readme(p, 124, 12, 121)[0])
-        check_it("刷新返回有改动", refresh_readme(p, 124, 12, 121) is True)
-        check_it("刷新后口径一致", check_readme(p, 124, 12, 121)[0])
+        check_it("文件数漂移被判不一致", not check_readme(p, 124, 12, 7, 121)[0])
+        check_it("刷新返回有改动", refresh_readme(p, 124, 12, 7, 121) is True)
+        check_it("刷新后口径一致", check_readme(p, 124, 12, 7, 121)[0])
         updated = p.read_bytes().decode("utf-8")
         check_it("仅数字变化且 CRLF 保留",
                  "\r\n" in updated and "\n" not in updated.replace("\r\n", "")
                  and updated.replace("124", "120", 1)
                        .replace("12 个 .exe", "8 个 .exe", 1)
+                       .replace("7 个运行 DLL", "2 个运行 DLL", 1)
                        .replace("- 121 个核心", "- 120 个核心", 1) == README_SAMPLE)
-        check_it("重复刷新幂等", refresh_readme(p, 124, 12, 121) is False)
+        check_it("重复刷新幂等", refresh_readme(p, 124, 12, 7, 121) is False)
         bad = Path(tmp) / "bad.txt"
         bad.write_text("没有声明行\n", encoding="utf-8")
         check_it("声明模式不全时报错不静默改",
-                 _raises(lambda: refresh_readme(bad, 1, 1, 1)))
+                 _raises(lambda: refresh_readme(bad, 1, 1, 1, 1)))
         missing = Path(tmp) / "missing.txt"
         check_it("文件缺失返回空声明",
-                 readme_declared_counts(missing) == (None, None, None)
-                 and refresh_readme(missing, 1, 1, 1) is False)
+                 readme_declared_counts(missing) == (None, None, None, None)
+                 and refresh_readme(missing, 1, 1, 1, 1) is False)
+        legacy = Path(tmp) / "legacy.txt"
+        legacy.write_bytes(README_SAMPLE.replace(
+            "2 个运行 DLL", "运行 DLL").encode("utf-8"))
+        check_it("旧模板缺 DLL 数字时声明为 None 且可刷新",
+                 readme_declared_counts(legacy) == (120, 8, None, 120)
+                 and refresh_readme(legacy, 120, 8, 2, 120)
+                 and check_readme(legacy, 120, 8, 2, 120)[0])
 
 
 # ---------------------------------------------------------------------------
@@ -247,8 +299,9 @@ def group_live_parity(src: Path, app: Path) -> None:
     else:
         check_it("独立包无源里已不存在的 .py", True)
     ok, res = check_plan(plan)
-    check_it(f"发货子集 {n_py} 个 .py 逐字节一致", ok,
-             "" if ok else
+    py_ok = not res["py"]["missing"] and not res["py"]["mismatch"]
+    check_it(f"发货子集 {n_py} 个 .py 逐字节一致", py_ok,
+             "" if py_ok else
              f"missing={len(res['py']['missing'])}, diff={len(res['py']['mismatch'])}"
              f" 首个: {(res['py']['missing'] + res['py']['mismatch'])[:1]}")
     if plan["exe"]:
@@ -258,6 +311,15 @@ def group_live_parity(src: Path, app: Path) -> None:
                  f"missing={res['exe']['missing']}, diff={res['exe']['mismatch']}")
     else:
         skip("求解器逐字节一致", "未找到 FEM-Eigen/build")
+    if plan["dll"] or plan.get("dll_missing"):
+        dll_ok = (not res["dll"]["missing"] and not res["dll"]["mismatch"]
+                  and not res.get("dll_missing"))
+        check_it(f"运行 DLL 闭包 {len(plan['dll'])} 个逐字节一致且完整", dll_ok,
+                 "" if dll_ok else
+                 f"missing={res['dll']['missing']}, diff={res['dll']['mismatch']}, "
+                 f"unresolved={res.get('dll_missing')}")
+    else:
+        skip("运行 DLL 闭包完整", "求解器构建目录不存在")
 
     for name in SEEDS:
         d = app / name
@@ -270,8 +332,43 @@ def group_live_parity(src: Path, app: Path) -> None:
     n_live_import = sum(1 for p in py_live if p.stem not in IMPORT_SKIP)
     solver_live = app.parent / Path(*SOLVER_PARTS)
     n_live_exe = len(list(solver_live.glob("*.exe"))) if solver_live.is_dir() else 0
-    r_ok, r_detail = check_readme(readme, n_live_py, n_live_exe, n_live_import)
+    n_live_dll = len(list(solver_live.glob("*.dll"))) if solver_live.is_dir() else 0
+    r_ok, r_detail = check_readme(
+        readme, n_live_py, n_live_exe, n_live_dll, n_live_import)
     check_it("使用说明文件数与实际发货面量一致", r_ok, r_detail)
+
+
+def group_live_dll_startup(app: Path) -> None:
+    """最小 PATH 启动真实 exe：防止开发机 MSYS2 PATH 掩盖 DLL 缺失。"""
+    print("\n[5b] 实机：脱离工具链 PATH 启动 example_3d_grillage")
+    exe = app.parent / Path(*SOLVER_PARTS) / "example_3d_grillage.exe"
+    dat = (ROOT.parent / "FEM-Eigen" / "tests" / "benchmark" /
+           "continuous_beam_3d" / "cases" / "cb3d01_3span.dat")
+    if not exe.is_file() or not dat.is_file():
+        skip("最小 PATH 启动", "便携 exe 或回归算例不存在")
+        return
+    with tempfile.TemporaryDirectory(prefix="bs_dll_start_") as tmp:
+        work = Path(tmp)
+        shutil.copy2(dat, work / dat.name)
+        env = os.environ.copy()
+        root = env.get("SystemRoot") or env.get("WINDIR") or r"C:\Windows"
+        env["PATH"] = os.pathsep.join(
+            [str(Path(root) / "System32"), str(Path(root) / "System"), root])
+        env.pop("FEM_DLL_DIRS", None)
+        try:
+            proc = subprocess.run(
+                [str(exe), dat.name, "--solver=ldlt"], cwd=str(work), env=env,
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except subprocess.TimeoutExpired:
+            check_it("最小 PATH 启动", False, "20 秒未返回，疑似缺 DLL 的系统错误框")
+            return
+        summary = work / "cb3d01_3span_summary.txt"
+        ok = proc.returncode == 0 and summary.is_file()
+        detail = f"rc={proc.returncode}, summary={summary.is_file()}"
+        if not ok:
+            detail += "；" + ((proc.stderr or proc.stdout or "")[-240:])
+        check_it("最小 PATH 启动并完成一次 3D 求解", ok, detail)
 
 
 DAT_CODE = r"""
@@ -476,6 +573,7 @@ def main() -> int:
         skip("整包发货子集一致", "独立包目录不存在")
     else:
         group_live_parity(ROOT, live)
+        group_live_dll_startup(live)
         group_live_runtime(ROOT, live)
         group_live_e2e(ROOT, live)
         group_live_ui(ROOT, live)

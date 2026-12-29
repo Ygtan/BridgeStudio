@@ -458,3 +458,12 @@ FEM-Eigen `fem_3d_nl.hpp` 打通外部审核 P1 缺口：机械等效节点荷�
 关闭 opt-in 接线，默认报告零污染；守卫 `cases/verify_shear_lag_report.py`
 **31/31**（注册 CI）。只作设计辅助量展示，不接回求解、不改 A/IY/IZ/It，
 不含板梁耦合 / 剪力滞沿宽分布 / 局部应力，未与 Midas 对拍、不升格 Y。
+
+## 23. 便携包运行 DLL 闭包自动打包（第 212 条，2026-12-29）
+
+`cases/sync_independent_pkg.py` 纯 Python 解析 PE 导入表，递归收集求解器
+exe 的非系统 DLL 闭包并纳入备份、复制、哈希复核；构建编译器 bin 优先于
+PATH，`api-ms-win-*` / `ext-ms-win-*` 不打包。便携包现有 12 个 exe + 12 个
+运行 DLL，`使用说明.txt` 同步维护数量。`cases/verify_independent_pkg_sync.py`
+覆盖二级依赖、缺失拒绝、旧说明升级、DLL 一致性及脱离工具链 PATH 的真实
+启动；本机 57/57，`--check` 153/153。

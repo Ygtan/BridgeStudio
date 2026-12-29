@@ -8442,3 +8442,24 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       边界：本层只给 §4.3.4 翼缘有效宽度设计辅助量，不接回求解、不改
       A/IY/IZ/It、不含板梁耦合 / 剪力滞沿宽分布 / 畸变扭转 / 局部应力，
       未与 Midas 板单元或有效宽度对拍，不升格能力矩阵为 Y。
+
+212. **P0 便携包运行 DLL 闭包自动打包与最小 PATH 启动守卫（2026-12-29）**：
+    - **问题**：`example_3d_grillage.exe` 因 CHOLMOD 依赖启动时找不到
+      `libcholmod.dll`；原同步器只复制 exe，`使用说明.txt` 只写“运行 DLL”
+      而不核对数量，开发机 MSYS2 PATH 又掩盖了缺失，导致便携包换机后
+      三维梁格入口直接弹出系统错误框。
+    - **实现**：`cases/sync_independent_pkg.py` 增加纯 Python PE32/PE32+
+      导入表解析，递归收集非 Windows 系统 DLL；优先从构建编译器 bin 解析
+      （读取 `CMakeCache.txt`），再查显式目录、`FEM_DLL_DIRS` 与 PATH，最后
+      用包内已有文件兜底。`api-ms-win-*` / `ext-ms-win-*` 由操作系统解析，
+      不随开发机缓存误打包。`solver/build` 下 DLL 与 exe 同批备份、复制、
+      哈希复核，任一依赖未解析即拒绝同步；`使用说明.txt` 增加 DLL 数量口径。
+    - **交付结果**：便携包 `solver/build` 现含 12 个 exe + 12 个运行 DLL，
+      新增 `libcholmod`、`libamd`、`libcamd`、`libccolamd`、`libcolamd`、
+      `libsuitesparseconfig`、`libopenblas`、`libgomp-1`、`libgcc_s_seh-1`、
+      `libgfortran-5`、`libquadmath-0`。在仅保留 Windows 系统目录的最小
+      PATH 下，`--solver=ldlt` 与 `--solver=cholmod` 均完成一次 3D 求解。
+    - **守卫**：`cases/verify_independent_pkg_sync.py` 新增二级依赖递归、
+      未解析依赖、API-set 过滤、旧说明升级、DLL 同步复核及最小 PATH 真启动
+      检查；实机 57/57（本机含便携包），`--check` 153/153（前端 129 +
+      exe 12 + DLL 12）。

@@ -7,7 +7,7 @@
 
     BridgeStudio-App/
     ├── app/            # 前端 .py（发布子集，按实际发货面量发现）
-    ├── solver/build/   # FEM-Eigen 求解器 exe
+    ├── solver/build/   # FEM-Eigen 求解器 exe + PE 导入闭包 DLL
     └── runtime/        # 内嵌 python（含 pydantic / streamlit）
 
 源码升级后不同步，发布包会静默停在旧版本：前端算术口径与主仓不同、求解器
@@ -23,8 +23,10 @@
   模块。仅用于临时试探，正常发布不用它。
 
 求解器范围同样靠发现而非硬编码：扫描发货 .py 里的 ``*.exe`` 字符串面量，
-取 FEM-Eigen 构建目录里真实存在的那些；独立包已带但源不再引用的 exe 保留
-（只同步、不删文件，避免替发布包做删除决定）。
+取 FEM-Eigen 构建目录里真实存在的那些；再纯 Python 解析 PE 导入表，递归
+收集非 Windows 系统 DLL，形成与 exe 同批备份、复制、逐字节校验的闭包。
+独立包已带但源不再引用的 exe/DLL 保留（只同步、不删文件，避免替发布包
+做删除决定）。
 
 为什么不是「只同步核心」
 ------------------------
@@ -40,6 +42,7 @@
     python cases/sync_independent_pkg.py --dry-run        # 预览将同步哪些文件
     python cases/sync_independent_pkg.py --scope core     # 只同步核心文件
     python cases/sync_independent_pkg.py --no-solver      # 不碰求解器
+    python cases/sync_independent_pkg.py --dll-search-dir C:/msys64/mingw64/bin
     python cases/sync_independent_pkg.py --app-dir D:/other/BridgeStudio-App/app
 
 独立包路径优先级：``--app-dir`` > 环境变量 ``BRIDGESTUDIO_APP_DIR`` > 默认
@@ -58,9 +61,11 @@ import hashlib
 import os
 import re
 import shutil
+import struct
 import sys
 import time
 from pathlib import Path
+from typing import Callable, Sequence
 
 ROOT = Path(__file__).resolve().parent.parent
 #: 守卫点名要求逐字节一致的核心文件（``verify_apdl_import.py`` 查 apdl_io/ui_3d，
@@ -163,56 +168,69 @@ def discover_shipped(src: Path, app: Path) -> list[str]:
                   if p.is_file() and (src / p.name).is_file())
 
 
-#: 独立包根目录的说明文件（其中声明的 .py / .exe 数量由本脚本维护）。
+#: 独立包根目录的说明文件（其中声明的 .py / .exe / DLL 数量由本脚本维护）。
 README_NAME = "使用说明.txt"
 _PY_COUNT_RE = re.compile(r"(BridgeStudio 核心程序（)(\d+)( 个 \.py）)")
-_EXE_COUNT_RE = re.compile(r"(FEM-Eigen 求解器（)(\d+)( 个 \.exe \+ 运行 DLL）)")
+_EXE_COUNT_RE = re.compile(
+    r"(FEM-Eigen 求解器（)(\d+)( 个 \.exe \+ )(?:(\d+) 个)?运行 DLL(）)")
 _VERIFIED_RE = re.compile(r"(^- )(\d+)( 个核心模块全部导入成功；)", re.MULTILINE)
 
 
-def readme_declared_counts(path: Path) -> tuple[int | None, int | None, int | None]:
-    """读取 `使用说明.txt` 中声明的 (前端 .py 数, 求解器 .exe 数, 导入自检数)。
+def readme_declared_counts(
+        path: Path) -> tuple[int | None, int | None, int | None, int | None]:
+    """读取说明中的 (前端 .py 数, 求解器 .exe 数, 运行 DLL 数, 导入自检数)。
 
-    三处任一缺失返回 None，不猜测、不静默补默认值。
+    任一字段缺失返回 None，不猜测、不静默补默认值。兼容旧说明中尚未写
+    DLL 数量的 ``+ 运行 DLL`` 模板；刷新时会自动补成明确数字。
     """
     if not path.is_file():
-        return (None, None, None)
+        return (None, None, None, None)
     text = path.read_bytes().decode("utf-8")
     out: list[int | None] = []
     for pat in (_PY_COUNT_RE, _EXE_COUNT_RE, _VERIFIED_RE):
         m = pat.search(text)
-        out.append(int(m.group(2)) if m else None)
-    return (out[0], out[1], out[2])
+        if pat is _EXE_COUNT_RE:
+            out.append(int(m.group(2)) if m else None)
+            out.append(int(m.group(4)) if m and m.group(4) else None)
+        else:
+            out.append(int(m.group(2)) if m else None)
+    return (out[0], out[1], out[2], out[3])
 
 
-def refresh_readme(path: Path, n_py: int, n_exe: int, n_import: int) -> bool:
-    """把 `使用说明.txt` 的三处文件数口径刷新为实际发货面量。
+def refresh_readme(path: Path, n_py: int, n_exe: int, n_dll: int,
+                   n_import: int) -> bool:
+    """把 `使用说明.txt` 的四类面量刷新为实际发货值。
 
-    只替换数字本身，其余文字逐位不变；返回是否有改动。三处模式不全时抛
-    ValueError，避免把说明改写坏。``n_import`` 是导入自检覆盖的模块数
+    只替换数字本身，其余文字逐位不变；返回是否有改动。四处模式不全时抛
+    ValueError，避免把说明改写坏。``n_import`` 是导入自检覆盖的模块数；
+    ``n_dll`` 是 solver/build 下随包分发、用于 exe 启动的 DLL 总数。
     （不含界面/启动脚本），与 ``n_py`` 语义不同，不可混用。
     """
     if not path.is_file():
         return False
     text = path.read_bytes().decode("utf-8")
     updated = text
-    for pat, value in ((_PY_COUNT_RE, n_py), (_EXE_COUNT_RE, n_exe),
-                       (_VERIFIED_RE, n_import)):
+    for pat, value in ((_PY_COUNT_RE, n_py), (_VERIFIED_RE, n_import)):
         if not pat.search(updated):
             raise ValueError(f"{path.name} 缺少文件数声明：{pat.pattern}")
         updated = pat.sub(lambda m, v=int(value): f"{m.group(1)}{v}{m.group(3)}",
                           updated, count=1)
+    if not _EXE_COUNT_RE.search(updated):
+        raise ValueError(f"{path.name} 缺少文件数声明：{_EXE_COUNT_RE.pattern}")
+    updated = _EXE_COUNT_RE.sub(
+        lambda m: f"{m.group(1)}{int(n_exe)}{m.group(3)}{int(n_dll)} 个运行 DLL{m.group(5)}",
+        updated, count=1)
     if updated == text:
         return False
     path.write_bytes(updated.encode("utf-8"))
     return True
 
 
-def check_readme(path: Path, n_py: int, n_exe: int,
+def check_readme(path: Path, n_py: int, n_exe: int, n_dll: int,
                  n_import: int) -> tuple[bool, str]:
     """校验说明文件数与实际发货面量一致，返回 (ok, 描述)。"""
     declared = readme_declared_counts(path)
-    want = (n_py, n_exe, n_import)
+    want = (n_py, n_exe, n_dll, n_import)
     ok = declared == want
     return ok, f"声明={declared}，实际={want}"
 
@@ -275,6 +293,176 @@ def discover_solver_targets(src: Path, app: Path, solver_build: Path) -> list[st
     return sorted(names)
 
 
+def _pe_import_dlls(path: Path) -> list[str]:
+    """读取 Windows PE 标准导入表，返回直接依赖的 DLL 文件名。
+
+    不依赖 ``objdump`` 或 ``pefile``：便携包在普通 Windows 机器上也能校验
+    自己的依赖闭包。仅解析 PE32/PE32+ 的 Import Directory；解析失败显式抛
+    ``ValueError``，不能把损坏 exe 当成“无依赖”。
+    """
+    data = path.read_bytes()
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        raise ValueError(f"不是有效 PE 文件：{path}")
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if pe + 24 > len(data) or data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError(f"缺少 PE 签名：{path}")
+    _machine, nsec, _ts, _sym, _nsym, opt_size, _chars = struct.unpack_from(
+        "<HHIIIHH", data, pe + 4)
+    opt = pe + 24
+    if opt + opt_size > len(data) or opt_size < 2:
+        raise ValueError(f"PE 可选头越界：{path}")
+    magic = struct.unpack_from("<H", data, opt)[0]
+    if magic == 0x20B:
+        dd = opt + 112
+    elif magic == 0x10B:
+        dd = opt + 96
+    else:
+        raise ValueError(f"未知 PE 魔数 0x{magic:x}：{path}")
+    if dd + 16 > opt + opt_size:
+        raise ValueError(f"PE 数据目录越界：{path}")
+    imp_rva, _imp_size = struct.unpack_from("<II", data, dd + 8)
+    if imp_rva == 0:
+        return []
+
+    sections: list[tuple[int, int, int]] = []
+    sec = opt + opt_size
+    for i in range(nsec):
+        off = sec + i * 40
+        if off + 40 > len(data):
+            raise ValueError(f"PE 节表越界：{path}")
+        vsize, vaddr, raw_size, raw_off = struct.unpack_from("<IIII", data, off + 8)
+        sections.append((vaddr, max(vsize, raw_size), raw_off))
+
+    def rva_to_off(rva: int) -> int | None:
+        for vaddr, size, raw_off in sections:
+            if vaddr <= rva < vaddr + size:
+                pos = raw_off + (rva - vaddr)
+                return pos if pos < len(data) else None
+        return None
+
+    imp_off = rva_to_off(imp_rva)
+    if imp_off is None:
+        raise ValueError(f"PE 导入目录不在任何节内：{path}")
+    out: list[str] = []
+    for _ in range(65536):
+        if imp_off + 20 > len(data):
+            raise ValueError(f"PE 导入描述符越界：{path}")
+        orig, ts, fwd, name_rva, first = struct.unpack_from("<IIIII", data, imp_off)
+        if not any((orig, ts, fwd, name_rva, first)):
+            break
+        name_off = rva_to_off(name_rva)
+        if name_off is None:
+            raise ValueError(f"PE DLL 名称 RVA 无效：{path}")
+        end = data.find(b"\0", name_off)
+        if end < 0:
+            raise ValueError(f"PE DLL 名称未终止：{path}")
+        name = data[name_off:end].decode("ascii", errors="strict")
+        if name and name not in out:
+            out.append(name)
+        imp_off += 20
+    else:
+        raise ValueError(f"PE 导入描述符数量异常：{path}")
+    return out
+
+
+def _is_windows_system_path(path: Path) -> bool:
+    """判断 DLL 是否来自 Windows 自带目录；系统库不随应用复制。"""
+    windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot")
+    if not windir:
+        return False
+    try:
+        path.resolve().relative_to(Path(windir).resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _dll_search_dirs(solver_build: Path,
+                     extra: Sequence[Path] = ()) -> list[Path]:
+    """DLL 查找目录：显式参数 > FEM_DLL_DIRS > 构建编译器 bin > PATH。"""
+    raw: list[Path] = [Path(x).expanduser() for x in extra]
+    raw.extend(Path(x).expanduser() for x in
+               os.environ.get("FEM_DLL_DIRS", "").split(os.pathsep) if x)
+    cache = solver_build / "CMakeCache.txt"
+    if cache.is_file():
+        try:
+            for line in cache.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("CMAKE_CXX_COMPILER:"):
+                    compiler = line.split("=", 1)[1].strip()
+                    if compiler:
+                        raw.append(Path(compiler).parent)
+                    break
+        except OSError:
+            pass
+    raw.extend(Path(x) for x in os.environ.get("PATH", "").split(os.pathsep) if x)
+    out: list[Path] = []
+    seen: set[str] = set()
+    for root in raw:
+        if root.is_file():
+            root = root.parent
+        if not root.is_dir():
+            continue
+        key = os.path.normcase(str(root.resolve()))
+        if key not in seen:
+            seen.add(key)
+            out.append(root)
+    return out
+
+
+def discover_runtime_dll_closure(
+        executables: Sequence[Path], search_dirs: Sequence[Path], *,
+        fallback_dirs: Sequence[Path] = (),
+        imports_of: Callable[[Path], list[str]] | None = None,
+) -> tuple[list[tuple[str, Path]], list[str]]:
+    """递归遍历 PE 导入表，返回 (随包 DLL 源文件, 未解析依赖名)。
+
+    查找优先级为当前 exe/DLL 所在目录、显式目录与 PATH，最后才是已经打包
+    的 fallback 目录。因此开发机可发现工具链 DLL 更新，目标机只做 ``--check``
+    时即使没有 MSYS2 也能凭包内闭包完成校验。Windows 目录内的系统 DLL 不
+    复制、不递归。
+    """
+    read_imports = imports_of or _pe_import_dlls
+    found: dict[str, Path] = {}
+    missing: set[str] = set()
+    queue: list[tuple[Path, Path]] = [(p, p.parent) for p in executables]
+    visited_exe: set[str] = set()
+    while queue:
+        current, near_dir = queue.pop(0)
+        key = os.path.normcase(str(current.resolve()))
+        if key in visited_exe:
+            continue
+        visited_exe.add(key)
+        for dep in read_imports(current):
+            # Windows API-set 契约由操作系统解析，不能把开发机缓存里的副本打包。
+            if dep.lower().startswith(("api-ms-win-", "ext-ms-win-")):
+                continue
+            resolved: Path | None = None
+            for root in (near_dir, *search_dirs, *fallback_dirs):
+                cand = root / dep
+                if cand.is_file():
+                    resolved = cand
+                    break
+                if root.is_dir():
+                    low = dep.lower()
+                    hit = next((p for p in root.iterdir()
+                                if p.is_file() and p.name.lower() == low), None)
+                    if hit is not None:
+                        resolved = hit
+                        break
+            if resolved is None:
+                missing.add(dep)
+                continue
+            if _is_windows_system_path(resolved):
+                continue
+            lname = dep.lower()
+            if lname in found:
+                continue
+            found[lname] = resolved
+            queue.append((resolved, resolved.parent))
+    pairs = [(p.name, p) for _k, p in sorted(found.items())]
+    return pairs, sorted(missing, key=str.lower)
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -282,12 +470,16 @@ def sha256(path: Path) -> str:
 def build_plan(src: Path, app: Path, *, scope: str = "full",
                solver_build: Path | None = None,
                app_solver: Path | None = None,
-               with_solver: bool = True) -> dict:
-    """把「同步什么、从哪到哪」整理成清单：两条通道 + 孤儿文件。"""
+               with_solver: bool = True,
+               dll_search_dirs: Sequence[Path] = (),
+               _imports_of: Callable[[Path], list[str]] | None = None) -> dict:
+    """把同步范围整理为前端、exe、运行 DLL 三条通道 + 孤儿文件。"""
     pys = discover_targets(src, app, scope=scope)
     plan: dict = {
         "py": [(n, shim_impl_path(src, n), app / n) for n in pys],
         "exe": [],
+        "dll": [],
+        "dll_missing": [],
         "orphans": discover_orphans(src, app),
         "scope": scope,
         "solver_build": None,
@@ -297,6 +489,20 @@ def build_plan(src: Path, app: Path, *, scope: str = "full",
         plan["solver_build"] = str(solver_build)
         plan["exe"] = [(n, solver_build / n, dst_dir / n)
                        for n in discover_solver_targets(src, app, solver_build)]
+        exes = [src_path for _n, src_path, _d in plan["exe"] if src_path.is_file()]
+        roots = _dll_search_dirs(solver_build, dll_search_dirs)
+        dll_sources, missing = discover_runtime_dll_closure(
+            exes, roots, fallback_dirs=(dst_dir,), imports_of=_imports_of)
+        # 已打包但当前 exe 不再引用的 DLL 不自动删除；保留在包里不比强删安全。
+        names = {n.lower() for n, _p in dll_sources}
+        if dst_dir.is_dir():
+            for p in dst_dir.glob("*.dll"):
+                if p.is_file() and p.name.lower() not in names:
+                    dll_sources.append((p.name, p))
+                    names.add(p.name.lower())
+        plan["dll"] = [(n, source, dst_dir / n) for n, source in sorted(
+            dll_sources, key=lambda item: item[0].lower())]
+        plan["dll_missing"] = missing
     return plan
 
 
@@ -315,7 +521,11 @@ def _triage(pairs: list[tuple[str, Path, Path]]) -> dict:
 def check_plan(plan: dict) -> tuple[bool, dict]:
     """只读校验：按通道给出缺失 / 不一致 / 源缺失。"""
     res = {}
-    for key in ("py", "exe"):
+    for key in ("py", "exe", "dll"):
+        if key not in plan:
+            res[key] = {"n": 0, "same": [], "no_source": [],
+                        "missing": [], "mismatch": []}
+            continue
         state = _triage(plan[key])
         pairs = plan[key]
         res[key] = {
@@ -327,7 +537,9 @@ def check_plan(plan: dict) -> tuple[bool, dict]:
                          if s.is_file() and d.is_file()
                          and s.read_bytes() != d.read_bytes()],
         }
-    ok = not any(res[k]["missing"] or res[k]["mismatch"] for k in res)
+    ok = (not any(res[k]["missing"] or res[k]["mismatch"] for k in res)
+          and not plan.get("dll_missing"))
+    res["dll_missing"] = list(plan.get("dll_missing") or [])
     return ok, res
 
 
@@ -336,7 +548,7 @@ def check(src: Path, app: Path, files: list[str] | None = None
     """只读校验前端通道：(是否全一致, 缺失文件, 不一致文件)。"""
     files = files if files is not None else discover_targets(src, app)
     ok, res = check_plan({"py": [(f, shim_impl_path(src, f), app / f) for f in files],
-                          "exe": [], "orphans": []})
+                          "exe": [], "dll": [], "dll_missing": [], "orphans": []})
     return ok, res["py"]["missing"], res["py"]["mismatch"]
 
 
@@ -344,13 +556,15 @@ def sync_plan(plan: dict, backup_root: Path | None = None,
               dry_run: bool = False, app: Path | None = None) -> dict:
     """备份将被覆盖的文件，然后逐字节同步并复核。"""
     app = app if app is not None else (plan["py"][0][2].parent if plan["py"] else Path("."))
-    result: dict = {"py": {}, "exe": {}, "backup_dir": None, "scope": plan.get("scope")}
-    for key in ("py", "exe"):
+    result: dict = {"py": {}, "exe": {}, "dll": {},
+                    "backup_dir": None, "scope": plan.get("scope")}
+    for key in ("py", "exe", "dll"):
         state = _triage(plan[key])
         result[key] = {k: state[k] for k in ("same", "todo", "no_source")}
         result[key]["verified"] = []
         result[key]["failed"] = []
-    todo_any = result["py"]["todo"] or result["exe"]["todo"]
+    todo_any = (result["py"]["todo"] or result["exe"]["todo"]
+                or result["dll"]["todo"])
     if dry_run or not todo_any:
         return result
 
@@ -359,18 +573,19 @@ def sync_plan(plan: dict, backup_root: Path | None = None,
     backup.mkdir(parents=True, exist_ok=True)
     result["backup_dir"] = str(backup)
 
-    for key, sub in (("py", backup), ("exe", backup / "solver-build")):
+    for key, sub in (("py", backup), ("exe", backup / "solver-build"),
+                     ("dll", backup / "solver-build")):
         for name, _s, dst in plan[key]:
             if name in result[key]["todo"] and dst.is_file():
                 sub.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(dst, sub / name)
-    for key in ("py", "exe"):
+    for key in ("py", "exe", "dll"):
         for name, src_path, dst in plan[key]:
             if name in result[key]["todo"]:
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(src_path, dst)
 
-    for key in ("py", "exe"):
+    for key in ("py", "exe", "dll"):
         for name, src_path, dst in plan[key]:
             if not src_path.is_file():
                 continue
@@ -386,7 +601,7 @@ def sync(src: Path, app: Path, files: list[str] | None = None,
     """前端通道同步（兼容旧接口）：返回含 todo/same/verified/failed 的 dict。"""
     files = files if files is not None else discover_targets(src, app)
     res = sync_plan({"py": [(f, src / f, app / f) for f in files],
-                     "exe": [], "orphans": []},
+                     "exe": [], "dll": [], "dll_missing": [], "orphans": []},
                     backup_root=backup_root, dry_run=dry_run, app=app)
     out = dict(res["py"])
     out["files"] = files
@@ -395,7 +610,7 @@ def sync(src: Path, app: Path, files: list[str] | None = None,
 
 
 def _report_check(res: dict, plan: dict) -> None:
-    for key, label in (("py", "前端"), ("exe", "求解器")):
+    for key, label in (("py", "前端"), ("exe", "求解器"), ("dll", "运行 DLL")):
         r = res[key]
         for name in r["missing"]:
             print(f"  MISS  {label}缺失：{name}")
@@ -404,6 +619,8 @@ def _report_check(res: dict, plan: dict) -> None:
             s, d = pairs[name]
             print(f"  DIFF  {label}不一致：{name}  src={sha256(s)[:12]}"
                   f"  app={sha256(d)[:12]}")
+    for name in res.get("dll_missing") or []:
+        print(f"  MISS  运行 DLL 依赖未解析：{name}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -417,6 +634,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="独立包 app 目录（覆盖环境变量与默认路径）")
     ap.add_argument("--solver-build", type=Path, default=None,
                     help="FEM-Eigen 构建目录（求解器 exe 来源）")
+    ap.add_argument("--dll-search-dir", action="append", type=Path, default=[],
+                    help="额外 DLL 查找目录（可重复；默认再查 FEM_DLL_DIRS 与 PATH）")
     ap.add_argument("--backup-dir", type=Path, default=None,
                     help="备份根目录（默认独立包同级 .sync_backup）")
     args = ap.parse_args(argv)
@@ -429,14 +648,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     plan = build_plan(src, app, scope=args.scope, solver_build=solver_build,
-                      with_solver=not args.no_solver)
+                      with_solver=not args.no_solver,
+                      dll_search_dirs=args.dll_search_dir)
     n_shipped = len(discover_shipped(src, app)) if app.is_dir() else 0
     print(f"源目录：{src}")
     print(f"独立包：{app}")
     print(f"作用域：{args.scope}（发货子集 {n_shipped} 个 .py）"
           if args.scope == "full" else f"作用域：{args.scope}")
     print(f"同步范围：前端 {len(plan['py'])} 个"
-          + (f"，求解器 {len(plan['exe'])} 个（源 {solver_build}）"
+          + (f"，求解器 {len(plan['exe'])} 个，运行 DLL {len(plan['dll'])} 个"
+             f"（源 {solver_build}）"
              if plan["exe"] else "，求解器不参与"))
     if plan["orphans"]:
         print(f"  注意  独立包有 {len(plan['orphans'])} 个源里已不存在的 .py"
@@ -451,34 +672,45 @@ def main(argv: list[str] | None = None) -> int:
     if plan["exe"] and not solver_build.is_dir():
         print(f"FAIL  求解器构建目录不存在：{solver_build}（用 --no-solver 跳过）")
         return 2
+    if plan.get("dll_missing"):
+        print("FAIL  求解器运行 DLL 闭包不完整，未执行同步："
+              + ", ".join(plan["dll_missing"]))
+        print("      请用 --dll-search-dir 或 FEM_DLL_DIRS 指明工具链 bin 目录")
+        return 2
 
     py_live = list(app.glob("*.py"))
     n_py_live = len(py_live)
     n_import_live = sum(1 for p in py_live if p.stem not in IMPORT_SKIP)
     solver_live = app.parent / Path(*SOLVER_PARTS)
     n_exe_live = len(list(solver_live.glob("*.exe"))) if solver_live.is_dir() else 0
+    n_dll_live = len(list(solver_live.glob("*.dll"))) if solver_live.is_dir() else 0
     readme = app.parent / README_NAME
 
     if args.check:
         ok, res = check_plan(plan)
         _report_check(res, plan)
-        r_ok, r_detail = check_readme(readme, n_py_live, n_exe_live, n_import_live)
+        r_ok, r_detail = check_readme(
+            readme, n_py_live, n_exe_live, n_dll_live, n_import_live)
         if not r_ok:
             print(f"  FAIL  使用说明文件数口径：{r_detail}")
             ok = False
-        n_all = res["py"]["n"] + res["exe"]["n"]
-        n_bad = sum(len(res[k]["missing"]) + len(res[k]["mismatch"]) for k in res)
+        n_all = res["py"]["n"] + res["exe"]["n"] + res["dll"]["n"]
+        n_bad = (sum(len(res[k]["missing"]) + len(res[k]["mismatch"])
+                     for k in ("py", "exe", "dll"))
+                 + len(res.get("dll_missing") or []))
         print(f"{'PASS' if ok else 'FAIL'}  独立包校验："
               f"{n_all - n_bad}/{n_all} 一致"
               f"（前端 {res['py']['n'] - len(res['py']['missing']) - len(res['py']['mismatch'])}"
               f"/{res['py']['n']}"
               + (f"，求解器 {res['exe']['n'] - len(res['exe']['missing']) - len(res['exe']['mismatch'])}"
-                 f"/{res['exe']['n']}" if res["exe"]["n"] else "") + "）")
+                 f"/{res['exe']['n']}" if res["exe"]["n"] else "")
+              + (f"，DLL {res['dll']['n'] - len(res['dll']['missing']) - len(res['dll']['mismatch'])}"
+                 f"/{res['dll']['n']}" if res["dll"]["n"] else "") + "）")
         return 0 if ok else 1
 
     result = sync_plan(plan, backup_root=args.backup_dir, dry_run=args.dry_run, app=app)
     prefix = "预览" if args.dry_run else "同步"
-    for key, label in (("py", "前端"), ("exe", "求解器")):
+    for key, label in (("py", "前端"), ("exe", "求解器"), ("dll", "运行 DLL")):
         r = result[key]
         print(f"{prefix}清单[{label}]：{len(r['todo'])} 个待同步，"
               f"{len(r['same'])} 个已一致，{len(r['no_source'])} 个源缺失跳过")
@@ -488,22 +720,32 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if result["backup_dir"]:
         print(f"备份：{result['backup_dir']}（原文件，前端在前、求解器在 solver-build/）")
-    failed = result["py"]["failed"] + result["exe"]["failed"]
+    failed = (result["py"]["failed"] + result["exe"]["failed"]
+              + result["dll"]["failed"])
     if failed:
         for name in failed:
             print(f"  FAIL  复核未通过：{name}")
         return 1
-    n_py, n_exe = len(result["py"]["verified"]), len(result["exe"]["verified"])
+    n_py = len(result["py"]["verified"])
+    n_exe = len(result["exe"]["verified"])
+    n_dll = len(result["dll"]["verified"])
     print(f"PASS  逐字节复核：前端 {n_py}/{len(plan['py'])}"
-          + (f"，求解器 {n_exe}/{len(plan['exe'])}" if plan["exe"] else "") + " 一致")
+          + (f"，求解器 {n_exe}/{len(plan['exe'])}" if plan["exe"] else "")
+          + (f"，运行 DLL {n_dll}/{len(plan['dll'])}" if plan["dll"] else "")
+          + " 逐字节一致")
     # 同步可能新增发货模块，必须在同步后重新统计实际发货面量，
     # 否则说明口径会把新模块少算一次并在随后的 --check 中漂移。
     py_live = list(app.glob("*.py"))
     n_py_live = len(py_live)
     n_import_live = sum(1 for p in py_live if p.stem not in IMPORT_SKIP)
-    changed = refresh_readme(readme, n_py_live, n_exe_live, n_import_live)
+    solver_live = app.parent / Path(*SOLVER_PARTS)
+    n_exe_live = len(list(solver_live.glob("*.exe"))) if solver_live.is_dir() else 0
+    n_dll_live = len(list(solver_live.glob("*.dll"))) if solver_live.is_dir() else 0
+    changed = refresh_readme(
+        readme, n_py_live, n_exe_live, n_dll_live, n_import_live)
     print(f"{'PASS  刷新' if changed else 'PASS  核对'}使用说明文件数口径："
-          f"{n_py_live} 个 .py，{n_exe_live} 个 .exe，{n_import_live} 个导入模块")
+          f"{n_py_live} 个 .py，{n_exe_live} 个 .exe，"
+          f"{n_dll_live} 个运行 DLL，{n_import_live} 个导入模块")
     return 0
 
 
