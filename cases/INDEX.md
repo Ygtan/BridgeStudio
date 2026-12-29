@@ -349,7 +349,7 @@ HTML 默认不出现/启用出现与真实 `solve_2d` 联动。两项均不改�
 
 ## 13. 阶段 C 第二组：地震等效静力通道与 JTG 抗震组合（第 202 条，2026-12-25）
 
-`cases/verify_seismic_combination.py`（29/29）与 FEM-Eigen CTest
+`cases/verify_seismic_combination.py`（初版 29/29；方案 A 后 34/34，见 §31）与 FEM-Eigen CTest
 `seismic_equivalent_inertia_3d`（全量 **59/59**）锁定 `*SEISMIC_EQUIV`
 opt-in 模态段 Q 行输出 Mφ、按 `p=ω²q·Mφ` 构造与内核 K/M 同源的等效静力
 恢复力、JTG/T 2231-01—2020 §3.6 地震组合规则（系数 1.0、不计汽车活载、
@@ -520,3 +520,12 @@ FEM `test_cable_tension_only` 29/29、BridgeStudio 端到端 23/23，覆盖单�
 及字段感知容差（RES 0.1 N、路径量 1e-7~1e-9 相对）收口，冻结 sha256 与物理
 判据不变。本机 CTest 60/60、私有 GCC 16.2.0-9 下六项稳定性基准 6/6，远端
 `FEM-Eigen CTest - main (18227b1)` 60/60 success。
+
+## 31. 3D 地震组合结果 schema v2：方案 A 单一最终包络（第 220 条，2026-12-29）
+
+`seismic_combination.py` 将 `combination_result` 重建为唯一最终三向 SRSS
+包络（兼容 `action_combination_3d` 的 `sections`/规则结构，`min_values`/
+`max_values = G ± (E_srss + T_50)`），逐方向线性组合旧数据移入
+`directional_audit`（`role=audit_only`），顶层移除 `sections`，结果 schema
+升至 v2。`seismic_section_table` 只消费最终包络。`verify_seismic_combination`
+34/34、`verify_workbench_ui` 83/83，便携包同步。

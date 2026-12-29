@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json
 import math
 import sys
 import tempfile
@@ -184,17 +185,59 @@ def main() -> int:
             check("真跑：地震组合求解成功", out.get("status") == "ok",
                   str(out.get("error", ""))[:200])
             check("真跑：三向效应均计入", set(out.get("directions") or []) == {"X", "Y", "Z"})
-            secs = out.get("sections") or {}
-            check("真跑：逐梁端六分量结果非空", bool(secs)
-                  and all(len(v["E_srss"]) == 6 for v in secs.values()))
-            check("真跑：G±E 包络自洽", all(
-                abs(v["combined"][c][0] - (v["G"][c] - v["E_srss"][c])) < 1e-6
-                and abs(v["combined"][c][1] - (v["G"][c] + v["E_srss"][c])) < 1e-6
-                for v in secs.values() for c in sc.COMPONENTS_3D))
+            check("真跑：结果 schema v2 且仅保留唯一最终结果",
+                  out.get("schema") == sc.SEISMIC_RESULT_SCHEMA
+                  and out.get("schema_version") == sc.SEISMIC_RESULT_VERSION
+                  and "sections" not in out)
+            combo = out.get("combination_result") or {}
+            secs = combo.get("sections") or {}
+            rule_key = (combo.get("rules") or [""])[0]
+            envs = [v.get(rule_key) if isinstance(v, dict) else None
+                    for v in secs.values()]
+            check("真跑：combination_result 为兼容通用 schema 的最终包络",
+                  combo.get("schema") == "bridgestudio.action_combination_3d"
+                  and combo.get("schema_version") == 1
+                  and bool(combo.get("synthesis"))
+                  and all(str(k).startswith("E") and "_" in str(k) for k in secs))
+            check("真跑：逐梁端最终包络六分量结果非空",
+                  bool(secs) and len(envs) == len(secs) and all(
+                      isinstance(e, dict)
+                      and len(e.get("min_values") or {}) == 6
+                      and len(e.get("max_values") or {}) == 6
+                      and len((e.get("seismic") or {}).get("E_srss") or {}) == 6
+                      for e in envs))
+            check("真跑：最终包络 = G ± (E_srss + T_50)", all(
+                abs(e["min_values"][c] - (e["seismic"]["G"][c] - (
+                    e["seismic"]["E_srss"][c]
+                    + e["seismic"]["T_50"].get(c, 0.0)))) < 1e-6
+                and abs(e["max_values"][c] - (e["seismic"]["G"][c] + (
+                    e["seismic"]["E_srss"][c]
+                    + e["seismic"]["T_50"].get(c, 0.0)))) < 1e-6
+                for e in envs if isinstance(e, dict) for c in sc.COMPONENTS_3D))
+            audit = out.get("directional_audit") or {}
+            audit_secs = audit.get("direction_components") or {}
+            dirs = out.get("directions") or []
+            check("真跑：directional_audit 仅存逐方向审计与旧线性组合",
+                  audit.get("role") == "audit_only"
+                  and bool((audit.get("linear_combination") or {}).get("sections"))
+                  and set(audit_secs) == set(secs))
+            check("真跑：E_srss 由 directional_audit 三向分量平方和开方得到",
+                  bool(secs) and all(
+                      abs(e["seismic"]["E_srss"][c] - math.sqrt(sum(
+                          float(audit_secs[k]["by_direction"][d][c]) ** 2
+                          for d in dirs))) < 1e-6
+                      for k, e in zip(secs, envs)
+                      if isinstance(e, dict) for c in sc.COMPONENTS_3D))
+            check("真跑：最终/审计结果可严格 JSON 序列化",
+                  bool(json.dumps({
+                      "combination_result": out["combination_result"],
+                      "directional_audit": out["directional_audit"],
+                  }, ensure_ascii=False, allow_nan=False)))
             tabs = seismic_tables(out)
             check("真跑：报告表两张",
                   {"seismic_summary_table", "seismic_section_table"} <= set(tabs)
-                  and len(tabs["seismic_summary_table"]["rows"]) == 3)
+                  and len(tabs["seismic_summary_table"]["rows"]) == 3
+                  and len(tabs["seismic_section_table"]["rows"]) == len(secs) * 6)
             scope = default_action_scope.build_action_scope(m, seismic_result=out)
             check("作用清单：E 在真算后为 included",
                   scope["actions"]["E"]["status"] == "included"
@@ -205,7 +248,7 @@ def main() -> int:
                   and any(u["key"] == "E" for u in scope0["unverified"]))
             check("真跑：参与质量声明可审计",
                   "participation_warning" in out
-                  and bool(out.get("combination_result")))
+                  and bool(secs) and bool(out.get("directional_audit")))
             from model_doc import ModelDoc
             import workbench_config as wc
 

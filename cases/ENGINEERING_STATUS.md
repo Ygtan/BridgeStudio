@@ -8572,3 +8572,21 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       下六项稳定性基准 **6/6**；远端 `FEM-Eigen CTest - main (18227b1)`
       **success（60/60）**。相关 FEM 提交：`bcdbc8c`、`71b497d`、`3161ef1`、
       `e224a8f`、`65d86c1`、`25966d4`、`18227b1`。
+
+220. **3D 地震组合结果 schema v2：方案 A 单一最终包络与方向审计分离（2026-12-29）**：
+    - **问题**：旧结果同时输出顶层 `sections`（三向 SRSS 最终值）和
+      `combination_result`（通用 3D 组合引擎的逐方向线性 G±E 中间结果），
+      两处结果容易被下游误读为“两套最终结果”。
+    - **方案 A**：`combination_result` 重建为唯一最终地震组合结果，兼容
+      `bridgestudio.action_combination_3d` 的 `sections`/规则包络结构，
+      `min_values/max_values = G ± (E_srss + T_50)`，并附 `seismic` 明细、
+      `combination_method` 与 `synthesis`；原逐方向线性组合结果和各方向分量
+      移入 `directional_audit`（`role=audit_only`）。顶层不再输出 `sections`，
+      外层 schema 升为 `bridgestudio.seismic_combination` v2。
+    - **消费端**：`seismic_section_table` 只读取 `combination_result` 的最终
+      包络，旧版顶层 `sections` 仅作只读兼容回退；`ModelDoc`/工作台结果表
+      名称不变。
+    - **验证**：`cases/verify_seismic_combination.py` **34/34**（含唯一最终
+      结果、schema v2、G±(E_srss+T_50) 自洽、由方向审计反算 E_srss、严格
+      JSON 序列化、报告表、ModelDoc 与工作台真跑）；`verify_workbench_ui`
+      **83/83**；便携包已同步。
