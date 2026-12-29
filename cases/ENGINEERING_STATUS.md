@@ -8463,3 +8463,17 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       未解析依赖、API-set 过滤、旧说明升级、DLL 同步复核及最小 PATH 真启动
       检查；实机 57/57（本机含便携包），`--check` 153/153（前端 129 +
       exe 12 + DLL 12）。
+
+213. **GitHub CI Python 3.11 编译门禁修复（2026-12-29）**：
+    - **根因**：`bridgestudio/report/export_html.py` 在一个 f-string 表达式内部用
+      `\"` 转义双引号。Python 3.12+（PEP 701）允许该写法，本机 3.13/3.14
+      正常；GitHub `guards.yml` 使用 Python 3.11，在全仓 `py_compile` 第一步
+      报 `SyntaxError: f-string expression part cannot include a backslash`，
+      后续全部守卫被跳过，导致多日所有提交持续显示红色。
+    - **修复**：把作用清单封面的 `<div class="note">…</div>` 在 f-string 之前
+      预计算为 `action_cover_html`，模板只插值变量；HTML 输出语义逐字不变。
+      未降低 CI Python 版本，未绕过编译门禁。
+    - **验证**：临时 Python 3.11.15 对 `git ls-files '*.py'` 全部 **595/595**
+      通过 `py_compile`；`verify_action_scope` 27/27；`verify_report_2d`
+      151/151（含 HTML 逐字节同源、空结果与四出口回归）；源码指纹重冻结
+      FRESH。该案例已沉淀为用户技能 `python311-fstring-backslash`。

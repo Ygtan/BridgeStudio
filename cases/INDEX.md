@@ -467,3 +467,10 @@ PATH，`api-ms-win-*` / `ext-ms-win-*` 不打包。便携包现有 12 个 exe + 
 运行 DLL，`使用说明.txt` 同步维护数量。`cases/verify_independent_pkg_sync.py`
 覆盖二级依赖、缺失拒绝、旧说明升级、DLL 一致性及脱离工具链 PATH 的真实
 启动；本机 57/57，`--check` 153/153。
+
+## 24. GitHub CI Python 3.11 编译门禁修复（第 213 条，2026-12-29）
+
+`export_html.py` 将 f-string 表达式内带反斜杠转义的 HTML 片段预计算为
+`action_cover_html`，兼容 Python 3.11（PEP 701 之前的语法限制）；GitHub 工作流
+继续保留 Python 3.11 全仓 `py_compile` 门禁。Python 3.11.15 全仓 595/595
+通过，`verify_report_2d` 151/151、`verify_action_scope` 27/27。

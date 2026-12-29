@@ -661,13 +661,17 @@ def write_2d_html(res, spec, out_path: str | Path) -> Path:
         if not c.has_live:
             live_note = ("<div class=\"note\">没有车道活载包络，组合里只有恒载项。"
                          "这不是完整的正常使用验算。</div>")
+    _scope_cover = str((getattr(res, "action_scope", None) or {}).get("cover", "") or "")
+    action_cover_html = (
+        f"<div class=\"note\">{html.escape(_scope_cover)}</div>"
+        if _scope_cover else "")
     body = f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"/>
 <title>{html.escape(title)}</title>
 <style>{CSS}</style></head><body>
 <h1>{html.escape(title)}</h1>
 <div class="sub">二维桥梁 · {html.escape(res.solver or "FEM-Eigen")} · 指纹 {html.escape(res.fingerprint)}</div>
-{"<div class=\"note\">" + html.escape(str((getattr(res, "action_scope", None) or {}).get("cover", ""))) + "</div>" if (getattr(res, "action_scope", None) or {}).get("cover") else ""}
+{action_cover_html}
 <h2>最大竖向位移</h2>
 <p>{html.escape(defl_txt)}</p>
 {age_html}
