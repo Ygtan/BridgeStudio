@@ -470,6 +470,12 @@ jobs:
       - name: A-3 依赖锁定与 runtime 裁剪守卫（锁文件 / 清单 / 内嵌解释器导入）
         run: python cases/verify_runtime_lock.py
 
+      - name: B-5 稳定批处理 CLI 与结构化结果血缘守卫（工程模式 / 结果 JSON / 篡改负例）
+        run: python cases/verify_batch_cli.py
+
+      - name: B-8 控制结果血缘与 B-6/B-7 追溯适配守卫（完整性门）
+        run: python cases/verify_result_trace.py
+
       - name: 默认并发设计组合、推断确认门与 MCT 试算路由守卫
         run: python cases/verify_default_concurrent_combo.py
 

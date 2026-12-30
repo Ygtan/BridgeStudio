@@ -1,0 +1,293 @@
+"""B-8 控制结果血缘统一契约（与 B-6 阶段预应力 / B-7 并发车辆共用）。
+
+评审要求：「每个控制结果能定位到阶段、工况/组合、车辆位置、单元/截面、
+端部和应力纤维；列出所用规范版本、未验项和假设。只有完整输入且所有要求项
+已判断，才生成『校核完成』结论。」
+
+本模块不重算力学，只把已有结果按统一血缘模式绑定并**诚实判定完整性**：
+缺少车辆位置、纤维、分项损失或规范条款时进入 ``unverified``，结论一律
+「未校核完成」，绝不把信息项或缺失项写成通过。
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+TRACE_SCHEMA = "bridgestudio.control_trace"
+TRACE_VERSION = 1
+
+CONCLUSION_COMPLETE = "校核完成"
+CONCLUSION_INCOMPLETE = "未校核完成"
+CONCLUSION_NOT_APPLICABLE = "不适用"
+CONCLUSION_INFO = "仅说明"
+
+VALID_STATUS = frozenset({"pass", "warning", "fail", "info",
+                          "not_checked", "not_applicable"})
+ID_SAFE = re.compile(r"[^A-Za-z0-9_.:-]+")
+
+
+def _finite(v: Any) -> bool:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(x)
+
+
+def _clean(s: Any) -> str:
+    return str(s or "").strip()
+
+
+@dataclass
+class ControlTrace:
+    """一条控制结果的可审查血缘。"""
+    check_name: str
+    status: str = "not_checked"
+    location: dict[str, Any] = field(default_factory=dict)
+    code_version: str = ""
+    code_clause: str = ""
+    parameter_sources: list[dict[str, Any]] = field(default_factory=list)
+    value: float | None = None
+    limit: float | None = None
+    unit: str = ""
+    detail: str = ""
+    assumptions: list[str] = field(default_factory=list)
+    unverified: list[str] = field(default_factory=list)
+    source: str = ""
+    required_location: tuple[str, ...] = (
+        "stage", "load_case", "element", "end", "fiber")
+    require_code: bool = True
+
+    def __post_init__(self) -> None:
+        if self.status not in VALID_STATUS:
+            raise ValueError(f"未知控制结论状态：{self.status!r}")
+        if not _clean(self.check_name):
+            raise ValueError("控制结果缺少 check_name")
+        for label, val in (("value", self.value), ("limit", self.limit)):
+            if val is not None and not _finite(val):
+                raise ValueError(f"{label} 必须是有限数")
+
+    @property
+    def control_id(self) -> str:
+        loc = ".".join(f"{k}={self.location.get(k)}"
+                       for k in sorted(self.location)
+                       if self.location.get(k) not in (None, ""))
+        raw = f"{self.check_name}|{self.code_clause}|{loc}"
+        return ID_SAFE.sub("_", raw)[:180]
+
+    def completeness(self) -> tuple[str, list[str]]:
+        """返回 (complete/incomplete/not_applicable, 缺口清单)。"""
+        missing = [k for k in self.required_location
+                   if self.location.get(k) in (None, "", {})]
+        unverified = list(self.unverified)
+        if self.status in ("pass", "warning", "fail") and self.require_code:
+            if not _clean(self.code_version):
+                unverified.append("缺少规范版本")
+            if not _clean(self.code_clause):
+                unverified.append("缺少规范条款")
+            if not self.parameter_sources:
+                unverified.append("缺少参数来源")
+        if self.status == "not_checked":
+            unverified.append("控制结果尚未判断")
+        complete = (not missing and not unverified
+                    and self.status in ("pass", "warning", "fail"))
+        return ("complete" if complete else "incomplete",
+                missing + unverified)
+
+    @property
+    def conclusion(self) -> str:
+        if self.status == "not_applicable":
+            return CONCLUSION_NOT_APPLICABLE
+        if self.status == "info":
+            return CONCLUSION_INFO
+        state, _ = self.completeness()
+        return CONCLUSION_COMPLETE if state == "complete" else CONCLUSION_INCOMPLETE
+
+    def to_dict(self) -> dict[str, Any]:
+        state, gaps = self.completeness()
+        return {
+            "schema": TRACE_SCHEMA, "schema_version": TRACE_VERSION,
+            "control_id": self.control_id,
+            "check_name": self.check_name,
+            "status": self.status,
+            "conclusion": self.conclusion,
+            "completeness": state,
+            "gaps": gaps,
+            "location": dict(self.location),
+            "code_version": self.code_version,
+            "code_clause": self.code_clause,
+            "parameter_sources": [dict(x) for x in self.parameter_sources],
+            "value": self.value, "limit": self.limit, "unit": self.unit,
+            "detail": self.detail,
+            "assumptions": list(self.assumptions),
+            "unverified": list(self.unverified),
+            "source": self.source,
+        }
+
+    def to_markdown_row(self) -> str:
+        d = self.to_dict()
+        loc = " / ".join(f"{k}={v}" for k, v in d["location"].items()
+                         if v not in (None, "", {}))
+        return (f"| {self.check_name} | {d['conclusion']} | "
+                f"{self.code_version} {self.code_clause} | {loc} | "
+                f"{'；'.join(d['gaps']) or '—'} |")
+
+
+def bundle(traces: Iterable[ControlTrace], *,
+           code_version: str = "") -> dict[str, Any]:
+    """把一组控制血缘汇总为可写入结果 JSON / 计算书的审计包。"""
+    items = [t.to_dict() for t in traces]
+    by_status: dict[str, int] = {}
+    by_conclusion: dict[str, int] = {}
+    for it in items:
+        by_status[it["status"]] = by_status.get(it["status"], 0) + 1
+        by_conclusion[it["conclusion"]] = by_conclusion.get(it["conclusion"], 0) + 1
+    ready = bool(items) and all(it["conclusion"] in (
+        CONCLUSION_COMPLETE, CONCLUSION_NOT_APPLICABLE, CONCLUSION_INFO)
+        for it in items)
+    return {
+        "schema": TRACE_SCHEMA, "schema_version": TRACE_VERSION,
+        "code_version": code_version,
+        "ready_for_conclusion": ready,
+        "counts": {"status": by_status, "conclusion": by_conclusion},
+        "traces": items,
+    }
+
+
+def write_trace_bundle(data: dict[str, Any], path: str | Path) -> Path:
+    from artifact_lineage import atomic_write_text
+    import json
+    return atomic_write_text(
+        path, json.dumps(data, ensure_ascii=False, indent=2,
+                         allow_nan=False) + "\n")
+
+
+# ------------------------------------------------------------ B-6：PSC 阶段预应力
+
+def psc_stage_traces(
+    state: Mapping[str, Any] | None,
+    *,
+    code_version: str = "JTG 3362-2018",
+    loss_components: Mapping[Any, Any] | None = None,
+    concrete_stress: Mapping[Any, Any] | None = None,
+    secondary_moment: Mapping[Any, Any] | None = None,
+) -> list[ControlTrace]:
+    """把内核阶段预应力状态表（``prestress_stage_state``）逐阶段束绑定血缘。
+
+    状态表只证明「张拉/龄期演化状态已由内核算出」；逐阶段 σl1..σl6 分项
+    损失、混凝土阶段应力、次内力分离需由调用方显式提供，缺项一律进未验清单。
+    """
+    state = state or {}
+    if str(state.get("status") or "") != "state_ok":
+        return []
+    rows = state.get("rows") or []
+    source = str(state.get("source") or "prestress_stage_state")
+    out: list[ControlTrace] = []
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        stage = int(row.get("stage") or 0)
+        t_stage = int(row.get("tension_stage") or 0)
+        pid = int(row.get("id") or row.get("pid") or 0)
+        key = (stage, pid)
+        unverified: list[str] = []
+        params = [
+            {"name": n, "value": row.get(n), "source": source}
+            for n in ("SIGMA_CON", "T0", "T", "P", "LOSS", "PE", "SPE", "SL6")
+            if row.get(n) is not None
+        ]
+        if not loss_components or key not in loss_components:
+            unverified.append("逐阶段 σl1..σl6 分项损失未完整追溯")
+        if not concrete_stress or key not in concrete_stress:
+            unverified.append("混凝土阶段应力未追溯")
+        if not secondary_moment or key not in secondary_moment:
+            unverified.append("钢束—混凝土协同次内力未分离追溯")
+        out.append(ControlTrace(
+            check_name=f"PSC阶段预应力状态 STAGE{stage} T{t_stage} P{pid}",
+            status="pass",
+            location={"stage": stage,
+                      "load_case": f"张拉阶段 T{t_stage}",
+                      "element": None, "end": None, "fiber": None},
+            required_location=("stage", "load_case"),
+            code_version=code_version,
+            code_clause="JTG 3362-2018 §6.1 / 附录 G（阶段有效预应力）",
+            parameter_sources=params,
+            value=float(row.get("PE") or 0.0) if _finite(row.get("PE")) else None,
+            unit="Pa",
+            detail=f"T={row.get('T')}d, LOSS={row.get('LOSS')}, SPE={row.get('SPE')}",
+            assumptions=["阶段状态表由内核结果段读取，本层不重算力学"],
+            unverified=unverified, source=source,
+        ))
+    return out
+
+
+# ------------------------------------------------------------ B-7：并发车辆状态
+
+def concurrent_vehicle_traces(
+    concurrent: Mapping[str, Any] | None,
+    *,
+    vehicle_positions: Mapping[str, Any] | None = None,
+    code_version: str = "JTG D60-2015",
+    code_clause: str = "JTG D60-2015 §4.3.1（汽车荷载并发组合）",
+    fiber_detail: Mapping[Any, Any] | None = None,
+) -> list[ControlTrace]:
+    """把 ``concurrent_3d`` 完整状态并发设计值绑定车辆位置与截面血缘。
+
+    ``vehicle_positions`` 提供 ``state_id → {lane,x,vehicles}`` 映射；未给
+    时控制车辆位置记为未验，绝不虚构轮位。非并发包络路径不得调用本函数。
+    """
+    concurrent = concurrent or {}
+    if str(concurrent.get("status") or "") != "ok":
+        return []
+    if str(concurrent.get("basis") or "") != "concurrent_state":
+        return []
+    source = str(concurrent.get("source") or "concurrent_3d")
+    positions = vehicle_positions or {}
+    sections = concurrent.get("sections") or {}
+    out: list[ControlTrace] = []
+    for sec_key, by_rule in sections.items():
+        if isinstance(sec_key, (tuple, list)) and len(sec_key) >= 2:
+            elem, end = sec_key[0], sec_key[1]
+        else:
+            elem, end = sec_key, None
+        if not isinstance(by_rule, Mapping):
+            continue
+        for rule_key, vectors in by_rule.items():
+            if not vectors:
+                continue
+            gov = max(vectors, key=lambda v: abs(float(v.get("My") or 0.0)))
+            sid = str(gov.get("state_id") or "")
+            fdetail = (fiber_detail or {}).get((elem, end, rule_key))
+            pos = positions.get(sid)
+            unverified: list[str] = []
+            if not isinstance(pos, Mapping) or not pos:
+                unverified.append("控制车辆位置未追溯（state_id 无轮位映射）")
+            if not isinstance(fdetail, Mapping) or not fdetail:
+                unverified.append("应力纤维与截面验算输入未追溯")
+            params = [
+                {"name": n, "value": gov.get(n), "source": f"{source}#{sid}"}
+                for n in ("N", "My", "Vz") if gov.get(n) is not None
+            ]
+            out.append(ControlTrace(
+                check_name=f"并发汽车设计内力 {rule_key} E{elem}/{end}",
+                status="pass",
+                location={"stage": None, "load_case": "汽车并发",
+                          "combination": rule_key,
+                          "vehicle_position": dict(pos) if isinstance(pos, Mapping) else None,
+                          "element": elem, "end": end,
+                          "fiber": fdetail.get("fiber") if isinstance(fdetail, Mapping) else None},
+                required_location=("load_case", "combination", "vehicle_position",
+                                   "element", "end", "fiber"),
+                code_version=code_version, code_clause=code_clause,
+                parameter_sources=params,
+                value=float(gov["My"]) if _finite(gov.get("My")) else None,
+                unit="N*m",
+                detail=f"state_id={sid}，同一完整并发状态（非分量极值拼接）",
+                assumptions=["仅消费并发状态向量，不回退到分量包络角点"],
+                unverified=unverified, source=source,
+            ))
+    return out
