@@ -482,6 +482,9 @@ jobs:
       - name: B-8 控制结果血缘进计算书守卫（HTML/DOCX 出口 + 批处理端到端）
         run: python cases/verify_control_trace_report.py
 
+      - name: C-10 商业对拍证据账本守卫（版本/设置/容差/最大误差位置/差异解释）
+        run: python cases/verify_comparison_evidence.py
+
       - name: 默认并发设计组合、推断确认门与 MCT 试算路由守卫
         run: python cases/verify_default_concurrent_combo.py
 
