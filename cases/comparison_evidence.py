@@ -81,23 +81,40 @@ def _tolerance(text: str) -> str:
         r"判定容差\s*[:：]\s*([^\n]+)",
         r"容差\s*[:：]\s*(相对误差\s*<=\s*[0-9.eE+-]+[^\n]*)",
         r"(相对误差\s*<=\s*[0-9.eE+-]+)",
+        r"(判据\s*[:：][^\n]*(?:<=|≤|rtol|tol)[^\n]*)",
         r"(rtol\s*=\s*[0-9.eE+-]+)",
     ), text)
 
 
 def _max_rel_line(text: str) -> tuple[str, str]:
-    """逐值对拍表中相对误差最大的一行（位置 + 数值），避免猜最大误差位置。"""
+    """逐值对拍表中相对误差最大的一行（位置 + 数值），避免猜最大误差位置。
+
+    同时兼容 ``rel=...`` / ``相对 ...`` 标记与「... 相对差数值 PASS」的
+    列式对拍表；只从原文逐字取行，不推算或补造数值。
+    """
     best: tuple[float, str, str] = (-1.0, "", "")
     for line in text.splitlines():
-        m = re.search(r"(?:rel=|相对\s+)([0-9.eE+-]+)", line)
-        if not m:
+        s = line.strip()
+        if not s or ("PASS" not in s and "FAIL" not in s):
+            continue
+        m = re.search(r"(?:rel\s*=|相对\s+|相对差\s+)([0-9.eE+-]+)", s)
+        if m:
+            val_str = m.group(1)
+        elif re.match(r"节点\d+\s+(?:DOF\d+|[A-Z]{2,4})\b", s):
+            # 列式逐值对拍表：最后一列数值为相对差，位置与数值均逐字取自原文
+            before = re.split(r"\b(?:PASS|FAIL)\b", s)[0]
+            cand = re.findall(r"[0-9]+\.[0-9]+(?:[eE][+-]?\d+)?", before)
+            if not cand:
+                continue
+            val_str = cand[-1]
+        else:
             continue
         try:
-            val = float(m.group(1))
+            val = float(val_str)
         except ValueError:
             continue
         if val > best[0]:
-            best = (val, _norm(line), m.group(1))
+            best = (val, _norm(s), val_str)
     return (best[1], best[2]) if best[1] else ("", "")
 
 
@@ -144,9 +161,13 @@ def _difference_explanation(text: str) -> str:
         r"(本构口径\s*[:：]\s*[^\n]+)",
         r"(单元语义\s*[:：]\s*[^\n]+)",
         r"(解析备注\s*[:：]\s*[^\n]+)",
-        r"(口径声明\s*[:：][^\n]+)",
+        r"(差异来源\s*[:：]\s*[^\n]+)",
         r"(受其\s*8\s*位有效数字输出精度限制[^\n]*)",
         r"(建模约定差异[^\n]+)",
+        r"(口径\s*:\s*[^\n]*\n[^\n]*)",
+        r"(口径\s*:\s*[^\n]+)",
+        r"(口径声明\s*[:：][^\n]+)",
+        r"(口径声明[^\n]*\n[^\n]+)",
     ), text)
 
 

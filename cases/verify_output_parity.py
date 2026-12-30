@@ -11,12 +11,12 @@ P0~P2 打通的是「前处理能把参数写进 `.dat`」；反过来的一面�
 
 三条不能糊的口径
 ----------------
-1. **产物清单来自内核源码，不是手抄**。每次运行都重新扫
-   ``FEM-Eigen/*.cpp,*.hpp`` 里的文件名面量；表格里少一个/多一个都判 FAIL，
-   所以这张表不会随时间偷偷过期。
+1. **产物清单来自内核源码，不是手抄**。每次运行都递归重扫
+   ``FEM-Eigen/**/*.cpp,*.hpp``（排除 tests/build/out）里的文件名面量；
+   表格里少一个/多一个都判 FAIL，所以这张表不会随时间偷偷过期。
 2. **「有解析器」必须可验证**。声明 ``parser=("mod", "entry")`` 的，要求
-   模块文件存在、模块源码里**真的出现这个产物名**、入口函数可导入可取到；
-   任一不满足就 FAIL —— 不许只在文档里写「已支持」。
+   模块文件存在、根 shim 或包内实现源码里**真的出现这个产物名**、入口函数
+   可导入可取到；任一不满足就 FAIL —— 不许只在文档里写「已支持」。
 3. **不把「没人读」一律当缺口**。状态四分：
    ``pipeline`` 主求解链读它并进结果容器；``module`` 有独立解析模块但当前
    没有主链接线点；``redundant`` 内核另有产物/另一条路径覆盖同一能力
@@ -148,6 +148,11 @@ PRODUCTS: list[dict[str, Any]] = [
          writer="example_stage.cpp --stage-prestress-force",
          parser=("prestress_loss_2d", "parse_stage_force_txt"), status="pipeline",
          note="阶段有效预加力 Pe=P·loss（不是分项损失，两个文件可同时开）"),
+    dict(prod=".stage.state.txt",
+         writer="example_stage.cpp（STAGEEVOL=1 逐阶段束状态）",
+         parser=("prestress_stage_state", "parse_state_txt"), status="pipeline",
+         note="B-6a 逐阶段龄期演化状态；solve_2d 自动读入并供 "
+              "psc_stage_timeline 同源互核与截面形成时间轴"),
 
     # ---- example_3d_stage_nl.exe -----------------------------------------
     dict(prod=".nlstage.txt", writer="example_3d_stage_nl.cpp",
@@ -177,6 +182,11 @@ PRODUCTS: list[dict[str, Any]] = [
          note="该 exe 前处理从未调用；3D 梁活载包络由 example_3d_grillage 的 "
               "_summary.txt（live beam envelope 段）经 parse_summary 读入 "
               "res.live_beam，envelope_3d 再统一出图出表"),
+    dict(prod="_live_state.txt",
+         writer="example_influence.cpp / example_3d_grillage.cpp（车道完整状态影响线）",
+         parser=("live_state_concurrent", "parse_live_state_file"), status="pipeline",
+         note="B-7 车道同位置完整状态影响线；solve_2d / fem_eigen_3d 读入，"
+              "供 concurrent_state / surface_concurrent_combo_3d 与 B-8 血缘"),
 ]
 
 #: 扫描时排除的目录（内核测试/构建产物不算「内核产物」）
@@ -185,9 +195,15 @@ _SKIP_DIRS = {"tests", "build", "out", ".git", "cmake-build-debug",
 
 
 def enumerate_products() -> set[str]:
-    """从内核源码里枚举全部产物文件名面量（不手抄）。"""
+    """从内核源码树递归枚举全部产物文件名面量（不手抄）。
+
+    内核源码已拆分为 ``examples/``、``src/``、``include/fem/``，仅扫顶层
+    会枚举为 0；因此按 ``rglob`` 遍历并沿用 ``_SKIP_DIRS`` 排除测试/构建产物。
+    """
     found: set[str] = set()
-    for path in list(FEM.glob("*.cpp")) + list(FEM.glob("*.hpp")):
+    for path in FEM.rglob("*"):
+        if path.suffix not in (".cpp", ".hpp"):
+            continue
         if any(part in _SKIP_DIRS for part in Path(path).parts):
             continue
         try:
@@ -197,6 +213,13 @@ def enumerate_products() -> set[str]:
         found.update(m.group(1) for m in _PRODUCT_RE.finditer(text))
     found.discard(".txt")            # 基名拼接用的碎片，不是产物
     return found
+
+
+def module_sources(module: str) -> list[Path]:
+    """返回根 shim 与包内同名实现文件（包迁移后 token 可能在实现里）。"""
+    out = [ROOT / f"{module}.py"]
+    out.extend(sorted((ROOT / "bridgestudio").rglob(f"{module}.py")))
+    return [p for p in out if p.is_file()]
 
 
 def module_mentions(module: str, token: str) -> bool:
@@ -231,11 +254,12 @@ def main() -> int:
         if not par:
             continue
         mod, entry = par
-        f = ROOT / f"{mod}.py"
-        if not f.is_file():
+        srcs = module_sources(mod)
+        if not srcs:
             bad.append(f"{p['prod']}：模块 {mod}.py 不存在")
             continue
-        if p["prod"] not in f.read_text(encoding="utf-8", errors="replace"):
+        if not any(p["prod"] in s.read_text(encoding="utf-8", errors="replace")
+                   for s in srcs):
             bad.append(f"{p['prod']}：{mod}.py 里根本没出现这个名字")
             continue
         try:

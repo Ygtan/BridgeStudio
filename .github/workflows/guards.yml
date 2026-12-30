@@ -497,6 +497,9 @@ jobs:
       - name: C-10 商业对拍证据账本守卫（版本/设置/容差/最大误差位置/差异解释）
         run: python cases/verify_comparison_evidence.py
 
+      - name: 输出侧内核产物 × 前处理解析器对账守卫（源码树递归枚举）
+        run: python cases/verify_output_parity.py
+
       - name: C-9 AI 可审查变更方案守卫（明确/推断/默认/缺失 + 影响范围 + 采纳记录）
         run: python cases/verify_ai_change_plan.py
 

@@ -56,6 +56,9 @@ def main() -> int:
           and all(e["gaps"] and not e["evidence_complete"] for e in gaps)
           and sum(s["gap_field_counts"].values()) == sum(len(e["gaps"]) for e in commercial),
           f"{len(gaps)} 条有缺口，共 {sum(s['gap_field_counts'].values())} 项")
+    check("账本与归档原文重生成逐字一致（无人工补填字段）",
+          CE.build_ledger() == data,
+          "抽取器仅补原文逐字存在的判据/口径/对拍行，剩余缺口确属原文未标注")
 
     # 负向突变 1：篡改声明值
     bad = copy.deepcopy(data)
@@ -77,6 +80,14 @@ def main() -> int:
             e["evidence_complete"] = True
             break
     check("负向突变：伪造完整标记会被检出", not CE.verify_ledger(bad3)[0])
+
+    # 负向突变 4：脱离抽取口径的手工补填（即使字面在原文中）会被幂等守卫检出
+    bad4 = copy.deepcopy(data)
+    for e in bad4["entries"]:
+        if e["comparison_kind"] == "commercial" and e["gaps"]:
+            e["tolerance"] = "PASS"
+            break
+    check("负向突变：脱离抽取口径的手工补填会被检出", CE.build_ledger() != bad4)
 
     n_pass = sum(ok_ for _, ok_, _ in CHECKS)
     print(f"\n汇总: {n_pass}/{len(CHECKS)} PASS")

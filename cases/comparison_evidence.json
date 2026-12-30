@@ -8,10 +8,7 @@
     "commercial_incomplete": 15,
     "non_commercial_total": 4,
     "gap_field_counts": {
-      "容差": 12,
-      "差异解释": 4,
-      "最大误差位置": 1,
-      "最大误差值": 1,
+      "容差": 11,
       "软件版本": 11
     }
   },
@@ -239,7 +236,7 @@
       "evidence_path": "cases/CB3D10_completion_vs_ansys_nl/compare_report.txt",
       "software_version": "",
       "solver_settings": "ANSYS: BEAM4 + LINK180(KEYOPT(3)=1 tension only), NLGEOM,ON;",
-      "tolerance": "rtol=2.0e-03",
+      "tolerance": "判据: 逐项相对量级 rtol=2.0e-03（实测最大差异约 8e-4）",
       "max_error_location": "位移 300 项; 最大绝对差 9.465710e-06, 量级 1.224443e-02, 相对 7.731e-04 PASS",
       "max_error_value": "9.465710e-06",
       "difference_explanation": "本构口径: FEM 共转列式索 N=EA/L0*(Ln-L0)（Lagrangian 工程应变）；",
@@ -277,11 +274,10 @@
       "tolerance": "rtol=1e-6",
       "max_error_location": "节点1 DOF1 位移 FEM 0 ANSYS/ref 0 rel=0.00e+00 PASS",
       "max_error_value": "0.00e+00",
-      "difference_explanation": "",
+      "difference_explanation": "口径声明（不要读成 B5 升 Y） FEM 端内力 M=EI(κ−κ0)；ANSYS 只有本构 M=EI·κ。本算例常曲率自由",
       "verdict": "PASS",
       "gaps": [
-        "软件版本",
-        "差异解释"
+        "软件版本"
       ],
       "evidence_complete": false
     },
@@ -292,17 +288,13 @@
       "evidence_path": "cases/CB3D26_curvature_cr/compare_report.txt",
       "software_version": "",
       "solver_settings": "ANSYS: BEAM188 + NLGEOM,ON + ASEC + 等效端弯矩 ±EIz·κ0（全局恒向力矩）",
-      "tolerance": "",
-      "max_error_location": "",
-      "max_error_value": "",
-      "difference_explanation": "",
+      "tolerance": "判据: |FEM−ANSYS| <= scale*2e-3（UY）/ scale*1e-6（ROTZ）",
+      "max_error_location": "节点2 ROTZ 0.01 0.0100000062 6.180e-07 PASS",
+      "max_error_value": "6.180e-07",
+      "difference_explanation": "口径: 小转角（κ0L=0.01 rad）交叉核对；大转动只认 FEM 圆弧闭式锚点， 不把 ANSYS 全局恒向力矩冒充 FEM 的局部随动初弯矩。",
       "verdict": "PASS",
       "gaps": [
-        "软件版本",
-        "容差",
-        "最大误差位置",
-        "最大误差值",
-        "差异解释"
+        "软件版本"
       ],
       "evidence_complete": false
     },
@@ -331,11 +323,10 @@
       "tolerance": "rtol=1e-6",
       "max_error_location": "节点1 DOF1 位移 FEM 0 ANSYS/ref 0 rel=0.00e+00 PASS",
       "max_error_value": "0.00e+00",
-      "difference_explanation": "",
+      "difference_explanation": "口径声明（不要读成 B5 升 Y） 逐单元常曲率阶梯，非真实全桥 My 反算；κ0 为设计给定演示输入。",
       "verdict": "PASS",
       "gaps": [
-        "软件版本",
-        "差异解释"
+        "软件版本"
       ],
       "evidence_complete": false
     },
@@ -349,7 +340,7 @@
       "tolerance": "",
       "max_error_location": "仅 κ0 自平衡：Eeff 变而 θ 不漂 FEM 0.1 ref 0.1 rel=1.93e-10 PASS",
       "max_error_value": "1.93e-10",
-      "difference_explanation": "",
+      "difference_explanation": "口径: K0COUPLE=1 只走 Eeff(φκ)，旧 DPHI 荷载关闭；默认口径另跑作 opt-in 边界",
       "verdict": "PASS",
       "gaps": [],
       "evidence_complete": true
@@ -364,12 +355,11 @@
       "tolerance": "",
       "max_error_location": "节点2 UZ vs BEAM188 FEM -1.1403292e-07 ref/ANSYS -1.1305459e-07 rel=8.65e-03 PASS",
       "max_error_value": "8.65e-03",
-      "difference_explanation": "",
+      "difference_explanation": "口径声明（能力矩阵不升 Y） 本算例为 20 单元悬臂的单元级验证；不覆盖全桥、施工阶段、",
       "verdict": "PASS",
       "gaps": [
         "软件版本",
-        "容差",
-        "差异解释"
+        "容差"
       ],
       "evidence_complete": false
     },

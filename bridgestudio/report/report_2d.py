@@ -30,6 +30,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -601,7 +602,8 @@ def attach_vehicle_group_tracer_figures(
 def build_2d_document(res: Any, spec: Any,
                       *, l2_profile: dict[str, Any] | None = None,
                       l2_stage_profile: dict[str, Any] | None = None,
-                      parity_report: Any | None = None) -> R.Report:
+                      parity_report: Any | None = None,
+                      control_traces: Any | None = None) -> R.Report:
     """把 2D 求解结果装配成 `report_3d.Report`；四出口只读这一份。
 
     本函数**不写文件、不改 res / spec、不调内核**。章节完全由 `blocks`
@@ -616,6 +618,9 @@ def build_2d_document(res: Any, spec: Any,
     `parity_report` 是 2D/3D 平行差异诊断的 opt-in 入参（由
     ``dim_parity.diagnose()`` 或其 ``to_dict()`` 给出）；默认 None 时
     不追加任何块、既有报告逐位不变。
+    `control_traces` 是 B-8 控制结果血缘审计包的 opt-in 入参，复用 3D
+    报告的同一张表与结论门；默认 None 时若 ``res.meta`` 带
+    ``control_trace_bundle_path`` 且指向合法包则自动消费，否则整章不出现。
     """
     title = str(getattr(spec, "title", "")
                 or getattr(res, "title", "") or "二维桥梁")
@@ -1029,6 +1034,20 @@ def build_2d_document(res: Any, spec: Any,
     blocks.append({"type": "note", "text": NO_CHECK_NOTE if chk is None
                    else "L/600 只用于车道活载竖向位移，过程量不构成规范判定。"})
 
+    if control_traces is None:
+        _ct_path = (getattr(res, "meta", None) or {}).get("control_trace_bundle_path")
+        if _ct_path and Path(_ct_path).is_file():
+            try:
+                control_traces = json.loads(Path(_ct_path).read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                control_traces = None
+    _ct_table = R._control_trace_table(control_traces)
+    if _ct_table is not None:
+        tabs["control_trace_table"] = _ct_table[0]
+        blocks.append({"type": "h1", "text": "控制结果血缘审计"})
+        blocks.append({"type": "table", "key": "control_trace_table"})
+        blocks.append({"type": "note", "text": _ct_table[1]})
+
     meta = [
         ("桥型", title),
         ("维度", "二维（2D）"),
@@ -1068,8 +1087,9 @@ def write_2d_all(rep: R.Report, out_dir: str | Path,
 
 
 def build_and_write(res: Any, spec: Any, out_dir: str | Path,
-                    stem: str = "report2d", *, pdf: bool = True
+                    stem: str = "report2d", *, pdf: bool = True,
+                    control_traces: Any | None = None
                     ) -> tuple[R.Report, dict[str, Path]]:
     """构造 + 落盘一步到位，返回 (Report, {格式: 路径})。"""
-    rep = build_2d_document(res, spec)
+    rep = build_2d_document(res, spec, control_traces=control_traces)
     return rep, write_2d_all(rep, out_dir, stem=stem, pdf=pdf)
