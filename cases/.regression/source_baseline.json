@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-30 13:59:30",
+  "created_at": "2026-12-30 14:02:28",
   "fem_head": "e9b9fd3",
-  "studio_head": "95c1d49",
-  "n_files": 592,
-  "aggregate": "c88e3c14a325b0a8167917cf68663eadb1199d6fcfd14c9921338058ca95bd03",
+  "studio_head": "c39cb91",
+  "n_files": 593,
+  "aggregate": "194375f4d0de3a06beee38a3590e7ce207180de018b08f5b9a1584c98b227e91",
   "files": {
     "fem_kernel/buckling_output_3d.hpp": "d70fdddf96c97fffb1a71f0292ac99a02a1761099e8e7b4b03f581c7a1379e76",
     "fem_kernel/cable_length_output_2d.hpp": "a3528e3c40e5dfade33c003c079805def3ca71501fee1eb3323bcd5687cc58a2",
@@ -441,6 +441,7 @@
     "cases_driver/verify_action_combinations_2d.py": "4a4d34cdcfad125b80be6f90a11b5f50c839c7b6f2ca36ca34edc3d6c1c54156",
     "cases_driver/verify_action_combinations_3d.py": "e88c6639ef37a251a098401dd87efc33aadbc059abadabd211ab57c74e69c488",
     "cases_driver/verify_action_scope.py": "cd6c3f4a53ce6e260f90ff77eaf2b8a19318c30593a0fcc1507d9426caf3927b",
+    "cases_driver/verify_ai_change_plan.py": "f0bfc531d8474189ba6007433a7343637bd13f75c872b4248d8d81832947723b",
     "cases_driver/verify_analytic_anchors.py": "70d365f92e872bf3390d65a17ade9b5b3ce9be0172b21e3764fb923e3717c518",
     "cases_driver/verify_backend_diagnostics.py": "447fb5fb204871a263515f9eea358b1a9c4b1cf08a1c756998f4fc4f3745b3ba",
     "cases_driver/verify_batch_cli.py": "d0830f20ca205ab4bac5f071c58a3b9d95d7da3406587969f4451125782785ea",
