@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from artifact_lineage import build_run_manifest, write_run_manifest
+from artifact_lineage import build_run_manifest, file_meta, write_run_manifest
 from cable_opt_3d import empty_cable_opt
 from dynamic_3d import apply_dynamic_cases
 import diagram_tables as dg_tables
@@ -1225,6 +1225,16 @@ def solve(
     )
     _adapt_model = raw.pop("_effective_model", model)
     spec.adapt(_adapt_model, raw, res)
+    # 运行键必须锚定真正执行的 exe 二进制，而不是只记 exe 文件名；
+    # 放在 spec.adapt 之后（部分适配器会整体重置 res.meta）。
+    # 定位失败不伪造哈希，留空由 backend_diagnostics 标"未记录"。
+    try:
+        _exe_meta = file_meta(spec.find())
+    except (OSError, RuntimeError, ImportError, FileNotFoundError):
+        _exe_meta = None
+    if _exe_meta:
+        res.meta["solver_exe_path"] = _exe_meta["path"]
+        res.meta["solver_exe_sha256"] = _exe_meta["sha256"]
     _tc = raw.get("tenscomp")
     if isinstance(_tc, dict):
         res.converged = bool(_tc.get("converged", False))

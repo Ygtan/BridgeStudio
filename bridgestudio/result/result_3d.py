@@ -35,6 +35,7 @@ HTML 每加一个出口就复制一遍这个判断。这正是"接入"要消灭�
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -189,7 +190,11 @@ class Check:
 
     @property
     def passed(self) -> bool:
-        """兼容旧调用方的不阻断标志；新代码应优先读取 :attr:`status`。"""
+        """**已弃用（仅兼容旧调用方）**的不阻断标志；一律以 :attr:`status` 为准。
+
+        ``info``（未检查/说明）在本属性中仍为 True 以免旧调用骤变，但禁止
+        用于统计"已验通过"或生成合格结论；报告与校验只消费 :attr:`status`。
+        """
         return self.ok or self.level == "info"
 
     @property
@@ -293,6 +298,15 @@ def stage_time_effect_note(model: Any, solver: str) -> str:
 
 
 # ---------------------------------------------------------------- 结果
+
+
+#: 运行键中纳入的规范化分析选项键（只取影响数值/语义的字段；
+#: 排除时间戳、路径、耗时与诊断文案等非语义字段）。
+RUN_KEY_OPTION_KEYS = (
+    "analysis_options", "solver_tension_only", "solver_tension_only_rounds",
+    "solver_tension_only_deactivated", "tenscomp_iterations",
+    "tenscomp_links", "tenscomp_active_elements", "concurrent_3d_status",
+)
 
 
 @dataclass
@@ -522,18 +536,90 @@ class SolveResult:
 
     diagnostics: list[str] = field(default_factory=list)
 
-    # ------------------------------------------------------------ 指纹
+    # ------------------------------------------------------------ 指纹与运行键
+
+    @property
+    def dat_fingerprint(self) -> str:
+        """旧 `.dat` 文本指纹（sha1[:12]），只用于判断模型文本是否变化。"""
+        return hashlib.sha1(self.dat_text.encode("utf-8")).hexdigest()[:12]
+
+    def run_key_payload(self) -> dict[str, Any]:
+        """规范化运行键：输入 + 求解器二进制 + 分析选项/后端 + 结果模式版本。
+
+        与 ``artifact_lineage.build_run_manifest`` 同口径；相同 `.dat` 文本
+        在不同内核构建、不同后端（含回退）或不同分析选项下必须得到不同运行键。
+        """
+        opts = {k: self.meta[k] for k in RUN_KEY_OPTION_KEYS if k in self.meta}
+        return {
+            "schema": RESULT_SCHEMA,
+            "schema_version": RESULT_SCHEMA_VERSION,
+            "kind": self.kind,
+            "dat_sha256": hashlib.sha256(
+                self.dat_text.encode("utf-8")).hexdigest(),
+            "solver": self.solver,
+            "solver_exe_sha256": str(self.meta.get("solver_exe_sha256") or ""),
+            "analysis_options": opts,
+            "backend": str(self.meta.get("solver_backend") or ""),
+            "fallback": bool(self.meta.get("solver_fallback", False)),
+            "residual": self.meta.get("solver_residual"),
+            "solves": self.meta.get("solver_solves"),
+            "converged": self.converged,
+            "iterations": self.iterations,
+        }
+
+    @property
+    def run_key_sha256(self) -> str:
+        """完整运行键 SHA-256（可审计，不截断）。"""
+        payload = json.dumps(self.run_key_payload(), sort_keys=True,
+                             ensure_ascii=False, allow_nan=False, default=str)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def backend_diagnostics(self) -> dict[str, Any]:
+        """内核实际后端 / 回退 / 残差的统一出口，供报告、界面与 JSON 共用。
+
+        请求后端优先取 ``solver_requested_backend``；未显式记录时按内核回退
+        原因推断（默认 LDLT / 显式 CHOLMOD），不臆造未发生的请求。
+        """
+        meta = self.meta or {}
+        backend = str(meta.get("solver_backend") or "")
+        fallback = bool(meta.get("solver_fallback", False))
+        reason = str(meta.get("solver_fallback_reason") or "")
+        requested = str(meta.get("solver_requested_backend") or "")
+        if not requested:
+            if fallback and "SimplicialLDLT" in reason:
+                requested = "SimplicialLDLT（内核默认）"
+            elif fallback and "CHOLMOD" in reason:
+                requested = "CHOLMOD（显式请求）"
+            elif backend:
+                requested = backend
+            else:
+                requested = "未显式指定（内核默认）"
+        return {
+            "requested_backend": requested,
+            "used_backend": backend or "未记录",
+            "fallback": fallback,
+            "fallback_reason": reason,
+            "residual": meta.get("solver_residual"),
+            "solves": meta.get("solver_solves"),
+            "status": "fallback" if fallback else (
+                "recorded" if backend else "unavailable"),
+        }
 
     @property
     def fingerprint(self) -> str:
-        """`.dat` 文本指纹：判断"结果是不是上一版模型的"。"""
-        return hashlib.sha1(self.dat_text.encode("utf-8")).hexdigest()[:12]
+        """运行键指纹 ``sha256(run_key)[:12]``。
+
+        兼容既有 12 位十六进制文件后缀与缓存比较口径，但不再仅由 `.dat`
+        文本决定：求解器二进制、实际后端/回退与分析选项变化都会改变指纹。
+        """
+        return self.run_key_sha256[:12]
 
     def is_stale(self, dat_text: str) -> bool:
-        """当前模型导出的 .dat 是否已与本次求解时不同。"""
+        """当前模型导出的 .dat 是否已与本次求解时不同（只看模型文本）。"""
         if not self.dat_text:
             return False
-        return hashlib.sha1(dat_text.encode("utf-8")).hexdigest()[:12] != self.fingerprint
+        return self.dat_fingerprint != hashlib.sha1(
+            dat_text.encode("utf-8")).hexdigest()[:12]
 
     def lineage_status(self, *, expected_analysis_options: dict[str, Any] | None = None
                        ) -> dict[str, Any] | None:
@@ -3311,7 +3397,12 @@ class SolveResult:
             "schema_version": RESULT_SCHEMA_VERSION,
             "kind": self.kind, "title": self.title, "solver": self.solver,
             "dat_path": self.dat_path, "result_path": self.result_path,
-            "fingerprint": self.fingerprint, "ok": self.ok,
+            "fingerprint": self.fingerprint,
+            "dat_fingerprint": self.dat_fingerprint,
+            "run_key_sha256": self.run_key_sha256,
+            "run_key": self.run_key_payload(),
+            "backend_diagnostics": self.backend_diagnostics(),
+            "ok": self.ok,
             "converged": self.converged, "iterations": self.iterations,
             "elapsed_ms": self.elapsed_ms,
             "stats": dict(self.stats), "meta": dict(self.meta),

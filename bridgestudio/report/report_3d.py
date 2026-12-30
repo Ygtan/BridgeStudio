@@ -2350,22 +2350,38 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     title = project or res.title or res.kind_label
     bridge_label = kind_label or res.kind_label
 
+    bd = res.backend_diagnostics()
+    backend_note = (f"{bd['used_backend']}（请求 {bd['requested_backend']}）"
+                    + (f"；已回退：{bd['fallback_reason']}" if bd["fallback"] else "；未回退")
+                    + (f"；最大相对残差 {bd['residual']}" if bd.get("residual") is not None else ""))
     meta: list[tuple[str, str]] = [
         ("桥型", bridge_label),
         ("结构规模", f"{res.stats.get('nodes', 0)} 节点 / "
                      f"{res.stats.get('elements', 0)} 单元 / "
                      f"{res.stats.get('dofs', '—')} 自由度"),
-        ("求解内核", f"{res.solver}（结果指纹 {res.fingerprint}）"),
+        ("求解内核", f"{res.solver}（运行键指纹 {res.fingerprint}）"),
+        ("求解后端", backend_note),
         ("数据来源", res.result_path or "—"),
         ("生成时间", _dt.datetime.now().strftime("%Y-%m-%d %H:%M")),
     ]
     meta.extend(_cover_facts(model))
 
     blocks: list[dict[str, Any]] = []
+    report_diagnostics = list(res.diagnostics)
+    if bd["fallback"]:
+        fallback_warning = (
+            f"求解后端回退告警：请求 {bd['requested_backend']}，实际使用 "
+            f"{bd['used_backend']}（{bd['fallback_reason'] or '未给出原因'}）；"
+            "内存/时间/精度验证口径可能已改变，需人工复核。")
+        if not any("已回退" in d for d in report_diagnostics):
+            report_diagnostics.append(fallback_warning)
 
     blocks.append({"type": "h1", "text": "计算概要"})
     blocks.append({"type": "p", "text": _overview_paragraph(res, model)})
     blocks.append({"type": "metrics", "items": metrics})
+    if bd["fallback"]:
+        # 回退必须进正文块（HTML / DOCX / PDF 共用），不能只塞进 Report.diagnostics。
+        blocks.append({"type": "note", "text": fallback_warning})
 
     # 专项分析与计算参数：从**已建模型**反推本次开着的求解器专项（温度 /
     # 剪切 / 稳定 / 约束方程 / κ0 / 徐变 / 索力优化 / 成桥态模式）。默认模型
@@ -3069,7 +3085,7 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
 
     return Report(title=title, subtitle=bridge_label, kind=res.kind, meta=meta,
                   blocks=blocks, figures=figs, tables=tabs,
-                  diagnostics=list(res.diagnostics), fingerprint=res.fingerprint,
+                  diagnostics=report_diagnostics, fingerprint=res.fingerprint,
                   generated_at=_dt.datetime.now().strftime("%Y-%m-%d %H:%M"))
 
 

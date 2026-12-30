@@ -1274,10 +1274,18 @@ def render(doc: ModelDoc, cfg: dict[str, Any] | None = None) -> None:
     elif res.kind == "suspension":
         _susp_extras(doc, res)
 
+    _bd = res.backend_diagnostics()
+    if _bd["fallback"]:
+        st.warning(
+            f"求解后端已回退：请求 {_bd['requested_backend']}，实际使用 "
+            f"{_bd['used_backend']}（{_bd['fallback_reason'] or '未给出原因'}）；"
+            f"最大相对残差 {_bd['residual']}，请人工复核精度与收敛口径。")
     with st.expander(f"内核原始输出（{res.solver}）"):
         for d in res.diagnostics:
             st.caption(f"· {d}")
-        st.text(f"指纹 {res.fingerprint}　｜　{res.dat_path}")
+        st.text(f"后端 {_bd['used_backend']}｜回退 {'是' if _bd['fallback'] else '否'}"
+                f"｜残差 {_bd['residual']}"
+                f"｜运行键 {res.fingerprint}｜{res.dat_path}")
         if res.stdout:
             st.code(res.stdout[-1500:], language="text")
         st.code(res.dat_text[:4000] + ("\n…（已截断）" if len(res.dat_text) > 4000 else ""),

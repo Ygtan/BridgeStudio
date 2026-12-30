@@ -461,6 +461,15 @@ jobs:
       - name: 输入守卫、求解诊断与校核状态语义守卫（离线锚点 + 有内核时真跑反例）
         run: python cases/verify_input_guards.py
 
+      - name: A-1 结果运行键指纹守卫（输入 + 求解器 exe + 后端/选项 + 模式版本）
+        run: python cases/verify_run_key.py
+
+      - name: A-2 后端回退显式化守卫（JSON / 计算书 / 界面 / passed 弃用）
+        run: python cases/verify_backend_diagnostics.py
+
+      - name: A-3 依赖锁定与 runtime 裁剪守卫（锁文件 / 清单 / 内嵌解释器导入）
+        run: python cases/verify_runtime_lock.py
+
       - name: 默认并发设计组合、推断确认门与 MCT 试算路由守卫
         run: python cases/verify_default_concurrent_combo.py
 
