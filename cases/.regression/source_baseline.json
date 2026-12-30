@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-30 13:40:23",
+  "created_at": "2026-12-30 13:47:58",
   "fem_head": "e9b9fd3",
-  "studio_head": "d9856c9",
-  "n_files": 589,
-  "aggregate": "0e221257852a443100589df902f03a893616c53eb2bc3903572d9ee571031b9a",
+  "studio_head": "1e253ff",
+  "n_files": 590,
+  "aggregate": "30c6f17e9caff1a8871cd84e8cf29f7f8b00a6cccf1e32a8032da96add0a3d8c",
   "files": {
     "fem_kernel/buckling_output_3d.hpp": "d70fdddf96c97fffb1a71f0292ac99a02a1761099e8e7b4b03f581c7a1379e76",
     "fem_kernel/cable_length_output_2d.hpp": "a3528e3c40e5dfade33c003c079805def3ca71501fee1eb3323bcd5687cc58a2",
@@ -460,6 +460,7 @@
     "cases_driver/verify_construction_wizard.py": "e0707c6bcb5236c3a1309e2f7ec4c6060e8bd67c827946457c415421c09c443e",
     "cases_driver/verify_crack_width_3362.py": "5e1165ae71e5aff459e80704f74b695f4b54c9ab195d6e5e5336fe6a73087c1d",
     "cases_driver/verify_default_concurrent_combo.py": "b7fb8046685f9139cad8d355166af732654738b697ce99958bcf6dbfea82cf99",
+    "cases_driver/verify_deformation_invariance.py": "264d9d07ef449dfd2a0ec9cd99c6cec3d83c618ad40c7ac622fd552b8025b317",
     "cases_driver/verify_design_attributes.py": "dcf51af9d51344fa94f9ee508de94d20145f32328133d247cbe267e5864e72f0",
     "cases_driver/verify_diagram_calcbook.py": "0be76b0fa76235cdcb5c6323dbcff09270cf38acdcecbd7fbee0d632a15ac01b",
     "cases_driver/verify_dim_parity.py": "124a2c74e381c34c9a0f4b61b47c775b0e86b315abd67a7d3902fba6f4db7385",
