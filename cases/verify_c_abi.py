@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""B-5 C ABI 稳定共享库守卫（静态契约 + ctypes 实机 + exe 对拍）。
+"""B-5 C ABI 稳定共享库守卫（v1.1：3D 线性 + 3D 几何非线性）。
 
 钉死：
-  1. ``fem_eigen_c.h`` 的 ABI 版本、返回码与 5 个导出符号和 Python 客户端一致；
-  2. DLL 可加载、版本协商通过，进程内求解产出结构化诊断 JSON 与兼容摘要；
-  3. 与 ``example_3d_grillage.exe`` 在同一份 .dat 上位移/内力包络逐值对拍；
-  4. 空路径、缺失输入的错误码与 last_error 稳定，异常不越过 C ABI 边界；
-  5. 无 DLL 的 CI 环境离线契约照常 PASS，实机部分明确 SKIP。
+  1. ``fem_eigen_c.h`` 的 ABI 版本、返回码与 6 个导出符号和 Python 客户端一致；
+  2. DLL 可加载、版本协商通过，线性求解产出结构化诊断 JSON 与兼容摘要；
+  3. 线性与 exe ``example_3d_grillage.exe`` 同模型位移/内力包络逐值对拍；
+  4. 非线性求解产出 ``.nlstage.txt``、Newton/收敛诊断，与
+     ``example_3d_stage_nl.exe`` 逐字节一致，且经 ``fem_eigen_stage_nl``
+     接入真实求解链（C ABI 优先、禁用时回退 exe）；
+  5. 空路径、缺失输入的错误码与 last_error 稳定，异常不越过 C ABI 边界；
+  6. 无 DLL 的 CI 环境离线契约照常 PASS，实机部分明确 SKIP。
 """
 
 from __future__ import annotations
 
 import ctypes
+import os
 import subprocess
 import sys
 import tempfile
@@ -23,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 
 import fem_eigen_3d as F3D  # noqa: E402
 import fem_eigen_cabi as CABI  # noqa: E402
+import fem_eigen_stage_nl as FNL  # noqa: E402
 
 CHECKS: list[tuple[str, bool, str]] = []
 
@@ -45,6 +50,28 @@ def minimal_model():
         elements=[Element3D(id=1, etype=1, n1=1, n2=2),
                   Element3D(id=2, etype=1, n1=2, n2=3)],
         boundaries=[Boundary3D(node=1, dofs=(1, 6))],
+    )
+
+
+def stage_nl_model():
+    """带两阶段节点荷载的 3D 梁模型（供 C ABI 与 exe 逐字节对拍）。"""
+    from model_spec_3d import (Boundary3D, ElemTypeDef3D, Element3D,
+                               Material3D, ModelSpec3D, NodalLoad3D,
+                               Node3D, RealConst3D, Stage3D)
+    return ModelSpec3D(
+        title="cabi_nl_probe",
+        nodes=[Node3D(id=1, x=0, y=0, z=0), Node3D(id=2, x=2.5, y=0, z=0),
+               Node3D(id=3, x=5, y=0, z=0)],
+        materials=[Material3D(id=1, E=2.06e11, dens=0)],
+        reals=[RealConst3D(id=1, A=0.18, IY=0.4, IZ=0.6, J=0.3, G=7.9e10)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                  Element3D(id=2, etype=1, n1=2, n2=3)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6))],
+        stages=[Stage3D(id=1, activate=[1],
+                        loads=[NodalLoad3D(node=2, dof=2, value=-1000.0)]),
+                Stage3D(id=2, activate=[2],
+                        loads=[NodalLoad3D(node=3, dof=2, value=-2000.0)])],
     )
 
 
@@ -72,19 +99,24 @@ def static_guards() -> None:
     header = fem_root / "include/fem/fem_eigen_c.h"
     cmake = fem_root / "CMakeLists.txt"
     impl = fem_root / "src/fem_eigen_c.cpp"
-    check("头文件、实现与 CMake 目标就位",
-          header.is_file() and impl.is_file() and cmake.is_file()
+    nl_out = fem_root / "include/fem/nlstage_output_3d.hpp"
+    check("头文件、实现、共享写出头与 CMake 目标就位",
+          header.is_file() and impl.is_file() and nl_out.is_file()
+          and cmake.is_file()
           and "add_library(fem_eigen_c SHARED" in cmake.read_text(encoding="utf-8")
-          and "c_abi_surface" in cmake.read_text(encoding="utf-8"))
+          and "c_abi_surface" in cmake.read_text(encoding="utf-8")
+          and "c_abi_nonlinear" in cmake.read_text(encoding="utf-8")
+          and "nlstage_output_3d.hpp" in (
+              fem_root / "examples/example_3d_stage_nl.cpp").read_text(encoding="utf-8"))
     h = header.read_text(encoding="utf-8") if header.is_file() else ""
+    all_symbols = ("abi_version", "version_string", "last_error",
+                   "solve_3d", "solve_3d_nonlinear", "free_string")
     check("ABI 版本与全部导出符号在头中声明",
           f"#define FEM_EIGEN_C_ABI_VERSION {CABI.ABI_VERSION}" in h
-          and all(f" fem_eigen_c_{suffix}(" in h
-                  for suffix in ("abi_version", "version_string", "last_error",
-                                 "solve_3d", "free_string"))
+          and f'#define FEM_EIGEN_C_VERSION_STRING "{CABI.VERSION_STRING}"' in h
+          and all(f" fem_eigen_c_{suffix}(" in h for suffix in all_symbols)
           and tuple(CABI.REQUIRED_SYMBOLS) == tuple(
-              f"fem_eigen_c_{s}" for s in
-              ("abi_version", "version_string", "last_error", "solve_3d", "free_string")))
+              f"fem_eigen_c_{s}" for s in all_symbols))
     expected_codes = {"OK": 0, **{name: code for code, name in CABI.RETURN_CODES.items()
                                   if code != 0}}
     check("稳定返回码约定一致",
@@ -144,7 +176,73 @@ def live_guards() -> None:
         else:
             print("  SKIP  未检出 example_3d_grillage.exe，跳过 exe 对拍")
 
-        print("\n[3] 错误码与 last_error 稳定性")
+        print("\n[3] 3D 几何非线性：进程内求解、逐字节对拍与求解链接入")
+        nl_model = stage_nl_model()
+        nl_dat = td / "cabi_nl.dat"
+        nl_dat.write_text(nl_model.to_dat(compact=False), encoding="utf-8")
+        nl_result = td / "cabi_nl.nlstage.txt"
+        rnl = client.solve_3d_nonlinear(nl_dat, nl_result)
+        ndiag = rnl["diagnostics"]
+        check("非线性求解返回结构化诊断且全阶段收敛",
+              rnl["returncode"] == 0
+              and ndiag.get("kind") == "nonlinear_stages"
+              and ndiag.get("converged") is True
+              and ndiag.get("stages") == 2
+              and ndiag.get("failed_stages") == 0
+              and ndiag.get("load_steps") == 4 and ndiag.get("max_iter") == 25
+              and ndiag.get("total_iterations", 0) > 0
+              and ndiag.get("nodes") == 3 and ndiag.get("elements") == 2,
+              f"stages={ndiag.get('stages')} iter={ndiag.get('total_iterations')}")
+        nl_parsed = FNL.parse_nlstage(rnl["result_text"])
+        check("结果可被 parse_nlstage 消费且全量平衡",
+              len(nl_parsed) == 2
+              and all(row.get("converged") for row in nl_parsed)
+              and bool(nl_parsed[0].get("newton", {}).get("steps")),
+              f"stages={len(nl_parsed)}")
+        if FNL.stage_nl_available():
+            exe_nl = FNL.find_stage_nl_exe()
+            exe_dat = td / "exe_nl.dat"
+            exe_dat.write_text(nl_dat.read_text(encoding="utf-8"), encoding="utf-8")
+            p = subprocess.run([str(exe_nl), str(exe_dat)], cwd=str(td),
+                               capture_output=True, text=True, timeout=120)
+            exe_nl_result = td / "exe_nl.dat.nlstage.txt"
+            check("example_3d_stage_nl.exe 同模型求解成功",
+                  p.returncode == 0 and exe_nl_result.is_file(),
+                  p.stderr.strip()[:120])
+            if exe_nl_result.is_file():
+                check("C ABI 与 stage_nl.exe 的 .nlstage.txt 逐字节一致",
+                      nl_result.read_bytes() == exe_nl_result.read_bytes())
+
+            # 真实求解链接入：默认优先 C ABI，显式禁用回退 exe
+            out_cabi = td / "run_cabi"
+            out_exe = td / "run_exe"
+            raw_cabi = FNL.run_stage_nl(nl_model, out_cabi, "nl.dat")
+            check("stage_nl.run 默认走 C ABI 并带诊断",
+                  "C ABI" in raw_cabi["solver"]
+                  and raw_cabi.get("cabi_diagnostics", {}).get("converged") is True)
+            res_cabi = FNL.solve_staged_result(nl_model, out_cabi, "nl.dat")
+            check("SolveResult 保留 stage_nl 语义并披露 C ABI 后端",
+                  "stage_nl" in res_cabi.solver
+                  and "C ABI" in res_cabi.solver
+                  and res_cabi.meta.get("solver_source") == "c_abi"
+                  and "fem_eigen_c.dll" in res_cabi.meta.get("solver_backend", ""))
+            old_disable = os.environ.get("FEM_EIGEN_CABI_DISABLE")
+            try:
+                os.environ["FEM_EIGEN_CABI_DISABLE"] = "1"
+                raw_exe = FNL.run_stage_nl(nl_model, out_exe, "nl.dat")
+            finally:
+                if old_disable is None:
+                    os.environ.pop("FEM_EIGEN_CABI_DISABLE", None)
+                else:
+                    os.environ["FEM_EIGEN_CABI_DISABLE"] = old_disable
+            check("禁用 C ABI 时回退 exe 且结果行一致",
+                  raw_exe["solver"] == "example_3d_stage_nl.exe"
+                  and not raw_exe.get("cabi_diagnostics")
+                  and raw_exe["rows"] == raw_cabi["rows"])
+        else:
+            print("  SKIP  未检出 example_3d_stage_nl.exe，跳过逐字节对拍与回退分支")
+
+        print("\n[4] 错误码与 last_error 稳定性")
         try:
             client.solve_3d(td / "missing.dat", td / "m.txt")
             check("缺失输入抛出异常", False)
@@ -159,6 +257,20 @@ def live_guards() -> None:
               rc == 1 and not out.value and bool(client.last_error()))
         rc = lib.fem_eigen_c_solve_3d(b"no_such_c_abi.dat", b"x", None)
         check("不存在 .dat 返回 2", rc == 2 and bool(client.last_error()))
+        out = ctypes.c_void_p()
+        rc = lib.fem_eigen_c_solve_3d_nonlinear(None, None, ctypes.byref(out))
+        check("非线性 NULL dat_path 返回 1 且置空输出指针",
+              rc == 1 and not out.value and bool(client.last_error()))
+        rc = lib.fem_eigen_c_solve_3d_nonlinear(b"a.dat", b"", None)
+        check("非线性空 result_path 返回 1", rc == 1 and bool(client.last_error()))
+        rc = lib.fem_eigen_c_solve_3d_nonlinear(b"no_such_c_abi.dat", None, None)
+        check("非线性不存在 .dat 返回 2", rc == 2 and bool(client.last_error()))
+        try:
+            client.solve_3d_nonlinear(td / "missing.dat")
+            check("非线性缺失输入抛出异常", False)
+        except CABI.CAbiError as exc:
+            check("非线性缺失输入返回稳定错误码与原生错误",
+                  exc.code == 1 and bool(exc.native_error))
 
 
 def main() -> int:

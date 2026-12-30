@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""B-5 FEM-Eigen 稳定 C ABI 的 Python ctypes 客户端。
+"""B-5 FEM-Eigen 稳定 C ABI 的 Python ctypes 客户端（v1.1）。
 
-不依赖子进程、不解析命令行输出：通过 ``fem_eigen_c.dll`` 的
-``fem_eigen_c_solve_3d`` 在进程内求解，返回结构化诊断 JSON 并写出
-与 ``<stem>_summary.txt`` 核心段兼容的摘要。
+不依赖子进程、不解析命令行输出：
+  - ``fem_eigen_c_solve_3d`` 进程内求解 3D 线性阶段，写出兼容
+    ``<stem>_summary.txt`` 核心段的摘要；
+  - ``fem_eigen_c_solve_3d_nonlinear`` 进程内求解 3D 几何非线性施工阶段，
+    写出与 ``example_3d_stage_nl.exe`` 逐字节一致的 ``.nlstage.txt``。
 
-错误码与 ``include/fem/fem_eigen_c.h`` 逐项对应；C++ 异常不会越过
-ABI 边界，一律转为 ``FEM_EIGEN_C_ERR_EXCEPTION (-1)`` 与 last_error。
+两者均返回结构化诊断 JSON，错误码与 ``include/fem/fem_eigen_c.h`` 逐项对应；
+C++ 异常不会越过 ABI 边界，一律转为 ``FEM_EIGEN_C_ERR_EXCEPTION (-1)`` 与 last_error。
 """
 
 from __future__ import annotations
@@ -19,12 +21,13 @@ from pathlib import Path
 from typing import Any
 
 ABI_VERSION = 1
-VERSION_STRING = "1.0.0"
+VERSION_STRING = "1.1.0"
 REQUIRED_SYMBOLS = (
     "fem_eigen_c_abi_version",
     "fem_eigen_c_version_string",
     "fem_eigen_c_last_error",
     "fem_eigen_c_solve_3d",
+    "fem_eigen_c_solve_3d_nonlinear",
     "fem_eigen_c_free_string",
 )
 RETURN_CODES = {
@@ -41,10 +44,12 @@ class CAbiError(RuntimeError):
     """ABI 加载、版本协商或调用失败。"""
 
     def __init__(self, message: str, *, code: int | None = None,
-                 native_error: str = "") -> None:
+                 native_error: str = "",
+                 diagnostics: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.native_error = native_error
+        self.diagnostics = diagnostics or {}
 
 
 def default_dll() -> Path | None:
@@ -93,6 +98,9 @@ class FemEigenCAbi:
         lib.fem_eigen_c_solve_3d.argtypes = [
             ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         lib.fem_eigen_c_solve_3d.restype = ctypes.c_int
+        lib.fem_eigen_c_solve_3d_nonlinear.argtypes = [
+            ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+        lib.fem_eigen_c_solve_3d_nonlinear.restype = ctypes.c_int
         lib.fem_eigen_c_free_string.argtypes = [ctypes.c_void_p]
         lib.fem_eigen_c_free_string.restype = None
         ver = self.abi_version()
@@ -146,6 +154,53 @@ class FemEigenCAbi:
             "summary_text": summary.read_text(encoding="utf-8", errors="replace"),
         }
 
+    def solve_3d_nonlinear(
+        self, dat_path: str | Path, result_path: str | Path | None = None
+    ) -> dict[str, Any]:
+        """进程内 3D 几何非线性施工阶段求解（与 example_3d_stage_nl 逐字节一致）。
+
+        ``result_path`` 为 None 时写 ``<dat_path>.nlstage.txt``。
+        存在未收敛阶段时仍会写出结果与诊断，但抛出 ``CAbiError(code=3)``，
+        原始诊断挂在 ``exc.diagnostics`` 上供调用方审查。
+        """
+        dat = Path(dat_path).expanduser().resolve()
+        if not dat.is_file():
+            msg = f"输入 .dat 不存在：{dat}"
+            raise CAbiError(msg, code=1, native_error=msg)
+        out = (Path(result_path).expanduser().resolve() if result_path is not None
+               else Path(str(dat) + ".nlstage.txt"))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.unlink(missing_ok=True)       # 防读到上一次残留
+        raw_out = ctypes.c_void_p()
+        rc = int(self._lib.fem_eigen_c_solve_3d_nonlinear(
+            os.fsencode(str(dat)), os.fsencode(str(out)), ctypes.byref(raw_out)))
+        diag: dict[str, Any] = {}
+        if raw_out.value:
+            try:
+                diag = json.loads(ctypes.string_at(raw_out.value).decode("utf-8"))
+            except (UnicodeError, json.JSONDecodeError) as exc:
+                raise CAbiError(f"非线性诊断 JSON 解析失败：{exc}",
+                                code=rc, diagnostics=diag) from exc
+            finally:
+                self._lib.fem_eigen_c_free_string(raw_out)
+        native = self.last_error()
+        if rc != 0:
+            raise CAbiError(
+                f"C ABI 非线性求解失败（{RETURN_CODES.get(rc, str(rc))}）："
+                f"{native or '无错误详情'}",
+                code=rc, native_error=native, diagnostics=diag)
+        if not out.is_file():
+            raise CAbiError(f"C ABI 未写出 .nlstage.txt：{out}", code=4)
+        return {
+            "returncode": rc,
+            "dll": str(self.path),
+            "abi_version": self.abi_version,
+            "version": self.version_string,
+            "diagnostics": diag,
+            "result_path": str(out),
+            "result_text": out.read_text(encoding="utf-8", errors="replace"),
+        }
+
 
 def cabi_available(dll_path: str | Path | None = None) -> bool:
     """共享库可加载且 ABI 主版本匹配才返回 True；不抛异常。"""
@@ -159,3 +214,9 @@ def cabi_available(dll_path: str | Path | None = None) -> bool:
 def solve_3d(dat_path: str | Path, summary_path: str | Path, *,
              dll_path: str | Path | None = None) -> dict[str, Any]:
     return FemEigenCAbi(dll_path).solve_3d(dat_path, summary_path)
+
+
+def solve_3d_nonlinear(dat_path: str | Path,
+                       result_path: str | Path | None = None, *,
+                       dll_path: str | Path | None = None) -> dict[str, Any]:
+    return FemEigenCAbi(dll_path).solve_3d_nonlinear(dat_path, result_path)

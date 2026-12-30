@@ -1,22 +1,28 @@
-"""调用 example_3d_stage_nl.exe，读回非线性施工阶段的全量平衡结果。
+"""调用 3D 几何非线性施工阶段内核，读回全量平衡结果。
 
 与 example_3d_grillage 的线性增量结果不是同一套数，不能相加，也不能互相替换。
-该 exe 已在 `solver_3d._registry()` 注册为 `stage_nl` 内核键：界面在
+该内核已在 `solver_3d._registry()` 注册为 `stage_nl` 内核键：界面在
 `staged + nonlinear_stages`（或 3D 大跨自动判定）时由 `ModelDoc.solve()`
 显式传 `kind="stage_nl"`，走统一注册表分派，不再有旁路。
 
+B-5 C ABI v1.1 启用后，默认口径（无 --prec / --tol-tension）优先通过
+`fem_eigen_c.dll` 进程内求解，与 `example_3d_stage_nl.exe` 逐字节一致；
+DLL 不可用或显式设 `FEM_EIGEN_CABI_DISABLE=1` 时回退 exe。
+
 本模块同时提供注册表所需的 `run` / `adapt` 两段式接口：
-`run_stage_nl()` 只跑 exe + 解析，返回原始字典；`adapt_stage_nl()` 把
+`run_stage_nl()` 只跑内核 + 解析，返回原始字典；`adapt_stage_nl()` 把
 原始字典填进调用方已构造好的 `SolveResult`。`as_solve_result()` /
 `solve_staged_result()` 保留为旧调用方的兼容包装。
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import fields
 from pathlib import Path
 
+import fem_eigen_cabi as CABI
 from fem_eigen_export import FEM_EIGEN_DIR
 from newton_3d import bundle as newton_bundle
 from newton_3d import parse_newton_section
@@ -292,6 +298,30 @@ def _run_exe(model, out_dir: str | Path, dat_name: str,
     return dat, parse_nlstage(result.read_text(encoding="utf-8"))
 
 
+def _run_cabi(model, out_dir: str | Path, dat_name: str) -> tuple[Path, list[dict], dict]:
+    """默认口径下走 fem_eigen_c.dll 进程内求解，与 exe 输出逐字节一致。"""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    dat = (out / dat_name).resolve()
+    dat.write_text(model.to_dat(compact=False), encoding="utf-8")
+    r = CABI.FemEigenCAbi().solve_3d_nonlinear(dat)
+    return dat, parse_nlstage(r["result_text"]), r["diagnostics"]
+
+
+def _solve(model, out_dir: str | Path, dat_name: str,
+           timeout: int, *, prec: int | None = None,
+           tol_tension: float | None = None) -> tuple[Path, list[dict], str, dict]:
+    """统一求解入口：默认口径优先 C ABI，显式精度/调索容差或禁用时回退 exe。"""
+    disable = os.environ.get("FEM_EIGEN_CABI_DISABLE", "").strip().lower()
+    if (prec is None and tol_tension is None and disable not in ("1", "true", "yes")
+            and CABI.cabi_available()):
+        dat, rows, diag = _run_cabi(model, out_dir, dat_name)
+        return dat, rows, "fem_eigen_c.dll (C ABI v1)", diag
+    dat, rows = _run_exe(model, out_dir, dat_name, timeout,
+                         prec=prec, tol_tension=tol_tension)
+    return dat, rows, "example_3d_stage_nl.exe", {}
+
+
 def solve_stages_nonlinear(model, out_dir: str | Path,
                            dat_name: str = "stage_nl.dat",
                            timeout: int = 180, *,
@@ -301,20 +331,20 @@ def solve_stages_nonlinear(model, out_dir: str | Path,
 
     `prec` / `tol_tension` 见 `_run_exe`：默认 None，历史口径不变。
     """
-    _, rows = _run_exe(model, out_dir, dat_name, timeout,
-                       prec=prec, tol_tension=tol_tension)
+    _, rows, _, _ = _solve(model, out_dir, dat_name, timeout,
+                           prec=prec, tol_tension=tol_tension)
     return rows
 
 
 def run_stage_nl(model, out_dir: str | Path, dat_name: str,
                  timeout: int = 600) -> dict:
-    """`solver_3d.SolverSpec.run` 钩子：只跑 exe + 解析，返回原始字典。
+    """`solver_3d.SolverSpec.run` 钩子：跑非线性内核 + 解析，返回原始字典。
 
     `dat` 是注册表 `solve()` 回读 `.dat` 文本用的键，必须有。
     """
-    dat, rows = _run_exe(model, out_dir, dat_name, timeout)
-    return {"dat": str(dat), "rows": rows,
-            "solver": "example_3d_stage_nl.exe"}
+    dat, rows, solver, diag = _solve(model, out_dir, dat_name, timeout)
+    return {"dat": str(dat), "rows": rows, "solver": solver,
+            "cabi_diagnostics": diag}
 
 
 def run_stage_backward(model, out_dir: str | Path, dat_name: str, *,
@@ -481,6 +511,15 @@ def adapt_stage_nl(model, raw: dict, res: SolveResult) -> None:
     for f in fields(SolveResult):
         setattr(res, f.name, getattr(tmp, f.name))
     res.kind = keep_kind
+    diag = raw.get("cabi_diagnostics") or {}
+    if diag:
+        # 保留 "stage_nl" 语义标记（result_3d 的非线性徐变/收缩口径依赖它），
+        # 同时如实披露实际执行后端与 Newton 收敛量，不冒充起子进程。
+        res.solver = "stage_nl (fem_eigen_c.dll C ABI v1)"
+        res.meta["solver_backend"] = "fem_eigen_c.dll (C ABI v1)"
+        res.meta["solver_source"] = "c_abi"
+        res.meta["solver_residual"] = diag.get("residual_worst")
+        res.meta["solver_elapsed_ms"] = diag.get("elapsed_ms")
 
 
 def solve_staged_result(model, out_dir: str | Path,

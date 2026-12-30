@@ -485,7 +485,7 @@ jobs:
       - name: B-8 真实结果自动派生控制血缘守卫（PSC 阶段/并发车辆/缺口诚实门）
         run: python cases/verify_trace_derive.py
 
-      - name: B-5 C ABI 稳定共享库守卫（头文件/客户端契约 + ctypes 实机/exe 对拍）
+      - name: B-5 C ABI v1.1 稳定共享库守卫（线性/非线性静态契约 + ctypes 实机/exe 逐字节对拍）
         run: python cases/verify_c_abi.py
 
       - name: C-10 商业对拍证据账本守卫（版本/设置/容差/最大误差位置/差异解释）
