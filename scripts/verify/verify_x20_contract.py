@@ -13,9 +13,10 @@ X20 是已归档的资产库。以前用法散在几处：4 个建造器各写�
 3. 铁律 3 只出不进：仓库根目录不得出现归档路径常量 / X20 模块导入，
    ``verify_fem_eigen_link.py`` 默认用例改用 FEM-Eigen 自带样例；
 4. 各接触点注释统一指向契约，5 个建造器的编号表是 §5 的落地实例；
-5. §4 映射表与代码常量对拍、信息有损必须走 warnings、§6 缺陷修正有回归。
+5. §4 映射表与代码常量对拍、信息有损必须走 warnings、§6 缺陷修正有回归；
+   并对 ``to_canonical`` 做 §4 语义行为级断言（IW / 弹性支承 / 线膨胀系数）。
 
-不依赖归档目录、不调用求解器、不写 ``.dat``，纯离线 + 一次内存冒烟。
+不依赖归档目录、不调用求解器、不写 ``.dat``，纯离线 + 内存冒烟。
 """
 
 from __future__ import annotations
@@ -286,16 +287,90 @@ def field_mapping() -> None:
     ef = read("export_formats.py")
     check("G 缺失兜底必须带告警",
           "泊松比按 0.3 导出" in ef and "剪切刚度将与原模型不一致" in ef)
-    check("IW / 弹性支承等有损项进 warnings",
-          all(k in ef for k in ("翘曲常数 IW", "弹性支承"))
-          and ef.count("warnings.append") >= 3)
-    check("线膨胀系数标为已知限制（不装作有）",
-          '"thermal_expansion": alpha' in ef
-          and "已知限制" in CONTRACT.read_text(encoding="utf-8"))
+
+
+def behavioral_semantics() -> None:
+    """§4 语义口径的行为级断言：用最小模型实跑 to_canonical，而非只搜源码字面量。"""
+    print("\n[7] §4 导出语义：to_canonical 内存实跑（IW / 弹性支承 / 线膨胀系数）")
+    from model_spec_3d import (Boundary3D, Element3D, ElemTypeDef3D,
+                               Material3D, ModelSpec3D, Node3D, RealConst3D)
+
+    def probe(alpha1: float, alpha2: float, *, iw: float = 0.0,
+              boundaries: tuple[Boundary3D, ...] = ()) -> ModelSpec3D:
+        return ModelSpec3D(
+            title="x20 semantic probe",
+            nodes=[Node3D(id=1, x=0.0, y=0.0, z=0.0),
+                   Node3D(id=2, x=5.0, y=0.0, z=0.0)],
+            materials=[Material3D(id=1, E=3.45e10, dens=2500.0)],
+            reals=[RealConst3D(id=1, A=0.2, IY=1e-3, IZ=2e-3, J=1e-4,
+                               G=1.44e10, IW=iw, ALPHA=alpha1),
+                   RealConst3D(id=2, A=0.2, IY=1e-3, IZ=2e-3, J=1e-4,
+                               G=1.44e10, ALPHA=alpha2)],
+            etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1),
+                    ElemTypeDef3D(id=2, kind="BEAM", mat=1, real=2)],
+            elements=[Element3D(id=1, etype=1, n1=1, n2=2),
+                      Element3D(id=2, etype=2, n1=2, n2=1)],
+            boundaries=list(boundaries),
+        )
+
+    b_fixed = Boundary3D(node=1, dofs=(1, 6))
+    b_ok = Boundary3D(node=2, dofs=(3, 3), k=1e6, value=0.0)
+    b_offset = Boundary3D(node=2, dofs=(2, 2), k=2e6, value=0.01)
+    b_negative = Boundary3D(node=1, dofs=(1, 1), k=-1.0)
+    canonical, warns = export_formats.to_canonical(
+        probe(1e-5, 2e-5, iw=1e-5,
+              boundaries=(b_fixed, b_ok, b_offset, b_negative)))
+    has = lambda needle: [w for w in warns if needle in w]
+
+    iw_warns = has("翘曲常数 IW")
+    check("IW 有损：IW≠0 触发 warning 且 canonical 实常数不含 IW 字段",
+          len(iw_warns) == 1 and "IW=" in iw_warns[0]
+          and all("IW" not in rc for rc in canonical["real_constants"]),
+          str(iw_warns))
+
+    springs = canonical.get("spring_boundaries") or []
+    check("弹性支承合法项进 spring_boundaries，不混入 boundary_conditions",
+          len(springs) == 1 and springs[0]["node_id"] == 2
+          and springs[0]["dofs"] == [3] and springs[0]["stiffness"] == 1e6
+          and not any(b["node_id"] == 2
+                      for b in canonical["boundary_conditions"]),
+          str(springs))
+    off_warns = has("非零基准位移")
+    check("弹性支承带非零基准位移跳过且进 warnings（不静默丢）",
+          len(off_warns) == 1 and "弹性支承" in off_warns[0]
+          and "2e+06" in off_warns[0]
+          and not any(s["node_id"] == 2 and 2 in s["dofs"] for s in springs),
+          str(off_warns))
+    neg_warns = has("负刚度")
+    check("弹性支承负刚度（非法）跳过且进 warnings（不静默丢）",
+          len(neg_warns) == 1 and "未导出" in neg_warns[0]
+          and not any(s["node_id"] == 1 for s in springs),
+          str(neg_warns))
+
+    alpha = canonical["materials"][0]["thermal_expansion"]
+    conflict_warns = has("多个热膨胀系数")
+    check("α 多值冲突取首个并进 warnings（不静默取首值）",
+          abs(alpha - 1e-5) < 1e-12 and len(conflict_warns) == 1
+          and "1e-05" in conflict_warns[0] and "2e-05" in conflict_warns[0],
+          f"alpha={alpha}, warns={conflict_warns}")
+
+    same, same_warns = export_formats.to_canonical(probe(1.5e-5, 1.5e-5))
+    check("α 一致时照搬且不报冲突",
+          abs(same["materials"][0]["thermal_expansion"] - 1.5e-5) < 1e-12
+          and not any("热膨胀系数" in w for w in same_warns))
+
+    legacy, legacy_warns = export_formats.to_canonical(probe(0.0, 0.0))
+    alpha_row = next((ln for ln in CONTRACT.read_text(encoding="utf-8").splitlines()
+                      if ln.startswith("| 线膨胀系数")), "")
+    check("无 α 旧模型填 0.0，契约 §4 标为「已知限制」（不装作有、不伪造 warning）",
+          legacy["materials"][0]["thermal_expansion"] == 0.0
+          and not any("热膨胀系数" in w for w in legacy_warns)
+          and "已知限制" in alpha_row and "0.0" in alpha_row,
+          alpha_row[:64])
 
 
 def smoke_and_fixes() -> None:
-    print("\n[7] 内存冒烟与 §6 缺陷修正可核对")
+    print("\n[8] 内存冒烟与 §6 缺陷修正可核对")
     model, _ = build_cable_stayed_3d()
     canonical, warns = export_formats.to_canonical(model)
     check("to_canonical 返回 (dict, list)",
@@ -313,7 +388,7 @@ def smoke_and_fixes() -> None:
 
 
 def plane_chain() -> None:
-    print("\n[8] 2D 平行链：§3.4 正交约定、B5 登记、物理隔离")
+    print("\n[9] 2D 平行链：§3.4 正交约定、B5 登记、物理隔离")
     text = CONTRACT.read_text(encoding="utf-8") if CONTRACT.is_file() else ""
     new_mod = ROOT / "export_2d_formats.py"
     src = read("export_2d_formats.py") if new_mod.is_file() else ""
@@ -401,6 +476,7 @@ def main() -> int:
     no_bypass()
     contact_points()
     field_mapping()
+    behavioral_semantics()
     smoke_and_fixes()
     plane_chain()
     n_pass = sum(1 for ok, _, _ in RESULTS if ok)
