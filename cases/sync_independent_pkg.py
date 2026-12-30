@@ -16,8 +16,8 @@
 
 两种作用域
 ----------
-* ``full``（默认）：**发货子集全量** + 闭包中独立包缺失的依赖，外加求解器
-  exe。语义是「独立包发出去的每个文件都必须与源逐字节一致」；守卫
+* ``full``（默认）：**发货子集全量** + 发布决策显式新增 + 闭包中独立包缺失的依赖，
+  外加求解器 exe。语义是「独立包发出去的每个文件都必须与源逐字节一致」；守卫
   ``verify_independent_pkg_sync.py`` 按同一口径检查，源码一动就会红。
 * ``core``：只同步守卫点名要求的核心文件（``SEEDS``）+ 缺失依赖，不动其余
   模块。仅用于临时试探，正常发布不用它。
@@ -78,6 +78,23 @@ SCOPES = ("full", "core")
 SOLVER_PARTS = ("solver", "build")
 #: 独立包导入自检跳过的界面/启动脚本（守卫 `IMPORT_CODE` 与说明口径共用）。
 IMPORT_SKIP = frozenset({"app", "ui_workbench", "ui_discrete", "set_key", "run_app"})
+#: 发布决策：主仓 opt-in 高级验算与分析模块（功能性代码，需随独立包发货）。
+#: 这些模块不走前端 import 闭包，也不属于回归守卫种子，由发布决策显式纳入
+#: ``full`` 发货面；其依赖闭包（如 midas_cable_tuning_closure.py）由
+#: ``discover_required`` 自动补齐，不在此重复列举。
+PUBLISH_EXTRA = (
+    "cable_l0_anchor.py",
+    "cable_l0_attribution.py",
+    "cable_self_weight.py",
+    "cable_stage_audit.py",
+    "coop_completion_3d.py",
+    "curvature_from_profile.py",
+    "g08_nonlinear.py",
+    "inerter_modes.py",
+    "moment_combo.py",
+    "principal_stress_envelope.py",
+    "settlement_combo.py",
+)
 
 
 def default_app_dir() -> Path:
@@ -162,7 +179,8 @@ def discover_shipped(src: Path, app: Path) -> list[str]:
     """独立包当前发货的 .py（App 目录里已有、且源里还存在的那部分）。
 
     独立包是筛选过的发布子集（数量随发货决策增长，不写死在代码里）。新增模块
-    不会因为源里有了就自动进发布面——那属于发布决策，不由同步脚本代劳。
+    不会因为源里有了就自动进发布面——那属于发布决策，由 ``PUBLISH_EXTRA``
+    显式登记，不由同步脚本代劳。
     """
     return sorted(p.name for p in app.glob("*.py")
                   if p.is_file() and (src / p.name).is_file())
@@ -245,7 +263,8 @@ def discover_targets(src: Path, app: Path, seeds: tuple[str, ...] = SEEDS,
                      scope: str = "full") -> list[str]:
     """同步/校验范围。
 
-    * ``full``：发货子集全量 + 闭包中独立包缺失的依赖；
+    * ``full``：发货子集全量 + 发布决策显式新增（``PUBLISH_EXTRA``）+ 闭包中
+      独立包缺失的依赖；
     * ``core``：seeds + 闭包中独立包缺失的依赖。
 
     两种口径都包含「缺失依赖」——闭包里独立包没有的模块一旦被发货模块
@@ -256,8 +275,10 @@ def discover_targets(src: Path, app: Path, seeds: tuple[str, ...] = SEEDS,
     targets: set[str] = set()
     if scope == "full":
         targets.update(discover_shipped(src, app))
+        targets.update(f for f in PUBLISH_EXTRA if (src / f).is_file())
     targets.update(s for s in seeds if (src / s).is_file())
-    targets.update(f for f in discover_required(src, seeds)
+    closure_seeds = (*seeds, *PUBLISH_EXTRA) if scope == "full" else seeds
+    targets.update(f for f in discover_required(src, closure_seeds)
                    if not (app / f).is_file())
     return sorted(targets)
 
@@ -628,7 +649,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="只校验，不修改文件")
     ap.add_argument("--dry-run", action="store_true", help="预览将同步哪些文件")
     ap.add_argument("--scope", choices=SCOPES, default="full",
-                    help="同步作用域：full=发货子集全量（默认），core=核心文件")
+                    help="同步作用域：full=发货子集+发布决策新增（默认），core=核心文件")
     ap.add_argument("--no-solver", action="store_true", help="不同步求解器 exe")
     ap.add_argument("--app-dir", type=Path, default=None,
                     help="独立包 app 目录（覆盖环境变量与默认路径）")
