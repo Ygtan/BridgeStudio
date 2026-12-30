@@ -85,6 +85,8 @@ IMPORT_SKIP = frozenset({"app", "ui_workbench", "ui_discrete", "set_key", "run_a
 PUBLISH_EXTRA = (
     "ai_change_plan.py",
     "fem_eigen_cabi.py",
+    "psc_stage_timeline.py",
+    "surface_concurrent_combo_3d.py",
     "cable_l0_anchor.py",
     "cable_l0_attribution.py",
     "cable_self_weight.py",

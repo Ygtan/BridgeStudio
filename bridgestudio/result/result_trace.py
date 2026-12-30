@@ -165,23 +165,35 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
     不虚构车辆轮位或应力纤维：若结果没有分项损失 / 混凝土阶段应力 /
     次内力分离 / 轮位 / 纤维，对应条目照实进入 ``unverified``，
     结论为「未校核完成」。调用方可另行提供这些字段以补齐血缘。
+    B-6a：分项损失先经 ``psc_stage_timeline.evaluate`` 同源互核后才交给
+    ``psc_stage_traces``，坏行/缺项一律不冒充完整分项追溯。
     """
     if res is None:
         return []
     out: list[ControlTrace] = []
     pstate = getattr(res, "stage_prestress_state", None)
     if isinstance(pstate, Mapping):
+        import psc_stage_timeline
+        tl = psc_stage_timeline.evaluate(res)
         out.extend(psc_stage_traces(
             pstate,
-            loss_components=getattr(res, "psc_loss_components", None),
-            concrete_stress=getattr(res, "psc_concrete_stress", None),
-            secondary_moment=getattr(res, "psc_secondary_moment", None)))
+            loss_components=(getattr(res, "psc_loss_components", None)
+                             or psc_stage_timeline.loss_components_map(tl)),
+            concrete_stress=(getattr(res, "psc_concrete_stress", None)
+                             or psc_stage_timeline.concrete_stress_map(tl)),
+            secondary_moment=(getattr(res, "psc_secondary_moment", None)
+                              or psc_stage_timeline.secondary_moment_map(tl))))
     c3d = getattr(res, "concurrent_3d", None)
     if isinstance(c3d, Mapping):
         out.extend(concurrent_vehicle_traces(
             c3d,
             vehicle_positions=getattr(res, "vehicle_positions", None),
             fiber_detail=getattr(res, "concurrent_fiber_detail", None)))
+    scc = getattr(res, "surface_concurrent_combo", None)
+    if isinstance(scc, Mapping):
+        out.extend(concurrent_surface_traces(
+            scc,
+            fiber_detail=getattr(res, "concurrent_surface_fiber_detail", None)))
     return out
 
 
@@ -227,6 +239,12 @@ def psc_stage_traces(
             for n in ("SIGMA_CON", "T0", "T", "P", "LOSS", "PE", "SPE", "SL6")
             if row.get(n) is not None
         ]
+        if loss_components and key in loss_components:
+            params.append({
+                "name": "σl1..σl6",
+                "value": dict(loss_components[key]),
+                "source": "stage_prestress_loss",
+            })
         if not loss_components or key not in loss_components:
             unverified.append("逐阶段 σl1..σl6 分项损失未完整追溯")
         if not concrete_stress or key not in concrete_stress:
@@ -315,6 +333,69 @@ def concurrent_vehicle_traces(
                 unit="N*m",
                 detail=f"state_id={sid}，同一完整并发状态（非分量极值拼接）",
                 assumptions=["仅消费并发状态向量，不回退到分量包络角点"],
+                unverified=unverified, source=source,
+            ))
+    return out
+
+
+# ------------------------------------------------------------ B-7a：面道同位置并发状态
+
+def concurrent_surface_traces(
+    surface_combo: Mapping[str, Any] | None,
+    *,
+    code_version: str = "JTG D60-2015",
+    code_clause: str = "JTG D60-2015 §4.3.1（汽车荷载并发组合）",
+    fiber_detail: Mapping[Any, Any] | None = None,
+) -> list[ControlTrace]:
+    """把面道同位置并发状态控制效应绑定车头位置/车道/组合与纤维血缘。
+
+    只接受 ``basis=concurrent_state`` 且 ``status=ok`` 的面道并发组合包；
+    独立纵向车道 Σmax/Σmin 包络不得进入本函数。缺少车头位置或应力纤维一律
+    记入 ``unverified``，结论为「未校核完成」。
+    """
+    combo = surface_combo or {}
+    if str(combo.get("status") or "") != "ok":
+        return []
+    if str(combo.get("basis") or "") != "concurrent_state":
+        return []
+    source = str(combo.get("source") or "surface_concurrent_combo_3d")
+    positions = combo.get("vehicle_positions") or {}
+    governing = combo.get("governing") or {}
+    out: list[ControlTrace] = []
+    for rule_key, comps in governing.items():
+        if not isinstance(comps, Mapping):
+            continue
+        for comp, rec in comps.items():
+            if not isinstance(rec, Mapping):
+                continue
+            sid = str(rec.get("state_id") or "")
+            pos = positions.get(sid)
+            fdetail = (fiber_detail or {}).get((rule_key, comp))
+            unverified: list[str] = []
+            if not isinstance(pos, Mapping) or not pos:
+                unverified.append("控制车辆位置未追溯（state_id 无车头/车道映射）")
+            if not isinstance(fdetail, Mapping) or not fdetail:
+                unverified.append("应力纤维与截面验算输入未追溯")
+            params = [
+                {"name": comp, "value": rec.get("value"),
+                 "source": f"{source}#{sid}"},
+            ]
+            out.append(ControlTrace(
+                check_name=f"并发面道汽车设计效应 {rule_key} {comp}",
+                status="pass",
+                location={"stage": None, "load_case": "汽车并发（面道）",
+                          "combination": rule_key, "component": comp,
+                          "vehicle_position": dict(pos) if isinstance(pos, Mapping) else None,
+                          "element": None, "end": None,
+                          "fiber": fdetail.get("fiber") if isinstance(fdetail, Mapping) else None},
+                required_location=("load_case", "combination", "vehicle_position",
+                                   "component", "fiber"),
+                code_version=code_version, code_clause=code_clause,
+                parameter_sources=params,
+                value=float(rec["value"]) if _finite(rec.get("value")) else None,
+                unit="",
+                detail=f"state_id={sid}，同一车头位置同步多车道完整并发状态",
+                assumptions=["仅消费同位置并发状态向量，不拼独立纵向车道 Σmax/Σmin"],
                 unverified=unverified, source=source,
             ))
     return out

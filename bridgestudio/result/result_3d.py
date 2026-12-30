@@ -533,6 +533,9 @@ class SolveResult:
     # 阶段 B / P1：完整状态并发设计值（N/My/Vz 同加载位置），由
     # concurrent_3d.solve_concurrent_3d 产出；None 表示默认旧口径。
     concurrent_3d: dict[str, Any] | None = None
+    # B-7a：面道同位置并发状态 + 统一完整状态组合（含车辆位置血缘）；
+    # None 表示未请求面道并发组合，默认求解与既有结果 JSON 逐位不变。
+    surface_concurrent_combo: dict[str, Any] | None = None
 
     diagnostics: list[str] = field(default_factory=list)
 
