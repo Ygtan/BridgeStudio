@@ -494,6 +494,9 @@ jobs:
       - name: B-6b 3D 组合截面协同刚度守卫（COUPLE=1 + 闭式锚点 + C ABI 逐字节）
         run: python cases/verify_psc_section_stiffness_3d.py
 
+      - name: B-6c 3D 水平向偏心与扭转协同刚度守卫（EY/EYPROFILE + 闭式锚点 + C ABI 逐字节）
+        run: python cases/verify_psc_section_stiffness_3d_lateral.py
+
       - name: B-7a 多车道面道同位置并发状态与统一组合守卫（闭式锚点 + 真内核端到端）
         run: python cases/verify_surface_concurrent_combo_3d.py
 

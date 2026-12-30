@@ -751,6 +751,12 @@ class Prestress3D(BaseModel):
     Ap: float = 0.0
     # 钢束弹性模量 Pa（默认 0 = 不启用组合截面协同刚度，既有算例逐位不变）。
     Ep: float = 0.0
+    # B-6c opt-in（*STAGE COUPLE=1 水平向偏心与扭转协同）：
+    # 沿梁局部 y 轴的水平偏心 ey（m），或逐节点水平偏心 ey_profile
+    # （点数须为 len(elems)+1，与 ey 互斥）。仅关键字模式 EY=/EYPROFILE=
+    # 导出，且要求所在 Stage3D.couple=True 与 Ap>0/Ep>0；默认零污染。
+    ey: float = 0.0
+    ey_profile: list[float] = Field(default_factory=list)
     # 抗拉强度标准值 Pa。0 表示校核时用 1860 MPa。
     fpk: float = 0.0
 
@@ -768,6 +774,19 @@ class Prestress3D(BaseModel):
                     f"（{len(self.elems) + 1}），当前 {len(self.profile)}")
             if any(not math.isfinite(float(v)) for v in self.profile):
                 raise ValueError("3D 阶段束 PROFILE 含非有限偏心距")
+        if not math.isfinite(float(self.ey)):
+            raise ValueError("3D 阶段束 ey 必须为有限数值")
+        if self.ey_profile:
+            if self.ey != 0.0:
+                raise ValueError("3D 阶段束 ey 与 ey_profile 互斥")
+            if len(self.ey_profile) != len(self.elems) + 1:
+                raise ValueError(
+                    f"3D 阶段束 ey_profile 点数必须等于 ELEM 链节点数"
+                    f"（{len(self.elems) + 1}），当前 {len(self.ey_profile)}")
+            if any(not math.isfinite(float(v)) for v in self.ey_profile):
+                raise ValueError("3D 阶段束 ey_profile 含非有限偏心距")
+        if (self.ey != 0.0 or self.ey_profile) and not (self.Ap > 0.0 and self.Ep > 0.0):
+            raise ValueError("3D 阶段束 ey/ey_profile 需要同时给出 Ap>0 与 Ep>0")
         return self
 
 
@@ -1582,6 +1601,18 @@ class Stage3D(BaseModel):
     # B-6b 内核主线 opt-in（*STAGE COUPLE=1）：把本阶段活跃的 AP/Ep 束按
     # 平行轴定理并入混凝土组合截面刚度 EA / EIy。默认 False 零污染。
     couple: bool = False
+
+    @model_validator(mode="after")
+    def _check_couple_lateral(self) -> "Stage3D":
+        # B-6c：水平偏心 EY= / EYPROFILE= 仅定义组合截面协同刚度通道，
+        # 等效荷载通道不含水平偏心；无 COUPLE=1 时显式拒绝而不静默忽略。
+        for ps in self.prestress:
+            if ps.ey != 0.0 or ps.ey_profile:
+                if not self.couple or not (ps.Ap > 0.0 and ps.Ep > 0.0):
+                    raise ValueError(
+                        "3D 阶段束的水平偏心 ey/ey_profile 需要同阶段 "
+                        "couple=True 且给出 Ap>0 与 Ep>0")
+        return self
 
 
 class Influence3D(BaseModel):
@@ -3091,6 +3122,11 @@ class ModelSpec3D(BaseModel):
                     elif ps.loss != 1.0:
                         body += f":LOSS={fmt(ps.loss)}"
                     body += f":AP={fmt(ps.Ap)}:EP={fmt(ps.Ep)}"
+                    if ps.ey_profile:
+                        body += ":EYPROFILE=" + ",".join(
+                            fmt(v) for v in ps.ey_profile)
+                    elif ps.ey != 0.0:
+                        body += f":EY={fmt(ps.ey)}"
                     parts.append("PRESTRESS=" + body)
                     continue
                 if ps.profile:

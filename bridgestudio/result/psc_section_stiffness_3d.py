@@ -1,13 +1,20 @@
-"""B-6b 内核主线：3D 阶段钢束—混凝土组合截面协同刚度演化（*STAGE COUPLE=1）。
+"""B-6b / B-6c 内核主线：3D 阶段钢束—混凝土组合截面协同刚度演化（*STAGE COUPLE=1）。
 
 FEM-Eigen 在 COUPLE=1 时，把本阶段活跃且给出 AP/EP 的束按平行轴定理并入
 混凝土阶段组合截面刚度（混凝土项沿用 B2c 的时变有效模量 Eeff(t)）：
     EA  = Eeff·A   + Σ Ep·Ap
     EIy = Eeff·Iy  + Σ Ep·Ap·⟨e_z²⟩
-⟨e_z²⟩ 为竖向偏心沿单元长度的精确积分均值。本模块只读消费内核
-``stage section stiffness`` 段，逐阶段逐单元做同源互核并生成 B-8 血缘；
-不重算力学、不把等效荷载口径冒充钢筋—混凝土粘结滑移/开裂非线性。
-默认未开启 COUPLE=1 时结果为空，不产生任何血缘，既有算例逐位不变。
+⟨e_z²⟩ 为竖向偏心沿单元长度的精确积分均值。仅当本阶段活跃束显式给出
+EY=/EYPROFILE= 时（B-6c），追加水平向与扭转列：
+    EIz = Eeff·Iz  + Σ Ep·Ap·⟨e_y²⟩
+    GJ  = θ·G·J    + Σ Ep·Ap·⟨e_y²+e_z²⟩    (θ = Eeff/E)
+且恒有 GJP = EIYP + EIZP。所有新增列均为可选：未出现时严格保持 B-6b
+口径，不臆造补零。
+
+本模块只读消费内核 ``stage section stiffness`` 段，逐阶段逐单元做同源互核
+并生成 B-8 血缘；不重算力学、不把等效荷载口径冒充钢筋—混凝土粘结滑移/
+开裂非线性。默认未开启 COUPLE=1 时结果为空，不产生任何血缘，既有算例
+逐位不变。
 """
 
 from __future__ import annotations
@@ -19,8 +26,11 @@ from typing import Any
 SECTION = "stage section stiffness"
 CODE_VERSION = "JTG 3362-2018"
 CODE_CLAUSE = "JTG 3362-2018 组合截面弹性阶段刚度等效（My/EIy，竖向偏心）"
+CODE_CLAUSE_LATERAL = (
+    "JTG 3362-2018 组合截面弹性阶段刚度等效（My/Mz/T，双向偏心与扭转）")
 RE_ROW = re.compile(r"^STAGE(\d+)\s+E(\d+)\s+(.*)$")
 NUM_KEYS = ("Eeff", "A", "IY", "EAC", "EIYC", "EAP", "EIYP", "EA", "EIY")
+LATERAL_KEYS = ("IZ", "G", "J", "EIZC", "EIZP", "EIZ", "GJC", "GJP", "GJ")
 
 
 def _f(v: Any) -> float | None:
@@ -41,7 +51,7 @@ def _kv(rest: str) -> dict[str, str]:
 
 
 def parse_section_stiffness_section(lines: list[str] | None) -> list[dict[str, Any]]:
-    """把内核 ``stage section stiffness`` 段行解析为结构化明细。"""
+    """把内核 ``stage section stiffness`` 段行解析为结构化明细（新列可选）。"""
     rows: list[dict[str, Any]] = []
     for raw in lines or []:
         line = str(raw).strip()
@@ -54,12 +64,15 @@ def parse_section_stiffness_section(lines: list[str] | None) -> list[dict[str, A
         tstr = kv.get("T") or "0"
         tids = [] if tstr == "0" else [
             x for x in tstr.split(",") if x.strip()]
-        rows.append({
+        row: dict[str, Any] = {
             "stage": int(m.group(1)),
             "elem": int(m.group(2)),
             "tendons": tids,
-            **{k: _f(kv.get(k)) for k in NUM_KEYS},
-        })
+        }
+        for k in NUM_KEYS + LATERAL_KEYS:
+            if k in kv:
+                row[k] = _f(kv[k])
+        rows.append(row)
     return rows
 
 
@@ -84,7 +97,8 @@ def audit_section_stiffness_rows(rows: list[dict[str, Any]] | None,
 
     for r in items:
         st = int(r.get("stage") or 0)
-        agg = by_stage.setdefault(st, {"rows": 0, "coupled_rows": 0})
+        agg = by_stage.setdefault(st, {"rows": 0, "coupled_rows": 0,
+                                       "lateral_rows": 0})
         agg["rows"] += 1
         vals = {k: _f(r.get(k)) for k in NUM_KEYS}
         if any(v is None for v in vals.values()):
@@ -113,6 +127,33 @@ def audit_section_stiffness_rows(rows: list[dict[str, Any]] | None,
             bad(r, "T=0 与 EAP/EIYP 活跃状态不一致")
         if len(set(tids)) != len(tids):
             bad(r, "同一单元重复引用同一阶段束")
+
+        present = [k for k in LATERAL_KEYS if r.get(k) is not None]
+        if present and len(present) != len(LATERAL_KEYS):
+            bad(r, "水平/扭转列必须完整给出（IZ/G/J/EIZC/EIZP/EIZ/GJC/GJP/GJ）")
+            continue
+        if not present:
+            if tids:
+                agg["coupled_rows"] += 1
+            continue
+        lvals = {k: _f(r.get(k)) for k in LATERAL_KEYS}
+        iz, g, j, eizc, eizp, eiz, gjc, gjp, gj = (lvals[k] for k in LATERAL_KEYS)
+        if not (iz > 0.0 and g > 0.0 and j > 0.0
+                and gjc > 0.0 and eizp >= 0.0 and gjp >= 0.0):
+            bad(r, "水平/扭转列的 IZ/G/J/GJC 必须为正且 EIZP/GJP 不可为负")
+        else:
+            theta = ee * a / eac   # = Eeff / E0（混凝土 E/G 同步时变折减系数）
+            if not _close(eizc, ee * iz, max(1.0, abs(eizc)), rtol, atol):
+                bad(r, "EIZC ≠ Eeff·IZ")
+            elif not _close(gjc, theta * g * j, max(1.0, abs(gjc)), rtol, atol):
+                bad(r, "GJC ≠ (Eeff·A/EAC)·G·J")
+            elif not _close(eiz, eizc + eizp, max(1.0, abs(eiz)), rtol, atol):
+                bad(r, "EIZ ≠ EIZC + EIZP")
+            elif not _close(gjp, eiyp + eizp, max(1.0, abs(gjp)), rtol, atol):
+                bad(r, "GJP ≠ EIYP + EIZP（平行轴极惯性恒等式）")
+            elif not _close(gj, gjc + gjp, max(1.0, abs(gj)), rtol, atol):
+                bad(r, "GJ ≠ GJC + GJP")
+        agg["lateral_rows"] += 1
         if tids:
             agg["coupled_rows"] += 1
     return {"status": "ok" if not violations else "failed",
@@ -137,30 +178,57 @@ def section_stiffness_traces(rows: list[dict[str, Any]] | None,
     for r in items:
         key = (r.get("stage"), r.get("elem"))
         unverified = list(bad_by_row.get(key, []))
+        lateral = all(r.get(k) is not None for k in LATERAL_KEYS)
+        keys = NUM_KEYS + (LATERAL_KEYS if lateral else ())
         params = [
             {"name": k, "value": r.get(k), "source": SECTION}
-            for k in NUM_KEYS
+            for k in keys
         ]
-        out.append(ControlTrace(
-            check_name=f"PSC组合截面协同刚度 STAGE{r['stage']} E{r['elem']}",
-            status="fail" if unverified else "pass",
-            location={"stage": int(r["stage"]),
-                      "load_case": "施工阶段组合截面（竖向偏心）",
-                      "element": int(r["elem"])},
-            required_location=("stage", "load_case", "element"),
-            code_version=code_version, code_clause=code_clause,
-            parameter_sources=params,
-            value=_f(r.get("EIY")), unit="N*m^2",
-            detail=(f"Eeff={r.get('Eeff')} EAC={r.get('EAC')} "
-                    f"EIYC={r.get('EIYC')} EAP={r.get('EAP')} "
-                    f"EIYP={r.get('EIYP')} T={','.join(r.get('tendons') or []) or '0'}"),
-            assumptions=[
+        detail = (f"Eeff={r.get('Eeff')} EAC={r.get('EAC')} "
+                  f"EIYC={r.get('EIYC')} EAP={r.get('EAP')} "
+                  f"EIYP={r.get('EIYP')}")
+        if lateral:
+            detail += (" IZ=" + str(r.get("IZ"))
+                       + " G=" + str(r.get("G"))
+                       + " J=" + str(r.get("J"))
+                       + " EIZC=" + str(r.get("EIZC"))
+                       + " EIZP=" + str(r.get("EIZP"))
+                       + " EIZ=" + str(r.get("EIZ"))
+                       + " GJC=" + str(r.get("GJC"))
+                       + " GJP=" + str(r.get("GJP"))
+                       + " GJ=" + str(r.get("GJ")))
+        detail += " T=" + (",".join(r.get("tendons") or []) or "0")
+        assumptions = (
+            [
                 "混凝土项沿用 B2c 的时变有效模量 Eeff(t)=E/(1+χ·φ(t))",
                 "钢束项 ΣEp·Ap 与 ΣEp·Ap·⟨e_z²⟩ 按平行轴定理并入 EA/EIy",
                 "⟨e_z²⟩ 为竖向偏心沿单元长度的精确积分均值（曲线筋按分段线性）",
                 "仅竖向偏心（My/EIy）协同；不含水平向偏心、扭转协同、"
                 "粘结滑移与开裂非线性本构",
-            ],
+            ] if not lateral else [
+                "混凝土项沿用 B2c 的时变有效模量 Eeff(t)=E/(1+χ·φ(t))，"
+                "混凝土 E/G 同按 θ=Eeff/E0 折减（等效恒定泊松比）",
+                "钢束项按平行轴定理并入 EA/EIy/EIz/GJ："
+                "EIzp=ΣEp·Ap·⟨e_y²⟩、GJp=ΣEp·Ap·⟨e_y²+e_z²⟩=EIYP+EIZP",
+                "⟨e_z²⟩/⟨e_y²⟩ 为偏心沿单元长度的精确积分均值（分段线性）",
+                "不含惯性积耦合 ⟨e_y·e_z⟩、钢束自身 Saint-Venant 极惯性、"
+                "BEAM7 翘曲常数 Iw 协同、粘结滑移与开裂非线性本构",
+            ])
+        out.append(ControlTrace(
+            check_name=f"PSC组合截面协同刚度 STAGE{r['stage']} E{r['elem']}",
+            status="fail" if unverified else "pass",
+            location={"stage": int(r["stage"]),
+                      "load_case": ("施工阶段组合截面（双向偏心与扭转）" if lateral
+                                    else "施工阶段组合截面（竖向偏心）"),
+                      "element": int(r["elem"])},
+            required_location=("stage", "load_case", "element"),
+            code_version=code_version,
+            code_clause=(CODE_CLAUSE_LATERAL if lateral else code_clause),
+            parameter_sources=params,
+            value=_f(r.get("GJ")) if lateral else _f(r.get("EIY")),
+            unit="N*m^2",
+            detail=detail,
+            assumptions=assumptions,
             unverified=unverified, source=SECTION,
         ))
     return out
