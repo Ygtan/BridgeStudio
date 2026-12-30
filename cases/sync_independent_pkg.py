@@ -83,6 +83,7 @@ IMPORT_SKIP = frozenset({"app", "ui_workbench", "ui_discrete", "set_key", "run_a
 #: ``full`` 发货面；其依赖闭包（如 midas_cable_tuning_closure.py）由
 #: ``discover_required`` 自动补齐，不在此重复列举。
 PUBLISH_EXTRA = (
+    "ai_change_plan.py",
     "cable_l0_anchor.py",
     "cable_l0_attribution.py",
     "cable_self_weight.py",

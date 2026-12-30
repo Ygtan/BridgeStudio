@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import sys
 from pathlib import Path
 
@@ -110,6 +111,51 @@ def main() -> int:
     bad5 = copy.deepcopy(plan)
     bad5["review_required"] = False
     check("负向突变：伪造无需审查会被检出", not CP.verify_plan(bad5)[0])
+
+    print("\n[5] LLM → ModelDoc → 界面采纳记录端到端链路")
+    import bridge_llm as _BL
+    import model_doc as _MD
+    from llm_parser import LLMConfig
+
+    _orig_call = _BL.call_chat
+    _text = "跨度60米两跨连续梁桥，承受20kN/m均布荷载"
+    _reply = json.dumps({"kind": "beam_bridge", "span": 60.0,
+                         "n_spans": 2, "udl": 20.0})
+    _BL.call_chat = lambda cfg, messages: _reply
+    try:
+        cfg = LLMConfig(api_key="test")
+        r = _BL.parse_bridge_with_llm(_text, cfg)
+        check("LLM 成功路径输出 change_plan 且自洽",
+              r.ok and isinstance(r.change_plan, dict)
+              and CP.verify_plan(r.change_plan)[0])
+        doc, source, diag = _MD.ModelDoc.from_text(_text, llm_config=cfg)
+        check("ModelDoc.from_text 透传方案到 Diag",
+              source == "llm(桥梁)" and diag.change_plan == r.change_plan)
+        adopted = CP.record_adoption(
+            diag.change_plan, "adopted", "用户已在解析诊断中逐条核对并勾选确认",
+            result_fingerprint=doc.content_sha256)
+        check("界面采纳记录绑定模型指纹且正文哈希不变",
+              CP.verify_plan(adopted)[0]
+              and adopted["body_sha256"] == r.change_plan["body_sha256"]
+              and adopted["adoption"]["result_fingerprint"] == doc.content_sha256)
+        tampered = copy.deepcopy(adopted)
+        tampered["fields"][0]["value"] = 999.0
+        check("负向突变：采纳后篡改方案字段被检出",
+              not CP.verify_plan(tampered)[0])
+    finally:
+        _BL.call_chat = _orig_call
+
+    print("\n[6] 界面接线与发货层归属")
+    app = (ROOT / "app.py").read_text(encoding="utf-8")
+    impl = (ROOT / "bridgestudio/result/ai_change_plan.py").read_text(encoding="utf-8")
+    shim = (ROOT / "ai_change_plan.py").read_text(encoding="utf-8")
+    check("app.py 接线：审查表 + 采纳记录 + 方案下载",
+          "AI 变更方案审查表" in app and "_CP.record_adoption(" in app
+          and "ai_plan_download" in app
+          and 'st.session_state["change_plan"] = getattr(diag, "change_plan", None)' in app)
+    check("契约实现已入发货层且根 shim 跟随",
+          "PLAN_SCHEMA = \"bridgestudio.ai_change_plan\"" in impl
+          and "实现已迁至 bridgestudio/result/ai_change_plan.py" in shim)
 
     n_pass = sum(ok_ for _, ok_, _ in CHECKS)
     print(f"\n汇总: {n_pass}/{len(CHECKS)} PASS")

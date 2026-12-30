@@ -87,6 +87,7 @@ class BridgeLLMResult:
     data: dict[str, Any] | None = None
     notes: list[str] = field(default_factory=list)
     error: str = ""
+    change_plan: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------- Schema
@@ -314,8 +315,13 @@ def parse_bridge_with_llm(
     clean = model.model_dump(exclude_none=True)
     guard_units(clean, target, notes)
     params = fill_defaults(target, clean, notes)
+    import ai_change_plan
+
+    plan = ai_change_plan.build_plan(clean, params, notes, kind=target,
+                                     source_text=text)
     return BridgeLLMResult(ok=True, kind=target, params=params,
-                           raw=raw, data=data, notes=notes)
+                           raw=raw, data=data, notes=notes,
+                           change_plan=plan)
 
 
 # ---------------------------------------------------------------- CLI

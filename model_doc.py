@@ -1541,6 +1541,7 @@ class Diag:
     notes: list[str] = field(default_factory=list)
     error: str | None = None
     raw: str = ""
+    change_plan: dict | None = None
 
 
 # ---------------------------------------------------------------- 意图分类
@@ -4411,7 +4412,8 @@ class ModelDoc:
             r = parse_bridge_with_llm(text, cfg, kind=kind, prev=prev_params)
             if r.ok:
                 params = _keep_solver_opts(prev, r.kind, r.params)
-                return cls(r.kind, params), "llm(桥梁)", Diag(notes=r.notes)
+                return cls(r.kind, params), "llm(桥梁)", Diag(
+                    notes=r.notes, change_plan=r.change_plan)
             _, params, notes = extract_bridge_params(text)
             notes = [f"LLM 未采用，已回退规则解析：{r.error}"] + notes
             return (cls(kind, _keep_solver_opts(prev, kind, params)),

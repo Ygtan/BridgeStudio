@@ -34,6 +34,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import streamlit as st
 
+import ai_change_plan as _CP
 from artifact_lineage import verify_run_manifest
 from llm_parser import LLMConfig, probe
 from model_doc import DIM_LABELS, KIND_LABELS, ModelDoc
@@ -219,6 +220,7 @@ def _load_text(text: str, hint: str, dim_hint: str | None) -> None:
     st.session_state["design_grade"] = str(
         new_doc.design_attributes.get("grade", "") or "")
     st.session_state.pop("nl_infer_ack", None)   # 换了描述/模型，推断确认须重做
+    st.session_state["change_plan"] = getattr(diag, "change_plan", None)
     st.session_state.pop("fe_result", None)      # 模型换了，旧结果作废
     st.session_state.doc_version += 1
 
@@ -342,11 +344,30 @@ if _diag is not None:
                 st.markdown("**以下信息未在描述中给出，已按工程默认值处理（请确认）：**")
                 for _n in _diag.notes:
                     st.markdown(f"- {_n}")
-                st.checkbox(
-                    "我已核对上述推断 / 默认字段，确认按此模型求解",
-                    value=False, key="nl_infer_ack",
-                    help="桥梁设计中跨径、支承、材料、荷载任一被推断，后续组合"
-                         "与验算都会跟着偏；未勾选前所有求解按钮禁用。")
+            st.checkbox(
+                "我已核对上述推断 / 默认字段，确认按此模型求解",
+                value=False, key="nl_infer_ack",
+                help="桥梁设计中跨径、支承、材料、荷载任一被推断，后续组合"
+                     "与验算都会跟着偏；未勾选前所有求解按钮禁用。")
+            _plan = st.session_state.get("change_plan")
+            if (isinstance(_plan, dict)
+                    and st.session_state.get("nl_infer_ack")
+                    and _plan.get("adoption", {}).get("status") != "adopted"):
+                # C-9：勾选确认即生成可审查采纳记录，正文哈希不变，绑定当前模型指纹
+                st.session_state["change_plan"] = _CP.record_adoption(
+                    _plan, "adopted", "用户已在解析诊断中逐条核对并勾选确认",
+                    result_fingerprint=doc.content_sha256)
+                _plan = st.session_state["change_plan"]
+            if isinstance(_plan, dict):
+                with st.expander("AI 变更方案审查表（字段来源 / 依据 / 影响范围）",
+                                 expanded=False):
+                    st.markdown(_CP.to_markdown(_plan))
+                    st.download_button(
+                        "下载审查方案 (.json)",
+                        data=(json.dumps(_plan, ensure_ascii=False, indent=2,
+                                         allow_nan=False) + "\n").encode("utf-8"),
+                        file_name=f"ai_change_plan_{_plan['body_sha256'][:8]}.json",
+                        mime="application/json", key="ai_plan_download")
             else:
                 st.caption("全部关键字段均从描述中识别。")
             if _diag.raw:
