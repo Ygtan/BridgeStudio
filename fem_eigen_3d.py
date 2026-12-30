@@ -159,6 +159,9 @@ def parse_summary(path: Path) -> dict:
         # STAGE/P 行会被 stage prestress force 的正则收走，污染旧段。
         "stage prestress loss",
         "stage prestress state",
+        # B-6 内核主线 opt-in（*STAGE SECONDARY=1）：主/次弯矩分离段。
+        # 段头必须登记，否则 STAGE# E# 行会污染上一段。
+        "stage prestress secondary",
         "modal",
         "buckling",
         # 协作体系专属段（cable_solver SYSTEM=COOP 才写）。段头必须登记，
@@ -179,6 +182,7 @@ def parse_summary(path: Path) -> dict:
     re_stage_cable = re.compile(r"^STAGE(\d+)\s+E(\d+)\s+(.*)$")
     re_stage_prestress = re.compile(r"^STAGE(\d+)\s+P(\d+)\s+(.*)$")
     stage_prestress_state_lines: list[str] | None = None
+    stage_prestress_secondary_lines: list[str] | None = None
 
     def _beam_row(rest: str) -> dict[str, float]:
         vals: dict[str, float] = {}
@@ -202,6 +206,8 @@ def parse_summary(path: Path) -> dict:
                 buckling_lines = []
             elif hit == "stage prestress state":
                 stage_prestress_state_lines = []
+            elif hit == "stage prestress secondary":
+                stage_prestress_secondary_lines = []
             continue
         if section == "solver info":
             if line.startswith("fallback_reason="):
@@ -274,6 +280,10 @@ def parse_summary(path: Path) -> dict:
             # STAGEEVOL=1 逐阶段当前状态；行首 T<t0阶段> P<束号> 是稳定束键。
             # 具体字段与完整性由 prestress_stage_state 统一解析。
             stage_prestress_state_lines.append(line)
+        elif section == "stage prestress secondary" and stage_prestress_secondary_lines is not None:
+            # SECONDARY=1 主/次弯矩分离明细；具体字段与互核由
+            # psc_secondary_3d.parse_secondary_section 统一处理。
+            stage_prestress_secondary_lines.append(line)
         elif section == "modal" and modal_lines is not None:
             # 模态段的行格式由 modal_3d.py 统一解析（与 cable_solver 共用），
             # 这里只负责收行——两个求解器不各写一套正则。
@@ -290,6 +300,15 @@ def parse_summary(path: Path) -> dict:
     from prestress_stage_state import parse_summary_lines
 
     stage_prestress_state = parse_summary_lines(stage_prestress_state_lines)
+    if stage_prestress_secondary_lines is None:
+        stage_prestress_secondary = {}
+    else:
+        from psc_secondary_3d import parse_secondary_section
+        stage_prestress_secondary = {
+            "status": "ok",
+            "rows": parse_secondary_section(stage_prestress_secondary_lines),
+            "source": "stage_prestress secondary",
+        }
     return {"disp": disp, "beam": beam, "live": live,
             "final_beam": final_beam, "final_disp": final_disp,
             "live_beam": live_beam, "lane_impact": lane_impact,
@@ -298,6 +317,7 @@ def parse_summary(path: Path) -> dict:
             "stage_prestress": stage_prestress,
             "stage_prestress_loss": stage_prestress_loss,
             "stage_prestress_state": stage_prestress_state,
+            "stage_prestress_secondary": stage_prestress_secondary,
             "modal": modal, "buckling": buckling}
 
 

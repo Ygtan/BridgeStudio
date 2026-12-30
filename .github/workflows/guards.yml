@@ -488,6 +488,9 @@ jobs:
       - name: B-6a PSC 逐阶段损失/张拉历史/截面形成时间轴守卫（同源互核 + 真内核 STAGEEVOL）
         run: python cases/verify_psc_stage_timeline.py
 
+      - name: B-6 内核主线 3D 主/次弯矩分离守卫（SECONDARY=1 + 静定/连续梁标定 + C ABI 逐字节）
+        run: python cases/verify_psc_secondary_3d.py
+
       - name: B-7a 多车道面道同位置并发状态与统一组合守卫（闭式锚点 + 真内核端到端）
         run: python cases/verify_surface_concurrent_combo_3d.py
 

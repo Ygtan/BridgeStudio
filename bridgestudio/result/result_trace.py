@@ -167,6 +167,8 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
     结论为「未校核完成」。调用方可另行提供这些字段以补齐血缘。
     B-6a：分项损失先经 ``psc_stage_timeline.evaluate`` 同源互核后才交给
     ``psc_stage_traces``，坏行/缺项一律不冒充完整分项追溯。
+    B-6 内核主线：``stage_prestress_secondary``（SECONDARY=1）逐梁端主/次
+    弯矩分离经互核后单独出血缘，明确标注仅预应力等效荷载工况，不冒充全耦合。
     """
     if res is None:
         return []
@@ -183,6 +185,12 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
                              or psc_stage_timeline.concrete_stress_map(tl)),
             secondary_moment=(getattr(res, "psc_secondary_moment", None)
                               or psc_stage_timeline.secondary_moment_map(tl))))
+    sec = getattr(res, "stage_prestress_secondary", None)
+    if isinstance(sec, Mapping) and sec.get("rows"):
+        import psc_secondary_3d
+        rows = list(sec["rows"])
+        out.extend(psc_secondary_3d.secondary_traces(
+            rows, audit=psc_secondary_3d.audit_secondary_rows(rows)))
     c3d = getattr(res, "concurrent_3d", None)
     if isinstance(c3d, Mapping):
         out.extend(concurrent_vehicle_traces(

@@ -373,6 +373,9 @@ class SolveResult:
     stage_prestress_state: dict[str, Any] = field(
         default_factory=lambda: {"status": "state_no_section",
                                  "source": prestress_stage_state.SOURCE_3D})
+    # SECONDARY=1（opt-in）主/次弯矩分离明细：{"status": ..., "rows": [...]}。
+    # 默认空，不冒充已分离；仅消费内核「仅预应力等效荷载」真跑结果。
+    stage_prestress_secondary: dict[str, Any] = field(default_factory=dict)
     # σl2(x) 沿程分布（opt-in 设计辅助）：solver_3d 显式请求时由
     # prestress_loss_profile_3d.parse_stage_profile 从同批中间量展开；
     # 不接 σpe/Pe，默认 profile_not_requested 时报告/界面完全无痕。

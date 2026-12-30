@@ -86,6 +86,7 @@ PUBLISH_EXTRA = (
     "ai_change_plan.py",
     "fem_eigen_cabi.py",
     "psc_stage_timeline.py",
+    "psc_secondary_3d.py",
     "surface_concurrent_combo_3d.py",
     "cable_l0_anchor.py",
     "cable_l0_attribution.py",

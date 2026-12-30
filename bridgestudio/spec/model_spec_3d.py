@@ -1573,6 +1573,9 @@ class Stage3D(BaseModel):
     # STAGEEVOL=1 束按当前龄期有效力 ±Pe 操作，放张期间不追加龄期增量。
     prestress_release: list[tuple[int, int]] = Field(default_factory=list)
     prestress_reactivate: list[tuple[int, int]] = Field(default_factory=list)
+    # B-6 内核主线 opt-in（*STAGE SECONDARY=1）：仅预应力工况真跑并逐梁端
+    # 分离 JTG 3362 §6.1.6 主/次弯矩 M_p2 = M_r − M_1。默认 False 零污染。
+    secondary: bool = False
 
 
 class Influence3D(BaseModel):
@@ -3042,6 +3045,8 @@ class ModelSpec3D(BaseModel):
                 parts.append(f"DPHI={fmt(s.creep_dphi)}")
             if s.time:
                 parts.append(f"TIME={fmt(s.time)}")
+            if s.secondary:
+                parts.append("SECONDARY=1")
             # 分级顶推 CE 覆盖：按 CE 编号排序输出，与 TENSION=/L0= 同理保证
             # 同一模型两次导出文本逐位一致（.dat 对拍的前提）。
             if s.ce_constants:
