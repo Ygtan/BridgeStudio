@@ -1,9 +1,9 @@
 {
-  "created_at": "2026-12-29 18:03:40",
+  "created_at": "2026-12-30 09:38:54",
   "fem_head": "e9b9fd3",
-  "studio_head": "785ad3a",
+  "studio_head": "75b0f9b",
   "n_files": 580,
-  "aggregate": "bd5d53116d19644cfc6bc8d0c537d9285c6bf8bb8d1103cd8d650b62b1530b1c",
+  "aggregate": "7f94a3aed08c9a5699de8420d5c92f09a575ca4dd0bc3d096f586a31e6f4e17e",
   "files": {
     "fem_kernel/buckling_output_3d.hpp": "d70fdddf96c97fffb1a71f0292ac99a02a1761099e8e7b4b03f581c7a1379e76",
     "fem_kernel/cable_length_output_2d.hpp": "a3528e3c40e5dfade33c003c079805def3ca71501fee1eb3323bcd5687cc58a2",
@@ -397,7 +397,7 @@
     "studio_py/verify_validate_3d.py": "6d05ff9df3abbe5c8f004b0273183b61c2f9b638aa818d21436025b9c680e8b0",
     "studio_py/verify_view_3d.py": "340ad83f2caa9b6375e211cbb016bc6390aae24bf2046e04f9d4d1f108c7e527",
     "studio_py/verify_viz_labels.py": "de7054ef0c7a283916d035f7af06d8a98e41168bc516f282ab3bd90a5416dad2",
-    "studio_py/verify_x20_contract.py": "5cb0b017f1f58a58d5cfaed06081e702e343a317cdb6848445bfd3b59bcbdf74",
+    "studio_py/verify_x20_contract.py": "1ba197939a3f6b2e69e699865a182eac8d8c39453a160a8e9c642685498fcf29",
     "cases_driver/run_all.py": "aeb32c09498c764c7719aa6950f9b30ee81392a36ea472971cd6ef0f3a12edbc",
     "cases_driver/run_cable_solver_smoke.py": "de8bbaa4a719464a5e215e87d1d56e3832d2bf43628c13694e9a72b797d835c3",
     "cases_driver/run_cases.py": "c534a249291d3bc168b1b5ff6d3adc9aeaf1e2a161692d1e6dd152a24b51e514",
