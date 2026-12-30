@@ -87,6 +87,7 @@ PUBLISH_EXTRA = (
     "fem_eigen_cabi.py",
     "psc_stage_timeline.py",
     "psc_secondary_3d.py",
+    "psc_section_stiffness_3d.py",
     "surface_concurrent_combo_3d.py",
     "cable_l0_anchor.py",
     "cable_l0_attribution.py",

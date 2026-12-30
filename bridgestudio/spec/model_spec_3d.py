@@ -746,8 +746,11 @@ class Prestress3D(BaseModel):
     loss: float = Field(default=1.0, gt=0.0, le=1.0)
     # 分项损失表编号。0 = 用上面的 loss（默认路径，.dat 逐位不变）。
     loss_ref: int = Field(default=0, ge=0)
-    # 束面积 m²。0 表示没给：校核不得用缺省面积去判 σpe ≤ 0.75 fpk。
+    # 束面积 m²。0 表示没给：校核不得用缺省面积去判 σpe ≤ 0.75 fpk；
+    # 与下面的 Ep 同时 >0 时参与 *STAGE COUPLE=1 组合截面协同刚度。
     Ap: float = 0.0
+    # 钢束弹性模量 Pa（默认 0 = 不启用组合截面协同刚度，既有算例逐位不变）。
+    Ep: float = 0.0
     # 抗拉强度标准值 Pa。0 表示校核时用 1860 MPa。
     fpk: float = 0.0
 
@@ -1576,6 +1579,9 @@ class Stage3D(BaseModel):
     # B-6 内核主线 opt-in（*STAGE SECONDARY=1）：仅预应力工况真跑并逐梁端
     # 分离 JTG 3362 §6.1.6 主/次弯矩 M_p2 = M_r − M_1。默认 False 零污染。
     secondary: bool = False
+    # B-6b 内核主线 opt-in（*STAGE COUPLE=1）：把本阶段活跃的 AP/Ep 束按
+    # 平行轴定理并入混凝土组合截面刚度 EA / EIy。默认 False 零污染。
+    couple: bool = False
 
 
 class Influence3D(BaseModel):
@@ -3047,6 +3053,8 @@ class ModelSpec3D(BaseModel):
                 parts.append(f"TIME={fmt(s.time)}")
             if s.secondary:
                 parts.append("SECONDARY=1")
+            if s.couple:
+                parts.append("COUPLE=1")
             # 分级顶推 CE 覆盖：按 CE 编号排序输出，与 TENSION=/L0= 同理保证
             # 同一模型两次导出文本逐位一致（.dat 对拍的前提）。
             if s.ce_constants:
@@ -3067,6 +3075,24 @@ class ModelSpec3D(BaseModel):
                 parts.append("PRESTRESS_ON=" + ",".join(
                     f"{int(a)}:{int(b)}" for a, b in sorted(s.prestress_reactivate)))
             for ps in s.prestress:
+                if ps.Ap > 0.0 and ps.Ep > 0.0:
+                    # 组合截面协同刚度：AP=/EP= 仅关键字模式支持；
+                    # 强制走关键字模式，保持既有默认 .dat 逐位不变。
+                    if ps.profile:
+                        elems_txt = ",".join(str(int(v)) for v in ps.elems)
+                        body = (elems_txt + f":P={fmt(ps.P)}:PROFILE="
+                                + ",".join(fmt(v) for v in ps.profile))
+                    else:
+                        elems_txt = _int_list_ranges(sorted(ps.elems))
+                        body = (elems_txt + f":P={fmt(ps.P)}:E={fmt(ps.e)}"
+                                + (f":S={fmt(ps.s)}" if ps.s != 0.0 else ""))
+                    if ps.loss_ref > 0:
+                        body += f":LOSSREF={ps.loss_ref}"
+                    elif ps.loss != 1.0:
+                        body += f":LOSS={fmt(ps.loss)}"
+                    body += f":AP={fmt(ps.Ap)}:EP={fmt(ps.Ep)}"
+                    parts.append("PRESTRESS=" + body)
+                    continue
                 if ps.profile:
                     # PROFILE 逐节点对应，必须保持 elems 的链顺序（不能排序/压缩
                     # 成范围而改变方向）；默认无 profile 时仍走原压缩与位置模式。

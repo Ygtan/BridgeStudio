@@ -191,6 +191,12 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
         rows = list(sec["rows"])
         out.extend(psc_secondary_3d.secondary_traces(
             rows, audit=psc_secondary_3d.audit_secondary_rows(rows)))
+    stf = getattr(res, "stage_section_stiffness", None)
+    if isinstance(stf, Mapping) and stf.get("rows"):
+        import psc_section_stiffness_3d
+        rows = list(stf["rows"])
+        out.extend(psc_section_stiffness_3d.section_stiffness_traces(
+            rows, audit=psc_section_stiffness_3d.audit_section_stiffness_rows(rows)))
     c3d = getattr(res, "concurrent_3d", None)
     if isinstance(c3d, Mapping):
         out.extend(concurrent_vehicle_traces(

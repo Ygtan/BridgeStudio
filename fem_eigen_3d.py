@@ -162,6 +162,8 @@ def parse_summary(path: Path) -> dict:
         # B-6 内核主线 opt-in（*STAGE SECONDARY=1）：主/次弯矩分离段。
         # 段头必须登记，否则 STAGE# E# 行会污染上一段。
         "stage prestress secondary",
+        # B-6b 内核主线 opt-in（*STAGE COUPLE=1）：组合截面协同刚度段。
+        "stage section stiffness",
         "modal",
         "buckling",
         # 协作体系专属段（cable_solver SYSTEM=COOP 才写）。段头必须登记，
@@ -183,6 +185,7 @@ def parse_summary(path: Path) -> dict:
     re_stage_prestress = re.compile(r"^STAGE(\d+)\s+P(\d+)\s+(.*)$")
     stage_prestress_state_lines: list[str] | None = None
     stage_prestress_secondary_lines: list[str] | None = None
+    stage_section_stiffness_lines: list[str] | None = None
 
     def _beam_row(rest: str) -> dict[str, float]:
         vals: dict[str, float] = {}
@@ -208,6 +211,8 @@ def parse_summary(path: Path) -> dict:
                 stage_prestress_state_lines = []
             elif hit == "stage prestress secondary":
                 stage_prestress_secondary_lines = []
+            elif hit == "stage section stiffness":
+                stage_section_stiffness_lines = []
             continue
         if section == "solver info":
             if line.startswith("fallback_reason="):
@@ -284,6 +289,10 @@ def parse_summary(path: Path) -> dict:
             # SECONDARY=1 主/次弯矩分离明细；具体字段与互核由
             # psc_secondary_3d.parse_secondary_section 统一处理。
             stage_prestress_secondary_lines.append(line)
+        elif section == "stage section stiffness" and stage_section_stiffness_lines is not None:
+            # COUPLE=1 组合截面协同刚度明细；具体字段与互核由
+            # psc_section_stiffness_3d.parse_section_stiffness_section 统一处理。
+            stage_section_stiffness_lines.append(line)
         elif section == "modal" and modal_lines is not None:
             # 模态段的行格式由 modal_3d.py 统一解析（与 cable_solver 共用），
             # 这里只负责收行——两个求解器不各写一套正则。
@@ -309,6 +318,15 @@ def parse_summary(path: Path) -> dict:
             "rows": parse_secondary_section(stage_prestress_secondary_lines),
             "source": "stage_prestress secondary",
         }
+    if stage_section_stiffness_lines is None:
+        stage_section_stiffness = {}
+    else:
+        from psc_section_stiffness_3d import parse_section_stiffness_section
+        stage_section_stiffness = {
+            "status": "ok",
+            "rows": parse_section_stiffness_section(stage_section_stiffness_lines),
+            "source": "stage section stiffness",
+        }
     return {"disp": disp, "beam": beam, "live": live,
             "final_beam": final_beam, "final_disp": final_disp,
             "live_beam": live_beam, "lane_impact": lane_impact,
@@ -318,6 +336,7 @@ def parse_summary(path: Path) -> dict:
             "stage_prestress_loss": stage_prestress_loss,
             "stage_prestress_state": stage_prestress_state,
             "stage_prestress_secondary": stage_prestress_secondary,
+            "stage_section_stiffness": stage_section_stiffness,
             "modal": modal, "buckling": buckling}
 
 
