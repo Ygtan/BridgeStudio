@@ -84,6 +84,7 @@ IMPORT_SKIP = frozenset({"app", "ui_workbench", "ui_discrete", "set_key", "run_a
 #: ``discover_required`` 自动补齐，不在此重复列举。
 PUBLISH_EXTRA = (
     "ai_change_plan.py",
+    "fem_eigen_cabi.py",
     "cable_l0_anchor.py",
     "cable_l0_attribution.py",
     "cable_self_weight.py",
@@ -513,8 +514,15 @@ def build_plan(src: Path, app: Path, *, scope: str = "full",
                        for n in discover_solver_targets(src, app, solver_build)]
         exes = [src_path for _n, src_path, _d in plan["exe"] if src_path.is_file()]
         roots = _dll_search_dirs(solver_build, dll_search_dirs)
+        # B-5 C ABI 共享库由 Python ctypes 加载（无 exe 导入它），
+        # 作为发布决策显式纳入 DLL 闭包根，随包分发并校验其依赖。
+        c_abi = solver_build / "fem_eigen_c.dll"
+        pe_roots = [*exes, *([c_abi] if c_abi.is_file() else [])]
         dll_sources, missing = discover_runtime_dll_closure(
-            exes, roots, fallback_dirs=(dst_dir,), imports_of=_imports_of)
+            pe_roots, roots, fallback_dirs=(dst_dir,), imports_of=_imports_of)
+        if (c_abi.is_file()
+                and c_abi.name.lower() not in {n.lower() for n, _p in dll_sources}):
+            dll_sources.append((c_abi.name, c_abi))
         # 已打包但当前 exe 不再引用的 DLL 不自动删除；保留在包里不比强删安全。
         names = {n.lower() for n, _p in dll_sources}
         if dst_dir.is_dir():
