@@ -45,6 +45,7 @@ import base64
 import csv
 import datetime as _dt
 import io
+import json
 import math
 import os
 import re
@@ -2304,6 +2305,43 @@ def _envelope_paragraph(res: SolveResult, status_text: str) -> str:
         + status_text + extra)
 
 
+def _control_trace_table(data: Any) -> tuple[dict[str, Any], str] | None:
+    """把 B-8 ``control_traces`` 审计包转成报告表与口径说明；非法输入返回 None。"""
+    from bridgestudio.result.result_trace import TRACE_SCHEMA, TRACE_VERSION
+    if not isinstance(data, dict):
+        return None
+    if data.get("schema") != TRACE_SCHEMA or data.get("schema_version") != TRACE_VERSION:
+        return None
+    items = data.get("traces")
+    if not isinstance(items, list) or not items:
+        return None
+    headers = ["控制结果", "结论", "规范条款", "定位（阶段/工况/单元/端/纤维）", "缺口 / 未验项"]
+    rows: list[list[str]] = []
+    counts: dict[str, int] = {}
+    for it in items:
+        if not isinstance(it, dict):
+            return None
+        conc = str(it.get("conclusion") or "")
+        counts[conc] = counts.get(conc, 0) + 1
+        loc = " / ".join(
+            f"{k}={v}" for k, v in (it.get("location") or {}).items()
+            if v not in (None, "", {}))
+        gaps = "；".join(str(g) for g in (it.get("gaps") or [])) or "—"
+        rows.append([
+            str(it.get("check_name") or ""), conc,
+            " ".join(str(it.get(x) or "") for x in ("code_version", "code_clause")).strip() or "—",
+            loc or "—", gaps,
+        ])
+    ready = bool(data.get("ready_for_conclusion"))
+    summary = "；".join(f"{k} {v} 项" for k, v in sorted(counts.items()))
+    note = (
+        f"schema={TRACE_SCHEMA} v{TRACE_VERSION}；{summary}。"
+        f"审计包结论门：{'可汇总结论' if ready else '不可汇总结论（存在未校核完成项）'}。"
+        "「未校核完成」「仅说明」「不适用」均不冒充通过；定位与缺口逐条保留供复核。")
+    return ({"title": "控制结果血缘审计（B-8）", "headers": headers,
+             "rows": rows, "note": note}, note)
+
+
 def build_document(res: SolveResult, model: Any, *, project: str = "",
                    out_dir: str | Path | None = None,
                    params: dict[str, Any] | None = None,
@@ -2312,7 +2350,8 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
                    curvature_txt: str | None = None,
                    l2_profile: dict[str, Any] | None = None,
                    parity_report: Any | None = None,
-                   shear_lag_report: Any | None = None) -> Report:
+                   shear_lag_report: Any | None = None,
+                   control_traces: Any | None = None) -> Report:
     """把 SolveResult 拼成与排版无关的报告结构。
 
     `kind_label` 可覆盖「桥型」标签：大跨拱桥（arch_3d）走线性阶段内核，
@@ -2341,6 +2380,11 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
     给出）。默认 ``None`` 时不追加任何块、既有报告逐位不变；非 None 时在文末
     追加「箱梁翼缘有效宽度（剪力滞）可审查表」附录，只做设计辅助量展示、
     不接回求解也不改任何截面特性。
+
+    `control_traces` 是 B-8 控制结果血缘审计包的 opt-in 入参（由
+    ``bridgestudio.result.result_trace.bundle()`` 或 ``batch_solve.py --trace``
+    归档的 ``control_traces.json`` 给出）。默认 ``None`` 时若 ``res.meta`` 带
+    ``control_trace_bundle_path`` 且文件存在则自动消费；否则既有报告逐字节不变。
     """
     out_dir = Path(out_dir or "out") / f"report_{res.kind}"
     figs = figures(res, model, out_dir)
@@ -2421,6 +2465,20 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         "标注「说明」的条目只陈述口径/量级，不计为通过。" if checks else
         "本次求解没有产出可判定的校核项。")})
     blocks.append({"type": "checks", "items": checks})
+
+    if control_traces is None:
+        _ct_path = (res.meta or {}).get("control_trace_bundle_path")
+        if _ct_path and Path(_ct_path).is_file():
+            try:
+                control_traces = json.loads(Path(_ct_path).read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                control_traces = None
+    _ct_table = _control_trace_table(control_traces)
+    if _ct_table is not None:
+        tabs["control_trace_table"] = _ct_table[0]
+        blocks.append({"type": "h1", "text": "控制结果血缘审计"})
+        blocks.append({"type": "table", "key": "control_trace_table"})
+        blocks.append({"type": "note", "text": _ct_table[1]})
 
     blocks.append({"type": "h1", "text": "计算结果"})
     # 悬索桥施工阶段（分级找形）单独一章：回答"从跨中吊装到成桥的线形/索力

@@ -220,6 +220,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"求解失败：{type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_SOLVE
 
+    trace_path: Path | None = None
+    if trace_bundle is not None:
+        trace_path = atomic_write_text(
+            run_dir / "control_traces.json",
+            json.dumps(trace_bundle, ensure_ascii=False, indent=2,
+                       allow_nan=False) + "\n")
+        res.meta["control_trace_bundle_path"] = str(trace_path)
     result_json, _ = dump_result_json(res, run_dir / "result.json",
                                       run_id=run_id, project_sha256=project_sha)
     artifacts = [result_json]
@@ -227,11 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         artifacts.append(res.dat_path)
     if res.result_path and Path(res.result_path).is_file():
         artifacts.append(res.result_path)
-    if trace_bundle is not None:
-        trace_path = atomic_write_text(
-            run_dir / "control_traces.json",
-            json.dumps(trace_bundle, ensure_ascii=False, indent=2,
-                       allow_nan=False) + "\n")
+    if trace_path is not None:
         artifacts.append(trace_path)
     solver_path = res.meta.get("solver_exe_path") or ""
     manifest = write_manifest(
