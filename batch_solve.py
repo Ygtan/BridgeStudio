@@ -197,9 +197,16 @@ def main(argv: list[str] | None = None) -> int:
             fields={"project_envelope_sha256": project_sha, **fields}))
 
     if args.dry_run:
+        artifacts: list[Path] = []
+        if trace_bundle is not None:
+            artifacts.append(atomic_write_text(
+                run_dir / "control_traces.json",
+                json.dumps(trace_bundle, ensure_ascii=False, indent=2,
+                           allow_nan=False) + "\n"))
         write_manifest("dry_run", model_kind=kind,
                        result_json_schema=RESULT_JSON_SCHEMA,
-                       result_json_version=RESULT_JSON_VERSION)
+                       result_json_version=RESULT_JSON_VERSION,
+                       artifacts=tuple(artifacts))
         print(json.dumps({"run_id": run_id, "status": "dry_run", "kind": kind,
                           "project_sha256": project_sha,
                           "run_dir": str(run_dir)}, ensure_ascii=False))

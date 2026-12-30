@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import batch_solve as BS  # noqa: E402
+import fem_eigen_3d as F  # noqa: E402
 from bridgestudio.result.result_json import (RESULT_JSON_SCHEMA,
                                              RESULT_JSON_VERSION,
                                              build_envelope, dump_result_json,
@@ -152,14 +153,55 @@ def project_adapter_guards() -> None:
         check("缺失文件 → 退出码 2", r.returncode == BS.EXIT_INPUT)
 
 
+def offline_lineage_guards(bare: Path, out: Path) -> None:
+    """不依赖内核的清单/血缘/追踪契约（云端 CI 同样必须真跑）。"""
+    from bridgestudio.result.result_trace import (TRACE_SCHEMA,
+                                                  TRACE_VERSION, bundle)
+    r = cli("--project", str(bare), "--out", str(out),
+            "--dry-run", "--run-id", "off1")
+    mf = out / "off1" / "run_manifest.json"
+    c = cli("--check-lineage", str(mf))
+    check("dry-run 清单 --check-lineage 通过",
+          r.returncode == 0 and c.returncode == 0,
+          (c.stdout + c.stderr).strip()[-160:])
+    pp = mf.parent / "project.json"
+    orig_p = pp.read_text(encoding="utf-8")
+    pp.write_text(orig_p.replace("batch_probe", "tampered"), encoding="utf-8")
+    c_bad = cli("--check-lineage", str(mf))
+    check("篡改规范化工程输入 → 离线血缘校验退出码 4",
+          c_bad.returncode == BS.EXIT_LINEAGE)
+    pp.write_text(orig_p, encoding="utf-8")
+    tb = bare.parent / "traces.json"
+    tb.write_text(json.dumps(bundle([])), encoding="utf-8")
+    r2 = cli("--project", str(bare), "--out", str(out),
+             "--dry-run", "--run-id", "off2", "--trace", str(tb))
+    check("dry-run --trace 合法血缘包随运行归档并进入清单",
+          r2.returncode == 0
+          and (out / "off2" / "control_traces.json").is_file()
+          and any(a.get("path", "").endswith("control_traces.json")
+                  for a in json.loads((out / "off2" / "run_manifest.json")
+                                      .read_text(encoding="utf-8"))["artifacts"]),
+          f"schema={TRACE_SCHEMA} v{TRACE_VERSION}")
+    tb.write_text('{"schema":"bad","schema_version":1,"traces":[]}',
+                  encoding="utf-8")
+    r3 = cli("--project", str(bare), "--out", str(out),
+             "--dry-run", "--run-id", "off3", "--trace", str(tb))
+    check("dry-run --trace 非法 schema → 退出码 2",
+          r3.returncode == BS.EXIT_INPUT)
+
+
 def live_guards() -> None:
-    print("\n[3] 实机批处理与血缘闭环")
+    print("\n[3] 批处理血缘闭环（离线必跑 / 实机有内核时真跑）")
     with tempfile.TemporaryDirectory(prefix="bs_batch_live_") as td:
         td = Path(td)
         bare = td / "bare.json"
         bare.write_text(json.dumps(minimal_model().model_dump(mode="json")),
                         encoding="utf-8")
         out = td / "out"
+        offline_lineage_guards(bare, out)
+        if not F.fem_eigen_3d_available():
+            print("  SKIP  未检出 FEM-Eigen 3D 内核（实机求解/后端诊断真跑跳过）")
+            return
         r1 = cli("--project", str(bare), "--out", str(out), "--run-id", "live1")
         r2 = cli("--project", str(bare), "--out", str(out), "--run-id", "live2")
         ok = r1.returncode == 0 and r2.returncode == 0
