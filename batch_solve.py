@@ -220,6 +220,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"求解失败：{type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_SOLVE
 
+    if trace_bundle is None:
+        # B-8 自动派生：显式 --trace 优先；未提供时从真实结果消费 PSC
+        # 阶段状态与并发车辆状态，缺项进 unverified，绝不冒充完整。
+        from bridgestudio.result.result_trace import (
+            bundle as trace_bundle_of, derive_traces_from_result)
+        _derived = derive_traces_from_result(res)
+        if _derived:
+            trace_bundle = trace_bundle_of(_derived)
     trace_path: Path | None = None
     if trace_bundle is not None:
         trace_path = atomic_write_text(

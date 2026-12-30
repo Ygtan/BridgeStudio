@@ -158,6 +158,33 @@ def bundle(traces: Iterable[ControlTrace], *,
     }
 
 
+def derive_traces_from_result(res: Any) -> list[ControlTrace]:
+    """从真实 ``SolveResult`` 字段自动派生 B-8 控制血缘。
+
+    只消费内核已产出的阶段预应力状态表与并发车辆状态，不重算力学、
+    不虚构车辆轮位或应力纤维：若结果没有分项损失 / 混凝土阶段应力 /
+    次内力分离 / 轮位 / 纤维，对应条目照实进入 ``unverified``，
+    结论为「未校核完成」。调用方可另行提供这些字段以补齐血缘。
+    """
+    if res is None:
+        return []
+    out: list[ControlTrace] = []
+    pstate = getattr(res, "stage_prestress_state", None)
+    if isinstance(pstate, Mapping):
+        out.extend(psc_stage_traces(
+            pstate,
+            loss_components=getattr(res, "psc_loss_components", None),
+            concrete_stress=getattr(res, "psc_concrete_stress", None),
+            secondary_moment=getattr(res, "psc_secondary_moment", None)))
+    c3d = getattr(res, "concurrent_3d", None)
+    if isinstance(c3d, Mapping):
+        out.extend(concurrent_vehicle_traces(
+            c3d,
+            vehicle_positions=getattr(res, "vehicle_positions", None),
+            fiber_detail=getattr(res, "concurrent_fiber_detail", None)))
+    return out
+
+
 def write_trace_bundle(data: dict[str, Any], path: str | Path) -> Path:
     from artifact_lineage import atomic_write_text
     import json
