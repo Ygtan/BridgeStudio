@@ -455,6 +455,21 @@ def main() -> int:
 
     cl2d = {
         "source": "Solve2DResult.psc_closed_loop", "status": "ok",
+        "tendons": [
+            {"id": 1, "stage": 2, "method": "equiv", "sigma_con": 1.395e9,
+             "short_loss": 1.2e8, "long_loss": 1.6e8, "Ap": 0.002,
+             "P_tension": 2.55e6, "P_completion": 2.23e6,
+             "loss_detail": True, "effective_from_sigma": True}],
+        "checks": [
+            {"name": "钢束有效预应力三阶段追溯", "status": "ok",
+             "basis": "JTG 3362-2018 §6.2（分项损失同批明细）",
+             "detail": "短期损失 120.0 MPa、长期损失 160.0 MPa"},
+            {"name": "成桥态混凝土应力（量级判据 0.5fck）", "status": "ok",
+             "basis": "JTG 3362-2018 §7.1.5（section_strength.check 同源）",
+             "detail": "1/1 个梁端具备显式截面/牌号参数"},
+            {"name": "运营基本组合并发应力", "status": "ok",
+             "basis": "JTG D60-2015 §4.1.5 + JTG 3362-2018 §7.1.5",
+             "detail": "最大利用率 0.620（1/1 截面）"}],
         "stages": {
             "completion": {"rows": [
                 {"elem": 2, "end": "i", "status": "ok",
@@ -485,6 +500,10 @@ def main() -> int:
           and concls.get("2D-PSC 运营组合应力 E3/j") == CONCLUSION_INCOMPLETE
           and concls.get("PSC 疲劳验算") == CONCLUSION_NOT_APPLICABLE,
           f"{len(ts2d)} 条")
+    check("2D 闭环逐束有效预应力血缘（损失明细齐备判完成）",
+          any(t.check_name == "2D-PSC 钢束有效预应力 T1 STAGE2"
+              and t.conclusion == CONCLUSION_COMPLETE
+              for t in ts2d))
     bdl2d = bundle(ts2d)
     from bridgestudio.spec.bridge_spec import BoundaryDef, NodeDef  # noqa: E402
     spec2d = BridgeSpec(
@@ -496,6 +515,23 @@ def main() -> int:
     check("2D 校核条目携带绑定审计（活载挠度无族 → 如实未注册）",
           len(blk2d) == 1 and "trace_audit" in blk2d[0]
           and blk2d[0]["trace_audit"][0]["state"] == "no_family")
+    chk2d_names = {c.name for c in blk2d[0]["items"]}
+    check("2D PSC 闭环判定条目进工程校核章",
+          {"钢束有效预应力三阶段追溯",
+           "成桥态混凝土应力（量级判据 0.5fck）",
+           "运营基本组合并发应力"} <= chk2d_names,
+          str(sorted(chk2d_names))[:120])
+    audit2d_by_name = {a["check_name"]: a
+                       for a in blk2d[0]["trace_audit"]}
+    check("闭环判定条目绑定 2D 族并如实呈现（E3/j 缺参数计入未完成）",
+          audit2d_by_name.get("钢束有效预应力三阶段追溯", {}).get("state")
+          == "bound_complete"
+          and audit2d_by_name.get("成桥态混凝土应力（量级判据 0.5fck）", {})
+          .get("state") == "bound_complete"
+          and audit2d_by_name.get("运营基本组合并发应力", {}).get("state")
+          == "bound_incomplete",
+          str({k: v.get("state") for k, v in audit2d_by_name.items()
+               if k.startswith(("钢束", "成桥", "运营"))}))
     notes2d = [b["text"] for b in rep2d.blocks if b["type"] == "note"]
     check("2D 绑定汇总 note 出现",
           any("血缘绑定" in t for t in notes2d))

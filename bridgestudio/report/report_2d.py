@@ -33,7 +33,7 @@ import datetime as _dt
 import json
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import capacity_2d
 import capacity_axial_2d
@@ -650,7 +650,27 @@ def build_2d_document(res: Any, spec: Any,
     blocks.append({"type": "h1", "text": "结论与说明"})
     blocks.append({"type": "metrics", "items": _metrics(res)})
     chk = _live_disp_check(res, spec)
-    if chk is None:
+    # B-8 阶段 6：2D PSC 闭环判定条目进工程校核章。闭环 not_applicable
+    # （模型无预应力）时整段不出现，既有归档逐位不变；not_verified 条目
+    # level=info（如实「没做」，不计通过），ok 条目判定级（error）。
+    cl2d_state = getattr(res, "psc_closed_loop", None) or {}
+    psc_checks: list[Check] = []
+    if cl2d_state.get("status") not in (None, "not_applicable"):
+        from bridgestudio.result.result_trace import (
+            CHECK_TRACE_FAMILIES as _CTF2D)
+        for c in cl2d_state.get("checks") or []:
+            if not isinstance(c, Mapping):
+                continue
+            name = str(c.get("name") or "")
+            ok = c.get("status") == "ok"
+            verified = ok or c.get("status") == "partial"
+            psc_checks.append(Check(
+                name, ok,
+                f"{c.get('detail', '')}（{c.get('basis', '')}）",
+                level="error" if verified else "info",
+                trace_family=_CTF2D.get(name, ())))
+    items2d: list[Check] = ([chk] if chk is not None else []) + psc_checks
+    if not items2d:
         blocks.append({"type": "note", "text": NO_CHECK_NOTE})
     elif _ct_early is not None:
         # B-8 阶段 5：2D 校核条目与血缘审计包逐条绑定（与 3D 报告同构）；
@@ -658,12 +678,12 @@ def build_2d_document(res: Any, spec: Any,
         from bridgestudio.result.result_trace import (
             bind_check_traces, trace_audit_summary)
         _audit2d = bind_check_traces(
-            [chk], _ct_early.get("traces") or [])
-        blocks.append({"type": "checks", "items": [chk],
+            items2d, _ct_early.get("traces") or [])
+        blocks.append({"type": "checks", "items": items2d,
                        "trace_audit": _audit2d})
         blocks.append({"type": "note", "text": trace_audit_summary(_audit2d)})
     else:
-        blocks.append({"type": "checks", "items": [chk]})
+        blocks.append({"type": "checks", "items": items2d})
     blocks.append({"type": "bullets",
                    "items": [FOUR_EXPORTS_NOTE, BOUNDARY_NOTE]})
 

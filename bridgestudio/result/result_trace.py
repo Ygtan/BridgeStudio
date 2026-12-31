@@ -532,6 +532,10 @@ CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
     "分项预应力损失结果": ("PSC阶段预应力状态",),
     "阶段预应力生命周期": ("PSC阶段预应力状态",),
     "施工阶段预应力结果": ("PSC阶段预应力状态",),
+    # ---- B-8 阶段 6：2D PSC 闭环判定条目（report_2d 工程校核章） ----
+    "钢束有效预应力三阶段追溯": ("2D-PSC 钢束有效预应力",),
+    "成桥态混凝土应力（量级判据 0.5fck）": ("2D-PSC 成桥态混凝土应力",),
+    "运营基本组合并发应力": ("2D-PSC 运营组合应力",),
 }
 # 动态命名的 Check（名称带运行时计数的）按前缀匹配；前缀必须足够独特。
 CHECK_TRACE_FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
@@ -723,6 +727,41 @@ def psc_closed_loop_traces_2d(closed_loop: Mapping[str, Any] | None) -> list[Con
                 code_d60, with_util=True)
     _row_traces("tension", "2D-PSC 张拉阶段应力", "张拉阶段（2D）",
                 code3362_7, with_util=False)
+
+    for t in cl.get("tendons") or []:
+        if not isinstance(t, Mapping):
+            continue
+        usable = bool(t.get("effective_from_sigma"))
+        unv: list[str] = []
+        if not usable:
+            unv.append("σcon 与 Ap 不可用（P 无法同源追溯）")
+        if not t.get("loss_detail"):
+            unv.append("未请求 loss_detail / stage_force_detail，"
+                       "只按模型参数追溯张拉力，不虚构损失数值")
+        if t.get("P_completion") is None:
+            unv.append("成桥态有效预加力不可得")
+        out.append(ControlTrace(
+            check_name=(f"2D-PSC 钢束有效预应力 T{t.get('id')}"
+                        f" STAGE{t.get('stage')}"),
+            status="pass" if (usable and t.get("P_completion") is not None
+                              and t.get("loss_detail")) else "not_checked",
+            location={"stage": t.get("stage"),
+                      "load_case": "三阶段有效预应力追溯（2D）",
+                      "tendon": t.get("id")},
+            required_location=("stage", "load_case", "tendon"),
+            code_version=code3362_7[0], code_clause=code3362_7[1],
+            parameter_sources=[
+                {"name": k, "value": t.get(k), "source": f"{SOURCE_2D}#tendons"}
+                for k in ("sigma_con", "short_loss", "long_loss",
+                          "P_tension", "P_completion")],
+            value=_finite(t.get("P_completion")), unit="N",
+            detail=(f"σcon={t.get('sigma_con')} P_tension={t.get('P_tension')} "
+                    f"P_completion={t.get('P_completion')} "
+                    f"loss_detail={bool(t.get('loss_detail'))}"),
+            assumptions=["P_t = (σcon − Σσl1..l4)·Ap、P_c = (σcon − Σσl1..l6)·Ap；"
+                         "明细来自同批分项损失，不以成桥态倒推张拉态"],
+            unverified=unv, source=SOURCE_2D,
+        ))
 
     for u in cl.get("unverified") or []:
         if not isinstance(u, Mapping):
