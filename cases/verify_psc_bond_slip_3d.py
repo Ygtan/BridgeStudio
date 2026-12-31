@@ -124,7 +124,8 @@ def unit_guards() -> None:
                   and t.location["load_case"].startswith("施工阶段粘结滑移")
                   for t in ev["traces"])
           and any("本阶段增量位移" in a for a in ev["traces"][0].assumptions)
-          and any("不含累计裂缝历史" in a for a in ev["traces"][0].assumptions))
+          and any("不含疲劳 S-N 循环荷载退化" in a
+                  for a in ev["traces"][0].assumptions))
     bad_bundle = copy.deepcopy(bundle)
     bad_bundle["rows"][1]["ETA"] = 0.123
     bad_ev = BS.evaluate(bad_bundle)
@@ -256,6 +257,46 @@ def kernel_guards() -> None:
         plain_sum = run_exe(plain)
         check("BOND=0 时零污染（无 stage bond slip 段）",
               "stage bond slip" not in plain_sum.read_text(encoding="utf-8"))
+
+        # B-6e：累计裂缝历史（CRACKHIST=1）——小外载使阶段 2 即时 ρ 回落，
+        # 包络生效：RHOHIST 严格大于 RHOCR 且等于阶段 1 收敛 ρ；η 被压低。
+        hist_path = dat_path.with_name("b6e_hist.dat")
+        hist_lines = [
+            (ln.replace("VALUE=200000", "VALUE=20000")
+               .replace("2 COUPLE=1 BOND=1", "2 COUPLE=1 BOND=1 CRACKHIST=1")
+             if ln.startswith("2 ") else ln)
+            for ln in lines]
+        hist_path.write_text("\n".join(hist_lines), encoding="utf-8")
+        hist_sum = run_exe(hist_path)
+        hraw = fem_eigen_3d.parse_summary(hist_sum)
+        hrows = (hraw.get("stage_bond_slip") or {}).get("rows") or []
+        h2 = next((r for r in hrows if r["stage"] == 2 and r["elem"] == 1), None)
+        h1 = next((r for r in hrows if r["stage"] == 1 and r["elem"] == 1), None)
+        check("CRACKHIST=1 行携带 RHOHIST 且等于累计包络 max(即时 ρ, 历史)",
+              h2 is not None and h2.get("RHOHIST") is not None
+              and abs(h2["RHOHIST"]
+                      - max(h2["RHOCR"], h1["RHOCR"] if h1 else 0.0)) < 1e-12
+              and h2["RHOHIST"] >= h2["RHOCR"] - 1e-12,
+              f"hist={h2 and h2.get('RHOHIST')} now={h2 and h2['RHOCR']} "
+              f"stage1={h1 and h1['RHOCR']}")
+        # 解析器消费 + 互核 0 违规 + 血缘披露累计历史
+        hrows_parsed = BS.parse_bond_slip_section(
+            [ln for ln in hist_sum.read_text(encoding="utf-8").splitlines()
+             if ln.startswith("STAGE") and " RHOCR=" in ln])
+        h_aud = BS.audit_bond_slip_rows(
+            hrows_parsed,
+            section_rows=(hraw.get("stage_section_stiffness") or {}).get("rows"),
+            bond_params={1: (S0, SU), 2: (S0, SU)})
+        check("CRACKHIST 行解析为 crack_hist 并通过同源互核（含单调不减）",
+              any(r.get("crack_hist") for r in hrows_parsed)
+              and h_aud["status"] == "ok" and not h_aud["violations"])
+        h_traces = BS.bond_slip_traces(hrows_parsed, audit=h_aud)
+        h_tr2 = next((t for t in h_traces
+                      if t.check_name.endswith("STAGE2 E1")), None)
+        check("累计历史血缘 assumptions 如实披露且参数来源含 RHOHIST",
+              h_tr2 is not None
+              and any("累计裂缝历史" in a for a in h_tr2.assumptions)
+              and any(p["name"] == "RHOHIST" for p in h_tr2.parameter_sources))
 
         # C ABI v1.1 逐字节对拍
         if CABI_DLL.is_file():

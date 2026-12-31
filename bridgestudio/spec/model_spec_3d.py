@@ -1608,6 +1608,11 @@ class Stage3D(BaseModel):
     bond_l: float = 0.0
     bond_s0: float = 0.0
     bond_su: float = 0.0
+    # B-6e 内核主线 opt-in（*STAGE CRACKHIST=1）：在 bond=True 基础上启用
+    # 累计裂缝历史——受拉开裂不可逆（施工阶段时间尺度上不愈合），本阶段
+    # 有效开裂比取 max(此前各阶段累计包络, 本阶段即时 ρ) 计算滑移与 η。
+    # 默认 False 零污染。循环荷载退化（疲劳 S-N）无输入数据源，不在列。
+    crack_hist: bool = False
 
     @model_validator(mode="after")
     def _check_couple_lateral(self) -> "Stage3D":
@@ -1630,6 +1635,17 @@ class Stage3D(BaseModel):
                     "3D 阶段的 bond=True 需要 bond_l>0 且 0<bond_s0<bond_su（均为有限数）")
         elif self.bond_l != 0.0 or self.bond_s0 != 0.0 or self.bond_su != 0.0:
             raise ValueError("3D 阶段给出 bond_l/bond_s0/bond_su 但未开启 bond=True")
+        # B-6e：CRACKHIST=1 只作用于粘结滑移链路，必须配合 bond=True；首阶段
+        # 没有历史可累计，显式拒绝（用 bond=True 即可，不要静默等价）。
+        if self.crack_hist:
+            if not self.bond:
+                raise ValueError(
+                    "3D 阶段的 crack_hist=True 需要同阶段 bond=True"
+                    "（累计开裂比只作用于粘结滑移链路）")
+            if self.id <= 1:
+                raise ValueError(
+                    "3D 阶段的 crack_hist=True 需要至少一个先行阶段提供累计"
+                    "开裂历史（首个阶段没有历史可累计，用 bond=True 即可）")
         return self
 
 
@@ -3121,6 +3137,8 @@ class ModelSpec3D(BaseModel):
                 parts.append(f"BONDL={fmt(s.bond_l)}")
                 parts.append(f"BONDS0={fmt(s.bond_s0)}")
                 parts.append(f"BONDSU={fmt(s.bond_su)}")
+                if s.crack_hist:
+                    parts.append("CRACKHIST=1")
             # 分级顶推 CE 覆盖：按 CE 编号排序输出，与 TENSION=/L0= 同理保证
             # 同一模型两次导出文本逐位一致（.dat 对拍的前提）。
             if s.ce_constants:
@@ -3766,6 +3784,17 @@ def validate_model_3d(model: ModelSpec3D) -> tuple[list[str], list[str]]:
                 errors.append(f"阶段 {s.id} 激活/去激活了不存在的单元 {eid}")
         _active_elems.update(s.activate)
         _active_elems.difference_update(s.deactivate)
+        # B-6e：crack_hist 只作用于粘结滑移链路且首阶段无历史可累计；
+        # 构造器已拦一道，这里补界面侧同义拦截（对象上改字段不会重跑 validator）。
+        if s.crack_hist:
+            if not s.bond:
+                errors.append(
+                    f"阶段 {s.id} 的 crack_hist=True 需要同阶段 bond=True"
+                    "（累计开裂比只作用于粘结滑移链路）")
+            if s.id <= 1:
+                errors.append(
+                    f"阶段 {s.id} 的 crack_hist=True 需要至少一个先行阶段提供"
+                    "累计开裂历史（首个阶段没有历史可累计，用 bond=True 即可）")
         for el in s.elem_loads:
             for eid in el.elems:
                 _e = elem_by_id_3d.get(eid)

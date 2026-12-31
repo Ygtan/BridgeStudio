@@ -76,6 +76,10 @@ def parse_bond_slip_section(lines: list[str] | None) -> list[dict[str, Any]]:
         for k in NUM_KEYS + LATERAL_KEYS:
             if k in kv:
                 row[k] = _f(kv[k])
+        # B-6e：CRACKHIST=1 的阶段行可选携带累计开裂比；缺失 = 本阶段未启用。
+        if "RHOHIST" in kv:
+            row["RHOHIST"] = _f(kv["RHOHIST"])
+            row["crack_hist"] = True
         for k in ("ITER", "CONV"):
             if k in kv:
                 try:
@@ -107,6 +111,7 @@ def audit_bond_slip_rows(
     by_stage: dict[int, int] = {}
     sec_of = {(int(r["stage"]), int(r["elem"])): r for r in (section_rows or [])}
     lateral_seen = 0
+    hist_seen: dict[Any, float] = {}
 
     def bad(r: dict[str, Any], reason: str) -> None:
         violations.append({"stage": r.get("stage"), "elem": r.get("elem"),
@@ -154,6 +159,18 @@ def audit_bond_slip_rows(
         if present and len(present) != len(LATERAL_KEYS):
             bad(r, "水平/扭转列必须完整给出（EIZP_EFF/GJP_EFF/EIZ/GJ）")
             continue
+        # B-6e：累计开裂比行必须有限且不小于本阶段即时 ρ；同单元跨阶段单调
+        # 不减（受拉开裂不可逆，包络只增不减）。
+        rho_hist = _f(r.get("RHOHIST"))
+        if r.get("crack_hist"):
+            if rho_hist is None or not (rho_hist >= rho):
+                bad(r, "RHOHIST 缺失或小于本阶段即时 RHOCR")
+                continue
+            prev = hist_seen.get(r.get("elem"))
+            if prev is not None and rho_hist < prev - 1e-12:
+                bad(r, "RHOHIST 相对本阶段序号出现回退（违反不可逆包络）")
+                continue
+            hist_seen[r.get("elem")] = rho_hist
         if present:
             lateral_seen += 1
             lv = {k: _f(r.get(k)) for k in LATERAL_KEYS}
@@ -208,9 +225,6 @@ def bond_slip_traces(
         unverified = list(bad_by_row.get(key, []))
         lateral = all(r.get(k) is not None for k in LATERAL_KEYS)
         keys = NUM_KEYS + (LATERAL_KEYS if lateral else ())
-        params = [{"name": k, "value": r.get(k), "source": SECTION} for k in keys]
-        params += [{"name": k, "value": r.get(k), "source": SECTION}
-                   for k in ("ITER", "CONV")]
         detail = (f"RHOCR={r.get('RHOCR')} SLIP={r.get('SLIP')} "
                   f"ETA={r.get('ETA')} SIGMAP={r.get('SIGMAP')} "
                   f"EAP={r.get('EAP')} EAP_EFF={r.get('EAP_EFF')} "
@@ -220,16 +234,32 @@ def bond_slip_traces(
             detail += (f" EIZP_EFF={r.get('EIZP_EFF')}"
                        f" GJP_EFF={r.get('GJP_EFF')}"
                        f" EIZ={r.get('EIZ')} GJ={r.get('GJ')}")
+        hist = _f(r.get("RHOHIST"))
+        if r.get("crack_hist"):
+            detail += f" RHOHIST={hist}"
         detail += " T=" + (",".join(r.get("tendons") or []) or "0")
         assumptions = [
             "按本阶段增量位移反算混凝土端截面应变；ρcr 由与 CR 梁同源的"
             " 8×4 Gauss 等效矩形纤维按 materialStress(CONCRETE, ft) 统计",
             "s = Lb·ρcr·(σp/Ep)，η 取双线性退化 "
             "1 / (su−s)/(su−s0) / 0（唯象平均滑移折减，非 3D 实体粘结单元）",
-            "以 η 折减钢束组合刚度并固定点迭代；不含累计裂缝历史、循环荷载退化、"
-            "钢筋/箍筋屈服、裂缝间张力 stiffening 场、惯性积耦合 ⟨ey·ez⟩、"
-            "钢束自身极惯性与 BEAM7 翘曲 Iw",
         ]
+        if r.get("crack_hist"):
+            assumptions.append(
+                "本阶段启用累计裂缝历史（CRACKHIST=1）：受拉开裂不可逆，"
+                f"有效开裂比取 ρ_hist=max(此前阶段包络, 本阶段即时 ρ)="
+                f"{r.get('RHOHIST')}（即时 ρ={r.get('RHOCR')}）参与滑移与 η")
+        assumptions.append(
+            "以 η 折减钢束组合刚度并固定点迭代；不含疲劳 S-N 循环荷载退化、"
+            "钢筋/箍筋屈服、裂缝间张力 stiffening 场、惯性积耦合 ⟨ey·ez⟩、"
+            "钢束自身极惯性与 BEAM7 翘曲 Iw")
+        params_keys = list(keys)
+        if r.get("crack_hist"):
+            params_keys.append("RHOHIST")
+        params = [{"name": k, "value": r.get(k), "source": SECTION}
+                  for k in params_keys]
+        params += [{"name": k, "value": r.get(k), "source": SECTION}
+                   for k in ("ITER", "CONV")]
         out.append(ControlTrace(
             check_name=f"PSC粘结滑移—开裂耦合 STAGE{r['stage']} E{r['elem']}",
             status="fail" if unverified else "pass",

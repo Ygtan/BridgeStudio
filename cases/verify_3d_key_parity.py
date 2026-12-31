@@ -184,6 +184,7 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("STAGE", "BONDL"): ("Stage3D", "bond_l"),
     ("STAGE", "BONDS0"): ("Stage3D", "bond_s0"),
     ("STAGE", "BONDSU"): ("Stage3D", "bond_su"),
+    ("STAGE", "CRACKHIST"): ("Stage3D", "crack_hist"),
     # ---- *STAGE_LOAD 的键 ----
     ("STAGE_LOAD", "NODE"): ("NodalLoad3D", "node"),
     ("STAGE_LOAD", "DOF"): ("NodalLoad3D", "dof"),
