@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -245,6 +246,20 @@ def main() -> int:
     check("conclusion 被篡改为完成时按传入值审计（不重算力学）",
           au2[0]["state"] == "bound_complete" and au2[0]["n_complete"] == 2,
           f"{au2[0]['state']} {au2[0]['n_complete']}/{au2[0]['n_traces']}")
+    # 阶段 4：同源互核被破坏 → 汇总判定条目 fail（数据自相矛盾是硬错误）
+    r_bad = SolveResult(kind="grillage3d",
+                        stage_bond_slip={"rows": [
+                            {"stage": 1, "elem": 1, "RHOCR": 0.3,
+                             "SLIP": 0.0008, "ETA": 1.0, "SIGMAP": 4.5e8,
+                             "EAP": 3.9e8, "EAP_EFF": 1.0e7,
+                             "EIYP_EFF": 6.24e7, "EA": 5.79e9,
+                             "EIY": 1.824e8, "ITER": 3, "CONV": 1}]})
+    chk_bad = [c for c in r_bad.checks(minimal_model())
+               if c.name == "PSC 粘结滑移—开裂耦合（BOND=1）"]
+    check("互核被破坏时 PSC 汇总判定条目 fail（EAP_EFF ≠ ETA·EAP）",
+          len(chk_bad) == 1 and not chk_bad[0].ok
+          and chk_bad[0].status == "fail"
+          and "1 行违规" in chk_bad[0].detail)
 
     # ------------------------------------- [4] 真内核端到端（可 SKIP）
     print("\n[4] 真内核端到端（STAGEEVOL 派生血缘 → 绑定 → 计算书）")
@@ -357,6 +372,76 @@ def main() -> int:
                 htxt = h.read_text(encoding="utf-8")
                 check("并发端到端 HTML 血缘列呈现并发族",
                       "并发汽车设计内力" in htxt
+                      and '<th class="l">血缘</th>' in htxt)
+
+    # ------------------------- [6] PSC 高级验算进工程校核（B-8 阶段 4）
+    print("\n[6] 真内核 PSC 主线三项进工程校核章并绑定证据族")
+    exe_adv = ROOT.parent / "FEM-Eigen" / "build" / "example_3d_grillage.exe"
+    if not exe_adv.is_file():
+        print("  SKIP PSC 高级验算端到端（缺 example_3d_grillage.exe）")
+    else:
+        import fem_eigen_3d  # noqa: E402
+        from bridgestudio.result.result_trace import (  # noqa: E402
+            derive_traces_from_result)
+
+        adv_lines = [
+            "# b8_advanced_probe",
+            "*NODE", "1 0 0 0", "3 8 0 0", "*FILL 1 3",
+            "*ET", "1 BEAM", "*MP", "1 E=3.0e10", "*R",
+            "1 A=0.18 IY=0.004 IZ=0.6 J=0.3 G=1.25e10 "
+            "MATKIND=CONCRETE MATFT=2.0e6",
+            "*TYPE,1", "*MAT,1", "*REAL,1", "*EN,1,1,2", "*EN,2,2,3",
+            "*BOUNDARY", "1 1-6", "*STAGE",
+            "1 ACTIVE=1,2 COUPLE=1 BOND=1 BONDL=0.8 BONDS0=0.0005 "
+            "BONDSU=0.004 PRESTRESS=1-2:P=900000:E=-0.4:AP=0.002:EP=1.95e11",
+            "2 COUPLE=1 BOND=1 BONDL=0.8 BONDS0=0.0005 BONDSU=0.004",
+            "*STAGE_LOAD", "2 NODE=3 DOF=3 VALUE=200000", "*END", "",
+        ]
+        with tempfile.TemporaryDirectory(prefix="bs_trb_adv_") as tda:
+            dpath = Path(tda) / "adv.dat"
+            dpath.write_text("\n".join(adv_lines), encoding="utf-8")
+            r = subprocess.run([str(exe_adv), str(dpath)], capture_output=True,
+                               text=True, timeout=120)
+            check("BOND=1 模型真跑成功", r.returncode == 0,
+                  (r.stderr or "")[-80:])
+            raw = fem_eigen_3d.parse_summary(dpath.with_name("adv_summary.txt"))
+            res_adv = SolveResult(
+                kind="grillage3d",
+                stage_bond_slip=raw.get("stage_bond_slip") or {},
+                stage_section_stiffness=raw.get("stage_section_stiffness") or {})
+            model_adv = minimal_model()
+            chk_adv = [c for c in res_adv.checks(model_adv)
+                       if c.name.startswith("PSC ")]
+            names = {c.name for c in chk_adv}
+            check("组合截面与粘结滑移判定条目进入工程校核章",
+                  "PSC 组合截面协同刚度（COUPLE=1）" in names
+                  and "PSC 粘结滑移—开裂耦合（BOND=1）" in names
+                  and "PSC 主次弯矩分离（SECONDARY=1）" not in names,
+                  str(sorted(names))[:120])
+            fams = {c.name: c.trace_family for c in chk_adv}
+            check("判定条目源头声明各自证据族",
+                  fams.get("PSC 组合截面协同刚度（COUPLE=1）")
+                  == ("PSC组合截面协同刚度",)
+                  and fams.get("PSC 粘结滑移—开裂耦合（BOND=1）")
+                  == ("PSC粘结滑移—开裂耦合",))
+            check("同源互核 0 违规时判定通过",
+                  all(c.ok and c.status == "pass" for c in chk_adv))
+            traces_adv = derive_traces_from_result(res_adv)
+            audit_adv = bind_check_traces(chk_adv,
+                                          [t.to_dict() for t in traces_adv])
+            states_adv = {a["state"] for a in audit_adv}
+            check("判定条目绑定证据族后如实呈现（完成或缺项）",
+                  states_adv <= {"bound_complete", "bound_incomplete"}
+                  and audit_adv, f"{sorted(states_adv)}")
+            bdl_adv = bundle(traces_adv)
+            rep_adv = report_3d.build_document(res_adv, model_adv,
+                                               control_traces=bdl_adv)
+            with tempfile.TemporaryDirectory(prefix="bs_trb_adv2_") as tdb:
+                h = report_3d.write_html(rep_adv, Path(tdb) / "adv.html")
+                htxt = h.read_text(encoding="utf-8")
+                check("计算书工程校核与血缘列同时呈现 PSC 主线条目",
+                      "PSC 粘结滑移—开裂耦合（BOND=1）" in htxt
+                      and "PSC组合截面协同刚度" in htxt
                       and '<th class="l">血缘</th>' in htxt)
 
     n_pass = sum(ok for _, ok, _ in CHECKS)

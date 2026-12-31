@@ -1137,12 +1137,87 @@ class SolveResult:
         out += self._checks_girder_live(model)
         out += self._checks_stage_cable(model)
         out += self._checks_stage_prestress(model)
+        out += self._checks_psc_stage_advanced()
         out += self._checks_modal()
         out += self._checks_dynamic()
         out += self._checks_buckling()
         out += self._checks_cable_length()
         out += self._checks_newton()
         out += self._checks_cable_opt()
+        return out
+
+    def _checks_psc_stage_advanced(self) -> list[Check]:
+        """B-6 内核主线三项高级验算进工程校核章（B-8 阶段 4）。
+
+        SECONDARY=1 / COUPLE=1 / BOND=1 的逐梁端明细只出现在血缘审计表
+        会让读者把「有明细」误读成「已判定」；这里给汇总级判定条目：
+        ok = 同源互核 0 违规（次内力 M_p2=M_r−M_1、平行轴恒等式、双线性
+        bond-slip 自洽 + 固定点收敛）。互核被破坏是硬错误（数据自相矛盾），
+        level="error"。无对应段时不产出（默认零污染），「没做」不冒充通过。
+        源头声明各自证据族，绑定后血缘列逐条呈现。
+        """
+        out: list[Check] = []
+
+        def _audit(mod: str, fn: str, rows: Any, **kw) -> Any:
+            try:
+                module = __import__(mod)
+                return getattr(module, fn)(rows, **kw)
+            except Exception:
+                return None
+
+        sec_rows = list((self.stage_section_stiffness or {}).get("rows") or [])
+        sec_aud = _audit("psc_section_stiffness_3d",
+                         "audit_section_stiffness_rows", sec_rows) \
+            if sec_rows else None
+        if sec_rows and sec_aud is not None:
+            nbad = len(sec_aud.get("violations") or [])
+            out.append(Check(
+                "PSC 组合截面协同刚度（COUPLE=1）",
+                sec_aud.get("status") == "ok",
+                f"{len(sec_rows)} 行逐单元 EA/EIy"
+                + (" / EIz / GJ（水平偏心）" if sec_aud.get("lateral_rows")
+                   else "")
+                + " 平行轴并入同源互核"
+                + (f"，{nbad} 行违规" if nbad else "，0 违规")
+                + "；混凝土项沿用 Eeff(t)，⟨e_z²⟩ 为竖向偏心沿单元精确积分"
+                "均值。互核被破坏即数据自相矛盾，不是设计合格判定。",
+                trace_family=("PSC组合截面协同刚度",), level="error"))
+
+        bsl_rows = list((self.stage_bond_slip or {}).get("rows") or [])
+        bsl_aud = _audit("psc_bond_slip_3d", "audit_bond_slip_rows", bsl_rows,
+                         section_rows=sec_rows or None,
+                         bond_params=getattr(self, "stage_bond_params", None)) \
+            if bsl_rows else None
+        if bsl_rows and bsl_aud is not None:
+            nbad = len(bsl_aud.get("violations") or [])
+            nconv = sum(1 for r in bsl_rows if r.get("CONV") == 1)
+            hist = [r for r in bsl_rows if r.get("RHOHIST") is not None]
+            out.append(Check(
+                "PSC 粘结滑移—开裂耦合（BOND=1）",
+                bsl_aud.get("status") == "ok" and nconv == len(bsl_rows),
+                f"{len(bsl_rows)} 行 8×4 Gauss 纤维开裂比 ρcr、双线性 "
+                "bond-slip 滑移 s 与传递效率 η 同源互核"
+                + (f"，{nbad} 行违规" if nbad else "，0 违规")
+                + f"；固定点收敛 {nconv}/{len(bsl_rows)}"
+                + (f"；{len(hist)} 行启用累计裂缝历史（RHOHIST，受拉开裂"
+                   "不可逆包络）" if hist else "")
+                + "。唯象平均滑移折减，不含疲劳 S-N 循环退化与钢筋屈服。",
+                trace_family=("PSC粘结滑移—开裂耦合",), level="error"))
+
+        sec2_rows = list((self.stage_prestress_secondary or {}).get("rows") or [])
+        sec2_aud = _audit("psc_secondary_3d", "audit_secondary_rows",
+                          sec2_rows) if sec2_rows else None
+        if sec2_rows and sec2_aud is not None:
+            nbad = len(sec2_aud.get("violations") or [])
+            out.append(Check(
+                "PSC 主次弯矩分离（SECONDARY=1）",
+                sec2_aud.get("status") == "ok",
+                f"{len(sec2_rows)} 行逐梁端 M_p2 = M_r − M_1、"
+                "M1 = Σ(−Pe·e_pn) 同源互核"
+                + (f"，{nbad} 行违规" if nbad else "，0 违规")
+                + "；Mr 由内核真跑「仅本阶段预应力等效荷载」工况回算，"
+                "不含外荷载与累计效应（JTG 3362-2018 §6.1.6 条文说明）。",
+                trace_family=("PSC主次弯矩分离",), level="error"))
         return out
 
     def _checks_cable_length(self) -> list[Check]:
