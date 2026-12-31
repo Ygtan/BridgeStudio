@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 TRACE_SCHEMA = "bridgestudio.control_trace"
+SOURCE_2D = "Solve2DResult.psc_closed_loop"
 TRACE_VERSION = 1
 
 CONCLUSION_COMPLETE = "校核完成"
@@ -173,6 +174,11 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
     if res is None:
         return []
     out: list[ControlTrace] = []
+    # B-8 阶段 5：2D 结果（Solve2DResult.psc_closed_loop）自动派生血缘；
+    # 3D 结果没有该字段（getattr 返回 None），链路逐位不变。
+    cl2d = getattr(res, "psc_closed_loop", None)
+    if isinstance(cl2d, Mapping) and (cl2d.get("stages") or cl2d.get("unverified")):
+        out.extend(psc_closed_loop_traces_2d(cl2d))
     pstate = getattr(res, "stage_prestress_state", None)
     if isinstance(pstate, Mapping):
         import psc_stage_timeline
@@ -647,6 +653,92 @@ def trace_audit_summary(audit: Iterable[Mapping[str, Any]]) -> str:
     return (f"血缘绑定（注册 {n_reg} 条规则）："
             + ("；".join(parts) if parts else "无条目") + "。"
             "「未注册血缘族」「注册族未产出」均如实标注，不冒充已绑定。")
+
+
+def psc_closed_loop_traces_2d(closed_loop: Mapping[str, Any] | None) -> list[ControlTrace]:
+    """B-8 阶段 5：2D PSC 闭环（psc_closed_loop）→ 统一控制血缘。
+
+    只消费已产出的闭环明细，不重算力学、不虚构截面参数：
+    - 逐梁端行（completion / service / tension）逐条 trace，定位到
+      stage / load_case / element / end / fiber（top/bot）；缺显式截面/牌号
+      参数的行如实 ``not_checked``（结论=未校核完成），不冒充通过；
+    - 闭环 ``unverified`` 清单（裂缝宽度 / 疲劳 / 协同次内力等 not_supported
+      条目）逐条 ``not_applicable``——结论「不适用」并保留原因，供审计表
+      如实呈现「未开展」而不是静默消失。
+    """
+    cl = closed_loop or {}
+    stages = cl.get("stages") or {}
+    out: list[ControlTrace] = []
+    code3362_7 = ("JTG 3362-2018", "§7.1.5（section_strength.check 同源）")
+    code_d60 = ("JTG D60-2015 + JTG 3362-2018",
+                "§4.1.5 + §7.1.5（基本组合并发应力）")
+
+    def _row_traces(key: str, check_name_prefix: str, load_case: str,
+                    codes: tuple[str, str], *,
+                    with_util: bool, stage: Any = None) -> None:
+        rows = ((stages.get(key) or {}).get("rows") or [])
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, Mapping):
+                continue
+            ok = r.get("status") == "ok"
+            unv: list[str] = []
+            if not ok:
+                unv.append("缺显式截面/牌号参数（未验算，不是通过）")
+            loc: dict[str, Any] = {
+                "stage": stage if stage is not None else key,
+                "load_case": load_case,
+                "element": r.get("elem"), "end": r.get("end"),
+                "fiber": "top/bot"}
+            util = r.get("util") if with_util else None
+            out.append(ControlTrace(
+                check_name=f"{check_name_prefix} E{r.get('elem')}/{r.get('end')}",
+                status="pass" if ok else "not_checked",
+                location=loc,
+                required_location=("stage", "load_case", "element", "end",
+                                   "fiber"),
+                code_version=codes[0], code_clause=codes[1],
+                parameter_sources=[
+                    {"name": "sigma_top", "value": r.get("sigma_top"),
+                     "source": f"{SOURCE_2D}#{key}"},
+                    {"name": "sigma_bot", "value": r.get("sigma_bot"),
+                     "source": f"{SOURCE_2D}#{key}"},
+                    {"name": "tau", "value": r.get("tau"),
+                     "source": f"{SOURCE_2D}#{key}"},
+                    {"name": "util", "value": util,
+                     "source": f"{SOURCE_2D}#{key}"},
+                ],
+                value=_finite(util) if with_util else None, unit="1",
+                detail=(f"status={r.get('status')} "
+                        f"σtop={r.get('sigma_top')} σbot={r.get('sigma_bot')}"
+                        + (f" util={util} control={r.get('control')}"
+                           if with_util else "")),
+                assumptions=["2D PSC 闭环逐梁端应力由 section_strength.check "
+                             "同源给出；2D 平面应力口径，不含 3D 横向效应"],
+                unverified=unv, source=SOURCE_2D,
+            ))
+
+    _row_traces("completion", "2D-PSC 成桥态混凝土应力", "恒载（2D）",
+                code3362_7, with_util=False)
+    _row_traces("service", "2D-PSC 运营组合应力", "运营基本组合（2D）",
+                code_d60, with_util=True)
+    _row_traces("tension", "2D-PSC 张拉阶段应力", "张拉阶段（2D）",
+                code3362_7, with_util=False)
+
+    for u in cl.get("unverified") or []:
+        if not isinstance(u, Mapping):
+            continue
+        out.append(ControlTrace(
+            check_name=str(u.get("name") or u.get("key") or "未开展条目"),
+            status="not_applicable",
+            location={"load_case": "2D PSC 闭环"},
+            required_location=(),
+            require_code=False,
+            detail=str(u.get("reason") or ""),
+            assumptions=["闭环明确标注 not_supported/not_verified 的条目"
+                         "在本血缘中如实保留，不以近似公式替代"],
+            source=SOURCE_2D,
+        ))
+    return out
 
 
 def trace_cell(item: Mapping[str, Any]) -> str:

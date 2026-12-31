@@ -625,6 +625,18 @@ def build_2d_document(res: Any, spec: Any,
     title = str(getattr(spec, "title", "")
                 or getattr(res, "title", "") or "二维桥梁")
     now = _dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    # B-8 阶段 5：审计包读取提前到 checks 块之前（其后血缘审计章复用）。
+    if control_traces is None:
+        _ct_path0 = (getattr(res, "meta", None) or {}).get(
+            "control_trace_bundle_path")
+        if _ct_path0 and Path(_ct_path0).is_file():
+            try:
+                control_traces = json.loads(
+                    Path(_ct_path0).read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                control_traces = None
+    _ct_parsed = R._control_trace_table(control_traces)
+    _ct_early = control_traces if _ct_parsed is not None else None
     tabs: dict[str, dict[str, Any]] = {}
     blocks: list[dict[str, Any]] = []
 
@@ -640,6 +652,16 @@ def build_2d_document(res: Any, spec: Any,
     chk = _live_disp_check(res, spec)
     if chk is None:
         blocks.append({"type": "note", "text": NO_CHECK_NOTE})
+    elif _ct_early is not None:
+        # B-8 阶段 5：2D 校核条目与血缘审计包逐条绑定（与 3D 报告同构）；
+        # 无审计包时与旧版完全一致（零污染）。
+        from bridgestudio.result.result_trace import (
+            bind_check_traces, trace_audit_summary)
+        _audit2d = bind_check_traces(
+            [chk], _ct_early.get("traces") or [])
+        blocks.append({"type": "checks", "items": [chk],
+                       "trace_audit": _audit2d})
+        blocks.append({"type": "note", "text": trace_audit_summary(_audit2d)})
     else:
         blocks.append({"type": "checks", "items": [chk]})
     blocks.append({"type": "bullets",
@@ -1034,14 +1056,7 @@ def build_2d_document(res: Any, spec: Any,
     blocks.append({"type": "note", "text": NO_CHECK_NOTE if chk is None
                    else "L/600 只用于车道活载竖向位移，过程量不构成规范判定。"})
 
-    if control_traces is None:
-        _ct_path = (getattr(res, "meta", None) or {}).get("control_trace_bundle_path")
-        if _ct_path and Path(_ct_path).is_file():
-            try:
-                control_traces = json.loads(Path(_ct_path).read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError):
-                control_traces = None
-    _ct_table = R._control_trace_table(control_traces)
+    _ct_table = _ct_parsed
     if _ct_table is not None:
         tabs["control_trace_table"] = _ct_table[0]
         blocks.append({"type": "h1", "text": "控制结果血缘审计"})

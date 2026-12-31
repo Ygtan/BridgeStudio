@@ -444,6 +444,75 @@ def main() -> int:
                       and "PSC组合截面协同刚度" in htxt
                       and '<th class="l">血缘</th>' in htxt)
 
+    # ------------------------- [7] 2D PSC 闭环血缘派生与计算书绑定
+    print("\n[7] 2D PSC 闭环血缘派生 + 2D 计算书血缘列（与 3D 同构）")
+    from solve_2d import Solve2DResult  # noqa: E402
+    from bridge_spec import BridgeSpec  # noqa: E402
+    import report_2d  # noqa: E402
+    from bridgestudio.result.result_trace import (  # noqa: E402
+        CONCLUSION_NOT_APPLICABLE, CONCLUSION_INCOMPLETE,
+        derive_traces_from_result as derive_any)
+
+    cl2d = {
+        "source": "Solve2DResult.psc_closed_loop", "status": "ok",
+        "stages": {
+            "completion": {"rows": [
+                {"elem": 2, "end": "i", "status": "ok",
+                 "sigma_top": -1.2e6, "sigma_bot": 0.8e6, "tau": 0.1e6,
+                 "util": None}]},
+            "service": {"rows": [
+                {"elem": 2, "end": "i", "status": "ok",
+                 "sigma_top": -2.0e6, "sigma_bot": 1.1e6, "tau": 0.2e6,
+                 "util": 0.62, "control": "sigma_bot"},
+                {"elem": 3, "end": "j", "status": "missing_section_params",
+                 "sigma_top": None, "sigma_bot": None, "tau": None,
+                 "util": None}]},
+            "tension": {"rows": []},
+        },
+        "unverified": [
+            {"key": "psc_fatigue", "name": "PSC 疲劳验算",
+             "status": "not_supported",
+             "reason": "无疲劳应力幅/循环次数通道。"}],
+    }
+    r2d = Solve2DResult()
+    r2d.psc_closed_loop = cl2d
+    r2d.live_disp = {5: (0.0, -0.012)}
+    ts2d = derive_any(r2d)
+    concls = {t.check_name: t.conclusion for t in ts2d}
+    check("2D 闭环逐梁端血缘自动派生（完成/未校核/不适用如实）",
+          concls.get("2D-PSC 成桥态混凝土应力 E2/i") == CONCLUSION_COMPLETE
+          and concls.get("2D-PSC 运营组合应力 E2/i") == CONCLUSION_COMPLETE
+          and concls.get("2D-PSC 运营组合应力 E3/j") == CONCLUSION_INCOMPLETE
+          and concls.get("PSC 疲劳验算") == CONCLUSION_NOT_APPLICABLE,
+          f"{len(ts2d)} 条")
+    bdl2d = bundle(ts2d)
+    from bridgestudio.spec.bridge_spec import BoundaryDef, NodeDef  # noqa: E402
+    spec2d = BridgeSpec(
+        nodes=[NodeDef(id=1, x=0.0), NodeDef(id=2, x=30.0)],
+        boundaries=[BoundaryDef(node=1, dofs="1-2"),
+                    BoundaryDef(node=2, dofs="2")])
+    rep2d = report_2d.build_2d_document(r2d, spec2d, control_traces=bdl2d)
+    blk2d = [b for b in rep2d.blocks if b["type"] == "checks"]
+    check("2D 校核条目携带绑定审计（活载挠度无族 → 如实未注册）",
+          len(blk2d) == 1 and "trace_audit" in blk2d[0]
+          and blk2d[0]["trace_audit"][0]["state"] == "no_family")
+    notes2d = [b["text"] for b in rep2d.blocks if b["type"] == "note"]
+    check("2D 绑定汇总 note 出现",
+          any("血缘绑定" in t for t in notes2d))
+    with tempfile.TemporaryDirectory(prefix="bs_trb_2d_") as td3:
+        h2d = report_3d.write_html(rep2d, Path(td3) / "d2.html")
+        h2d_txt = h2d.read_text(encoding="utf-8")
+        check("2D 计算书血缘列与血缘审计章同现",
+              '<th class="l">血缘</th>' in h2d_txt
+              and "控制结果血缘审计（B-8）" in h2d_txt
+              and "2D-PSC 运营组合应力" in h2d_txt)
+        r_none = Solve2DResult()
+        r_none.live_disp = {5: (0.0, -0.012)}
+        rep_none = report_2d.build_2d_document(r_none, spec2d)
+        blk_none = [b for b in rep_none.blocks if b["type"] == "checks"]
+        check("2D 无审计包时零污染（无血缘列）",
+              blk_none and all("trace_audit" not in b for b in blk_none))
+
     n_pass = sum(ok for _, ok, _ in CHECKS)
     print("\n" + "=" * 78)
     print(f"汇总: {n_pass}/{len(CHECKS)} PASS")
