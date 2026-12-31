@@ -1601,6 +1601,13 @@ class Stage3D(BaseModel):
     # B-6b 内核主线 opt-in（*STAGE COUPLE=1）：把本阶段活跃的 AP/Ep 束按
     # 平行轴定理并入混凝土组合截面刚度 EA / EIy。默认 False 零污染。
     couple: bool = False
+    # B-6d 内核主线 opt-in（*STAGE BOND=1）：在 COUPLE=1 基础上耦合混凝土
+    # 纤维受拉开裂本构与双线性粘结滑移退化。bond_l 特征传递长度 m；
+    # bond_s0 / bond_su 峰值与完全退粘滑移 m。默认 False/0 零污染。
+    bond: bool = False
+    bond_l: float = 0.0
+    bond_s0: float = 0.0
+    bond_su: float = 0.0
 
     @model_validator(mode="after")
     def _check_couple_lateral(self) -> "Stage3D":
@@ -1612,6 +1619,17 @@ class Stage3D(BaseModel):
                     raise ValueError(
                         "3D 阶段束的水平偏心 ey/ey_profile 需要同阶段 "
                         "couple=True 且给出 Ap>0 与 Ep>0")
+        # B-6d：BOND=1 必须配合 COUPLE=1，且三项滑移参数显式给出并满足物理序。
+        if self.bond:
+            if not self.couple:
+                raise ValueError("3D 阶段的 bond=True 需要同阶段 couple=True")
+            if not (self.bond_l > 0.0 and math.isfinite(self.bond_l)
+                    and 0.0 < self.bond_s0 < self.bond_su
+                    and math.isfinite(self.bond_s0) and math.isfinite(self.bond_su)):
+                raise ValueError(
+                    "3D 阶段的 bond=True 需要 bond_l>0 且 0<bond_s0<bond_su（均为有限数）")
+        elif self.bond_l != 0.0 or self.bond_s0 != 0.0 or self.bond_su != 0.0:
+            raise ValueError("3D 阶段给出 bond_l/bond_s0/bond_su 但未开启 bond=True")
         return self
 
 
@@ -3086,6 +3104,11 @@ class ModelSpec3D(BaseModel):
                 parts.append("SECONDARY=1")
             if s.couple:
                 parts.append("COUPLE=1")
+            if s.bond:
+                parts.append("BOND=1")
+                parts.append(f"BONDL={fmt(s.bond_l)}")
+                parts.append(f"BONDS0={fmt(s.bond_s0)}")
+                parts.append(f"BONDSU={fmt(s.bond_su)}")
             # 分级顶推 CE 覆盖：按 CE 编号排序输出，与 TENSION=/L0= 同理保证
             # 同一模型两次导出文本逐位一致（.dat 对拍的前提）。
             if s.ce_constants:

@@ -164,6 +164,8 @@ def parse_summary(path: Path) -> dict:
         "stage prestress secondary",
         # B-6b 内核主线 opt-in（*STAGE COUPLE=1）：组合截面协同刚度段。
         "stage section stiffness",
+        # B-6d 内核主线 opt-in（*STAGE BOND=1）：粘结滑移—开裂耦合段。
+        "stage bond slip",
         "modal",
         "buckling",
         # 协作体系专属段（cable_solver SYSTEM=COOP 才写）。段头必须登记，
@@ -186,6 +188,7 @@ def parse_summary(path: Path) -> dict:
     stage_prestress_state_lines: list[str] | None = None
     stage_prestress_secondary_lines: list[str] | None = None
     stage_section_stiffness_lines: list[str] | None = None
+    stage_bond_slip_lines: list[str] | None = None
 
     def _beam_row(rest: str) -> dict[str, float]:
         vals: dict[str, float] = {}
@@ -213,6 +216,8 @@ def parse_summary(path: Path) -> dict:
                 stage_prestress_secondary_lines = []
             elif hit == "stage section stiffness":
                 stage_section_stiffness_lines = []
+            elif hit == "stage bond slip":
+                stage_bond_slip_lines = []
             continue
         if section == "solver info":
             if line.startswith("fallback_reason="):
@@ -293,6 +298,10 @@ def parse_summary(path: Path) -> dict:
             # COUPLE=1 组合截面协同刚度明细；具体字段与互核由
             # psc_section_stiffness_3d.parse_section_stiffness_section 统一处理。
             stage_section_stiffness_lines.append(line)
+        elif section == "stage bond slip" and stage_bond_slip_lines is not None:
+            # BOND=1 粘结滑移—开裂耦合明细；具体字段与互核由
+            # psc_bond_slip_3d.parse_bond_slip_section 统一处理。
+            stage_bond_slip_lines.append(line)
         elif section == "modal" and modal_lines is not None:
             # 模态段的行格式由 modal_3d.py 统一解析（与 cable_solver 共用），
             # 这里只负责收行——两个求解器不各写一套正则。
@@ -327,6 +336,15 @@ def parse_summary(path: Path) -> dict:
             "rows": parse_section_stiffness_section(stage_section_stiffness_lines),
             "source": "stage section stiffness",
         }
+    if stage_bond_slip_lines is None:
+        stage_bond_slip = {}
+    else:
+        from psc_bond_slip_3d import parse_bond_slip_section
+        stage_bond_slip = {
+            "status": "ok",
+            "rows": parse_bond_slip_section(stage_bond_slip_lines),
+            "source": "stage bond slip",
+        }
     return {"disp": disp, "beam": beam, "live": live,
             "final_beam": final_beam, "final_disp": final_disp,
             "live_beam": live_beam, "lane_impact": lane_impact,
@@ -337,6 +355,7 @@ def parse_summary(path: Path) -> dict:
             "stage_prestress_state": stage_prestress_state,
             "stage_prestress_secondary": stage_prestress_secondary,
             "stage_section_stiffness": stage_section_stiffness,
+            "stage_bond_slip": stage_bond_slip,
             "modal": modal, "buckling": buckling}
 
 

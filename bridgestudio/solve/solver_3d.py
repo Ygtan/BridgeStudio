@@ -129,6 +129,7 @@ def _adapt_grillage(model: Any, raw: dict, res: SolveResult) -> None:
     res.stage_prestress_state = dict(raw.get("stage_prestress_state") or {})
     res.stage_prestress_secondary = dict(raw.get("stage_prestress_secondary") or {})
     res.stage_section_stiffness = dict(raw.get("stage_section_stiffness") or {})
+    res.stage_bond_slip = dict(raw.get("stage_bond_slip") or {})
     impact = raw.get("lane_impact") or {}
     if impact.get("f1_vertical"):
         res.meta = {

@@ -378,6 +378,8 @@ class SolveResult:
     stage_prestress_secondary: dict[str, Any] = field(default_factory=dict)
     # COUPLE=1（opt-in）：本阶段组合截面协同刚度明细。默认空。
     stage_section_stiffness: dict[str, Any] = field(default_factory=dict)
+    # BOND=1（opt-in）：本阶段粘结滑移—开裂耦合明细。默认空。
+    stage_bond_slip: dict[str, Any] = field(default_factory=dict)
     # σl2(x) 沿程分布（opt-in 设计辅助）：solver_3d 显式请求时由
     # prestress_loss_profile_3d.parse_stage_profile 从同批中间量展开；
     # 不接 σpe/Pe，默认 profile_not_requested 时报告/界面完全无痕。
