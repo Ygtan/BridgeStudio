@@ -6,7 +6,9 @@
   - ``fem_eigen_c_solve_3d`` 进程内求解 3D 线性阶段，写出兼容
     ``<stem>_summary.txt`` 核心段的摘要；
   - ``fem_eigen_c_solve_3d_nonlinear`` 进程内求解 3D 几何非线性施工阶段，
-    写出与 ``example_3d_stage_nl.exe`` 逐字节一致的 ``.nlstage.txt``。
+    写出与 ``example_3d_stage_nl.exe`` 逐字节一致的 ``.nlstage.txt``；
+  - ``fem_eigen_c_solve_2d``（v1.2 增补）进程内求解 2D 线性模型，写出与
+    ``example_mixed.exe`` 逐字节一致的 ``.result``（SimplicialLDLT）。
 
 两者均返回结构化诊断 JSON，错误码与 ``include/fem/fem_eigen_c.h`` 逐项对应；
 C++ 异常不会越过 ABI 边界，一律转为 ``FEM_EIGEN_C_ERR_EXCEPTION (-1)`` 与 last_error。
@@ -21,13 +23,14 @@ from pathlib import Path
 from typing import Any
 
 ABI_VERSION = 1
-VERSION_STRING = "1.1.0"
+VERSION_STRING = "1.2.0"
 REQUIRED_SYMBOLS = (
     "fem_eigen_c_abi_version",
     "fem_eigen_c_version_string",
     "fem_eigen_c_last_error",
     "fem_eigen_c_solve_3d",
     "fem_eigen_c_solve_3d_nonlinear",
+    "fem_eigen_c_solve_2d",
     "fem_eigen_c_free_string",
 )
 RETURN_CODES = {
@@ -98,6 +101,9 @@ class FemEigenCAbi:
         lib.fem_eigen_c_solve_3d.argtypes = [
             ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         lib.fem_eigen_c_solve_3d.restype = ctypes.c_int
+        lib.fem_eigen_c_solve_2d.argtypes = [
+            ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
+        lib.fem_eigen_c_solve_2d.restype = ctypes.c_int
         lib.fem_eigen_c_solve_3d_nonlinear.argtypes = [
             ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         lib.fem_eigen_c_solve_3d_nonlinear.restype = ctypes.c_int
@@ -148,10 +154,54 @@ class FemEigenCAbi:
             "returncode": rc,
             "dll": str(self.path),
             "abi_version": self.abi_version,
-            "version": self.version_string,
+            "version": self.version_string(),
             "diagnostics": diag,
             "summary_path": str(summary),
             "summary_text": summary.read_text(encoding="utf-8", errors="replace"),
+        }
+
+    def solve_2d(self, dat_path: str | Path,
+                 result_path: str | Path | None = None) -> dict[str, Any]:
+        """进程内 2D 线性求解（v1.2 增补，与 example_mixed.exe 逐字节一致）。
+
+        ``result_path`` 为 None 时写 ``<dat_path>.result``。默认
+        SimplicialLDLT，非线性 Newton 链路不在本导出范围（与 exe 主口径
+        相同的线性解）。
+        """
+        dat = Path(dat_path).expanduser().resolve()
+        if not dat.is_file():
+            msg = f"输入 .dat 不存在：{dat}"
+            raise CAbiError(msg, code=1, native_error=msg)
+        out = (Path(result_path).expanduser().resolve() if result_path is not None
+               else Path(str(dat) + ".result"))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.unlink(missing_ok=True)       # 防读到上一次残留
+        raw_out = ctypes.c_void_p()
+        rc = int(self._lib.fem_eigen_c_solve_2d(
+            os.fsencode(str(dat)), os.fsencode(str(out)), ctypes.byref(raw_out)))
+        diag: dict[str, Any] = {}
+        if raw_out.value:
+            try:
+                diag = json.loads(ctypes.string_at(raw_out.value).decode("utf-8"))
+            except (UnicodeError, json.JSONDecodeError) as exc:
+                raise CAbiError(f"2D 诊断 JSON 解析失败：{exc}", code=rc) from exc
+            finally:
+                self._lib.fem_eigen_c_free_string(raw_out)
+        if rc != 0:
+            raise CAbiError(
+                f"C ABI 2D 求解失败（{RETURN_CODES.get(rc, str(rc))}）："
+                f"{self.last_error() or '无错误详情'}",
+                code=rc, native_error=self.last_error(), diagnostics=diag)
+        if not out.is_file():
+            raise CAbiError(f"C ABI 未写出 .result：{out}", code=4)
+        return {
+            "returncode": rc,
+            "dll": str(self.path),
+            "abi_version": self.abi_version,
+            "version": self.version_string(),
+            "diagnostics": diag,
+            "result_path": str(out),
+            "result_text": out.read_text(encoding="utf-8", errors="replace"),
         }
 
     def solve_3d_nonlinear(
@@ -195,7 +245,7 @@ class FemEigenCAbi:
             "returncode": rc,
             "dll": str(self.path),
             "abi_version": self.abi_version,
-            "version": self.version_string,
+            "version": self.version_string(),
             "diagnostics": diag,
             "result_path": str(out),
             "result_text": out.read_text(encoding="utf-8", errors="replace"),
@@ -214,6 +264,11 @@ def cabi_available(dll_path: str | Path | None = None) -> bool:
 def solve_3d(dat_path: str | Path, summary_path: str | Path, *,
              dll_path: str | Path | None = None) -> dict[str, Any]:
     return FemEigenCAbi(dll_path).solve_3d(dat_path, summary_path)
+
+
+def solve_2d(dat_path: str | Path, result_path: str | Path | None = None, *,
+             dll_path: str | Path | None = None) -> dict[str, Any]:
+    return FemEigenCAbi(dll_path).solve_2d(dat_path, result_path)
 
 
 def solve_3d_nonlinear(dat_path: str | Path,

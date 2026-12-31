@@ -110,7 +110,8 @@ def static_guards() -> None:
               fem_root / "examples/example_3d_stage_nl.cpp").read_text(encoding="utf-8"))
     h = header.read_text(encoding="utf-8") if header.is_file() else ""
     all_symbols = ("abi_version", "version_string", "last_error",
-                   "solve_3d", "solve_3d_nonlinear", "free_string")
+                   "solve_3d", "solve_3d_nonlinear", "solve_2d",
+                   "free_string")
     check("ABI 版本与全部导出符号在头中声明",
           f"#define FEM_EIGEN_C_ABI_VERSION {CABI.ABI_VERSION}" in h
           and f'#define FEM_EIGEN_C_VERSION_STRING "{CABI.VERSION_STRING}"' in h
@@ -271,6 +272,48 @@ def live_guards() -> None:
         except CABI.CAbiError as exc:
             check("非线性缺失输入返回稳定错误码与原生错误",
                   exc.code == 1 and bool(exc.native_error))
+
+        # ---- v1.2：solve_2d 与 example_mixed.exe 逐字节对拍 ----
+        mixed_exe = ROOT.parent / "FEM-Eigen" / "build" / "example_mixed.exe"
+        if not mixed_exe.is_file():
+            mixed_exe = None
+        if mixed_exe is None:
+            print("  SKIP  未检出 example_mixed.exe，跳过 2D 逐字节对拍")
+        else:
+            dat2d = td / "cabi2d.dat"
+            dat2d.write_text(
+                "# cabi 2d probe\n"
+                "*NODE\n1 0.0 0.0\n2 4.0 0.0\n3 4.0 3.0\n"
+                "*ET\n1 BEAM\n2 TRUSS\n"
+                "*MP\n1 E=2.06e11\n2 E=2.06e11\n"
+                "*R\n1 A=0.01 I=2e-5 WT=2e-5 WB=2e-5\n2 A=0.005\n"
+                "*TYPE,1\n*MAT,1\n*REAL,1\n*TYPE,2\n*MAT,2\n*REAL,2\n"
+                "*EN,1,1,2,1\n*EN,2,2,3,2\n*EN,3,1,3,2\n"
+                "*LOAD\n3 3 -100000.0\n"
+                "*BOUNDARY\n1 1-3 0.0\n*END\n", encoding="utf-8")
+            exe_res = td / "cabi2d.result"    # <stem>.result，与 exe 命名规则一致
+            r_exe = subprocess.run([str(mixed_exe), str(dat2d)], cwd=td,
+                                   capture_output=True, text=True, timeout=120)
+            check("exe 主链路产出 2D .result",
+                  r_exe.returncode == 0 and exe_res.is_file(),
+                  f"rc={r_exe.returncode}")
+            r2 = client.solve_2d(dat2d, td / "cabi.result")
+            d2 = r2["diagnostics"]
+            check("solve_2d 诊断 JSON 结构化（kind/solver/dofs）",
+                  r2["returncode"] == 0 and d2.get("kind") == "2d_linear"
+                  and d2.get("solver") == "SimplicialLDLT"
+                  and d2.get("dofs") == 9
+                  and d2.get("version") == CABI.VERSION_STRING,
+                  str({k: d2.get(k) for k in ("kind", "dofs", "version")}))
+            check("2D .result 与 exe 逐字节一致",
+                  exe_res.read_bytes() == (td / "cabi.result").read_bytes(),
+                  f"{exe_res.stat().st_size}B")
+            try:
+                client.solve_2d(td / "missing2d.dat")
+                check("2D 缺失输入抛出异常", False)
+            except CABI.CAbiError as exc:
+                check("2D 缺失输入返回稳定错误码与原生错误",
+                      exc.code == 1 and bool(exc.native_error))
 
 
 def main() -> int:
