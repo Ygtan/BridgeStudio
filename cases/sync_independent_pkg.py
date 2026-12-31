@@ -90,6 +90,7 @@ PUBLISH_EXTRA = (
     "psc_section_stiffness_3d.py",
     "psc_bond_slip_3d.py",
     "surface_concurrent_combo_3d.py",
+    "cable_concurrent_combo_3d.py",
     "cable_l0_anchor.py",
     "cable_l0_attribution.py",
     "cable_self_weight.py",

@@ -300,6 +300,8 @@ def _adapt_cable(model: Any, raw: dict, res: SolveResult) -> None:
             "VzMin": float(g["VzMin"]), "VzMax": float(g["VzMax"]),
         }
         for g in (raw.get("girder_live") or [])}
+    # B-7b opt-in：[GIRDER_LIVE_STATE] 成桥态切线刚度活载并发状态影响线。
+    res.cable_live_state = dict(raw.get("cable_live_state") or {})
     # 成桥态是"一个确定状态"，但对外仍按包络给：一个状态的包络就是 (v, v)。
     res.disp = {(int(n), int(d)): (float(v), float(v))
                 for (n, d), v in (raw.get("u") or {}).items()}
@@ -1380,11 +1382,27 @@ def solve(
     if concurrent_3d:
         import concurrent_3d as _c3d
 
-        payload = _c3d.solve_concurrent_3d(model, out)
-        res.concurrent_3d = payload
-        res.meta["concurrent_3d_status"] = payload["status"]
-        res.meta.setdefault("notes", []).append(
-            "3D 并发设计状态：" + payload["status"] + "；" + payload["note"])
+        if getattr(model, "cable_bridge", None) is not None \
+                and str(res.cable_live_state.get("status") or "") == "ok":
+            import cable_concurrent_combo_3d as _cc3d
+            from concurrent_3d import _rules_for_q
+
+            basic, sls = _rules_for_q()
+            payload = _cc3d.evaluate(
+                res.cable_live_state, model,
+                girder_ends=res.girder_ends, girder_live=res.girder_live,
+                rules=[*basic, *sls])
+            res.cable_concurrent_combo = payload
+            res.meta["cable_concurrent_combo_status"] = payload["status"]
+            detail = payload.get("note") or payload.get("reason") or ""
+            res.meta.setdefault("notes", []).append(
+                "索承体系并发设计状态：" + payload["status"] + "；" + detail)
+        else:
+            payload = _c3d.solve_concurrent_3d(model, out)
+            res.concurrent_3d = payload
+            res.meta["concurrent_3d_status"] = payload["status"]
+            res.meta.setdefault("notes", []).append(
+                "3D 并发设计状态：" + payload["status"] + "；" + payload["note"])
     if diagram_tables:
         res.diagram = {"status": "ok", "source": dg_tables.SOURCE}
     if not res.stats.get("nodes"):

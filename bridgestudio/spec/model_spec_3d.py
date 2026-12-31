@@ -1752,6 +1752,11 @@ class CableBridge3D(BaseModel):
     verbose: bool = False
     cables: list[CableSpec3D] = Field(default_factory=list)
 
+    # B-7b opt-in（*CABLE_BRIDGE LIVE_STATE=1）：成桥态一致切线刚度上
+    # 输出逐车道 × 逐主梁端的 N/My/Vz 活载影响线数组，供同位置并发状态组合。
+    # 默认 false：不写该关键字，既有 .dat 与 *_cable.txt 逐位不变。
+    live_state: bool = False
+
     # ---- 悬索桥（*SUSP_BRIDGE / *MAINCABLE / *HANGER）----
     system: Literal["", "EARTH", "SELF"] = ""   # 地锚式 / 自锚式；空 = 斜拉桥
     # 协作体系（斜拉-悬索组合）opt-in：*CABLE_BRIDGE SYSTEM=COOP。
@@ -2464,6 +2469,13 @@ class ModelSpec3D(BaseModel):
         内核 `readCfg` 对未知键只 fprintf 警告，对已知键的直接抛错才是最危险的
         ——因为它说明"写进去了但内核不认"，用户看不到任何提示。
         """
+        # ---- B-7b 索承全并发活载状态（LIVE_STATE=1）----
+        if cb.live_state and not getattr(self, "lanes", None):
+            raise ValueError(
+                "cable_bridge.live_state=True（LIVE_STATE=1）需要模型至少定义"
+                "一条 *LANE_3D 车道；否则内核不会输出 [GIRDER_LIVE_STATE]，"
+                "该开关会被静默忽略。")
+
         # ---- 索长迭代 / 灵敏度 ----
         if cb.max_len_iter < 0:
             raise ValueError("max_len_iter（MAXLENITER）不能为负；0 表示不写")
@@ -3338,6 +3350,8 @@ class ModelSpec3D(BaseModel):
                 L.append("COOP_FIND=1")
                 if cb.coop_find_max > 0:
                     L.append(f"COOP_FIND_MAX={cb.coop_find_max}")
+            if cb.live_state:
+                L.append("LIVE_STATE=1")
             if cb.stability:
                 L.append("STABILITY=1")
                 if cb.stab_basis:

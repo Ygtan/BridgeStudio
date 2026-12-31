@@ -97,8 +97,29 @@ def solve_concurrent_3d(
     *,
     timeout: float = 120.0,
     max_states: int = MAX_STATES,
+    cable_live_state: Mapping[str, Any] | None = None,
+    girder_ends: Mapping[tuple[int, int], Mapping[str, float]] | None = None,
+    girder_live: Mapping[tuple[int, int], Mapping[str, float]] | None = None,
 ) -> dict[str, Any]:
     """在默认 3D 求解结果上追加完整状态并发设计值（不写回 model / .dat）。"""
+    if getattr(model, "cable_bridge", None) is not None \
+            and cable_live_state is None:
+        return {"status": "not_supported", "source": SOURCE,
+                "basis": "concurrent_state", "sections": {},
+                "note": ("索承体系需开启 *CABLE_BRIDGE LIVE_STATE=1 并传入 "
+                         "cable_live_state 才能走 B-7b 并发组合，"
+                         "未验项如实披露。")}
+
+    if getattr(model, "cable_bridge", None) is not None \
+            and cable_live_state is not None:
+        from cable_concurrent_combo_3d import evaluate as _eval_cable
+
+        basic, sls = _rules_for_q()
+        return _eval_cable(
+            cable_live_state, model, girder_ends=girder_ends,
+            girder_live=girder_live, rules=[*basic, *sls],
+            max_states=max_states)
+
     from action_combinations_3d import (
         LiveLoadAction3D, solve_action_combinations_3d)
 
@@ -110,8 +131,9 @@ def solve_concurrent_3d(
     if not _is_grillage_3d(model):
         return {"status": "not_supported", "source": SOURCE,
                 "basis": "concurrent_state", "sections": {},
-                "note": "非梁格（索承/组合体系）默认路径未接入完整状态并发组合，"
-                        "仍按成桥态与既有口径验算，未验项如实披露。"}
+                "note":                 "非梁格（索承/组合体系）默认路径未接入完整状态并发组合；"
+                "开启 *CABLE_BRIDGE LIVE_STATE=1 并传入 cable_live_state 时可走 "
+                "B-7b 索承并发路径。未验项如实披露。"}
     basic, sls = _rules_for_q()
     out = Path(out_dir) / "concurrent_3d"
     out.mkdir(parents=True, exist_ok=True)

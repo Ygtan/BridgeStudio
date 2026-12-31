@@ -129,6 +129,7 @@ def parse_cable_result(path: str | Path) -> dict:
     length_lines: list[str] = []
     newton_lines: list[str] = []
     opt_lines: list[str] = []
+    live_state_lines: list[str] = []
     has_modal_section = False
     has_buckling_section = False
     has_length_section = False
@@ -158,6 +159,9 @@ def parse_cable_result(path: str | Path) -> dict:
                 # [OPT] 的 I/T 行若不单独收，会落到前一个段被静默丢弃
                 # （甚至被 [LENGTH] 的解析器误读成逐轮数据）。
                 has_opt_section = True
+            elif sec == "GIRDER_LIVE_STATE":
+                # B-7b：成桥态切线刚度活载并发状态影响线。
+                has_live_state_section = True
             continue
         if sec in ("", "CABLE_SOLVER"):
             if line.startswith("cable_solver"):
@@ -264,6 +268,14 @@ def parse_cable_result(path: str | Path) -> dict:
             newton_lines.append(line)
         elif sec == "OPT":
             opt_lines.append(line)
+        elif sec == "GIRDER_LIVE_STATE":
+            live_state_lines.append(line)
+
+    import cable_concurrent_combo_3d
+    cable_live_state = (
+        cable_concurrent_combo_3d.parse_live_state_section(live_state_lines)
+        if has_live_state_section else
+        cable_concurrent_combo_3d.parse_live_state_section([]))
 
     modal = parse_modal_section(modal_lines)
     if not has_modal_section:
@@ -285,7 +297,8 @@ def parse_cable_result(path: str | Path) -> dict:
             "cable_opt": cable_opt,
             "erected": erected, "u": u, "main_cable": main_cable,
             "hangers": hangers, "girder": girder, "girder_ends": girder_ends,
-            "girder_live": girder_live, "reaction": reaction,
+            "girder_live": girder_live, "cable_live_state": cable_live_state,
+            "reaction": reaction,
             "cable_shape": shape, "erection": erection,
             "erection_shape": erection_shape,
             "erection_chain": erection_chain,

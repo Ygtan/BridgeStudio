@@ -503,6 +503,9 @@ jobs:
       - name: B-7a 多车道面道同位置并发状态与统一组合守卫（闭式锚点 + 真内核端到端）
         run: python cases/verify_surface_concurrent_combo_3d.py
 
+      - name: B-7b 索承体系全并发状态与统一组合守卫（LIVE_STATE=1 + 闭式锚点 + B-8 血缘 + 真内核）
+        run: python cases/verify_cable_concurrent_combo_3d.py
+
       - name: B-5 C ABI v1.1 稳定共享库守卫（线性/非线性静态契约 + ctypes 实机/exe 逐字节对拍）
         run: python cases/verify_c_abi.py
 

@@ -177,6 +177,13 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("STAGE", "PRESTRESS"): ("Stage3D", "prestress"),
     ("STAGE", "PRESTRESS_OFF"): ("Stage3D", "prestress_release"),
     ("STAGE", "PRESTRESS_ON"): ("Stage3D", "prestress_reactivate"),
+    # ---- *STAGE B-6/b/d 组合截面、主次弯矩与粘结滑移键 ----
+    ("STAGE", "SECONDARY"): ("Stage3D", "secondary"),
+    ("STAGE", "COUPLE"): ("Stage3D", "couple"),
+    ("STAGE", "BOND"): ("Stage3D", "bond"),
+    ("STAGE", "BONDL"): ("Stage3D", "bond_l"),
+    ("STAGE", "BONDS0"): ("Stage3D", "bond_s0"),
+    ("STAGE", "BONDSU"): ("Stage3D", "bond_su"),
     # ---- *STAGE_LOAD 的键 ----
     ("STAGE_LOAD", "NODE"): ("NodalLoad3D", "node"),
     ("STAGE_LOAD", "DOF"): ("NodalLoad3D", "dof"),
@@ -228,7 +235,7 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("LANE_SURFACE_3D", "LANE_COUNT"): ("LaneSurface3D", "lane_count"),
     ("LANE_SURFACE_3D", "IMPACT"): ("LaneSurface3D", "impact"),
     ("LANE_SURFACE_3D", "CODE"): ("LaneSurface3D", "code"),
-    # ---- *CABLE_BRIDGE（39 键）----
+    # ---- *CABLE_BRIDGE（40 键，含 B-7b LIVE_STATE）----
     ("CABLE_BRIDGE", "MODE"): (CB, "mode"),
     ("CABLE_BRIDGE", "NLSTEPS"): (CB, "nl_steps"),
     ("CABLE_BRIDGE", "NEWTON"): (CB, "newton"),
@@ -268,6 +275,7 @@ MAP3D: dict[tuple[str, str], tuple[str, str]] = {
     ("CABLE_BRIDGE", "STRAIN"): (CB, "strain"),
     ("CABLE_BRIDGE", "STABASIS"): (CB, "stab_basis"),
     ("CABLE_BRIDGE", "STAGEID"): (CB, "stab_stage_id"),
+    ("CABLE_BRIDGE", "LIVE_STATE"): (CB, "live_state"),
     # ---- *SUSP_BRIDGE(_PLANE_n) ----
     ("SUSP_BRIDGE*", "SYSTEM"): (CB, "system"),
     ("SUSP_BRIDGE*", "SAG"): (CB, "sag"),
@@ -338,7 +346,7 @@ def main() -> int:
         if name in ("CABLE_BRIDGE", "SUSP_BRIDGE*", "ERECTION"):
             print(f"     readCfg     *{name:<20} {len(cfg[name])} 键")
     check(f"C0 扫到 3D 读入器 {len(rdr)} 个段", len(rdr) >= 15, f"{sorted(rdr)}")
-    check("C0 *CABLE_BRIDGE 39 键", len(cfg.get("CABLE_BRIDGE", ())) == 39,
+    check("C0 *CABLE_BRIDGE 40 键", len(cfg.get("CABLE_BRIDGE", ())) == 40,
           str(len(cfg.get("CABLE_BRIDGE", ()))))
     check("C0 *R 27 键", len(rdr.get("R", ())) == 27, str(len(rdr.get("R", ()))))
     check("C0 *PRESTRESS_LOSS 35 键",
@@ -409,7 +417,8 @@ def main() -> int:
                 "OPTBALANCE", "TMAX", "SYSGUARD", "SYSDECKMIN", "SYSDECKMAX",
                 "SYSADJMAX", "COOP_FIND", "STABILITY", "STABASIS", "PATHMETHOD",
                 "CTRLNODE", "CTRLDOF", "CTRLTARGET", "DS0", "DSMIN", "DSMAX",
-                "PSI", "MAXPATHSTEP", "STABITER", "STABTOL", "STRAIN", "STAGEID")
+                "PSI", "MAXPATHSTEP", "STABITER", "STABTOL", "STRAIN", "STAGEID",
+                "LIVE_STATE", "SECONDARY", "COUPLE", "BOND", "BONDL", "BONDS0", "BONDSU")
     leaked = [k for k in opt_keys if k + "=" in txt]
     check("C3 裸模型不写任何 opt-in 键", not leaked, str(leaked))
     check("C3 也不写 *STABILITY_LOAD", "*STABILITY_LOAD" not in txt)

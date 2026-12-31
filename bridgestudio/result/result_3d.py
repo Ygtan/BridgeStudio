@@ -408,6 +408,10 @@ class SolveResult:
     # 活载梁内力包络（成桥态切线刚度影响线）：min/max 成对，与 girder_ends
     # 恒载标准值配对做荷载组合。缺 = 模型未定义车道或旧内核。
     girder_live: dict[tuple[int, int], dict[str, float]] = field(default_factory=dict)
+    # B-7b opt-in：[GIRDER_LIVE_STATE] 段（成桥态切线刚度逐车道影响线数组）
+    # 与同位置并发完整状态组合包。默认空，不改既有索承验算路径。
+    cable_live_state: dict[str, Any] = field(default_factory=dict)
+    cable_concurrent_combo: dict[str, Any] = field(default_factory=dict)
     reaction: dict[tuple[int, int], float] = field(default_factory=dict)
     # 找形后的主缆节点坐标 {node: (x, z)}。**这张图不能拿模型坐标画**：
     # .dat 里的主缆坐标只是建造器给的初始抛物线，边跨那一段甚至是按

@@ -217,6 +217,11 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
         out.extend(concurrent_surface_traces(
             scc,
             fiber_detail=getattr(res, "concurrent_surface_fiber_detail", None)))
+    ccc = getattr(res, "cable_concurrent_combo", None)
+    if isinstance(ccc, Mapping):
+        out.extend(concurrent_cable_traces(
+            ccc,
+            fiber_detail=getattr(res, "concurrent_cable_fiber_detail", None)))
     return out
 
 
@@ -419,6 +424,70 @@ def concurrent_surface_traces(
                 unit="",
                 detail=f"state_id={sid}，同一车头位置同步多车道完整并发状态",
                 assumptions=["仅消费同位置并发状态向量，不拼独立纵向车道 Σmax/Σmin"],
+                unverified=unverified, source=source,
+            ))
+    return out
+
+
+# ------------------------------------------------------------ B-7b：索承体系全并发
+
+def concurrent_cable_traces(
+    cable_combo: Mapping[str, Any] | None,
+    *,
+    code_version: str = "JTG D60-2015",
+    code_clause: str = "JTG D60-2015 §4.3.1（汽车荷载并发组合）",
+    fiber_detail: Mapping[Any, Any] | None = None,
+) -> list[ControlTrace]:
+    """把索承体系成桥态切线刚度的并发设计效应绑定车头位置/车道/组合与纤维血缘。
+
+    只接受 ``basis=concurrent_state`` 且 ``status=ok`` 的组合包；缺车头位置
+    或应力纤维写入 ``unverified``，结论标「未校核完成」。不消费逐车道
+    N/My/Vz 分量极值角点。
+    """
+    combo = cable_combo or {}
+    if str(combo.get("status") or "") != "ok":
+        return []
+    if str(combo.get("basis") or "") != "concurrent_state":
+        return []
+    source = str(combo.get("source") or "cable_concurrent_combo_3d")
+    positions = combo.get("vehicle_positions") or {}
+    governing = combo.get("governing") or {}
+    out: list[ControlTrace] = []
+    for rule_key, comps in governing.items():
+        if not isinstance(comps, Mapping):
+            continue
+        for comp, rec in comps.items():
+            if not isinstance(rec, Mapping):
+                continue
+            sid = str(rec.get("state_id") or "")
+            pos = positions.get(sid)
+            fdetail = (fiber_detail or {}).get((rule_key, comp))
+            unverified: list[str] = []
+            if not isinstance(pos, Mapping) or not pos:
+                unverified.append("控制车辆位置未追溯（state_id 无车头/车道映射）")
+            if not isinstance(fdetail, Mapping) or not fdetail:
+                unverified.append("应力纤维与截面验算输入未追溯")
+            params = [
+                {"name": comp, "value": rec.get("value"),
+                 "source": f"{source}#{sid}"},
+            ]
+            out.append(ControlTrace(
+                check_name=f"索承并发汽车设计效应 {rule_key} {comp}",
+                status="pass",
+                location={"stage": None, "load_case": "汽车并发（索承）",
+                          "combination": rule_key, "component": comp,
+                          "vehicle_position": dict(pos) if isinstance(pos, Mapping) else None,
+                          "element": rec.get("element"), "end": rec.get("end"),
+                          "fiber": fdetail.get("fiber") if isinstance(fdetail, Mapping) else None},
+                required_location=("load_case", "combination", "component",
+                                   "vehicle_position", "element", "end", "fiber"),
+                code_version=code_version, code_clause=code_clause,
+                parameter_sources=params,
+                value=float(rec["value"]) if _finite(rec.get("value")) else None,
+                unit="",
+                detail=f"state_id={sid}，成桥态切线刚度同车头位置多车道并发状态",
+                assumptions=["仅消费同位置并发状态向量，不拼逐车道 N/My/Vz 分量极值角点",
+                             "活载按成桥态一致切线刚度线性化，不含几何非线性活载重解"],
                 unverified=unverified, source=source,
             ))
     return out
