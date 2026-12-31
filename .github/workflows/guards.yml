@@ -485,6 +485,9 @@ jobs:
       - name: B-8 真实结果自动派生控制血缘守卫（PSC 阶段/并发车辆/缺口诚实门）
         run: python cases/verify_trace_derive.py
 
+      - name: B-8 全报告逐条血缘绑定守卫（Check × 血缘族显式注册 + 五态 + 零污染渲染）
+        run: python cases/verify_report_trace_binding.py
+
       - name: B-6a PSC 逐阶段损失/张拉历史/截面形成时间轴守卫（同源互核 + 真内核 STAGEEVOL）
         run: python cases/verify_psc_stage_timeline.py
 

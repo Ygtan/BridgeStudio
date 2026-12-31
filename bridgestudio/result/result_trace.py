@@ -491,3 +491,171 @@ def concurrent_cable_traces(
                 unverified=unverified, source=source,
             ))
     return out
+
+
+# ============================================================================
+# 全报告逐条血缘改造（B-8 阶段 1）：汇总级 Check × 细粒度 ControlTrace 族绑定
+#
+# `res.checks()` 产出的是**汇总级**校核条目（如「张拉控制应力」「活载梁内力
+# 包络」），而血缘派生产出的是**细粒度**逐束/逐梁端/逐分量 trace。两者靠
+# 下面这张**显式注册**的族绑定表关联：键 = Check 名称（或动态名前缀），
+# 值 = 期望的证据族（trace.check_name 前缀）。绑定规则宁缺勿错——没有
+# 把握语义对应关系的 Check 一律不注册，渲染时如实显示「未注册血缘族」，
+# 绝不伪造绑定。
+#
+# 各族前缀与产出方：
+#   PSC阶段预应力状态        result_trace.psc_stage_traces
+#   PSC主次弯矩分离          psc_secondary_3d.secondary_traces
+#   PSC组合截面协同刚度      psc_section_stiffness_3d.section_stiffness_traces
+#   PSC粘结滑移—开裂耦合    psc_bond_slip_3d.bond_slip_traces
+#   并发汽车设计内力          result_trace.concurrent_vehicle_traces
+#   并发面道汽车设计效应    result_trace.concurrent_surface_traces
+#   索承并发汽车设计效应    result_trace.concurrent_cable_traces
+# ============================================================================
+CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
+    # ---- PSC 阶段预应力族：束应力 / 损失 / 生命周期的证据都是逐束行 ----
+    "最终有效预应力合计": ("PSC阶段预应力状态",),
+    "有效预加力与分项损失同源": ("PSC阶段预应力状态",),
+    "张拉控制应力": ("PSC阶段预应力状态",),
+    "有效预应力未超过 0.75 fpk": ("PSC阶段预应力状态",),
+    "分项预应力损失结果": ("PSC阶段预应力状态",),
+    "阶段预应力生命周期": ("PSC阶段预应力状态",),
+    "施工阶段预应力结果": ("PSC阶段预应力状态",),
+    # ---- 活载并发族：梁内力包络由并发完整状态（逐规则逐分量）支撑 ----
+    "活载梁内力包络": ("并发汽车设计内力",
+                       "并发面道汽车设计效应",
+                       "索承并发汽车设计效应"),
+}
+# 动态命名的 Check（名称带运行时计数的）按前缀匹配；前缀必须足够独特。
+CHECK_TRACE_FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
+    # f"有效预加力为正（{n} 束·阶段）"
+    "有效预加力为正（": ("PSC阶段预应力状态",),
+    # f"阶段 {last} 有效预加力合计"（当前唯一以「阶段 」开头的 Check）
+    "阶段 ": ("PSC阶段预应力状态",),
+}
+
+STATE_BOUND_COMPLETE = "bound_complete"
+STATE_BOUND_INCOMPLETE = "bound_incomplete"
+STATE_UNBOUND = "unbound"
+STATE_NO_FAMILY = "no_family"
+STATE_INFO = "info"
+
+
+def _families_for_check(name: str) -> tuple[str, ...]:
+    fams = CHECK_TRACE_FAMILIES.get(name)
+    if fams:
+        return fams
+    for prefix, pfams in CHECK_TRACE_FAMILY_PREFIXES.items():
+        if name.startswith(prefix):
+            return pfams
+    return ()
+
+
+def bind_check_traces(checks: Iterable[Any],
+                      traces: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """把汇总级 Check 与细粒度 ControlTrace 族逐条绑定，返回绑定审计。
+
+    每项返回::
+
+        {"check_name", "level", "check_status", "state", "families",
+         "n_traces", "n_complete", "n_incomplete", "gaps"}
+
+    state 语义（不伪造，缺什么写什么）：
+      - ``info``              说明/口径条目，血缘不适用；
+      - ``bound_complete``    绑定族存在且全部 trace「校核完成」；
+      - ``bound_incomplete``  绑定族存在但有「未校核完成」项（gaps 汇总去重）；
+      - ``unbound``           注册了族但结果里没有该族 trace（opt-in 未启用
+                              或结果版本过旧），如实标注；
+      - ``no_family``         未注册绑定规则（过程量自检/其他专项），
+                              如实标注，不冒充已绑定。
+    """
+    tlist = [t for t in traces if isinstance(t, Mapping) and t.get("check_name")]
+    out: list[dict[str, Any]] = []
+    for c in checks:
+        name = getattr(c, "name", "") or str(getattr(c, "name", ""))
+        level = str(getattr(c, "level", "") or "")
+        status = str(getattr(c, "status", "") or "")
+        if level == "info":
+            out.append({"check_name": name, "level": level,
+                        "check_status": status, "state": STATE_INFO,
+                        "families": (), "n_traces": 0, "n_complete": 0,
+                        "n_incomplete": 0, "gaps": []})
+            continue
+        fams = _families_for_check(name)
+        if not fams:
+            out.append({"check_name": name, "level": level,
+                        "check_status": status, "state": STATE_NO_FAMILY,
+                        "families": (), "n_traces": 0, "n_complete": 0,
+                        "n_incomplete": 0, "gaps": []})
+            continue
+        bound = [t for t in tlist
+                 if any(str(t.get("check_name") or "").startswith(f)
+                        for f in fams)]
+        if not bound:
+            out.append({"check_name": name, "level": level,
+                        "check_status": status, "state": STATE_UNBOUND,
+                        "families": fams, "n_traces": 0, "n_complete": 0,
+                        "n_incomplete": 0, "gaps": []})
+            continue
+        n_complete = sum(1 for t in bound
+                         if t.get("conclusion") == CONCLUSION_COMPLETE)
+        n_inc = len(bound) - n_complete
+        gaps: list[str] = []
+        for t in bound:
+            for g in (t.get("gaps") or []):
+                gs = str(g)
+                if gs not in gaps:
+                    gaps.append(gs)
+        out.append({"check_name": name, "level": level,
+                    "check_status": status,
+                    "state": (STATE_BOUND_COMPLETE if n_inc == 0
+                              else STATE_BOUND_INCOMPLETE),
+                    "families": fams, "n_traces": len(bound),
+                    "n_complete": n_complete, "n_incomplete": n_inc,
+                    "gaps": gaps[:3]})
+    return out
+
+
+def trace_audit_summary(audit: Iterable[Mapping[str, Any]]) -> str:
+    """绑定审计的一句话汇总（供报告 note 与守卫断言）。"""
+    items = [a for a in audit if isinstance(a, Mapping)]
+    by_state: dict[str, int] = {}
+    for a in items:
+        s = str(a.get("state") or "")
+        by_state[s] = by_state.get(s, 0) + 1
+    parts = []
+    labels = ((STATE_BOUND_COMPLETE, "绑定族全部校核完成"),
+              (STATE_BOUND_INCOMPLETE, "绑定族存在未校核完成"),
+              (STATE_UNBOUND, "注册族未产出"),
+              (STATE_NO_FAMILY, "未注册血缘族"),
+              (STATE_INFO, "说明条目不适用"))
+    for state, label in labels:
+        if by_state.get(state):
+            parts.append(f"{label} {by_state[state]} 条")
+    n_reg = len(CHECK_TRACE_FAMILIES) + len(CHECK_TRACE_FAMILY_PREFIXES)
+    return (f"血缘绑定（注册 {n_reg} 条规则）："
+            + ("；".join(parts) if parts else "无条目") + "。"
+            "「未注册血缘族」「注册族未产出」均如实标注，不冒充已绑定。")
+
+
+def trace_cell(item: Mapping[str, Any]) -> str:
+    """把一条绑定审计渲染成「血缘」列单元格文本（报告渲染共用）。"""
+    state = str(item.get("state") or "")
+    fams = tuple(item.get("families") or ())
+    label = fams[0] if fams else ""
+    if len(fams) > 1:
+        label += f"+{len(fams) - 1} 族"
+    n, nc, ni = (int(item.get("n_traces") or 0),
+                 int(item.get("n_complete") or 0),
+                 int(item.get("n_incomplete") or 0))
+    if state == STATE_INFO:
+        return "—"
+    if state == STATE_NO_FAMILY:
+        return "未注册血缘族"
+    if state == STATE_UNBOUND:
+        return f"未绑定（{label} 未产出）" if label else "未绑定"
+    if state == STATE_BOUND_COMPLETE:
+        return f"{label} {n}/{n} 校核完成"
+    if state == STATE_BOUND_INCOMPLETE:
+        return f"{label} {nc}/{n} 完成，{ni} 未完成"
+    return "未注册血缘族"

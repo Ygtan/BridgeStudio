@@ -2464,8 +2464,9 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
         "判据、限值与实测值同列一表，便于逐条复核；"
         "标注「说明」的条目只陈述口径/量级，不计为通过。" if checks else
         "本次求解没有产出可判定的校核项。")})
-    blocks.append({"type": "checks", "items": checks})
-
+    # ---- B-8 全报告逐条血缘（阶段 1）：把汇总级 Check 与细粒度血缘族绑定。
+    # control_traces 读取提前到 checks 块之前；默认（无审计包）checks 块与
+    # 旧版完全一致（零污染），有审计包时逐条追加「血缘」列与绑定汇总。
     if control_traces is None:
         _ct_path = (res.meta or {}).get("control_trace_bundle_path")
         if _ct_path and Path(_ct_path).is_file():
@@ -2474,6 +2475,16 @@ def build_document(res: SolveResult, model: Any, *, project: str = "",
             except (OSError, UnicodeError, json.JSONDecodeError):
                 control_traces = None
     _ct_table = _control_trace_table(control_traces)
+    if _ct_table is not None:
+        from bridgestudio.result.result_trace import (
+            bind_check_traces, trace_audit_summary)
+        _audit = bind_check_traces(checks, control_traces.get("traces") or [])
+        blocks.append({"type": "checks", "items": checks,
+                       "trace_audit": _audit})
+        blocks.append({"type": "note", "text": trace_audit_summary(_audit)})
+    else:
+        blocks.append({"type": "checks", "items": checks})
+
     if _ct_table is not None:
         tabs["control_trace_table"] = _ct_table[0]
         blocks.append({"type": "h1", "text": "控制结果血缘审计"})
@@ -3296,7 +3307,11 @@ def render_html(rep: Report) -> str:
             body.append(f'<div class="cards">{cards}</div>')
         elif t == "checks":
             rows, lefts = [], ()
-            for c in b["items"]:
+            audit = b.get("trace_audit")
+            has_tr = bool(audit)
+            if has_tr:
+                from bridgestudio.result.result_trace import trace_cell
+            for k, c in enumerate(b["items"]):
                 css = {"pass": "ok", "warning": "warn", "info": "warn",
                        "fail": "ng"}[c.status]
                 mark = f"<span class='{css}'>{c.label}</span>"
@@ -3307,16 +3322,22 @@ def render_html(rep: Report) -> str:
                        f"{c.limit:.4g}" + (f" {u}" if u else ""))
                 # 校核说明里也会写 **加粗**（例：未给截面模量时的应力口径
                 # 提示）；文字列要转义+转换，mark 是 HTML 标签不能过 rich。
-                rows.append([rich(c.name), mark, val, lim, rich(c.detail)])
+                row = [rich(c.name), mark, val, lim, rich(c.detail)]
+                if has_tr:
+                    row.append(rich(trace_cell(audit[k])))
+                rows.append(row)
+            last = 5 if has_tr else 4
             rows_html = "".join(
                 "<tr>" + "".join(
-                    f'<td class="l">{x}</td>' if i in (0, 4)
+                    f'<td class="l">{x}</td>' if i in (0, last)
                     else f'<td class="nw">{x}</td>'
                     for i, x in enumerate(r)) + "</tr>" for r in rows)
+            tr_head = ('<th class="l">血缘</th>' if has_tr else "")
             body.append(
                 '<div class="tw"><table><thead><tr><th class="l">校核项</th>'
                 '<th class="nw">结论</th><th class="nw">实测值</th>'
-                '<th class="nw">限值</th><th class="l">说明</th></tr></thead>'
+                '<th class="nw">限值</th><th class="l">说明</th>'
+                f"{tr_head}</tr></thead>"
                 f"<tbody>{rows_html}</tbody></table></div>")
         elif t == "table":
             tb = rep.tables[b["key"]]
@@ -3725,16 +3746,25 @@ def write_docx(rep: Report, path: str | Path) -> Path:
                                  for m in b["items"]], TEXT_W),
                     aligns=["l", "c", "c", "l"])
         elif t == "checks":
+            audit = b.get("trace_audit")
+            has_tr = bool(audit)
+            if has_tr:
+                from bridgestudio.result.result_trace import trace_cell
+            heads = ["校核项", "结论", "实测", "限值", "说明"]
+            if has_tr:
+                heads.append("血缘")
             rows = []
-            for c in b["items"]:
+            for k, c in enumerate(b["items"]):
                 mark = c.label
                 val = "—" if c.value is None else f"{c.value:.4g}"
                 lim = "—" if c.limit is None else f"{c.limit:.4g}"
-                rows.append([c.name, mark, val, lim, c.detail])
-            w.table("工程校核", ["校核项", "结论", "实测", "限值", "说明"], rows,
-                    _col_widths(["校核项", "结论", "实测", "限值", "说明"],
-                                rows, TEXT_W),
-                    aligns=["l", "c", "c", "c", "l"])
+                row = [c.name, mark, val, lim, c.detail]
+                if has_tr:
+                    row.append(trace_cell(audit[k]))
+                rows.append(row)
+            aligns = ["l", "c", "c", "c", "l"] + (["l"] if has_tr else [])
+            w.table("工程校核", heads, rows, _col_widths(heads, rows, TEXT_W),
+                    aligns=aligns)
         elif t == "table":
             tb = rep.tables[b["key"]]
             tab_no += 1

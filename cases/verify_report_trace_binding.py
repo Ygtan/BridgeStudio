@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""B-8 全报告逐条血缘改造守卫（阶段 1：汇总级 Check × 细粒度血缘族绑定）。
+
+钉死：
+  1. 绑定规则**显式注册**（`CHECK_TRACE_FAMILIES` / `CHECK_TRACE_FAMILY_
+     PREFIXES`），键 = Check 名称或动态名前缀，值 = 证据族前缀；没有把握
+     语义对应的 Check 一律不注册，渲染如实显示「未注册血缘族」，不伪造绑定；
+  2. `bind_check_traces` 五态：info（说明条目不适用）/ bound_complete /
+     bound_incomplete（缺口汇总去重）/ unbound（注册族未产出）/ no_family；
+  3. 报告渲染：无审计包时 checks 块与旧版完全一致（零污染，无「血缘」列）；
+     有审计包时 HTML/DOCX checks 表逐条追加「血缘」列 + 绑定汇总 note；
+  4. 负向：坏 schema 回退零污染；traces 无 check_name 时全部 unbound；
+     conclusion 被篡改会如实计入未完成数；
+  5. 有内核时端到端：真实 STAGEEVOL 结果派生血缘 → 绑定 → 计算书呈现缺口。
+"""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import report_3d  # noqa: E402
+from bridgestudio.result.result_trace import (  # noqa: E402
+    CHECK_TRACE_FAMILIES, CHECK_TRACE_FAMILY_PREFIXES, CONCLUSION_COMPLETE,
+    ControlTrace,
+    bind_check_traces, bundle, trace_audit_summary, trace_cell,
+    write_trace_bundle)
+from result_3d import Check, SolveResult  # noqa: E402
+
+CHECKS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    CHECKS.append((name, bool(ok), detail))
+    print(f"  {'PASS' if ok else 'FAIL'}  {name}" + (f"  [{detail}]" if detail else ""))
+
+
+DAT = "*NODE\n1,0,0,0\n2,1,0,0\n*ELEMENT\n1,1,1,2\n"
+BASE_META = {"solver_exe_sha256": "a" * 64, "solver_backend": "SimplicialLDLT"}
+
+
+def make_res(**meta) -> SolveResult:
+    return SolveResult(kind="grillage3d", solver="example_3d_grillage.exe",
+                       dat_text=DAT, meta={**BASE_META, **meta})
+
+
+def minimal_model():
+    from model_spec_3d import (Boundary3D, ElemTypeDef3D, Element3D,
+                               Material3D, ModelSpec3D, Node3D, RealConst3D)
+    return ModelSpec3D(
+        title="trace_binding_probe",
+        nodes=[Node3D(id=1, x=0, y=0, z=0), Node3D(id=2, x=5, y=0, z=0)],
+        materials=[Material3D(id=1, E=2.06e11, dens=2500.0)],
+        reals=[RealConst3D(id=1, A=0.18, IY=0.4, IZ=0.6, J=0.3, G=7.9e10)],
+        etypes=[ElemTypeDef3D(id=1, kind="BEAM", mat=1, real=1)],
+        elements=[Element3D(id=1, etype=1, n1=1, n2=2)],
+        boundaries=[Boundary3D(node=1, dofs=(1, 6))],
+    )
+
+
+def sample_traces() -> list[ControlTrace]:
+    ok1 = ControlTrace(
+        check_name="PSC阶段预应力状态 STAGE3 T1 P1", status="pass",
+        location={"stage": 3, "load_case": "施工阶段", "element": 4,
+                  "end": "i", "fiber": "bottom"},
+        code_version="JTG 3362-2018", code_clause="§6.1.5",
+        parameter_sources=[{"name": "sigma_pe", "value": -1.2e6,
+                            "source": "stage_prestress_loss"}],
+        value=-1.2e6, unit="Pa")
+    gap = ControlTrace(
+        check_name="PSC阶段预应力状态 STAGE3 T2 P1", status="pass",
+        location={"stage": 3, "load_case": "施工阶段", "element": 4,
+                  "end": "j", "fiber": "top"},
+        code_version="JTG 3362-2018", code_clause="§6.1.5",
+        parameter_sources=[{"name": "sigma_pe", "value": -0.9e6,
+                            "source": "stage_prestress_loss"}],
+        value=-0.9e6, unit="Pa",
+        unverified=["缺少规范版本"])
+    live = ControlTrace(
+        check_name="并发汽车设计内力 ULS E2/i", status="pass",
+        location={"load_case": "汽车并发", "combination": "ULS",
+                  "component": "My", "element": 2, "end": "i",
+                  "vehicle_position": {"x": 12.5, "lane": 1},
+                  "fiber": "bottom"},
+        required_location=("load_case", "combination", "component",
+                           "vehicle_position", "element", "end", "fiber"),
+        code_version="JTG D60-2015", code_clause="§4.3.1",
+        parameter_sources=[{"name": "My", "value": 8e5,
+                            "source": "concurrent_3d#ULS#1"}],
+        value=8e5, unit="N*m")
+    return [ok1, gap, live]
+
+
+def find_block(rep, btype):
+    return [b for b in rep.blocks if b["type"] == btype]
+
+
+def docx_text(path: Path) -> str:
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("word/document.xml").decode("utf-8", errors="replace")
+    return xml.replace("</w:t>", "").replace("<w:t>", "")
+
+
+def main() -> int:
+    print("=" * 78)
+    print("B-8 全报告逐条血缘绑定守卫（阶段 1）")
+    print("=" * 78)
+
+    # ------------------------------------------------------------- [1] 绑定层
+    print("\n[1] 绑定层离线锚点（注册表 / 五态 / 渲染单元格）")
+    check("注册表含 PSC 与活载并发族",
+          "张拉控制应力" in CHECK_TRACE_FAMILIES
+          and "活载梁内力包络" in CHECK_TRACE_FAMILIES
+          and any(k.startswith("有效预加力为正（")
+                  for k in CHECK_TRACE_FAMILY_PREFIXES),
+          f"精确 {len(CHECK_TRACE_FAMILIES)} / 前缀 "
+          f"{len(CHECK_TRACE_FAMILY_PREFIXES)}")
+
+    checks = [
+        Check("张拉控制应力", True, "σpe ≤ 0.75 fpk", level="error"),
+        Check("有效预加力为正（3 束·阶段）", True, "全部为正", level="info"),
+        Check("活载梁内力包络", True, "ULS/SLS 并发包络", level="error"),
+        Check("非线性收敛", True, "收敛", level="error"),
+        Check("预抬高量级", True, "L/1137", level="info"),
+    ]
+    trs = sample_traces()
+    audit = bind_check_traces(checks, [t.to_dict() for t in trs])
+    by_name = {a["check_name"]: a for a in audit}
+    a1 = by_name["张拉控制应力"]
+    check("注册名绑定族并如实计入未完成数",
+          a1["state"] == "bound_incomplete" and a1["n_traces"] == 2
+          and a1["n_complete"] == 1 and a1["n_incomplete"] == 1
+          and a1["gaps"] == ["缺少规范版本"],
+          f"{a1['state']} {a1['n_complete']}/{a1['n_traces']}")
+    a2 = by_name["活载梁内力包络"]
+    check("多族绑定按绑定到的 trace 统计（齐备且全完成判完成）",
+          a2["state"] == "bound_complete" and a2["n_traces"] == 1
+          and a2["families"][0] == "并发汽车设计内力",
+          f"{a2['state']} n={a2['n_traces']}")
+    a3 = by_name["非线性收敛"]
+    check("未注册 Check 如实标 no_family",
+          a3["state"] == "no_family" and a3["families"] == ())
+    a4 = by_name["预抬高量级"]
+    check("说明条目标 info（血缘不适用）", a4["state"] == "info")
+    check("info 条目单元格为 —", trace_cell(a4) == "—")
+    check("绑定单元格逐状态如实",
+          "1/2 完成" in trace_cell(a1) and "未完成" in trace_cell(a1)
+          and trace_cell(by_name["非线性收敛"]) == "未注册血缘族")
+    live_only = bind_check_traces([checks[2]], [])
+    check("注册族未产出时标 unbound",
+          live_only[0]["state"] == "unbound"
+          and "未绑定" in trace_cell(live_only[0]))
+    summ = trace_audit_summary(audit)
+    check("绑定汇总统计各状态计数",
+          "未注册血缘族 1 条" in summ and "说明条目不适用 2 条" in summ
+          and "存在未校核完成" in summ, summ[:60])
+
+    # ------------------------------------------------- [2] 报告渲染
+    print("\n[2] 报告渲染（opt-in / 零污染）")
+    model = minimal_model()
+    res0 = make_res()
+    rep0 = report_3d.build_document(res0, model)
+    blk0 = find_block(rep0, "checks")
+    check("无审计包时 checks 块不带 trace_audit（零污染）",
+          blk0 and all("trace_audit" not in b for b in blk0))
+    with tempfile.TemporaryDirectory(prefix="bs_trb_") as td:
+        h0 = report_3d.write_html(rep0, Path(td) / "zero.html")
+        h0_txt = h0.read_text(encoding="utf-8")
+        check("无审计包时 HTML 校核表无「血缘」列",
+              "<th class=\"l\">血缘</th>" not in h0_txt
+              and ">校核项</th>" in h0_txt)
+        d0 = report_3d.write_docx(rep0, Path(td) / "zero.docx")
+        check("无审计包时 DOCX 无血缘列",
+              ">血缘<" not in docx_text(d0).replace("<", "><"))
+
+    bdl = bundle(sample_traces())
+    rep1 = report_3d.build_document(make_res(), model, control_traces=bdl)
+    blk1 = find_block(rep1, "checks")
+    check("有审计包时 checks 块携带绑定审计",
+          len(blk1) == 1 and "trace_audit" in blk1[0]
+          and len(blk1[0]["trace_audit"]) == len(blk1[0]["items"]))
+    notes1 = [b["text"] for b in find_block(rep1, "note")]
+    check("绑定汇总 note 紧随血缘审计",
+          any("血缘绑定" in t for t in notes1))
+    with tempfile.TemporaryDirectory(prefix="bs_trb_") as td:
+        h1 = report_3d.write_html(rep1, Path(td) / "bind.html")
+        h1_txt = h1.read_text(encoding="utf-8")
+        check("HTML 出现「血缘」列", '<th class="l">血缘</th>' in h1_txt)
+        check("HTML 逐条呈现绑定状态与绑定汇总",
+              "未注册血缘族" in h1_txt and "血缘绑定" in h1_txt
+              and ("校核完成" in h1_txt or "未完成" in h1_txt))
+        check("HTML 保留控制结果血缘审计表",
+              "控制结果血缘审计（B-8）" in h1_txt)
+        d1 = report_3d.write_docx(rep1, Path(td) / "bind.docx")
+        dx = docx_text(d1)
+        check("DOCX 同步出现血缘列与汇总",
+              "血缘" in dx and "血缘绑定" in dx and "未注册血缘族" in dx)
+        ct_path = Path(td) / "ct.json"
+        write_trace_bundle(bdl, ct_path)
+        rep2 = report_3d.build_document(
+            make_res(control_trace_bundle_path=str(ct_path)), model)
+        check("meta 路径自动消费审计包并出血缘列",
+              "trace_audit" in find_block(rep2, "checks")[0])
+
+    # ------------------------------------------------- [3] 负向突变
+    print("\n[3] 负向突变")
+    bad = dict(bdl, schema="bridgestudio.other", schema_version=99)
+    repb = report_3d.build_document(make_res(), model, control_traces=bad)
+    blkb = find_block(repb, "checks")
+    check("坏 schema 回退零污染（无血缘列）",
+          all("trace_audit" not in b for b in blkb)
+          and not any("血缘绑定" in b["text"] for b in find_block(repb, "note")))
+    anon = [{"check_name": "", "conclusion": CONCLUSION_COMPLETE}]
+    au = bind_check_traces(checks, anon)
+    check("无 check_name 的 trace 不参与绑定（全 unbound/no_family）",
+          all(a["state"] in ("unbound", "no_family", "info") for a in au))
+    tampered = [dict(t.to_dict()) for t in sample_traces()]
+    for t in tampered:
+        t["conclusion"] = CONCLUSION_COMPLETE
+        t["gaps"] = []
+    au2 = bind_check_traces([checks[0]], tampered[:2])
+    check("conclusion 被篡改为完成时按传入值审计（不重算力学）",
+          au2[0]["state"] == "bound_complete" and au2[0]["n_complete"] == 2,
+          f"{au2[0]['state']} {au2[0]['n_complete']}/{au2[0]['n_traces']}")
+
+    # ------------------------------------- [4] 真内核端到端（可 SKIP）
+    print("\n[4] 真内核端到端（STAGEEVOL 派生血缘 → 绑定 → 计算书）")
+    exe = ROOT.parent / "FEM-Eigen" / "build" / "example_3d_grillage.exe"
+    if not exe.is_file():
+        print("  SKIP 真内核端到端（缺 example_3d_grillage.exe）")
+    else:
+        import fem_eigen_3d  # noqa: E402
+        from bridgestudio.result.result_trace import (  # noqa: E402
+            derive_traces_from_result)
+        from grillage_3d import build_box_grillage_3d  # noqa: E402
+        from model_spec_3d import PrestressLoss3D, validate_model_3d  # noqa: E402
+
+        age_loss = PrestressLoss3D(
+            sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+            mu=0.0, k=0.0, theta=0.0, x=0.0, delta_l=0.0, l=30.0,
+            t1=0.0, t2=0.0, sigma_pc4=0.0, sigma_pc6=8e6, psi=0.0,
+            zeta=0.3, eps_cs=0.0, phi=0.0, rho=0.005, rho_ps=1.0,
+            post=True, rebar=False, c2d=1, eps0=0.529e-3, phi0=2.0,
+            c_rh=55.0, c_h=100.0, c_t0=7.0, c_ts=3.0, c_t=100.0,
+            final_effective=True, stage_evolve=True)
+        m = build_box_grillage_3d(
+            spans=(10.0, 10.0, 10.0), B=12.0, n_lines=3, panel=5.0,
+            q_deck=0.0, staged=True, stage_times_days=(7.0, 30.0, 100.0),
+            stage_tension_kN=900.0, stage_tension_e=-0.4,
+            stage_tension_s=0.15, stage_tension_loss=1.0,
+            stage_tension_loss_table=age_loss,
+            stage_tension_Ap_mm2=1400.0, stage_tension_Ep_GPa=195.0,
+            stage_tension_fpk_MPa=1860.0, lane_code="")
+        errs, _w = validate_model_3d(m)
+        check("真内核 STAGEEVOL 模型校验通过", not errs, str(errs)[:80])
+        with tempfile.TemporaryDirectory(prefix="bs_trb_real_") as td:
+            raw = fem_eigen_3d.solve_3d(m, Path(td) / "age", "age.dat")
+            r = SolveResult(kind="grillage3d",
+                            stage_prestress_loss=raw.get("stage_prestress_loss") or {},
+                            stage_prestress=raw.get("stage_prestress") or {},
+                            stage_prestress_state=raw.get("stage_prestress_state") or {})
+            traces_real = derive_traces_from_result(r)
+            check("真内核派生 PSC 阶段族血缘",
+                  any(str(t.check_name).startswith("PSC阶段预应力状态")
+                      for t in traces_real),
+                  f"{len(traces_real)} 条")
+            bdl_real = bundle(traces_real)
+            rep_real = report_3d.build_document(r, m, control_traces=bdl_real)
+            with tempfile.TemporaryDirectory(prefix="bs_trb_real2_") as td2:
+                h = report_3d.write_html(rep_real, Path(td2) / "real.html")
+                htxt = h.read_text(encoding="utf-8")
+                check("端到端 HTML 血缘列呈现 PSC 族与缺口（不冒充完成）",
+                      "PSC阶段预应力状态" in htxt
+                      and ("未完成" in htxt or "校核完成" in htxt)
+                      and '<th class="l">血缘</th>' in htxt)
+                check("端到端血缘审计表与绑定汇总共存",
+                      "控制结果血缘审计（B-8）" in htxt and "血缘绑定" in htxt)
+
+    n_pass = sum(ok for _, ok, _ in CHECKS)
+    print("\n" + "=" * 78)
+    print(f"汇总: {n_pass}/{len(CHECKS)} PASS")
+    print("=" * 78)
+    return 0 if n_pass == len(CHECKS) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
