@@ -1985,6 +1985,10 @@ class SolveResult:
             else _capacity_cases(model, ult)
         if not cases:
             return []
+        # B-8 阶段 3 源头声明：并发开启时承载力效应同样取自 `res.
+        # concurrent_3d` 完整状态（_capacity_cases_concurrent），与并发族
+        # 血缘同源；分量包络路径不声明，血缘列如实显示「未注册血缘族」。
+        fam = self.CONCURRENT_FAMILY_GRILLAGE if concurrent_on else ()
 
         ranked_axial = [(c.result.util, c.label, (c.wn,), c.result)
                         for c in cases if c.chain == "axial"]
@@ -2015,7 +2019,8 @@ class SolveResult:
                         f"负弯矩区 Mu={r.Mu_neg / 1e3:,.0f} kN·m / 利用率 "
                         f"{section_strength._fmt_util(r.util_M_neg)}）；"
                         f"JTG 3362-2018 §5.2.2/5.2.3",
-                        value=r.util_M, limit=1.0, level="error"))
+                        value=r.util_M, limit=1.0, level="error",
+                        trace_family=fam))
                 if r.Vu > 0:
                     src = f"单元 {wv[1]}·{wv[2]} 端" if wv else "—"
                     out.append(Check(
@@ -2024,7 +2029,8 @@ class SolveResult:
                         f"{src} γ0·|Vd| = {abs(wv[0]) / 1e3:,.0f} kN ≤ "
                         f"Vu = {r.Vu / 1e3:,.0f} kN，利用率 {r.util_V:.3f}；"
                         f"JTG 3362-2018 §5.2.9（仅配箍筋，α1=1.0、α3=1.1）",
-                        value=r.util_V, limit=1.0, level="error"))
+                        value=r.util_V, limit=1.0, level="error",
+                        trace_family=fam))
                 if r.note:
                     out.append(Check(
                         f"{label} 承载力验算说明", True, r.note, level="info"))
@@ -2042,7 +2048,8 @@ class SolveResult:
                     f"Nu = {r.Nu / 1e3:,.0f} kN（0.9·φ·(fcd·A+f'sd·A's)，"
                     f"φ={r.phi:.3f}，{lam_s}），利用率 {r.util:.3f}；"
                     f"JTG 3362-2018 §5.3.1",
-                    value=r.util, limit=1.0, level="error"))
+                    value=r.util, limit=1.0, level="error",
+                    trace_family=fam))
 
         # ---- 偏心受压验算（压弯构件，弯矩显著）----
         if ranked_ecc:
@@ -2060,7 +2067,8 @@ class SolveResult:
                         f"{r.Mu / 1e3:,.0f} kN·m，利用率 {util_s}；"
                         f"JTG 3362-2018 §5.3.4/5.3.5"
                         f"{'（非对称配筋，含 §5.3.4-4/5 反向破坏验算）' if r.asymmetric else '（对称配筋）'}",
-                        value=r.util, limit=1.0, level="error"))
+                        value=r.util, limit=1.0, level="error",
+                        trace_family=fam))
                 if r.note:
                     out.append(Check(
                         f"{label} 压弯验算说明", True, r.note, level="info"))

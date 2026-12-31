@@ -340,6 +340,15 @@ def main() -> int:
             check("并发应力验算绑定后呈现（完成或缺项如实，不冒充）",
                   states <= {"bound_complete", "bound_incomplete"} and audit_c,
                   f"{sorted(states)} / {len(audit_c)} 条")
+            cap_fam = [c for c in r_on.checks(model_c)
+                       if c.name.endswith(("抗弯 Mu", "抗剪 Vu",
+                                           "轴心受压正截面",
+                                           "（压弯）正截面"))
+                       and c.level != "info"]
+            check("并发路径承载力验算源头声明并发族（有配筋截面时）",
+                  all(c.trace_family == ("并发汽车设计内力",)
+                      for c in cap_fam),
+                  f"{len(cap_fam)} 条声明")
             bdl_c = bundle(traces_c)
             rep_c = report_3d.build_document(r_on, model_c,
                                              control_traces=bdl_c)
