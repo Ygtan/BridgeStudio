@@ -511,6 +511,11 @@ def concurrent_cable_traces(
 #   并发汽车设计内力          result_trace.concurrent_vehicle_traces
 #   并发面道汽车设计效应    result_trace.concurrent_surface_traces
 #   索承并发汽车设计效应    result_trace.concurrent_cable_traces
+#
+# 阶段 2（2026-12-31）：绑定主通道改为 Check **源头声明**（`Check.trace_
+# family`，见 `result_3d._strength_check_rows` 并发路径），注册表作为无源头
+# 声明时的回退。「活载梁内力包络」已从注册表移除——它的证据是 [GIRDER_LIVE]
+# 分量包络（不能定位同一车辆位置）且全部为说明条目，注册到并发族属错绑。
 # ============================================================================
 CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
     # ---- PSC 阶段预应力族：束应力 / 损失 / 生命周期的证据都是逐束行 ----
@@ -521,10 +526,6 @@ CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
     "分项预应力损失结果": ("PSC阶段预应力状态",),
     "阶段预应力生命周期": ("PSC阶段预应力状态",),
     "施工阶段预应力结果": ("PSC阶段预应力状态",),
-    # ---- 活载并发族：梁内力包络由并发完整状态（逐规则逐分量）支撑 ----
-    "活载梁内力包络": ("并发汽车设计内力",
-                       "并发面道汽车设计效应",
-                       "索承并发汽车设计效应"),
 }
 # 动态命名的 Check（名称带运行时计数的）按前缀匹配；前缀必须足够独特。
 CHECK_TRACE_FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
@@ -541,10 +542,20 @@ STATE_NO_FAMILY = "no_family"
 STATE_INFO = "info"
 
 
-def _families_for_check(name: str) -> tuple[str, ...]:
-    fams = CHECK_TRACE_FAMILIES.get(name)
+def _families_for_check(c: Any) -> tuple[str, ...]:
+    """取 Check 的证据族：**源头声明优先**（`Check.trace_family`），
+    无声明时回退名称注册表（精确名 → 动态名前缀）。"""
+    fams = getattr(c, "trace_family", ())
     if fams:
-        return fams
+        if isinstance(fams, str):
+            return (fams,)
+        return tuple(str(f) for f in fams)
+    name = str(getattr(c, "name", "") or "")
+    if not name:
+        return ()
+    reg = CHECK_TRACE_FAMILIES.get(name)
+    if reg:
+        return reg
     for prefix, pfams in CHECK_TRACE_FAMILY_PREFIXES.items():
         if name.startswith(prefix):
             return pfams
@@ -581,7 +592,7 @@ def bind_check_traces(checks: Iterable[Any],
                         "families": (), "n_traces": 0, "n_complete": 0,
                         "n_incomplete": 0, "gaps": []})
             continue
-        fams = _families_for_check(name)
+        fams = _families_for_check(c)
         if not fams:
             out.append({"check_name": name, "level": level,
                         "check_status": status, "state": STATE_NO_FAMILY,

@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""B-8 全报告逐条血缘改造守卫（阶段 1：汇总级 Check × 细粒度血缘族绑定）。
+"""B-8 全报告逐条血缘改造守卫（阶段 1/2：Check × 血缘族绑定进计算书）。
 
 钉死：
-  1. 绑定规则**显式注册**（`CHECK_TRACE_FAMILIES` / `CHECK_TRACE_FAMILY_
-     PREFIXES`），键 = Check 名称或动态名前缀，值 = 证据族前缀；没有把握
-     语义对应的 Check 一律不注册，渲染如实显示「未注册血缘族」，不伪造绑定；
+  1. 绑定主通道 = Check **源头声明**（`Check.trace_family`，阶段 2 并发
+     路径应力验算写入）；回退 = 显式注册表（`CHECK_TRACE_FAMILIES` /
+     `CHECK_TRACE_FAMILY_PREFIXES`）。没有把握语义对应的条目一律不注册
+     不声明，渲染如实显示「未注册血缘族」，不伪造绑定；「活载梁内力包络」
+     已从注册表移除（分量包络证据 + 全说明条目，注册到并发族属错绑）；
   2. `bind_check_traces` 五态：info（说明条目不适用）/ bound_complete /
      bound_incomplete（缺口汇总去重）/ unbound（注册族未产出）/ no_family；
   3. 报告渲染：无审计包时 checks 块与旧版完全一致（零污染，无「血缘」列）；
      有审计包时 HTML/DOCX checks 表逐条追加「血缘」列 + 绑定汇总 note；
   4. 负向：坏 schema 回退零污染；traces 无 check_name 时全部 unbound；
      conclusion 被篡改会如实计入未完成数；
-  5. 有内核时端到端：真实 STAGEEVOL 结果派生血缘 → 绑定 → 计算书呈现缺口。
+  5. 有内核时端到端：STAGEEVOL 结果派生血缘 → 绑定 → 计算书呈现缺口；
+     并发梁格（concurrent_3d=True）应力验算源头声明族并绑定呈现。
 """
 
 from __future__ import annotations
@@ -113,21 +116,26 @@ def main() -> int:
     print("=" * 78)
 
     # ------------------------------------------------------------- [1] 绑定层
-    print("\n[1] 绑定层离线锚点（注册表 / 五态 / 渲染单元格）")
-    check("注册表含 PSC 与活载并发族",
+    print("\n[1] 绑定层离线锚点（源头声明 / 注册表 / 五态 / 渲染单元格）")
+    check("注册表含 PSC 族；「活载梁内力包络」不注册（分量包络证据 + 全说明条目）",
           "张拉控制应力" in CHECK_TRACE_FAMILIES
-          and "活载梁内力包络" in CHECK_TRACE_FAMILIES
+          and "活载梁内力包络" not in CHECK_TRACE_FAMILIES
           and any(k.startswith("有效预加力为正（")
                   for k in CHECK_TRACE_FAMILY_PREFIXES),
           f"精确 {len(CHECK_TRACE_FAMILIES)} / 前缀 "
           f"{len(CHECK_TRACE_FAMILY_PREFIXES)}")
 
+    CONC3 = ("并发汽车设计内力", "并发面道汽车设计效应",
+             "索承并发汽车设计效应")
     checks = [
         Check("张拉控制应力", True, "σpe ≤ 0.75 fpk", level="error"),
         Check("有效预加力为正（3 束·阶段）", True, "全部为正", level="info"),
-        Check("活载梁内力包络", True, "ULS/SLS 并发包络", level="error"),
+        Check("活载梁内力包络", True, "ULS/SLS 包络", level="error",
+              trace_family=CONC3),
         Check("非线性收敛", True, "收敛", level="error"),
         Check("预抬高量级", True, "L/1137", level="info"),
+        Check("梁格 正应力 ≤ fd", True, "利用率 0.42", level="error",
+              trace_family=("并发汽车设计内力",)),
     ]
     trs = sample_traces()
     audit = bind_check_traces(checks, [t.to_dict() for t in trs])
@@ -139,12 +147,21 @@ def main() -> int:
           and a1["gaps"] == ["缺少规范版本"],
           f"{a1['state']} {a1['n_complete']}/{a1['n_traces']}")
     a2 = by_name["活载梁内力包络"]
-    check("多族绑定按绑定到的 trace 统计（齐备且全完成判完成）",
+    check("源头声明优先于注册表（多族按绑定到的 trace 统计）",
           a2["state"] == "bound_complete" and a2["n_traces"] == 1
-          and a2["families"][0] == "并发汽车设计内力",
+          and a2["families"] == CONC3,
           f"{a2['state']} n={a2['n_traces']}")
+    a5 = by_name["梁格 正应力 ≤ fd"]
+    check("单族源头声明绑定并发族",
+          a5["state"] == "bound_complete" and a5["n_traces"] == 1,
+          f"{a5['state']} n={a5['n_traces']}")
+    check("源头声明压过同名注册（张拉控制应力改声明并发族）",
+          bind_check_traces(
+              [Check("张拉控制应力", True, "x", level="error",
+                     trace_family=("并发汽车设计内力",))],
+              [trs[2].to_dict()])[0]["state"] == "bound_complete")
     a3 = by_name["非线性收敛"]
-    check("未注册 Check 如实标 no_family",
+    check("未注册且未声明的 Check 如实标 no_family",
           a3["state"] == "no_family" and a3["families"] == ())
     a4 = by_name["预抬高量级"]
     check("说明条目标 info（血缘不适用）", a4["state"] == "info")
@@ -152,7 +169,7 @@ def main() -> int:
     check("绑定单元格逐状态如实",
           "1/2 完成" in trace_cell(a1) and "未完成" in trace_cell(a1)
           and trace_cell(by_name["非线性收敛"]) == "未注册血缘族")
-    live_only = bind_check_traces([checks[2]], [])
+    live_only = bind_check_traces([checks[0]], [])
     check("注册族未产出时标 unbound",
           live_only[0]["state"] == "unbound"
           and "未绑定" in trace_cell(live_only[0]))
@@ -281,6 +298,57 @@ def main() -> int:
                       and '<th class="l">血缘</th>' in htxt)
                 check("端到端血缘审计表与绑定汇总共存",
                       "控制结果血缘审计（B-8）" in htxt and "血缘绑定" in htxt)
+
+    # ------------------------- [5] 真内核并发端到端（可 SKIP）
+    print("\n[5] 真内核并发端到端（concurrent_3d=True 应力验算源头声明族）")
+    exe_grill = ROOT.parent / "FEM-Eigen" / "build" / "example_3d_grillage.exe"
+    if not exe_grill.is_file():
+        print("  SKIP 真内核并发端到端（缺 example_3d_grillage.exe）")
+    else:
+        from bridgestudio.result.result_trace import (  # noqa: E402
+            derive_traces_from_result)
+        from grillage_3d import build_box_grillage_3d  # noqa: E402
+        import solver_3d  # noqa: E402
+
+        model_c = build_box_grillage_3d(spans=(30.0, 30.0), B=10.0,
+                                        n_lines=3, panel=10.0, q_deck=60e3,
+                                        lane_code="JTG_D60",
+                                        lane_ys=(-5.0, 5.0))
+        with tempfile.TemporaryDirectory(prefix="bs_trb_conc_") as tdc:
+            r_on = solver_3d.solve(model_c, out_dir=Path(tdc) / "on",
+                                   dat_name="t.dat", concurrent_3d=True)
+            c3d = r_on.concurrent_3d or {}
+            check("真内核并发求解成功", c3d.get("status") == "ok",
+                  str(c3d.get("note") or "")[:80])
+            stress_fam = [c for c in r_on.checks(model_c)
+                          if c.name.endswith(("≤ fd", "≤ 0.5fck", "≤ fvd"))
+                          and c.level != "info"]
+            check("并发路径应力验算 Check 源头声明并发族",
+                  stress_fam
+                  and all(c.trace_family == ("并发汽车设计内力",)
+                          for c in stress_fam),
+                  f"{len(stress_fam)} 条声明")
+            traces_c = derive_traces_from_result(r_on)
+            fam_traces = [t for t in traces_c
+                          if str(t.check_name).startswith("并发汽车设计内力")]
+            check("真内核派生并发汽车族血缘",
+                  bool(fam_traces), f"{len(traces_c)} 条派生 / "
+                  f"{len(fam_traces)} 条并发族")
+            audit_c = bind_check_traces(
+                stress_fam, [t.to_dict() for t in traces_c])
+            states = {a["state"] for a in audit_c}
+            check("并发应力验算绑定后呈现（完成或缺项如实，不冒充）",
+                  states <= {"bound_complete", "bound_incomplete"} and audit_c,
+                  f"{sorted(states)} / {len(audit_c)} 条")
+            bdl_c = bundle(traces_c)
+            rep_c = report_3d.build_document(r_on, model_c,
+                                             control_traces=bdl_c)
+            with tempfile.TemporaryDirectory(prefix="bs_trb_conc2_") as td2c:
+                h = report_3d.write_html(rep_c, Path(td2c) / "conc.html")
+                htxt = h.read_text(encoding="utf-8")
+                check("并发端到端 HTML 血缘列呈现并发族",
+                      "并发汽车设计内力" in htxt
+                      and '<th class="l">血缘</th>' in htxt)
 
     n_pass = sum(ok for _, ok, _ in CHECKS)
     print("\n" + "=" * 78)

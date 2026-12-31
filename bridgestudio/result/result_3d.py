@@ -187,6 +187,13 @@ class Check:
     limit: float | None = None
     unit: str = ""
     level: str = "error"
+    # B-8 全报告逐条血缘（阶段 2）：生成处**源头声明**自己的证据族
+    # （ControlTrace.check_name 前缀）。只在证据确属该族时声明——
+    # 例：并发路径应力验算的效应取自 `res.concurrent_3d` 完整状态，
+    # 与 `concurrent_vehicle_traces` 同源；分量包络角点路径**不声明**
+    # （它不能定位同一车辆位置，如实显示「未注册血缘族」）。
+    # 默认空 = 不参与绑定（与旧行为零差异）。
+    trace_family: tuple[str, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -217,11 +224,14 @@ class Check:
                 "info": "说明"}[self.status]
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        d: dict[str, Any] = {
             "name": self.name, "ok": self.ok, "detail": self.detail,
             "value": self.value, "limit": self.limit, "unit": self.unit,
             "level": self.level, "status": self.status, "passed": self.passed,
         }
+        if self.trace_family:
+            d["trace_family"] = list(self.trace_family)
+        return d
 
 
 @dataclass
@@ -1825,7 +1835,12 @@ class SolveResult:
             ranked, basis_note = concurrent
             ranked.sort(key=lambda t: -t[0])
             shown = [t for t in ranked if t[0] >= 0.02][:3] or ranked[:1]
-            out = self._strength_check_rows(shown, len(ranked), basis_note)
+            # B-8 阶段 2 源头声明：这条应力验算的效应取自 `res.concurrent_3d`
+            # 完整状态设计值，与 `concurrent_vehicle_traces` 逐规则逐分量
+            # 血缘同源，Check 直接携带 trace_family（优先于名称注册表）。
+            out = self._strength_check_rows(
+                shown, len(ranked), basis_note,
+                trace_family=self.CONCURRENT_FAMILY_GRILLAGE)
             out.extend(self._checks_capacity(model, ult))
             return out
 
@@ -1877,8 +1892,13 @@ class SolveResult:
         shown: list[tuple[float, str, Any, list[tuple[int, str, Any]]]],
         total_sections: int,
         basis_note: str,
+        trace_family: tuple[str, ...] = (),
     ) -> list[Check]:
-        """把排序后的截面应力用例渲染成校核条目（并发与包络两路共用）。"""
+        """把排序后的截面应力用例渲染成校核条目（并发与包络两路共用）。
+
+        `trace_family` 非空时写入每条判定级 Check（B-8 阶段 2 源头声明）；
+        说明条目（info）不写——血缘对它们不适用。
+        """
         out: list[Check] = []
         for top, label, sec, cases in shown:
             steel = sec.kind == "steel"
@@ -1893,7 +1913,8 @@ class SolveResult:
                 f"{wn[2].sigma_bot:+.1f} MPa（上/下缘，拉正压负），"
                 f"利用率 {wn[2].util_normal:.3f}；{wn[2].limit_desc}",
                 value=wn[2].util_normal, limit=1.0,
-                level="error" if steel else "warn"))
+                level="error" if steel else "warn",
+                trace_family=trace_family))
 
             if sec.AW > 0.0:
                 ws = max(cases, key=lambda t: t[2].util_shear)
@@ -1902,7 +1923,8 @@ class SolveResult:
                         f"{label} 剪应力 ≤ fvd", ws[2].util_shear <= 1.0,
                         f"单元 {ws[0]}·{ws[1]} 端 τ = V/AW = {ws[2].tau:.1f} MPa，"
                         f"利用率 {ws[2].util_shear:.3f}；{ws[2].limit_desc}",
-                        value=ws[2].util_shear, limit=1.0, level="error"))
+                        value=ws[2].util_shear, limit=1.0, level="error",
+                        trace_family=trace_family))
                 else:
                     # 混凝土的抗剪由配箍后的斜截面承载力控制（JTG 3362-2018
                     # §5.2.9），不是"τ ≤ 某个强度"。硬把 τ 除以 ftd 得到
@@ -1922,7 +1944,8 @@ class SolveResult:
                     f"{we[2].util_eq:.3f}（σx={we[2].sigma_top:+.1f} 或 "
                     f"{we[2].sigma_bot:+.1f} MPa，τ={we[2].tau:.1f} MPa）；"
                     "JTG D64-2015 §5.3.1 第 4 款",
-                    value=we[2].util_eq, limit=1.0, level="error"))
+                    value=we[2].util_eq, limit=1.0, level="error",
+                    trace_family=trace_family))
 
         # 适用范围只写一次，不跟着每个截面重复。
         if any(sec.kind == "concrete" for _, _, sec, _ in shown):
@@ -2066,6 +2089,12 @@ class SolveResult:
              "仅作保守上界，非并发设计值。"),
             level="info"))
         return out
+
+    # B-8 阶段 2：梁格并发路径应力验算的证据族（与 result_trace.concurrent_
+    # vehicle_traces 的 check_name 前缀同源）。索承/面道路径的应力验算效应
+    # 取自分量包络（[GIRDER_LIVE] / beam_combinations），不能定位同一车辆
+    # 位置，不声明族——血缘列如实显示「未注册血缘族」。
+    CONCURRENT_FAMILY_GRILLAGE = ("并发汽车设计内力",)
 
     def _checks_strength_cable(self, model: Any) -> list[Check]:
         """索承体系（斜拉桥 / 悬索桥）的组合应力验算。
