@@ -669,6 +669,21 @@ def build_2d_document(res: Any, spec: Any,
                 f"{c.get('detail', '')}（{c.get('basis', '')}）",
                 level="error" if verified else "info",
                 trace_family=_CTF2D.get(name, ())))
+    # B-8 阶段 7：裂缝宽度验算（opt-in）判定条目进校核章。refused /
+    # not_requested / not_applicable 不进；ok / fail 为判定级。
+    cw_state = getattr(res, "crack_width", None) or {}
+    if cw_state.get("rows") and isinstance(cw_state.get("checks"), list):
+        from bridgestudio.result.result_trace import (
+            CHECK_TRACE_FAMILIES as _CTF2D)
+        for c in cw_state["checks"]:
+            if not isinstance(c, Mapping):
+                continue
+            name = str(c.get("name") or "")
+            psc_checks.append(Check(
+                name, c.get("status") == "ok",
+                f"{c.get('detail', '')}（{c.get('basis', '')}）",
+                level="error",
+                trace_family=_CTF2D.get(name, ())))
     items2d: list[Check] = ([chk] if chk is not None else []) + psc_checks
     if not items2d:
         blocks.append({"type": "note", "text": NO_CHECK_NOTE})

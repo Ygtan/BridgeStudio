@@ -492,6 +492,24 @@ def main() -> int:
     r2d = Solve2DResult()
     r2d.psc_closed_loop = cl2d
     r2d.live_disp = {5: (0.0, -0.012)}
+    # B-8 阶段 7：裂缝宽度 opt-in 结果（ok / fail 两态）
+    r2d.crack_width = {
+        "source": "Solve2DResult.crack_width", "status": "ok",
+        "rows": [
+            {"elem": 2, "end": "i", "Ms_kNm": 120.0, "Ml_kNm": 90.0,
+             "sigma_ss_MPa": 168.0, "C1": 1.0, "C2": 1.21, "C3": 1.0,
+             "rho_te": 0.021, "w_cr_mm": 0.18, "w_lim_mm": 0.20,
+             "exposure": "II", "ok": True},
+            {"elem": 3, "end": "j", "Ms_kNm": 150.0, "Ml_kNm": 110.0,
+             "sigma_ss_MPa": 210.0, "C1": 1.0, "C2": 1.32, "C3": 1.0,
+             "rho_te": 0.018, "w_cr_mm": 0.26, "w_lim_mm": 0.20,
+             "exposure": "II", "ok": False}],
+        "checks": [{"name": "RC 受弯构件最大裂缝宽度（JTG 3362 §6.4）",
+                    "status": "fail",
+                    "basis": "JTG 3362-2018 §6.4.3",
+                    "detail": "最不利 E3.j Wcr=0.26 mm > 限值 0.20 mm"
+                              "（II 类环境）"}],
+        "unverified": [], "tables": {}}
     ts2d = derive_any(r2d)
     concls = {t.check_name: t.conclusion for t in ts2d}
     check("2D 闭环逐梁端血缘自动派生（完成/未校核/不适用如实）",
@@ -504,6 +522,13 @@ def main() -> int:
           any(t.check_name == "2D-PSC 钢束有效预应力 T1 STAGE2"
               and t.conclusion == CONCLUSION_COMPLETE
               for t in ts2d))
+    cw_tr = [t for t in ts2d if t.check_name.startswith("2D-RC 裂缝宽度")]
+    check("2D 裂缝宽度逐梁端血缘（满足 pass / 超限 fail）",
+          len(cw_tr) == 2
+          and any(t.check_name == "2D-RC 裂缝宽度 E2/i" and t.status == "pass"
+                  for t in cw_tr)
+          and any(t.check_name == "2D-RC 裂缝宽度 E3/j" and t.status == "fail"
+                  and t.value == 0.26 and t.limit == 0.2 for t in cw_tr))
     bdl2d = bundle(ts2d)
     from bridgestudio.spec.bridge_spec import BoundaryDef, NodeDef  # noqa: E402
     spec2d = BridgeSpec(
@@ -532,6 +557,13 @@ def main() -> int:
           == "bound_incomplete",
           str({k: v.get("state") for k, v in audit2d_by_name.items()
                if k.startswith(("钢束", "成桥", "运营"))}))
+    cw_item = next(c for c in blk2d[0]["items"]
+                   if c.name.startswith("RC 受弯构件最大裂缝宽度"))
+    check("裂缝宽度汇总条目进校核章：超限时判定 fail、血缘仍证校验完整",
+          not cw_item.ok and cw_item.status == "fail"
+          and audit2d_by_name.get(
+              "RC 受弯构件最大裂缝宽度（JTG 3362 §6.4）", {}).get("state")
+          == "bound_complete")
     notes2d = [b["text"] for b in rep2d.blocks if b["type"] == "note"]
     check("2D 绑定汇总 note 出现",
           any("血缘绑定" in t for t in notes2d))

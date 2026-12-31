@@ -19,6 +19,7 @@ from typing import Any, Iterable, Mapping
 
 TRACE_SCHEMA = "bridgestudio.control_trace"
 SOURCE_2D = "Solve2DResult.psc_closed_loop"
+SOURCE_2D_CRACK = "Solve2DResult.crack_width"
 TRACE_VERSION = 1
 
 CONCLUSION_COMPLETE = "校核完成"
@@ -179,6 +180,11 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
     cl2d = getattr(res, "psc_closed_loop", None)
     if isinstance(cl2d, Mapping) and (cl2d.get("stages") or cl2d.get("unverified")):
         out.extend(psc_closed_loop_traces_2d(cl2d))
+    # B-8 阶段 7：2D 裂缝宽度验算（opt-in）自动派生；仅在有逐梁端 rows 的
+    # 终态（ok / fail）时产出，not_requested / refused / not_applicable 不产。
+    cw2d = getattr(res, "crack_width", None)
+    if isinstance(cw2d, Mapping) and cw2d.get("rows"):
+        out.extend(crack_width_traces_2d(cw2d))
     pstate = getattr(res, "stage_prestress_state", None)
     if isinstance(pstate, Mapping):
         import psc_stage_timeline
@@ -536,6 +542,7 @@ CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
     "钢束有效预应力三阶段追溯": ("2D-PSC 钢束有效预应力",),
     "成桥态混凝土应力（量级判据 0.5fck）": ("2D-PSC 成桥态混凝土应力",),
     "运营基本组合并发应力": ("2D-PSC 运营组合应力",),
+    "RC 受弯构件最大裂缝宽度（JTG 3362 §6.4）": ("2D-RC 裂缝宽度",),
 }
 # 动态命名的 Check（名称带运行时计数的）按前缀匹配；前缀必须足够独特。
 CHECK_TRACE_FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
@@ -776,6 +783,49 @@ def psc_closed_loop_traces_2d(closed_loop: Mapping[str, Any] | None) -> list[Con
             assumptions=["闭环明确标注 not_supported/not_verified 的条目"
                          "在本血缘中如实保留，不以近似公式替代"],
             source=SOURCE_2D,
+        ))
+    return out
+
+
+def crack_width_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]:
+    """B-8 阶段 7：2D 裂缝宽度验算（crack_width_3362）→ 统一控制血缘。
+
+    逐梁端 Wcr 行逐条 trace：``r["ok"]`` 为真 → pass，超限 → **fail**
+    （规范判定，不是 not_checked）；汇总条目与 unverified 清单由调用方
+    经注册表绑定呈现。refused / not_requested / not_applicable 状态
+    不产出（调用方只在有 rows 时调用）。
+    """
+    st = state or {}
+    out: list[ControlTrace] = []
+    for r in st.get("rows") or []:
+        if not isinstance(r, Mapping):
+            continue
+        ok = bool(r.get("ok"))
+        out.append(ControlTrace(
+            check_name=f"2D-RC 裂缝宽度 E{r.get('elem')}/{r.get('end')}",
+            status="pass" if ok else "fail",
+            location={"stage": "运营（频遇/准永久组合，2D）",
+                      "load_case": "裂缝宽度验算",
+                      "element": r.get("elem"), "end": r.get("end"),
+                      "fiber": "rebar"},
+            required_location=("stage", "load_case", "element", "end",
+                               "fiber"),
+            code_version="JTG 3362-2018",
+            code_clause="§6.4.3（最大裂缝宽度 Wcr ≤ 限值）",
+            parameter_sources=[
+                {"name": k, "value": r.get(k),
+                 "source": f"{SOURCE_2D_CRACK}#rows"}
+                for k in ("Ms_kNm", "Ml_kNm", "sigma_ss_MPa", "C1", "C2",
+                          "C3", "rho_te", "w_cr_mm", "w_lim_mm")],
+            value=(float(r["w_cr_mm"]) if _finite(r.get("w_cr_mm")) else None),
+            limit=(float(r["w_lim_mm"]) if _finite(r.get("w_lim_mm")) else None),
+            unit="mm",
+            detail=(f"Wcr={r.get('w_cr_mm')} mm / 限值 {r.get('w_lim_mm')} mm"
+                    f"（{r.get('exposure')} 类环境）"),
+            assumptions=["频遇组合 M_s 与准永久组合 M_l 包络极值配对计算 C2，"
+                         "偏保守、不保证来自同一加载位置；汽车不计冲击；"
+                         "B 类 PSC 裂缝宽度与钢束-混凝土协同仍未开展"],
+            source=SOURCE_2D_CRACK,
         ))
     return out
 
