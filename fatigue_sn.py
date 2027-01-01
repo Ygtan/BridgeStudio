@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""疲劳 S-N 曲线、雨流计数与 Palmgren-Miner 线性累积损伤（opt-in，纯 Python）。
+
+数据源边界（先核清，不虚构）：
+
+* **S-N 曲线（材料 / 构造抗力数据）**：``SNCurve`` 的 ``delta_sigma_C_MPa``、
+  ``m`` 与 ``source`` 必须由使用方显式给出（可选折点 ``delta_sigma_D_MPa`` /
+  ``N_D`` / ``m_beyond``、截止限 ``delta_sigma_L_MPa``）。本模块**不内置任何
+  规范细节类别或默认曲线**：JTG D64-2015、GB 50017、EN 1993-1-9 等的细节
+  类别要靠构造细节与检验类别选定，程序不能替使用方认领类别；缺 ``source``
+  或参数不自洽（``N_D ≠ N_C·(Δσ_C/Δσ_D)^m``）一律中文拒绝，不补默认值。
+* **应力谱（荷载 / 响应数据）**：三条入口，各归其主——
+  - ``rainflow_bins(history)``：实测或仿真应力时程 → 峰谷压缩 + ASTM E1049-85
+    §4.4 四步雨流计数（栈实现）→ 直方图；残余段默认按半循环 0.5 次计
+    （``residual='half'``），``residual='discard'`` 可显式丢弃。不做平均应力
+    修正（Goodman 等）、不做次序效应修正。
+  - ``traffic_cycles`` / ``spectrum_from_traffic``：交通调查数据（日均通过量、
+    设计基准期年数、年增长率、车道系数）→ 设计期内标准疲劳车总通过次数 →
+    等幅应力谱（显式近似：每次通过产生该梁端疲劳荷载模型的一个应力循环）。
+  - ``miner(curve, bins)``：直接喂外部雨流计数直方图。
+* **累积损伤**：Palmgren-Miner 线性准则 ``D = Σ n_i / N_i``，``N_i`` 由 S-N
+  曲线反算；判据 ``D ≤ damage_limit``（默认 1.0，专项评定可显式改写）。低于
+  截止限 ``delta_sigma_L_MPa`` 的循环落在无限寿命区、不计损伤，但如实记行。
+
+本模块是纯函数层：不写 .dat、不求解 K·ΔU=R、不改 diagnostics 与既有组合；
+接入 ``fatigue_d60.evaluate`` 时只有显式给出 ``sn_curve`` + ``traffic`` 才计算，
+不给则输出与旧版逐位一致。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Mapping, Sequence
+
+SOURCE = "bridgestudio.fatigue_sn"
+SCHEMA = "bridgestudio.fatigue_sn.v1"
+BASIS = ("ASTM E1049-85 §4.4 四点雨流计数；Palmgren-Miner 线性累积损伤 D=Σn/N；"
+         "S-N 曲线参数由使用方显式给出，本模块不内置规范细节类别")
+DEFAULT_DAMAGE_LIMIT = 1.0
+_CURVE_KEYS = ("delta_sigma_C_MPa", "m", "N_C", "delta_sigma_D_MPa", "N_D",
+               "m_beyond", "delta_sigma_L_MPa", "source")
+
+
+def _finite(v: Any, name: str) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} 必须为有限数：{v!r}") from None
+    if x != x or abs(x) == float("inf"):
+        raise ValueError(f"{name} 必须为有限数：{v!r}")
+    return x
+
+
+def _positive(v: Any, name: str) -> float:
+    x = _finite(v, name)
+    if x <= 0.0:
+        raise ValueError(f"{name} 必须为正有限数：{v!r}")
+    return x
+
+
+# ---------------------------------------------------------------- S-N 曲线
+
+
+@dataclass(frozen=True)
+class SNCurve:
+    """显式 S-N 曲线（两段折线 + 可选截止限），参数全部来自使用方声明。
+
+    ``N(Δσ) = N_C·(Δσ_C/Δσ)^m``（Δσ ≥ Δσ_D）；
+    ``N(Δσ) = N_D·(Δσ_D/Δσ)^m_beyond``（Δσ_L ≤ Δσ < Δσ_D）；
+    Δσ < Δσ_L 落在无限寿命区，``cycles_to_failure`` 返回 ``None``。
+    ``N_C`` 默认 ``2×10^6``（细节类别 Δσ_C 的通用定义，不是曲线取值）；
+    ``m`` 与 ``source`` 无默认值。
+    """
+
+    delta_sigma_C_MPa: float
+    m: float
+    source: str
+    N_C: float = 2.0e6
+    delta_sigma_D_MPa: float | None = None
+    N_D: float | None = None
+    m_beyond: float | None = None
+    delta_sigma_L_MPa: float | None = None
+
+    def __post_init__(self) -> None:
+        C = _positive(self.delta_sigma_C_MPa, "delta_sigma_C_MPa")
+        _positive(self.m, "m")
+        _positive(self.N_C, "N_C")
+        if not str(self.source or "").strip():
+            raise ValueError(
+                "SNCurve.source 必须给出曲线来源（规范 / 试验 / 厂家报告名称）；"
+                "本模块不内置默认 S-N 曲线，不替使用方认领细节类别")
+        D = self.delta_sigma_D_MPa
+        if D is None:
+            if self.N_D is not None or self.m_beyond is not None:
+                raise ValueError("给了 N_D / m_beyond 但缺 delta_sigma_D_MPa 折点")
+        else:
+            Dv = _positive(D, "delta_sigma_D_MPa")
+            if Dv > C:
+                raise ValueError("delta_sigma_D_MPa 不得大于 delta_sigma_C_MPa")
+            if self.N_D is None or self.m_beyond is None:
+                raise ValueError("给 delta_sigma_D_MPa 时必须同时给 N_D 与 m_beyond")
+            ND = _positive(self.N_D, "N_D")
+            _positive(self.m_beyond, "m_beyond")
+            expect = float(self.N_C) * (C / Dv) ** float(self.m)
+            if abs(ND - expect) > 1e-3 * expect:
+                raise ValueError(
+                    f"N_D={ND:g} 与 N_C·(Δσ_C/Δσ_D)^m={expect:g} 不自洽")
+        L = self.delta_sigma_L_MPa
+        if L is not None:
+            Lv = _positive(L, "delta_sigma_L_MPa")
+            upper = float(D) if D is not None else C
+            if Lv > upper:
+                raise ValueError("delta_sigma_L_MPa 不得大于折点 / Δσ_C")
+
+    @classmethod
+    def from_dict(cls, d: Any) -> "SNCurve":
+        """由字典构造；未知键 / 缺必填键显式拒绝。"""
+        if isinstance(d, cls):
+            return d
+        if not isinstance(d, Mapping):
+            raise ValueError(f"S-N 曲线必须为 dict 或 SNCurve：{type(d).__name__}")
+        unknown = sorted(set(d) - set(_CURVE_KEYS))
+        if unknown:
+            raise ValueError(f"S-N 曲线参数含未知键：{unknown}")
+        for k in ("delta_sigma_C_MPa", "m", "source"):
+            if k not in d:
+                raise ValueError(f"S-N 曲线缺必填参数：{k}")
+        return cls(**{k: d[k] for k in _CURVE_KEYS if k in d})
+
+    def as_dict(self) -> dict[str, Any]:
+        return {k: getattr(self, k) for k in _CURVE_KEYS}
+
+    def cycles_to_failure(self, delta_sigma_MPa: float) -> float | None:
+        """应力幅 Δσ（MPa）对应的破坏循环数 N；截止限以下返回 None。"""
+        ds = _positive(delta_sigma_MPa, "delta_sigma_MPa")
+        L = self.delta_sigma_L_MPa
+        if L is not None and ds < float(L):
+            return None
+        D = self.delta_sigma_D_MPa
+        try:
+            if D is not None and ds < float(D):
+                return float(self.N_D) * (float(D) / ds) ** float(self.m_beyond)
+            return float(self.N_C) * (float(self.delta_sigma_C_MPa) / ds) ** float(self.m)
+        except OverflowError:
+            return float("inf")
+
+
+# ---------------------------------------------------------------- 雨流计数
+
+
+def reversals(history: Sequence[float]) -> list[float]:
+    """峰谷压缩：去连续重复点，把单调段中间点压成端点。"""
+    if isinstance(history, (str, bytes)):
+        raise ValueError("应力时程必须是数值序列，不能是字符串")
+    try:
+        vals = [_finite(x, "应力时程点") for x in history]
+    except TypeError:
+        raise ValueError("应力时程必须是可迭代的数值序列") from None
+    pts: list[float] = []
+    for x in vals:
+        if pts and x == pts[-1]:
+            continue
+        if len(pts) >= 2 and (pts[-1] - pts[-2]) * (x - pts[-1]) > 0.0:
+            pts[-1] = x
+        else:
+            pts.append(x)
+    return pts
+
+
+def rainflow_bins(history: Sequence[float], *,
+                  residual: str = "half") -> list[dict[str, float]]:
+    """ASTM E1049-85 §4.4 雨流计数（栈实现）→ 应力幅直方图。
+
+    返回按 ``delta_sigma_MPa`` 降序的 ``[{"delta_sigma_MPa", "mean_MPa", "n"}]``；
+    ``n`` 可为半循环 0.5。``residual``: ``"half"``（残余段逐段按 0.5 次计）或
+    ``"discard"``（显式丢弃残余段）。空 / 非有限 / 非数值时程中文拒绝。
+    """
+    mode = str(residual).strip().lower()
+    if mode not in ("half", "discard"):
+        raise ValueError(f"residual 仅支持 half / discard：{residual!r}")
+    pts = reversals(history)
+    if len(pts) < 2:
+        raise ValueError("应力时程去重后少于 2 个转折点，无法计数")
+    stack: list[float] = []
+    acc: dict[tuple[float, float], float] = {}
+
+    def _add(rng: float, mean: float, n: float) -> None:
+        key = (round(rng, 9), round(mean, 9))
+        acc[key] = acc.get(key, 0.0) + n
+
+    for x in pts:
+        stack.append(x)
+        while (len(stack) >= 3
+               and abs(stack[-1] - stack[-2]) >= abs(stack[-2] - stack[-3])):
+            _add(abs(stack[-2] - stack[-3]), 0.5 * (stack[-2] + stack[-3]), 1.0)
+            del stack[-3:-1]  # 移除构成该全循环的两点，保留当前末点
+    if mode == "half":
+        for a, b in zip(stack, stack[1:]):
+            _add(abs(a - b), 0.5 * (a + b), 0.5)
+    return [{"delta_sigma_MPa": k[0], "mean_MPa": k[1], "n": v}
+            for k, v in sorted(acc.items(), key=lambda kv: (-kv[0][0], kv[0][1]))]
+
+
+# ---------------------------------------------------------------- Miner
+
+
+def _parse_bins(bins: Any) -> list[tuple[float, float]]:
+    """接受 [{"delta_sigma_MPa","n"}] 或 [(delta_sigma, n)]；非法即拒绝。"""
+    if bins is None:
+        return []
+    out: list[tuple[float, float]] = []
+    for item in bins:
+        if isinstance(item, Mapping):
+            if "delta_sigma_MPa" not in item or "n" not in item:
+                raise ValueError("应力谱档需含 delta_sigma_MPa 与 n")
+            ds = _positive(item["delta_sigma_MPa"], "delta_sigma_MPa")
+            n = _finite(item["n"], "n")
+            if n < 0.0:
+                raise ValueError(f"循环次数不得为负：{n!r}")
+        elif isinstance(item, (tuple, list)) and len(item) == 2:
+            ds = _positive(item[0], "delta_sigma_MPa")
+            n = _finite(item[1], "n")
+            if n < 0.0:
+                raise ValueError(f"循环次数不得为负：{n!r}")
+        else:
+            raise ValueError(f"无法解析的应力谱档：{item!r}")
+        out.append((ds, n))
+    return out
+
+
+def miner(curve: Any, bins: Any, *,
+          damage_limit: float = DEFAULT_DAMAGE_LIMIT) -> dict[str, Any]:
+    """Palmgren-Miner 线性累积损伤 D=Σn_i/N_i（N_i 由显式 S-N 曲线反算）。"""
+    c = curve if isinstance(curve, SNCurve) else SNCurve.from_dict(curve)
+    lim = _positive(damage_limit, "damage_limit")
+    out: dict[str, Any] = {
+        "source": SOURCE, "schema": SCHEMA, "status": "refused", "basis": BASIS,
+        "curve": c.as_dict(), "damage_limit": lim, "damage": None,
+        "rows": [], "worst": None, "life_factor": None, "note": "",
+    }
+    parsed = _parse_bins(bins)
+    if not parsed:
+        out["note"] = "应力谱为空：没有可计数的应力循环，不补零、不判定。"
+        return out
+    rows: list[dict[str, Any]] = []
+    skipped = 0
+    for ds, n in parsed:
+        Nf = c.cycles_to_failure(ds)
+        if Nf is None:
+            skipped += 1
+            d = 0.0
+        elif Nf == float("inf"):
+            d = 0.0
+        else:
+            d = n / Nf
+        rows.append({"delta_sigma_MPa": ds, "n": n, "N_f": Nf, "damage": d})
+    D = sum(r["damage"] for r in rows)
+    worst = max(rows, key=lambda r: r["damage"])
+    out["rows"] = rows
+    out["damage"] = D
+    out["worst"] = worst
+    out["status"] = "ok" if D <= lim else "fail"
+    out["life_factor"] = (lim / D) if D > 0.0 else None
+    tail = f"；{skipped} 档低于截止限（无限寿命区）不计损伤" if skipped else ""
+    out["note"] = (
+        f"Palmgren-Miner 线性累积损伤 D={D:.6g}（限值 {lim:g}），"
+        f"{len(rows)} 档应力幅；S-N 曲线来源：{c.source}{tail}。"
+        + ("线弹性应力幅 + 线性损伤，不含平均应力 / 次序效应修正与裂纹扩展。"))
+    return out
+
+
+def evaluate_history(history: Sequence[float], curve: Any, *,
+                     damage_limit: float = DEFAULT_DAMAGE_LIMIT,
+                     residual: str = "half") -> dict[str, Any]:
+    """实测 / 仿真应力时程 → 雨流计数 → Miner 累积损伤（一步式入口）。"""
+    if isinstance(history, (str, bytes)):
+        raise ValueError("应力时程必须是数值序列，不能是字符串")
+    try:
+        pts = list(history)
+    except TypeError:
+        raise ValueError("应力时程必须是可迭代的数值序列") from None
+    bins = rainflow_bins(pts, residual=residual)
+    out = miner(curve, bins, damage_limit=damage_limit)
+    out["history_points"] = len(pts)
+    out["bins"] = bins
+    return out
+
+
+# ---------------------------------------------------------------- 交通数据源
+
+
+def traffic_cycles(*, daily_vehicles: float, years: float,
+                   growth_rate: float = 0.0,
+                   lane_factor: float = 1.0) -> float:
+    """设计基准期内标准疲劳车总通过次数（辆次）。
+
+    ``n = 365 · daily_vehicles · lane_factor · Σ_{k=0}^{years-1}(1+g)^k``，
+    年增长率按几何级数累计（``g=0`` 时等于 ``365·daily·lane·years``）。
+    这些量必须来自交通调查 / 任务书，本模块不设默认交通量。
+    """
+    dv = _finite(daily_vehicles, "daily_vehicles")
+    if dv < 0.0:
+        raise ValueError(f"daily_vehicles 不得为负：{daily_vehicles!r}")
+    yr = _finite(years, "years")
+    if yr <= 0.0:
+        raise ValueError(f"years 必须为正：{years!r}")
+    g = _finite(growth_rate, "growth_rate")
+    if g <= -1.0:
+        raise ValueError(f"growth_rate 必须大于 -1：{growth_rate!r}")
+    lf = _finite(lane_factor, "lane_factor")
+    if lf <= 0.0:
+        raise ValueError(f"lane_factor 必须为正：{lane_factor!r}")
+    factor = yr if g == 0.0 else ((1.0 + g) ** yr - 1.0) / g
+    n = 365.0 * dv * lf * factor
+    if n <= 0.0:
+        raise ValueError("设计期总通过次数为 0：没有疲劳荷载数据源，不补零")
+    return n
+
+
+def spectrum_from_traffic(delta_sigma_MPa: float, *,
+                          daily_vehicles: float, years: float,
+                          growth_rate: float = 0.0,
+                          lane_factor: float = 1.0) -> list[dict[str, float]]:
+    """等幅近似应力谱：每次通过计一个 ``delta_sigma_MPa`` 循环。"""
+    ds = _positive(delta_sigma_MPa, "delta_sigma_MPa")
+    n = traffic_cycles(daily_vehicles=daily_vehicles, years=years,
+                       growth_rate=growth_rate, lane_factor=lane_factor)
+    return [{"delta_sigma_MPa": ds, "n": n}]
+
+
+def _resolve_cycles(traffic: Any) -> tuple[float, dict[str, Any]]:
+    """解析通过次数数据源：``{"cycles": N}`` 或交通量四参数。"""
+    if not isinstance(traffic, Mapping):
+        raise ValueError("traffic 必须为 dict：{'cycles': N} 或交通量参数")
+    keys = set(traffic)
+    if "cycles" in keys:
+        if keys & {"daily_vehicles", "years", "growth_rate", "lane_factor"}:
+            raise ValueError("traffic 的 cycles 与交通量参数不得混用")
+        if keys != {"cycles"}:
+            raise ValueError(f"traffic 含未知键：{sorted(keys - {'cycles'})}")
+        n = _positive(traffic["cycles"], "traffic.cycles")
+        return n, {"cycles": n}
+    allowed = {"daily_vehicles", "years", "growth_rate", "lane_factor"}
+    unknown = sorted(keys - allowed)
+    if unknown:
+        raise ValueError(f"traffic 含未知键：{unknown}")
+    for k in ("daily_vehicles", "years"):
+        if k not in traffic:
+            raise ValueError(f"traffic 缺 {k}（或改用 {{'cycles': N}}）")
+    n = traffic_cycles(
+        daily_vehicles=traffic["daily_vehicles"], years=traffic["years"],
+        growth_rate=traffic.get("growth_rate", 0.0),
+        lane_factor=traffic.get("lane_factor", 1.0))
+    return n, {k: float(traffic[k]) if k in traffic else None for k in allowed}
+
+
+# ---------------------------------------------------------------- 与应力幅通道合成
+
+
+def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
+                          traffic: Any = None,
+                          damage_limit: float = DEFAULT_DAMAGE_LIMIT) -> dict[str, Any]:
+    """把「显式 S-N 曲线 + 通过次数」接到 ``fatigue_d60.evaluate`` 的结果上。
+
+    等幅近似：每个梁端取疲劳荷载模型真跑得到的 ``sigma_delta_MPa``，
+    ``n`` = 设计期总通过次数，``D_i = n / N(Δσ_i)``。返回新的结果字典
+    （不原地改入参）；数据源缺失 / 非法时原应力幅口径不变，``miner.status
+    = refused`` 并给中文原因，不补零、不伪造损伤。
+    """
+    out: dict[str, Any] = dict(state)
+    base = {
+        "source": SOURCE, "schema": SCHEMA, "status": "refused", "basis": BASIS,
+        "curve": None, "traffic": None, "cycles": None, "damage_limit": None,
+        "damage": None, "rows": [], "worst": None, "life_factor": None,
+        "note": "",
+    }
+    rows = list(state.get("rows") or [])
+    if str(state.get("status")) not in ("ok", "fail", "stress_range_only") or not rows:
+        base["note"] = ("基础疲劳应力幅未产出（status="
+                        + str(state.get("status")) + "），不计算 Miner 累积损伤。")
+        out["miner"] = base
+        return out
+    try:
+        curve = sn_curve if isinstance(sn_curve, SNCurve) else SNCurve.from_dict(sn_curve)
+        lim = _positive(damage_limit, "damage_limit")
+        if traffic is None:
+            raise ValueError(
+                "缺通过次数数据源 traffic：请给 {'daily_vehicles','years',...} 或 "
+                "{'cycles': N}；实测时程请用 evaluate_history(history, curve)")
+        n_total, traffic_info = _resolve_cycles(traffic)
+    except (ValueError, TypeError) as exc:
+        base["note"] = f"疲劳数据源无效：{exc}"
+        out["miner"] = base
+        return out
+
+    mrows: list[dict[str, Any]] = []
+    for r in rows:
+        ds = float(r["sigma_delta_MPa"])
+        Nf = None if ds <= 0.0 else curve.cycles_to_failure(ds)
+        d = 0.0 if (Nf is None or Nf == float("inf") or Nf <= 0.0) else n_total / Nf
+        mrows.append({
+            "elem": r["elem"], "end": r["end"], "delta_sigma_MPa": ds,
+            "n": n_total, "N_f": Nf, "damage": d,
+        })
+    D = sum(x["damage"] for x in mrows)
+    worst = max(mrows, key=lambda x: x["damage"])
+    ok = D <= lim
+    w_nf = "—" if worst["N_f"] is None else f"{worst['N_f']:.3e} 次"
+    miner_state = {
+        "source": SOURCE, "schema": SCHEMA, "status": "ok" if ok else "fail",
+        "basis": BASIS, "curve": curve.as_dict(), "traffic": traffic_info,
+        "cycles": n_total, "damage_limit": lim, "damage": D, "rows": mrows,
+        "worst": worst, "life_factor": (lim / D) if D > 0.0 else None,
+        "note": (
+            f"Palmgren-Miner 线性累积损伤 D={D:.4g}（限值 {lim:g}）；最不利 "
+            f"E{worst['elem']}.{worst['end']} Δσ={worst['delta_sigma_MPa']:.2f} MPa，"
+            f"N_f={w_nf}，通过次数 n={n_total:.3e} 次（等幅近似）；"
+            f"S-N 曲线来源：{curve.source}；"
+            + ("满足 D ≤ 限值" if ok else "超出 D > 限值")
+            + "；线弹性应力幅 + 线性损伤，不含平均应力 / 次序效应修正与裂纹扩展，"
+            "不构成规范验算通过。"),
+    }
+    out["miner"] = miner_state
+
+    checks = list(state.get("checks") or [])
+    checks.append({
+        "name": "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）",
+        "status": miner_state["status"], "basis": BASIS,
+        "detail": miner_state["note"],
+    })
+    out["checks"] = checks
+    out["status"] = ("fail" if any(c.get("status") == "fail" for c in checks)
+                     else "ok")
+
+    tables = dict(state.get("tables") or {})
+    for key, t in list(tables.items()):
+        if isinstance(t, dict) and "含 PSC、钢筋连接细节与 S-N 累积损伤" in str(t.get("note", "")):
+            tables[key] = {**t, "note": str(t["note"]).replace(
+                "不含 PSC、钢筋连接细节与 S-N 累积损伤",
+                "不含 PSC 与钢筋连接细节；累积损伤见疲劳 Miner 表")}
+    tables["fatigue_miner_table"] = {
+        "title": "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线 + 通过次数数据源）",
+        "headers": ["单元", "端", "Δσ (MPa)", "N_f (次)", "n (次)", "D_i", "说明"],
+        "rows": [[
+            r["elem"], r["end"], f"{r['delta_sigma_MPa']:.2f}",
+            ("—" if r["N_f"] is None else f"{r['N_f']:.3e}"),
+            f"{r['n']:.3e}", f"{r['damage']:.3e}",
+            ("不计损伤" if r["N_f"] is None else ("过限值" if r["damage"] > lim else "—")),
+        ] for r in mrows],
+        "note": miner_state["note"],
+    }
+    out["tables"] = tables
+
+    unv = []
+    for u in (state.get("unverified") or []):
+        if isinstance(u, dict) and u.get("key") == "concrete_fatigue_code_limit":
+            u = dict(u)
+            u["reason"] = (
+                "JTG 3362-2018 未设混凝土疲劳验算专章；已按显式 S-N 曲线"
+                f"（{curve.source}）与通过次数作线性 Miner 累积损伤 D={D:.4g}，"
+                "非规范条文判定，不作规范合格判定。")
+        unv.append(u)
+    if unv:
+        out["unverified"] = unv
+    return out

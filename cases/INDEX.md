@@ -529,3 +529,15 @@ FEM `test_cable_tension_only` 29/29、BridgeStudio 端到端 23/23，覆盖单�
 `directional_audit`（`role=audit_only`），顶层移除 `sections`，结果 schema
 升至 v2。`seismic_section_table` 只消费最终包络。`verify_seismic_combination`
 34/34、`verify_workbench_ui` 83/83，便携包同步。
+
+## 32. 疲劳 S-N 数据源与 Palmgren-Miner 累积损伤（第 221 条，2027-01-01）
+
+`fatigue_sn.py` 补齐疲劳数据源层：ASTM E1049-85 §4.4 四点雨流计数
+（`reversals` / `rainflow_bins`，残余段默认半循环 0.5 次）、显式 S-N 曲线
+`SNCurve`（Δσ_C / m / source 必填，可选折点 Δσ_D/N_D/m_beyond 与截止限 Δσ_L，
+不内置规范细节类别）、交通通过次数 `traffic_cycles`（日均通过量 / 设计基准期 /
+增长率 / 车道系数）与 `miner(curve, bins)` / `evaluate_history(history, curve)`；
+`fatigue_d60.evaluate` 新增 opt-in 参数 `sn_curve` / `traffic` / `damage_limit`，
+等幅近似挂接 `miner` 键、`fatigue_miner_table` 与判定级 Check，缺数据源如实
+拒绝且应力幅口径不变。默认零污染；守卫 `cases/verify_fatigue_sn.py` **57/57**
+（注册 CI）；未与 Midas 疲劳逐值对拍，不升格能力矩阵。

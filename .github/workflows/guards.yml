@@ -560,6 +560,9 @@ jobs:
       - name: JTG D60 §4.3.7 疲劳荷载应力幅通道守卫（opt-in）
         run: python cases/verify_fatigue_d60.py
 
+      - name: 疲劳 S-N 曲线 / 雨流计数 / Palmgren-Miner 累积损伤守卫（opt-in）
+        run: python cases/verify_fatigue_sn.py
+
       - name: 箱梁翼缘有效宽度（剪力滞）可审查报告层守卫（opt-in）
         run: python cases/verify_shear_lag_report.py
 

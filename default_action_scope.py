@@ -225,13 +225,20 @@ def build_action_scope(
             if f_status in ("ok", "fail", "stress_range_only"):
                 # 疲劳是 check_only 作用：不进设计组合已计入集合，也不写成规范合格。
                 item["status"] = "evaluated_check_only"
+                mn = fatigue_result.get("miner") or {}
+                miner_txt = ""
+                if mn.get("damage") is not None:
+                    miner_txt = (
+                        f"；另按显式 S-N 曲线（来源：{(mn.get('curve') or {}).get('source', '未声明')}）"
+                        f"与通过次数作线性 Miner 累积损伤 D={mn['damage']:.4g}"
+                        f"（限值 {mn['damage_limit']:g}，非规范条文判定）")
                 item["note"] = (
                     "已按 JTG D60-2015 §4.3.7 模型 "
                     + str(fatigue_result.get("model") or "I")
                     + " 计算 RC 受拉纵筋应力幅（"
                     + ("与显式限值对照见疲劳表" if f_status in ("ok", "fail")
                        else "未给许用限值，不作合格判定")
-                    + "）；JTG 3362-2018 未设混凝土疲劳验算专章，"
+                    + "）" + miner_txt + "；JTG 3362-2018 未设混凝土疲劳验算专章，"
                     "不构成规范验算通过，故仍列未验清单。")
             else:
                 item["status"] = "not_supported"

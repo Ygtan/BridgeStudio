@@ -266,11 +266,17 @@ def evaluate(
     step_m: float = 0.5,
     direction: str = "FORWARD",
     functional: str = "My",
+    sn_curve: Mapping[str, Any] | Any | None = None,
+    traffic: Mapping[str, Any] | None = None,
+    damage_limit: float = 1.0,
 ) -> dict[str, Any]:
     """产出 JTG D60 §4.3.7 疲劳效应与 RC 受拉钢筋应力幅字典。
 
     ``allowable_MPa`` 缺省时只输出应力幅（``status='stress_range_only'``），
     明确不作合格判定；显式给出正有限限值时才逐梁端对照（``ok`` / ``fail``）。
+    显式给出 ``sn_curve``（S-N 曲线参数，来源必填）与 ``traffic``（通过次数
+    数据源）时，追加 Palmgren-Miner 线性累积损伤（``miner`` 键与
+    ``fatigue_miner_table`` 表）；缺任一数据源不补默认值，如实拒绝。
     """
     m = str(model).strip().upper()
     out: dict[str, Any] = {
@@ -400,6 +406,21 @@ def evaluate(
         "status": "not_supported",
         "reason": "JTG 3362-2018 未设混凝土疲劳验算专章；未开展 S-N/Miner 累积损伤验算。",
     }]
+    # 显式 S-N 曲线 + 通过次数数据源 → Palmgren-Miner 线性累积损伤（opt-in）。
+    # 两个都不给时不进此分支，输出与旧版逐位一致。
+    if sn_curve is not None or traffic is not None:
+        import fatigue_sn as _fsn
+
+        out = _fsn.attach_traffic_damage(
+            out, sn_curve=sn_curve, traffic=traffic, damage_limit=damage_limit)
+        miner = out.get("miner") or {}
+        if miner.get("status") in ("ok", "fail"):
+            out["note"] = (
+                f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应；"
+                f"应力幅 Δσs=ΔM/(0.87 As h0)；" + str(miner.get("note") or ""))
+        elif miner.get("status") == "refused":
+            out["note"] = (str(out.get("note") or "")
+                           + " Miner 未计算：" + str(miner.get("note") or ""))
     return out
 
 
@@ -408,8 +429,13 @@ def status_text(state: Mapping[str, Any]) -> str:
     st = str(state.get("status") or "not_requested")
     model = str(state.get("model") or "I")
     if st in ("ok", "fail"):
-        return f"JTG D60 §4.3.7 疲劳模型 {model}：" + str(
+        head = f"JTG D60 §4.3.7 疲劳模型 {model}：" + str(
             (state.get("checks") or [{}])[0].get("detail") or "")
+        mn = state.get("miner") or {}
+        if len(state.get("checks") or []) > 1 and mn.get("damage") is not None:
+            head += (f"；Miner 累积损伤 D={mn['damage']:.4g}"
+                     f"（限值 {mn['damage_limit']:g}）")
+        return head
     if st == "stress_range_only":
         rows = state.get("rows") or []
         worst = max(rows, key=lambda r: r["sigma_delta_MPa"]) if rows else None

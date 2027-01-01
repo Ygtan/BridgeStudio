@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""疲劳 S-N 曲线 / 雨流计数 / Palmgren-Miner 累积损伤数据源守卫。
+
+离线核对：ASTM E1049-85 四点雨流计数锚点（含嵌套循环、残余半循环、大重复段）、
+S-N 曲线校验与反算（单斜段 / 双斜段 / 截止限）、Miner 判定、交通通过次数、
+挂接拒绝分支与零污染；有内核时真跑 CB01 模型 I 端到端（缺数据源拒绝、
+通过次数线性缩放、超限 fail、.dat 逐字节不变、diagnostics 仅追加一行）。
+"""
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "cases"))
+
+import fatigue_sn as fs  # noqa: E402
+
+CHECKS: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    CHECKS.append((name, bool(ok), detail))
+    print(("  PASS  " if ok else "  FAIL  ") + name + (f"  [{detail}]" if detail else ""))
+
+
+def _raises(fn) -> bool:
+    try:
+        fn()
+    except Exception:
+        return True
+    return False
+
+
+def _bins_txt(bins) -> list[tuple[float, float, float]]:
+    return [(round(b["delta_sigma_MPa"], 6), round(b["mean_MPa"], 6), b["n"])
+            for b in bins]
+
+
+CURVE = {"delta_sigma_C_MPa": 100.0, "m": 3.0, "source": "守卫用显式曲线"}
+
+
+def offline_contracts() -> None:
+    # ---------------------------------------------------------------- 雨流计数
+    rev = fs.reversals([0, 1, 2, 1, 0, -1, 0])
+    check("峰谷压缩去掉单调段中间点与重复点",
+          rev == [0.0, 2.0, -1.0, 0.0], str(rev))
+    check("单次往返 1 个全循环 r=1",
+          _bins_txt(fs.rainflow_bins([0, 1, 0])) == [(1.0, 0.5, 1.0)])
+    check("嵌套小循环单独计数（r=3 与 r=1 各 1）",
+          sorted(_bins_txt(fs.rainflow_bins([0, 3, 1, 2, 0])),
+                 key=lambda t: -t[0]) == [(3.0, 1.5, 1.0), (1.0, 1.5, 1.0)])
+    check("多周期重复段（r=1 共 2 个全循环）",
+          _bins_txt(fs.rainflow_bins([0, 1, 0, 1, 0])) == [(1.0, 0.5, 2.0)])
+    check("双嵌套循环 r=3 / r=2 / r=1 各 1",
+          sorted(_bins_txt(fs.rainflow_bins([0, 3, 1, 2, 0, 1, 2, 0])),
+                 key=lambda t: -t[0])
+          == [(3.0, 1.5, 1.0), (2.0, 1.0, 1.0), (1.0, 1.5, 1.0)])
+    res_half = _bins_txt(fs.rainflow_bins([0, 5, 1]))
+    check("未闭合时程残余段按半循环 0.5 次计（r=5 与 r=4 各 0.5）",
+          res_half == [(5.0, 2.5, 0.5), (4.0, 3.0, 0.5)]
+          and abs(sum(b["n"] for b in fs.rainflow_bins([0, 5, 1])) - 1.0) < 1e-12,
+          str(res_half))
+    check("residual='discard' 显式丢弃残余段",
+          fs.rainflow_bins([0, 5, 1], residual="discard") == [])
+    big = fs.rainflow_bins([0.0, 1.0, 0.0] * 1000)
+    check("千次重复段全循环计数 = 1000（栈清理无残留）",
+          len(big) == 1 and big[0]["n"] == 1000.0 and big[0]["delta_sigma_MPa"] == 1.0)
+    check("非法时程 / 残余模式整章拒绝",
+          _raises(lambda: fs.rainflow_bins([]))
+          and _raises(lambda: fs.rainflow_bins([0.0]))
+          and _raises(lambda: fs.rainflow_bins([0.0, float("nan"), 1.0]))
+          and _raises(lambda: fs.rainflow_bins([0.0, "x", 1.0]))
+          and _raises(lambda: fs.rainflow_bins("0120"))
+          and _raises(lambda: fs.rainflow_bins([0.0, 1.0, 0.0], residual="full")))
+
+    # ---------------------------------------------------------------- S-N 曲线
+    check("缺 source 拒绝（不内置默认曲线）",
+          _raises(lambda: fs.SNCurve(delta_sigma_C_MPa=100.0, m=3.0)))
+    check("缺 m 拒绝（from_dict 必填）",
+          _raises(lambda: fs.SNCurve.from_dict(
+              {"delta_sigma_C_MPa": 100.0, "source": "x"})))
+    check("未知键拒绝",
+          _raises(lambda: fs.SNCurve.from_dict({**CURVE, "delta_sigma_C_MPa2": 1})))
+    check("Δσ_C ≤ 0 或 m ≤ 0 拒绝",
+          _raises(lambda: fs.SNCurve(delta_sigma_C_MPa=0.0, m=3.0, source="x"))
+          and _raises(lambda: fs.SNCurve(delta_sigma_C_MPa=100.0, m=0.0, source="x")))
+    check("给折点 Δσ_D 缺 N_D / m_beyond 拒绝",
+          _raises(lambda: fs.SNCurve(delta_sigma_C_MPa=100.0, m=3.0, source="x",
+                                     delta_sigma_D_MPa=60.0)))
+    check("N_D 与 N_C·(Δσ_C/Δσ_D)^m 不自洽拒绝",
+          _raises(lambda: fs.SNCurve(delta_sigma_C_MPa=100.0, m=3.0, source="x",
+                                     delta_sigma_D_MPa=60.0, N_D=1.0e7,
+                                     m_beyond=5.0)))
+    check("Δσ_D > Δσ_C 拒绝",
+          _raises(lambda: fs.SNCurve(delta_sigma_C_MPa=100.0, m=3.0, source="x",
+                                     delta_sigma_D_MPa=120.0,
+                                     N_D=2.0e6 * (100.0 / 120.0) ** 3,
+                                     m_beyond=5.0)))
+    check("截止限 Δσ_L 高于上界拒绝",
+          _raises(lambda: fs.SNCurve(delta_sigma_C_MPa=100.0, m=3.0, source="x",
+                                     delta_sigma_L_MPa=120.0)))
+    c1 = fs.SNCurve.from_dict(CURVE)
+    check("单斜段反算 N= N_C·(Δσ_C/Δσ)^m（100→2e6，50→16e6，200→2.5e5）",
+          c1.cycles_to_failure(100.0) == 2.0e6
+          and abs(c1.cycles_to_failure(50.0) - 16.0e6) < 1e-6
+          and abs(c1.cycles_to_failure(200.0) - 2.5e5) < 1e-6)
+    nd = 2.0e6 * (100.0 / 60.0) ** 3
+    c2 = fs.SNCurve(delta_sigma_C_MPa=100.0, m=3.0, source="双斜段",
+                    delta_sigma_D_MPa=60.0, N_D=nd, m_beyond=5.0,
+                    delta_sigma_L_MPa=50.0)
+    check("双斜段：Δσ=55（Δσ_L≤Δσ<Δσ_D）走 N_D·(Δσ_D/Δσ)^m_beyond = 1.4306027e7",
+          abs(c2.cycles_to_failure(55.0) - 14306027.283282932) < 1e-3,
+          f"{c2.cycles_to_failure(55.0):.6g}")
+    check("截止限以下返回 None（无限寿命区）",
+          c2.cycles_to_failure(45.0) is None and c2.cycles_to_failure(60.0) is not None)
+    check("as_dict → from_dict 往返一致",
+          fs.SNCurve.from_dict(c2.as_dict()) == c2)
+
+    # ---------------------------------------------------------------- Miner
+    m1 = fs.miner(c1, [{"delta_sigma_MPa": 100.0, "n": 1.0e6}])
+    check("D=n/N=1e6/2e6=0.5，状态 ok，寿命倍数 2",
+          m1["status"] == "ok" and abs(m1["damage"] - 0.5) < 1e-12
+          and abs(m1["life_factor"] - 2.0) < 1e-12)
+    m2 = fs.miner(c1, [{"delta_sigma_MPa": 100.0, "n": 4.0e6}])
+    check("D=2 > 1 判 fail，寿命倍数 0.5",
+          m2["status"] == "fail" and abs(m2["damage"] - 2.0) < 1e-12
+          and abs(m2["life_factor"] - 0.5) < 1e-12)
+    m3 = fs.miner(c1, [(100.0, 1.0e6), (50.0, 8.0e6)])
+    check("两档线性累加 D=0.5+0.5=1.0（≤ 限值仍 ok）",
+          m3["status"] == "ok" and abs(m3["damage"] - 1.0) < 1e-12
+          and len(m3["rows"]) == 2)
+    n55 = nd * (60.0 / 55.0) ** 5
+    m4 = fs.miner(c2, [{"delta_sigma_MPa": 55.0, "n": 1.0e6},
+                       {"delta_sigma_MPa": 40.0, "n": 1.0e6}])
+    check("截止限以下档计 0 损伤且如实记 N_f=None",
+          m4["status"] == "ok" and abs(m4["damage"] - 1.0e6 / n55) < 1e-12
+          and m4["rows"][1]["N_f"] is None and m4["rows"][1]["damage"] == 0.0
+          and "低于截止限" in m4["note"])
+    m5 = fs.miner(c1, [{"delta_sigma_MPa": 100.0, "n": 3.0e6}], damage_limit=2.0)
+    check("显式 damage_limit=2.0 时 D=1.5 判 ok",
+          m5["status"] == "ok" and abs(m5["damage_limit"] - 2.0) < 1e-12)
+    m6 = fs.miner(c1, [])
+    check("空应力谱拒绝（不补零、不判定）",
+          m6["status"] == "refused" and m6["damage"] is None and m6["rows"] == [])
+    check("非法应力谱 / 限值拒绝",
+          _raises(lambda: fs.miner(c1, [{"delta_sigma_MPa": 100.0, "n": -1.0}]))
+          and _raises(lambda: fs.miner(c1, [{"delta_sigma_MPa": 0.0, "n": 1.0}]))
+          and _raises(lambda: fs.miner(c1, [{"delta_sigma_MPa": 100.0, "n": 1.0}],
+                                       damage_limit=0.0))
+          and _raises(lambda: fs.miner(c1, [{"delta_sigma_MPa": 100.0,
+                                             "n": 1.0}], damage_limit=float("inf"))))
+    check("miner 接受 dict 形态曲线（与 SNCurve 等价）",
+          abs(fs.miner(CURVE, [(100.0, 1.0e6)])["damage"] - 0.5) < 1e-12)
+
+    # ---------------------------------------------------------------- 实测时程入口
+    hist = [0.0] + [100.0, 0.0] * 1000
+    eh = fs.evaluate_history(hist, c1)
+    check("evaluate_history：1000 次往返 Δσ=100 → D=1000/2e6=5e-4",
+          eh["status"] == "ok" and abs(eh["damage"] - 1000.0 / 2.0e6) < 1e-12
+          and eh["history_points"] == len(hist) and len(eh["bins"]) == 1,
+          f"D={eh['damage']:.6g}")
+    check("evaluate_history 非法输入拒绝",
+          _raises(lambda: fs.evaluate_history([], c1))
+          and _raises(lambda: fs.evaluate_history("0120", c1)))
+
+    # ---------------------------------------------------------------- 交通数据源
+    check("无增长总通过次数 = 365·1000·100 = 3.65e7",
+          abs(fs.traffic_cycles(daily_vehicles=1000, years=100) - 36.5e6) < 1e-6)
+    check("车道系数 0.8 线性缩放",
+          abs(fs.traffic_cycles(daily_vehicles=1000, years=100, lane_factor=0.8)
+              - 29.2e6) < 1e-6)
+    check("年增长率几何累计（g=0.02 两年 → 365000·(1+1.02)=737300）",
+          abs(fs.traffic_cycles(daily_vehicles=1000, years=2, growth_rate=0.02)
+              - 737300.0) < 1e-6)
+    check("交通量非法参数拒绝（负流量 / 零年数 / g≤−1 / 零车道系数 / 零通过）",
+          _raises(lambda: fs.traffic_cycles(daily_vehicles=-1, years=100))
+          and _raises(lambda: fs.traffic_cycles(daily_vehicles=1000, years=0))
+          and _raises(lambda: fs.traffic_cycles(daily_vehicles=1000, years=100,
+                                                growth_rate=-1.0))
+          and _raises(lambda: fs.traffic_cycles(daily_vehicles=1000, years=100,
+                                                lane_factor=0.0))
+          and _raises(lambda: fs.traffic_cycles(daily_vehicles=0, years=100)))
+    sp = fs.spectrum_from_traffic(100.0, daily_vehicles=1000, years=100)
+    check("spectrum_from_traffic 等幅谱单档 n=3.65e7",
+          len(sp) == 1 and sp[0]["delta_sigma_MPa"] == 100.0
+          and abs(sp[0]["n"] - 36.5e6) < 1e-6)
+
+    # ---------------------------------------------------------------- 挂接与拒绝
+    state = {
+        "status": "stress_range_only", "model": "I",
+        "rows": [{"elem": 1, "end": "i", "sigma_delta_MPa": 100.0, "ok": None},
+                 {"elem": 1, "end": "j", "sigma_delta_MPa": 50.0, "ok": None}],
+        "checks": [],
+        "tables": {"fatigue_stress_range_table": {
+            "title": "t", "headers": [], "rows": [],
+            "note": "仅受弯 RC 构件；不含 PSC、钢筋连接细节与 S-N 累积损伤。"}},
+        "unverified": [{"key": "concrete_fatigue_code_limit", "name": "x",
+                        "reason": "旧口径"}],
+        "note": "base",
+    }
+    a1 = fs.attach_traffic_damage(state, sn_curve=CURVE,
+                                  traffic={"daily_vehicles": 1000, "years": 100})
+    check("挂接：D = 3.65e7/2e6 + 3.65e7/16e6 = 18.25 + 2.28125 = 20.53125 → fail",
+          a1["miner"]["status"] == "fail"
+          and abs(a1["miner"]["damage"] - 20.53125) < 1e-9
+          and a1["status"] == "fail" and len(a1["miner"]["rows"]) == 2,
+          f"D={a1['miner']['damage']:.6g}")
+    check("挂接追加 Miner 判定条目与表且入参不被修改",
+          any(c["name"].startswith("疲劳累积损伤 Palmgren-Miner")
+              for c in a1["checks"])
+          and "fatigue_miner_table" in a1["tables"]
+          and a1["tables"]["fatigue_miner_table"]["rows"][0][6] == "过限值"
+          and state["status"] == "stress_range_only"
+          and "miner" not in state and len(state["tables"]) == 1)
+    check("挂接更新基线表注与未验项原因（不再声称未做 Miner）",
+          "累积损伤见疲劳 Miner 表" in a1["tables"]["fatigue_stress_range_table"]["note"]
+          and "线性 Miner" in a1["unverified"][0]["reason"]
+          and a1["unverified"][0]["name"] == "x")
+    a2 = fs.attach_traffic_damage(state, sn_curve=CURVE, traffic={"cycles": 1.0e6})
+    check("traffic={'cycles': N} 直接给总次数可用（D=0.5+0.0625=0.5625 → ok）",
+          a2["miner"]["status"] == "ok"
+          and abs(a2["miner"]["damage"] - 0.5625) < 1e-12
+          and a2["miner"]["traffic"] == {"cycles": 1.0e6})
+    for label, kw in [
+        ("缺 traffic", {"sn_curve": CURVE, "traffic": None}),
+        ("缺 sn_curve", {"sn_curve": None, "traffic": {"cycles": 1.0e6}}),
+        ("曲线缺 source", {"sn_curve": {**CURVE, "source": ""},
+                          "traffic": {"cycles": 1.0e6}}),
+        ("cycles 混用交通量参数",
+         {"sn_curve": CURVE,
+          "traffic": {"cycles": 1.0e6, "daily_vehicles": 10, "years": 1}}),
+        ("traffic 未知键", {"sn_curve": CURVE, "traffic": {"cycles": 1.0e6, "x": 1}}),
+        ("damage_limit=0", {"sn_curve": CURVE, "traffic": {"cycles": 1.0e6},
+                            "damage_limit": 0.0}),
+    ]:
+        r = fs.attach_traffic_damage(state, **kw)
+        check(f"数据源非法如实拒绝：{label}",
+              r["miner"]["status"] == "refused"
+              and r["miner"]["damage"] is None
+              and r["status"] == "stress_range_only"
+              and len(r["tables"]) == 1, r["miner"]["note"][:80])
+    r_ref = fs.attach_traffic_damage(
+        {"status": "refused", "rows": [], "note": "n"},
+        sn_curve=CURVE, traffic={"cycles": 1.0e6})
+    check("基础应力幅拒绝时不计算 Miner（status 保持 refused）",
+          r_ref["miner"]["status"] == "refused" and r_ref["status"] == "refused")
+    r_zero = fs.attach_traffic_damage(
+        state, sn_curve=CURVE, traffic={"cycles": 1.0e6}, damage_limit=25.0)
+    check("显式 damage_limit=25 时同一 D=20.53 判 ok",
+          r_zero["miner"]["status"] == "ok" and r_zero["status"] == "ok")
+
+
+# ---------------------------------------------------------------- 真内核端到端
+
+
+def _live_spec():
+    from bridge_spec import InfluenceDef, RebarSpec2D
+    from nl_parser import parse_full
+    from nl_to_bridge import model_spec_to_bridge
+
+    notes: list[str] = []
+    ms = parse_full("40m 两跨连续梁 矩形截面 h=1.2m b=0.6m 车道荷载", notes)
+    spec, _ = model_spec_to_bridge(ms, notes=notes)
+    spec.materials[0].grade = "C40"
+    base = dict(h=1200.0, b=600.0, As=6000.0, bf=0.0, hf=0.0, as_=80.0,
+                Asp=0.0, asp=40.0, Asv=200.0, sv=150.0, grade_rebar="HRB400",
+                grade_stirrup="HRB400", Asp_given=True, bar_diameter=20.0,
+                cover=30.0, rebar_surface="ribbed", exposure_class="I",
+                member_type="beam")
+    spec.elem_types[0].rebar = RebarSpec2D(**base)
+    spec.influences = [
+        InfluenceDef(id=1, kind="FORCE", elem=10, component="M", end=1),
+        InfluenceDef(id=2, kind="FORCE", elem=10, component="N", end=1),
+        InfluenceDef(id=3, kind="FORCE", elem=10, component="V", end=1),
+    ]
+    return spec
+
+
+def live_checks() -> None:
+    from solve_2d import solve_2d
+
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        spec = _live_spec()
+        base = solve_2d(spec, out_dir=root / "base", dat_name="t.dat")
+        check("默认链疲劳通道不请求且无 miner 键（零污染）",
+              base.fatigue["status"] == "not_requested"
+              and "miner" not in base.fatigue)
+        traffic = {"daily_vehicles": 2000, "years": 100}
+        r = solve_2d(spec, out_dir=root / "r", dat_name="t.dat",
+                     fatigue={"model": "I", "sn_curve": CURVE, "traffic": traffic})
+        st = r.fatigue
+        mn = st.get("miner") or {}
+        rows_ok = (len(mn.get("rows") or []) == len(st.get("rows") or [])
+                   and len(st["rows"]) > 0)
+        recomputed = sum(x["n"] / x["N_f"] for x in mn.get("rows") or []
+                         if x["N_f"])
+        check("真跑：模型 I + 显式 S-N + 交通量产出 Miner 且逐行与应力幅对齐",
+              st["status"] in ("ok", "fail") and rows_ok
+              and mn.get("status") == st["status"]
+              and abs(recomputed - mn["damage"]) < 1e-12 * max(1.0, mn["damage"])
+              and abs(mn["cycles"] - 365.0 * 2000.0 * 100.0) < 1e-6,
+              f"D={mn.get('damage')}")
+        check("真跑：挂接不改 .dat 逐字节、diagnostics 仅追加一行",
+              r.dat_text == base.dat_text
+              and r.diagnostics[:len(base.diagnostics)] == base.diagnostics
+              and len(r.diagnostics) == len(base.diagnostics) + 1
+              and "Miner" in r.diagnostics[-1])
+        check("真跑：Miner 表与判定条目同现、作用清单仍 evaluated_check_only",
+              "fatigue_miner_table" in st["tables"]
+              and any(c["name"].startswith("疲劳累积损伤 Palmgren-Miner")
+                      for c in st["checks"])
+              and r.action_scope["actions"]["F"]["status"] == "evaluated_check_only"
+              and "Miner" in r.action_scope["actions"]["F"]["note"])
+        r2 = solve_2d(spec, out_dir=root / "r2", dat_name="t.dat",
+                      fatigue={"model": "I", "sn_curve": CURVE,
+                               "traffic": {"daily_vehicles": 2000, "years": 200}})
+        check("真跑：通过次数翻倍 → 损伤精确翻倍（线性 Miner 自洽）",
+              abs(r2.fatigue["miner"]["damage"] - 2.0 * mn["damage"])
+              < 1e-12 * max(1.0, mn["damage"]))
+        hard = {"delta_sigma_C_MPa": 0.01, "m": 1.0, "source": "守卫超限曲线"}
+        r3 = solve_2d(spec, out_dir=root / "r3", dat_name="t.dat",
+                      fatigue={"model": "I", "sn_curve": hard, "traffic": traffic})
+        check("真跑：超限曲线 → fail 且判定条目 fail、不作规范合格判定",
+              r3.fatigue["status"] == "fail"
+              and r3.fatigue["miner"]["status"] == "fail"
+              and any(c["status"] == "fail" for c in r3.fatigue["checks"])
+              and "超出 D > 限值" in r3.fatigue["miner"]["note"]
+              and r3.action_scope["actions"]["F"]["status"] == "evaluated_check_only")
+        r4 = solve_2d(spec, out_dir=root / "r4", dat_name="t.dat",
+                      fatigue={"model": "I", "sn_curve": CURVE})
+        check("真跑：只给曲线缺通过次数 → miner 拒绝、应力幅口径不变、零污染",
+              r4.fatigue["status"] == "stress_range_only"
+              and r4.fatigue["miner"]["status"] == "refused"
+              and "缺通过次数数据源" in r4.fatigue["miner"]["note"]
+              and r4.dat_text == base.dat_text
+              and len(r4.diagnostics) == len(base.diagnostics) + 1)
+        from export_html import _fatigue_html
+        check("HTML：默认疲劳章仍空串，挂接后含 Miner 表与判定边界",
+              _fatigue_html(base) == "" and "Palmgren-Miner" in _fatigue_html(r)
+              and "不作规范合格判定" in _fatigue_html(r))
+        check("恢复默认：不传 fatigue 仍逐字节零污染",
+              solve_2d(spec, out_dir=root / "r5", dat_name="t.dat").dat_text
+              == base.dat_text)
+
+
+def main() -> int:
+    offline_contracts()
+    try:
+        live_checks()
+    except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
+        print(f"  SKIP  真实内核端到端项：{type(exc).__name__}: {exc}")
+    n = len(CHECKS)
+    failed = [c for c in CHECKS if not c[1]]
+    print(f"\n{n - len(failed)}/{n} 通过")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

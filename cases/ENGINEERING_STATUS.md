@@ -8590,3 +8590,42 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       结果、schema v2、G±(E_srss+T_50) 自洽、由方向审计反算 E_srss、严格
       JSON 序列化、报告表、ModelDoc 与工作台真跑）；`verify_workbench_ui`
       **83/83**；便携包已同步。
+
+221. **疲劳 S-N 数据源：雨流计数、显式 S-N 曲线与 Palmgren-Miner 累积损伤（2027-01-01，外部审核 P2 疲劳数据源缺口）**：
+    - **问题**：第 210 条已打通 JTG D60 §4.3.7 疲劳荷载应力幅通道，但「循环
+      荷载退化（疲劳 S-N）」长期标注「无输入数据源」——既无应力谱计数、也无
+      S-N 曲线口径与累积损伤判据，F 作用只能给单次通过应力幅，回答不了设计
+      基准期内的疲劳寿命。
+    - **数据源契约（三条入口，各归其主）**：新增 `fatigue_sn.py`（纯函数、
+      opt-in）：
+      ① 实测 / 仿真应力时程 → `reversals()` 峰谷压缩 + `rainflow_bins()`
+         ASTM E1049-85 §4.4 四点雨流计数（栈实现；残余段默认半循环 0.5 次，
+         `residual='discard'` 显式丢弃）；
+      ② 交通调查数据 → `traffic_cycles()` / `spectrum_from_traffic()`：
+         `n = 365·日均通过量·车道系数·Σ_{k=0}^{years-1}(1+g)^k`，日通过量与
+         设计基准期年数无默认值、零通过量显式拒绝；
+      ③ 外部雨流直方图或实测时程 → `miner(curve, bins)` / `evaluate_history()`。
+      S-N 曲线 `SNCurve` 的 Δσ_C、m、`source` 必填，可选折点
+      Δσ_D/N_D/m_beyond 与截止限 Δσ_L；**不内置任何规范细节类别或默认曲线**
+      （JTG D64 / GB 50017 / EN 1993-1-9 的类别要按构造细节选定，程序不替
+      使用方认领）；缺 source、未知键、Δσ_D 缺配套参数、N_D 与
+      N_C·(Δσ_C/Δσ_D)^m 不自洽一律中文拒绝。
+    - **累积损伤**：`D = Σ n_i/N_i`，N_i 由 S-N 反算（双斜段按 m_beyond，
+      Δσ<Δσ_L 落在无限寿命区记 0 损伤并如实记 N_f=None）；判据
+      `D ≤ damage_limit`（默认 1.0，可显式改写）；输出 D、最不利梁端、寿命
+      倍数 lim/D、逐档明细与边界说明。
+    - **通道接线**：`fatigue_d60.evaluate` 新增 opt-in 参数 `sn_curve` /
+      `traffic` / `damage_limit`，等幅近似取疲劳荷载模型真跑得到的梁端 Δσ ×
+      总通过次数，挂接 `miner` 键、`fatigue_miner_table` 表与判定级 Check；
+      缺数据源 / 曲线非法时 `miner.status=refused` 且应力幅口径与状态不变，
+      不补零。默认（不传）输出逐位不变；`.dat` 逐字节不变、diagnostics 仅
+      追加一行；`default_action_scope` 的 F 说明同步 Miner 损伤值（仍
+      `evaluated_check_only`、仍列未验清单）。HTML 疲劳章自动渲染 Miner 表。
+    - **边界**：线弹性应力幅 + 线性 Miner，不含平均应力修正（Goodman）/ 次序
+      效应 / 裂纹扩展 / PSC 预应力筋应力幅；未与 Midas 疲劳逐值对拍，不升格
+      能力矩阵。
+    - **验证**：`cases/verify_fatigue_sn.py` **57/57**（雨流计数锚点含嵌套与
+      残余半循环、SNCurve 校验与反算、Miner 判定、交通通过次数、挂接拒绝分支、
+      真内核 CB01 模型 I 端到端缺数据源拒绝 / 通过次数翻倍损伤翻倍 / 超限 fail /
+      `.dat` 零污染 / diagnostics 仅 +1 / HTML 表）；`verify_fatigue_d60.py`
+      **40/40** 保持；便携包已同步。
