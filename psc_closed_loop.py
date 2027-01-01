@@ -245,7 +245,9 @@ def evaluate(spec: Any, res: Any, *, design_attributes: Mapping[str, Any] | None
          "reason": ("本闭环不含 JTG 3362 §6.3 抗裂；见 2D opt-in "
                     "crack_resistance_3362（psc_crack 给 Np0/e_p0_mm/"
                     "crack_class，全预应力另需 fabrication，并需同批频遇/"
-                    "准永久并发状态）；斜截面主拉应力与 B 类自重不消压仍未开展。")},
+                    "准永久并发状态）；斜截面主拉应力见 2D opt-in "
+                    "shear_crack_3362（psc_crack[\"oblique\"] 显式给 "
+                    "b/S0/I0/y0/σ_cy/τ_bend）；B 类自重不消压仍未开展。")},
     ]
     if not has_detail:
         unverified.insert(0, {

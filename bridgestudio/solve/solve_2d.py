@@ -123,6 +123,7 @@ import strength_2d
 import psc_closed_loop
 import crack_width_3362
 import crack_resistance_3362
+import shear_crack_3362
 import psc_secondary_2d
 from stage_lifecycle import (final_status_text, lifecycle_report_table,
                              lifecycle_summary)
@@ -265,6 +266,12 @@ class Solve2DResult:
     crack_resistance: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": crack_resistance_3362.SOURCE,
+                                 "tables": {}})
+    # JTG 3362 §6.3.1 第 2 款 / §6.3.3 斜截面抗裂（opt-in）：只消费并发频遇
+    # 状态（My 与 Vz）与 psc_crack["oblique"]；默认 "not_requested"。
+    shear_crack: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": shear_crack_3362.SOURCE,
                                  "tables": {}})
     # JTG D60 §4.3.7 疲劳荷载效应与 RC / B 类 PSC 受拉钢筋应力幅（opt-in）：默认
     # "not_requested"；不写 .dat、不改 diagnostics，无限值时不作合格判定。
@@ -915,6 +922,7 @@ def solve_2d(
     extra_variable_actions: Sequence[Any] = (),
     crack_width: bool = False,
     crack_resistance: bool = False,
+    shear_crack: bool = False,
     psc_secondary: bool = False,
     fatigue: Mapping[str, Any] | None = None,
 ) -> Solve2DResult:
@@ -1881,6 +1889,12 @@ def solve_2d(
             res, spec, use_concurrent=True)
         res.diagnostics.append(
             crack_resistance_3362.status_text(res.crack_resistance))
+    # ⑦″ JTG 3362 §6.3.1 第 2 款 / §6.3.3 斜截面抗裂（opt-in，纯 Python）：
+    if shear_crack:
+        res.shear_crack = shear_crack_3362.evaluate(
+            res, spec, use_concurrent=True)
+        res.diagnostics.append(
+            shear_crack_3362.status_text(res.shear_crack))
     # ⑧ JTG D60 §4.3.7 疲劳荷载物理通道（opt-in，纯 Python，只读同批影响线）：
     #    None 时默认 .dat / diagnostics / 作用清单逐位不变。
     if fatigue is not None:

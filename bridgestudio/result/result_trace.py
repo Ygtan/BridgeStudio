@@ -21,6 +21,7 @@ TRACE_SCHEMA = "bridgestudio.control_trace"
 SOURCE_2D = "Solve2DResult.psc_closed_loop"
 SOURCE_2D_CRACK = "Solve2DResult.crack_width"
 SOURCE_2D_ANTICRACK = "Solve2DResult.crack_resistance"
+SOURCE_2D_SHEAR_ANTICRACK = "Solve2DResult.shear_crack"
 SOURCE_2D_FATIGUE = "Solve2DResult.fatigue"
 SOURCE_CABLE_3D = "SolveResult.cables"
 SOURCE_STAGE_CABLE = "SolveResult.stage_cables"
@@ -194,6 +195,11 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
     cr2d = getattr(res, "crack_resistance", None)
     if isinstance(cr2d, Mapping) and cr2d.get("rows"):
         out.extend(crack_resistance_traces_2d(cr2d))
+    # B-8 阶段 11：2D 斜截面抗裂（opt-in）自动派生；只有产出逐梁端 rows 时
+    # 才生成（refused / not_requested / not_applicable 不产）。
+    sc2d = getattr(res, "shear_crack", None)
+    if isinstance(sc2d, Mapping) and sc2d.get("rows"):
+        out.extend(shear_crack_traces_2d(sc2d))
     # B-8 阶段 9：2D 疲劳通道（opt-in）自动派生；仅「已判定」条目（显式
     # 许用应力幅对照 / Miner 累积损伤）产出，stress_range_only 不产。
     ftg2d = getattr(res, "fatigue", None)
@@ -570,6 +576,13 @@ CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
         "2D-正截面抗裂",),
     "A 类预应力混凝土受弯构件正截面抗裂（JTG 3362 §6.3.1）": (
         "2D-正截面抗裂",),
+    # ---- B-8 阶段 11：2D 斜截面抗裂判定条目（全预应力 / A 类 / B 类） ----
+    "全预应力混凝土受弯构件斜截面抗裂（JTG 3362 §6.3.1 第 2 款）": (
+        "2D-斜截面抗裂",),
+    "A 类预应力混凝土受弯构件斜截面抗裂（JTG 3362 §6.3.1 第 2 款）": (
+        "2D-斜截面抗裂",),
+    "B 类预应力混凝土受弯构件斜截面抗裂（JTG 3362 §6.3.1 第 2 款）": (
+        "2D-斜截面抗裂",),
     # ---- B-8 阶段 9：2D 疲劳通道判定条目（使用方显式限值 / S-N 曲线） ----
     "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）": (
         "2D-疲劳累积损伤",),
@@ -1085,6 +1098,68 @@ def crack_resistance_traces_2d(
                 assumptions=asm,
                 source=SOURCE_2D_ANTICRACK,
             ))
+    return out
+
+
+def shear_crack_traces_2d(
+        state: Mapping[str, Any] | None) -> list[ControlTrace]:
+    """B-8 阶段 11：2D 斜截面抗裂（shear_crack_3362）→ 统一控制血缘。
+
+    逐梁端一行出 trace：σ_tp ≤ k·f_tk（§6.3.1 第 2 款，k 按类别与施工工艺
+    取 0.6/0.4/0.7/0.5）。``fail`` 仍是校核完成（验算已做、结论超限）。
+    refused / not_requested / not_applicable 不产出（调用方只在有逐梁端
+    rows 时调用）。
+    """
+    st = state or {}
+    out: list[ControlTrace] = []
+    asm = [
+        "b/S_0/I_0/y_0 由 psc_crack['oblique'] 显式给出（不由模型 A/WT/WB "
+        "反推）；A_0 以 ElemTypeDef.A 代替、不做孔道换算截面折减",
+        "σ_cy 与弯起束扣减 τ_bend 由契约显式给出；不含扭矩剪应力、"
+        "σ_cy 分项自动计算与箱梁面内主应力",
+        "σ_tp 按式(6.3.3-1) 逐频遇并发状态计算后取包络（汽车不计冲击）；"
+        "未与 Midas 斜截面抗裂逐值对拍",
+    ]
+    keys = ("Np0_kN", "e_p0_mm", "y0_mm", "b_mm", "S0_mm3", "I0_mm4",
+            "sigma_pc_MPa", "sigma_cy_MPa", "tau_bend_MPa", "tau_MPa",
+            "sigma_cx_MPa", "M_s_kNm", "V_s_kN", "ftk_MPa")
+    for r in st.get("rows") or []:
+        if not isinstance(r, Mapping):
+            continue
+        eid, end = r.get("elem"), r.get("end")
+        cls = str(r.get("crack_class") or "")
+        site = str(r.get("site_type") or "")
+        tp = (float(r["sigma_tp_MPa"])
+              if _finite(r.get("sigma_tp_MPa")) else None)
+        lim = (float(r["limit_MPa"])
+               if _finite(r.get("limit_MPa")) else None)
+        ok = tp is not None and lim is not None and tp <= lim + 1e-9
+        label = {"full": "全预应力", "a": "A 类", "b": "B 类"}.get(cls, cls)
+        site_l = ("预制" if site == "precast"
+                  else "现场浇筑（含预制拼装）" if site == "cast_in_situ"
+                  else site)
+        out.append(ControlTrace(
+            check_name=f"2D-斜截面抗裂 E{eid}/{end}",
+            status="pass" if ok else "fail",
+            location={"stage": "运营（频遇组合，2D）",
+                      "load_case": "斜截面抗裂验算",
+                      "element": eid, "end": end, "fiber": "web"},
+            required_location=("stage", "load_case", "element", "end",
+                               "fiber"),
+            code_version="JTG 3362-2018",
+            code_clause=(
+                "§6.3.1 第 2 款（σ_tp 限值）· §6.3.3（σ_tp/σ_cp、σ_cx、τ）"),
+            parameter_sources=[
+                {"name": k, "value": r.get(k),
+                 "source": f"{SOURCE_2D_SHEAR_ANTICRACK}#rows"} for k in keys],
+            value=tp, limit=lim, unit="MPa",
+            detail=(f"{label}（{site_l}）：σtp={tp} MPa / 限值 "
+                    f"{r.get('k_oblique')}f_tk={lim} MPa"
+                    f"（控制状态 {r.get('ctrl_state')}，"
+                    f"M_s={r.get('M_s_kNm')} kN·m，V_s={r.get('V_s_kN')} kN）"),
+            assumptions=asm,
+            source=SOURCE_2D_SHEAR_ANTICRACK,
+        ))
     return out
 
 

@@ -44,8 +44,8 @@
 * 截面只取同批 ``ElemTypeDef`` 的 A / WT / WB（m / m³），**不做孔道换算
   截面折减**：A_0 / W_0 以模型截面代替；后张法预施应力阶段改用净截面
   W_n 的注（§6.3.2 注）同样未单独建模。
-* 斜截面主拉应力 σ_tp（§6.3.3）未开展：需要 S_0/(b I_0) 面积矩与腹板厚度
-  逐点几何、竖向预应力 σ_cy 契约，模型只给 A/WT/WB/AW；**不按腹板平均
+* 斜截面主拉应力 σ_tp（§6.3.3）不在本模块：见 opt-in `shear_crack_3362`
+  （psc_crack["oblique"] 显式给 b/S0/I0/y0/σ_cy/τ_bend）；**不按腹板平均
   剪应力 V/AW 冒充主拉应力**。
 * B 类「结构自重作用下控制截面受拉边缘不得消压」（§6.3.1 第 1 款 3)）
   未开展；B 类裂缝宽度见 ``crack_width_3362``。
@@ -361,8 +361,9 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
         {"key": "shear_anticrack",
          "name": "斜截面抗裂验算（主拉应力 σ_tp，§6.3.3）",
          "status": "not_supported",
-         "reason": ("需 S_0/(b·I_0) 面积矩与腹板厚度逐点几何、竖向预应力 σ_cy "
-                    "契约；模型只给 A/WT/WB/AW，不按腹板平均剪应力 V/AW "
+         "reason": ("本层只做正截面抗裂；斜截面主拉应力见 2D opt-in "
+                    "shear_crack_3362（psc_crack[\"oblique\"] 显式给 "
+                    "b/S0/I0/y0/σ_cy/τ_bend）；不按腹板平均剪应力 V/AW "
                     "冒充主拉应力。")},
         {"key": "b_class_decompression",
          "name": "B 类结构自重作用下受拉边缘不得消压（§6.3.1 第 1 款 3)）",
@@ -374,8 +375,9 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
         "σ_st=M_s/W_0、σ_lt=M_l/W_0 取同批频遇/准永久并发状态逐状态包络"
         "（汽车不计冲击）；σ_pc=Np0/A_0 ± Np0·e_p0/W_0 取扣除全部损失后的"
         "预加力；A_0/W_0 以模型 ElemTypeDef 的 A/WT/WB 代替（不做孔道换算"
-        "截面折减）；f_tk 按 JTG 3362 表 3.1.3；不含斜截面主拉应力与 B 类"
-        "自重不消压，未与 Midas PSC 抗裂逐值对拍。")
+        "截面折减）；f_tk 按 JTG 3362 表 3.1.3；斜截面主拉应力见 "
+        "shear_crack_3362 §6.3.3；不含 B 类自重不消压，未与 Midas PSC "
+        "抗裂逐值对拍。")
     out["tables"] = {
         "crack_resistance_table": {
             "title": "预应力混凝土受弯构件正截面抗裂验算（JTG 3362 §6.3.1）",

@@ -8807,3 +8807,60 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     - **边界**：不做孔道换算截面折减与净截面 W_n；不含斜截面主拉应力 σ_tp
       （§6.3.3，需 S_0/(b I_0) 与 σ_cy 契约，不按 V/AW 冒充）与 B 类自重不消压；
       未与 Midas PSC 抗裂逐值对拍；不升格能力矩阵。
+
+226. **JTG 3362 §6.3.1 第 2 款 / §6.3.3 斜截面抗裂验算（2027-01-01，PSC 验算链续）**：
+    - **问题**：第 225 条补齐正截面抗裂后，§6.3 章仍缺斜截面：上一轮
+      `crack_resistance_3362` 的未验项 `shear_anticrack` 与 `psc_closed_loop`
+      的 `anticrack` 只能写「斜截面主拉应力未开展」，模型只给 A/WT/WB/AW，
+      不按 V/AW 冒充主拉应力。
+    - **口径（逐条对规范）**：新增 `shear_crack_3362.py`。§6.3.1 第 2 款限值：
+      全预应力预制 0.6 f_tk（式 6.3.1-5）、现场浇筑（含预制拼装）0.4 f_tk
+      （式 6.3.1-6）；A 类与 B 类预制 0.7 f_tk（式 6.3.1-7）、现场浇筑 0.5
+      f_tk（式 6.3.1-8）。§6.3.3 主拉应力 σ_tp / 主压应力 σ_cp 按式(6.3.3-1)：
+      σ_cx = σ_pc + M_s·y0/I0（式 6.3.3-2）、τ = V_s·S0/(b·I0) − τ_bend（式
+      6.3.3-5 第二项）、σ_tp 以拉为正 / σ_cp 以压为正；σ_pc 在计算点取
+      N_p0/A_0 + N_p0·e_p0·y0/I_0；f_tk 按表 3.1.3。
+    - **契约**：沿用 `RebarSpec2D.psc_crack` 顶层 `Np0`/`e_p0_mm`/`crack_class`
+      （此处 **B 类也允许**，区别于正截面 B 类整章拒绝），并新增
+      `psc_crack["oblique"]`：`b_mm`（>0）、`S0_mm3`（>0）、`I0_mm4`（>0）、
+      `y0_mm`（向下为正）、`sigma_cy_MPa`（合计竖向压应力，压为正）、
+      `tau_bend_MPa`（弯起束剪应力扣减项，显式；无弯起束写 0）、`site_type`
+      （"precast" / "cast_in_situ"）。缺任一项、tau_bend<0、材料无
+      kind='concrete'/grade、缺 A、缺频遇并发状态（含缺 Vz 分量）一律逐条
+      中文原因整章拒绝，不补零、不按 0 剪力/0 σ_cy 假定；无预应力束模型
+      not_applicable。
+    - **包络口径**：σ_tp 对 M_s、V_s 非线性耦合，`_mv_states` 取同一频遇并发
+      状态同时含 My 与 Vz，**逐完整状态**代入式(6.3.3-1) 后取 σ_tp 最大值
+      （控制状态同时记录 M_s/V_s/τ），不拆成 M/V 包络再代入；汽车不计冲击。
+    - **接线**：`solve_2d(..., shear_crack=True)` 新增 opt-in 参数与
+      `Solve2DResult.shear_crack`（默认 not_requested）；产出逐梁端行 +
+      按类别各一条判定 `全预应力/A 类/B 类预应力混凝土受弯构件斜截面抗裂
+      （JTG 3362 §6.3.1 第 2 款）` + `shear_crack_table`（13 列）+ 未验三项
+      （`torsion_shear` 扭矩剪应力、`sigma_cy_components` σ_cy 分项反算、
+      `box_plate_plane_stress` 箱梁面内主应力）+ 注；`report_2d` 校核章判定级
+      Check + 新增 ⑪‴ 章（与 `_shear_crack_html` 同源四出口）；`result_trace`
+      新增 `SOURCE_2D_SHEAR_ANTICRACK`、`shear_crack_traces_2d` 与族
+      `2D-斜截面抗裂`（三个判定名），`derive_traces_from_result` 自动派生；
+      `crack_resistance_3362` 的 `shear_anticrack` 与 `psc_closed_loop` 的
+      `anticrack` 文案改为指向本模块（B 类自重不消压仍未开展）。
+    - **默认零污染**：默认不传 `shear_crack` 时 `.dat`/diagnostics/四出口逐位
+      不变；启用后 `.dat` 逐字节不变、diagnostics 仅追加一行。
+    - **验证**：新增 `cases/verify_shear_crack_3362.py` **60/60**（[1] 闭式复算
+      σ_pc/σ_cx/τ/σ_tp/σ_cp 与限值 0.6f_tk=1.44；[2] 四档限值 0.6/0.4/0.7/0.5
+      与预制/现浇分界（同一 σ_tp≈1.315 下 0.6 满足、0.4 不满足）与 B 类允许；
+      [3] 逐状态包络与「不拆 M/V 包络」见证；[4] 等号 1e-9 容差与略增剪力超限；
+      [5] τ_bend 扣减、负剪力 τ² 不敏感、σ_cy 增大 σ_tp 下降；[6] B 类斜截面
+      0.7f_tk；[7] 16 类缺参拒绝 + tau_bend<0/site_type 非法 + 缺频遇状态/缺
+      Vz/A=0 拒绝 + 无预应力 not_applicable；[8] 表 13 列/未验三项/符号约定
+      表注/状态文本；[9] 全预应力真内核 40 梁端与同批并发状态闭式复算一致、
+      .dat 逐字节不变、diagnostics +1、HTML/四出口/血缘 40 条 bound_complete
+      40/40、缩小 I0 的 fail 路径；[10] A 类现浇 0.5f_tk=1.2 真跑 40 行与血缘）。
+      回归 `verify_crack_resistance_3362` 46/46、`verify_crack_width_3362`
+      21/21、`verify_fatigue_sn` 92/92、`verify_psc_closed_loop` 13/13、
+      `verify_psc_secondary_crack` 30/30、`verify_report_trace_binding` 67/67
+      保持。
+    - **边界**：b/S_0/I_0/y_0 由契约显式给出，不由模型 A/WT/WB 反推；A_0 以
+      ElemTypeDef.A 代替、不做孔道换算截面折减；σ_cy 只接受显式合计值，不按
+      §6.3.3-4 自动算 σ_cy,pv，也不含横向预应力/横向温度梯度/汽车偏载框架效应
+      σ_cy,ph/t/l；不含扭矩剪应力与箱梁顶底板面内主应力；未与 Midas 斜截面
+      抗裂逐值对拍；不升格能力矩阵。

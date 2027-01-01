@@ -699,6 +699,21 @@ def build_2d_document(res: Any, spec: Any,
                 f"{c.get('detail', '')}（{c.get('basis', '')}）",
                 level="error",
                 trace_family=_CTF2D.get(name, ())))
+    # B-8 阶段 11：斜截面抗裂（opt-in）判定条目进校核章。refused /
+    # not_requested / not_applicable 不进；ok / fail 为判定级。
+    sc_state = getattr(res, "shear_crack", None) or {}
+    if sc_state.get("rows") and isinstance(sc_state.get("checks"), list):
+        from bridgestudio.result.result_trace import (
+            CHECK_TRACE_FAMILIES as _CTF2D)
+        for c in sc_state["checks"]:
+            if not isinstance(c, Mapping):
+                continue
+            name = str(c.get("name") or "")
+            psc_checks.append(Check(
+                name, c.get("status") == "ok",
+                f"{c.get('detail', '')}（{c.get('basis', '')}）",
+                level="error",
+                trace_family=_CTF2D.get(name, ())))
     # B-8 阶段 9：疲劳通道（opt-in）判定条目进校核章。只收已判定条目
     # （显式许用应力幅对照 / Miner 累积损伤）；stress_range_only（无判据）
     # 与 refused / not_requested 不进。条目说明自带「使用方显式限值 /
@@ -1148,6 +1163,25 @@ def build_2d_document(res: Any, spec: Any,
         for key, tb in (cr.get("tables") or {}).items():
             add(key, tb)
         for u in cr.get("unverified") or []:
+            if isinstance(u, Mapping):
+                blocks.append({
+                    "type": "note",
+                    "text": f"未验项：{u.get('name', '')}（{u.get('reason', '')}）",
+                })
+
+    # ⑪‴ 斜截面抗裂（opt-in）：默认 not_requested 整章不出现，与 HTML 同源。
+    sc = getattr(res, "shear_crack", None) or {}
+    if sc.get("status") not in (None, "not_requested"):
+        import shear_crack_3362 as _shear_crack
+
+        blocks.append({"type": "h1",
+                       "text": ("斜截面抗裂验算（JTG 3362 §6.3.1 第 2 款 / "
+                                "§6.3.3）")})
+        blocks.append({"type": "note",
+                       "text": str(_shear_crack.status_text(sc))})
+        for key, tb in (sc.get("tables") or {}).items():
+            add(key, tb)
+        for u in sc.get("unverified") or []:
             if isinstance(u, Mapping):
                 blocks.append({
                     "type": "note",

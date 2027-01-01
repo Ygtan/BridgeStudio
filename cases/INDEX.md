@@ -587,3 +587,15 @@ B 类与缺参整章拒绝。`solve_2d(..., crack_resistance=True)` opt-in、默
 未验清单补 `anticrack`（斜截面主拉应力与 B 类自重不消压仍未开展）。守卫
 `cases/verify_crack_resistance_3362.py` **46/46**；未与 Midas 逐值对拍，不升格
 能力矩阵。
+
+## 37. 斜截面抗裂验算（第 226 条，2027-01-01）
+
+新增 `shear_crack_3362.py`：JTG 3362-2018 §6.3.1 第 2 款限值（全预应力预制
+0.6 f_tk / 现浇 0.4 f_tk；A、B 类预制 0.7 / 现浇 0.5）与 §6.3.3 主拉应力
+σ_tp（σ_cx=σ_pc+M_s·y0/I0、τ=V_s·S0/(b·I0)−τ_bend，逐频遇并发状态包络）。
+契约 `RebarSpec2D.psc_crack["oblique"]` 显式给 b/S0/I0/y0/σ_cy/τ_bend/site_type，
+缺参、负 τ_bend、缺并发状态或 Vz 整章拒绝，B 类在此允许（0.7/0.5）。`solve_2d(...,
+shear_crack=True)` opt-in、默认零污染，四出口新增章节与校核章判定条目；B-8
+阶段 11 逐端血缘 `2D-斜截面抗裂`。`crack_resistance_3362` 的 `shear_anticrack`
+与 `psc_closed_loop` 的 `anticrack` 改为指向本模块（B 类自重不消压仍未开展）。
+守卫 `cases/verify_shear_crack_3362.py` **60/60**；未与 Midas 逐值对拍，不升格。
