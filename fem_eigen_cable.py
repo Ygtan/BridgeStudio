@@ -134,6 +134,7 @@ def parse_cable_result(path: str | Path) -> dict:
     has_buckling_section = False
     has_length_section = False
     has_newton_section = False
+    has_live_state_section = False   # B-7b：默认输出无该段（LIVE_STATE=0）
     has_opt_section = False
     sec = ""
     for raw in txt:
