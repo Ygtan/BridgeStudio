@@ -74,9 +74,10 @@ def group_registry() -> None:
     check("SPECS 非空", bool(O.SPECS), f"{len(O.SPECS)} 条")
     keys = [s.key for s in O.SPECS]
     check("条目键唯一", len(keys) == len(set(keys)), str(keys))
-    bad = [s.key for s in O.SPECS if not s.fields or not callable(s.apply)
-           or not callable(s.check)]
-    check("每条都有控件 / apply / check", not bad, str(bad))
+    # 纯开关条目（B-6a secondary / B-7b cable_live_state 等无参数）允许
+    # 空 fields：面板勾选框独立渲染，apply/check 是它们的存在证明。
+    bad = [s.key for s in O.SPECS if not callable(s.apply) or not callable(s.check)]
+    check("每条都有 apply / check（纯开关条目允许空 fields）", not bad, str(bad))
     no_sw = [s.key for s in O.SPECS if not s.switch]
     check("每条都有 .dat 生效记号", not no_sw, str(no_sw))
     dup = []
@@ -224,7 +225,55 @@ def _minimal(key: str, doc: md.ModelDoc) -> dict:
         table[key] = {"x_nodes": f"{xs[0]}-{xs[-1]}",
                       "y_nodes": ",".join(str(i) for i in ys),
                       "target": f"{xs[len(xs) // 2]}:3", "code": "JTG_D60"}
+    table.update({
+        "couple": {"ey": 0.05},
+        "bond": {"bond_l": 1.5, "bond_s0": 5e-4, "bond_su": 4e-3},
+        "crack_hist": {"bond_l": 1.5, "bond_s0": 5e-4, "bond_su": 4e-3},
+        "stage_evolve": {},
+        "secondary": {},
+        "cable_live_state": {},
+    })
     return table[key]
+
+
+def _prep_model(key: str, doc: md.ModelDoc) -> None:
+    """B-6 主线条目的模型前置（必须在 base 采集**之前**调用）。
+
+    建造器默认无阶段束/无开裂本构声明/无损失表——这些是**模型定义**
+    （材料与截面语义），optin 不替用户改，由本 prep 落到模型上；因为
+    发生在 base 取得之前，其记号（MATKIND=CONCRETE 等）已含在 base 里，
+    不算 apply 串带。
+    """
+    if key not in ("couple", "bond", "crack_hist", "stage_evolve", "secondary"):
+        return
+    m = doc.model
+    if not any(getattr(st, "prestress", None) for st in m.stages):
+        from model_spec_3d import Prestress3D
+        beam_ids = [e.id for e in m.elements
+                    if str(getattr(e, "etype_kind", "") or "").upper()
+                    in ("BEAM", "BEAM7")] or [e.id for e in m.elements]
+        chain = beam_ids[:2] if len(beam_ids) >= 2 else beam_ids[:1]
+        m.stages[0].prestress.append(Prestress3D(
+            elems=chain, P=1.0e6, e=-0.2, loss=0.9, Ap=0.0014, Ep=1.95e11))
+    else:
+        for st in m.stages:
+            for ps in (st.prestress or []):
+                if not ps.Ap > 0:
+                    ps.Ap = 0.0014
+                if not ps.Ep > 0:
+                    ps.Ep = 1.95e11
+    if not any(str(getattr(r, "MATKIND", "") or "") == "CONCRETE"
+               and getattr(r, "MATFT", 0.0) > 0 for r in m.reals):
+        m.reals[0].MATKIND = "CONCRETE"
+        m.reals[0].MATFT = 2.6e6
+    if key == "stage_evolve" and not m.prestress_losses:
+        from model_spec_3d import PrestressLoss3D
+        m.prestress_losses[1] = PrestressLoss3D(
+            sigma_con=1395e6, Ep=1.95e11, Ec=3.45e10, fpk=1860e6,
+            c2d=1, eps0=0.529e-3, phi0=2.0, c_rh=55.0, c_h=100.0,
+            c_t0=7.0, c_ts=3.0, c_t=100.0,
+            final_effective=True)   # stage_evolve 留给 optin 自己设
+        m.stages[0].prestress[0].loss_ref = 1
 
 
 def group_effect() -> None:
@@ -232,6 +281,7 @@ def group_effect() -> None:
     for spec in O.SPECS:
         kind = "cable_stayed" if spec.needs_cable else "grillage3d"
         d = _doc(kind)
+        _prep_model(spec.key, d)
         if spec.needs_stage_free:
             # 这条只在**无阶段线性模型**上有效（3D 建造器一律产出阶段模型）：
             # 清掉阶段与阶段荷载，拓扑/单元不动，模拟脚本里手工建的线性模型。

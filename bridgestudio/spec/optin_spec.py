@@ -1004,6 +1004,204 @@ def _check_surface(model: Any, v: dict[str, Any]) -> list[str]:
     return errs
 
 
+# ---- 11. B-6 主线：3D 阶段预应力高级验算（全部 opt-in，默认关） ----------
+
+
+def _stage_prestress_rows(model: Any) -> list[tuple[Any, Any]]:
+    """全部（阶段, 束）对；无阶段或无阶段束时为空。"""
+    return [(st, ps) for st in (getattr(model, "stages", None) or [])
+            for ps in (getattr(st, "prestress", None) or [])]
+
+
+def _apply_stage_flag(model: Any, attr: str, value: Any) -> str:
+    n = 0
+    for st in (getattr(model, "stages", None) or []):
+        setattr(st, attr, value)
+        n += 1
+    return f"{n} 阶段 {attr}={value}"
+
+
+def _apply_stage_evolve(model: Any, v: dict[str, Any]) -> str:
+    n = 0
+    for loss in (getattr(model, "prestress_losses", None) or {}).values():
+        loss.stage_evolve = True
+        n += 1
+    return f"{n} 项分项损失表 stage_evolve=True（STAGEEVOL=1 龄期演化 σl6）"
+
+
+def _check_stage_evolve(model: Any, v: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    if not (getattr(model, "stages", None) or []):
+        errs.append("STAGEEVOL=1 只对 3D 阶段模型有意义：当前模型没有 *STAGE")
+    losses = getattr(model, "prestress_losses", None) or {}
+    if not losses:
+        errs.append("STAGEEVOL=1 需要 *PRESTRESS_LOSS 分项损失表（LOSSREF=）："
+                    "当前模型没有损失表，总损失比 LOSS= 路径不支持龄期演化")
+        return errs
+    not_final = [f"表{i}" for i, loss in losses.items()
+                 if not getattr(loss, "final_effective", False)]
+    if not_final:
+        errs.append("STAGEEVOL=1 要求损失表启用最终有效预应力口径"
+                    "（FINAL=1）：未启用 " + "、".join(not_final[:4]))
+    return errs
+
+
+def _apply_secondary(model: Any, v: dict[str, Any]) -> str:
+    return _apply_stage_flag(model, "secondary", True) + "（SECONDARY=1 主次弯矩分离）"
+
+
+def _check_secondary(model: Any, v: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    if not _stage_prestress_rows(model):
+        errs.append("SECONDARY=1 需要阶段预应力束（PRESTRESS=）：当前模型没有")
+    return errs
+
+
+def _apply_couple(model: Any, v: dict[str, Any]) -> str:
+    ey = _num(v.get("ey"))
+    n = 0
+    for st in (getattr(model, "stages", None) or []):
+        st.couple = True
+        if ey != 0.0:
+            for ps in (st.prestress or []):
+                ps.ey = ey
+        n += 1
+    return (f"{n} 阶段 couple=True（COUPLE=1 平行轴并入）"
+            + (f"，束竖向偏心 EY={ey:g} m" if ey != 0.0 else ""))
+
+
+def _check_couple(model: Any, v: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    rows = _stage_prestress_rows(model)
+    if not rows:
+        errs.append("COUPLE=1 需要阶段预应力束（PRESTRESS=）：当前模型没有")
+        return errs
+    no_ap = [f"S{st.id} P{i + 1}" for i, (st, ps) in enumerate(rows)
+             if not (getattr(ps, "Ap", 0.0) > 0 and getattr(ps, "Ep", 0.0) > 0)]
+    if no_ap:
+        errs.append("COUPLE=1 要求每束给 AP=（m²）与 EP=（Pa）束面积与弹模："
+                    "缺 " + "、".join(no_ap[:4]))
+    return errs
+
+
+def _apply_bond(model: Any, v: dict[str, Any]) -> str:
+    lb, s0, su = (_num(v.get("bond_l")), _num(v.get("bond_s0")),
+                  _num(v.get("bond_su")))
+    n = auto = 0
+    for st in (getattr(model, "stages", None) or []):
+        if not getattr(st, "couple", False):
+            st.couple = True          # 内核要求 BOND=1 与 COUPLE=1 同用
+            auto += 1
+        st.bond = True
+        st.bond_l, st.bond_s0, st.bond_su = lb, s0, su
+        n += 1
+    return (f"{n} 阶段 bond=True（BOND=1 粘结滑移—开裂耦合）"
+            f" Lb={lb:g} s0={s0:g} su={su:g}"
+            + (f"；{auto} 阶段未启用 COUPLE=1，已按内核要求自动启用"
+               if auto else ""))
+
+
+def _check_bond(model: Any, v: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    if not _stage_prestress_rows(model):
+        errs.append("BOND=1 需要阶段预应力束（PRESTRESS=）：当前模型没有")
+    lb, s0, su = (_num(v.get("bond_l")), _num(v.get("bond_s0")),
+                  _num(v.get("bond_su")))
+    if lb <= 0:
+        errs.append("BONDL（锚固长度 m）必须 > 0")
+    if not (0 < s0 < su):
+        errs.append("双线性拐点必须 0 < BONDS0 < BONDSU")
+    # 内核要求至少一根梁单元的实常数声明 MATKIND=CONCRETE + MATFT>0
+    # （受拉开裂本构判据）。材料语义属于模型定义，预检如实拒绝并给指引，
+    # 不替用户改材料。
+    reals = getattr(model, "reals", None) or []
+    conc = [r.id for r in reals
+            if str(getattr(r, "MATKIND", "") or "") == "CONCRETE"
+            and getattr(r, "MATFT", 0.0) > 0]
+    if not conc:
+        errs.append("BOND=1 需要受拉开裂本构判据：请在梁格实常数（RealConst3D）"
+                    "里声明 MATKIND=CONCRETE 并给 MATFT>0（混凝土抗拉强度 Pa），"
+                    "当前模型没有任何实常数声明")
+    return errs
+
+
+def _apply_crack_hist(model: Any, v: dict[str, Any]) -> str:
+    stages = list(getattr(model, "stages", None) or [])
+    lb = _num(v.get("bond_l"), 1.5)
+    s0 = _num(v.get("bond_s0"), 5e-4)
+    su = _num(v.get("bond_su"), 4e-3)
+    n = auto = 0
+    for st in stages:
+        if not getattr(st, "bond", False):
+            # CRACKHIST=1 消费 BOND=1 的滑移/η 链路；未勾「粘结滑移—开裂
+            # 耦合」时按本条目参数自动启用（消息如实注明）。
+            st.couple = True
+            st.bond = True
+            st.bond_l, st.bond_s0, st.bond_su = lb, s0, su
+            auto += 1
+        if st is not stages[0]:
+            st.crack_hist = True
+            n += 1
+    return (f"首阶段之后的 {n} 阶段 crack_hist=True（CRACKHIST=1 累计裂缝包络）"
+            + (f"；{auto} 阶段未启用 BOND=1，已按本条目参数自动启用"
+               "（Lb/s0/su 同步写入）" if auto else ""))
+
+
+def _check_crack_hist(model: Any, v: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    stages = list(getattr(model, "stages", None) or [])
+    if len(stages) < 2:
+        errs.append("CRACKHIST=1 需要至少两个阶段（首阶段之后的阶段才启用累计包络）")
+    reals = getattr(model, "reals", None) or []
+    conc = [r.id for r in reals
+            if str(getattr(r, "MATKIND", "") or "") == "CONCRETE"
+            and getattr(r, "MATFT", 0.0) > 0]
+    if not conc:
+        errs.append("CRACKHIST=1 依赖 BOND=1 的开裂本构：请在梁格实常数"
+                    "（RealConst3D）里声明 MATKIND=CONCRETE 并给 MATFT>0")
+    return errs
+
+
+def _apply_cable_live(model: Any, v: dict[str, Any]) -> str:
+    cb = _cable(model)
+    cb.live_state = True
+    return "cable_bridge.live_state=True（*CABLE_BRIDGE LIVE_STATE=1 逐车道并发影响线）"
+
+
+def _check_cable_live(model: Any, v: dict[str, Any]) -> list[str]:
+    errs: list[str] = []
+    if _cable(model) is None:
+        errs.append("LIVE_STATE=1 只对 *CABLE_BRIDGE 索承模型有意义")
+    if not (getattr(model, "lanes", None) or []):
+        errs.append("LIVE_STATE=1 至少要定义一条 *LANE_3D 车道（当前模型没有 lanes）")
+    return errs
+
+
+_STAGE_EVOLVE_FIELDS: tuple[dict[str, Any], ...] = ()
+_SECONDARY_FIELDS: tuple[dict[str, Any], ...] = ()
+_COUPLE_FIELDS = (
+    {"key": "ey", "label": "竖向偏心 EY（m，形心上方为正，0=只用竖向平行轴）",
+     "type": "float", "default": 0.0, "min": -2.0, "max": 2.0},
+)
+_BOND_FIELDS = (
+    {"key": "bond_l", "label": "锚固长度 BONDL（m）", "type": "float",
+     "default": 1.5, "min": 0.05, "max": 50.0},
+    {"key": "bond_s0", "label": "双线性拐点 BONDS0（m）", "type": "float",
+     "default": 5e-4, "min": 1e-6, "max": 0.1},
+    {"key": "bond_su", "label": "滑移上限 BONDSU（m）", "type": "float",
+     "default": 4e-3, "min": 1e-6, "max": 0.5},
+)
+_CRACK_FIELDS = (
+    {"key": "bond_l", "label": "锚固长度 BONDL（m，自动启用 BOND 时使用）",
+     "type": "float", "default": 1.5, "min": 0.05, "max": 50.0},
+    {"key": "bond_s0", "label": "双线性拐点 BONDS0（m）", "type": "float",
+     "default": 5e-4, "min": 1e-6, "max": 0.1},
+    {"key": "bond_su", "label": "滑移上限 BONDSU（m）", "type": "float",
+     "default": 4e-3, "min": 1e-6, "max": 0.5},
+)
+_CABLE_LIVE_FIELDS: tuple[dict[str, Any], ...] = ()
+
+
 SPECS: tuple[OptIn, ...] = (
     OptIn(key="temperature", label="温度荷载", group="荷载",
           summary="均匀温差 + 逐单元温度组（UNIFORM/GRADIENT），走 `*TEMPERATURE` / "
@@ -1094,6 +1292,57 @@ SPECS: tuple[OptIn, ...] = (
                    "节点（内核按坐标定位，不会插值）；实际轮位车辆工况只存"
                    "Python 模型、不写 .dat，按已算 η 逐目标扫描（点轮位双线性"
                    "插值），不含轮迹面积分/车桥耦合，不自动判定承载力或裂缝"),
+    OptIn(key="stage_evolve", label="阶段束龄期演化（B-6a）", group="材料",
+          summary="`STAGEEVOL=1`：全部阶段预应力束按阶段 TIME 龄期演化收缩徐变"
+                  "损失 σl6（附录 C 显式龄期），后续阶段以 ΔPe 增量荷载更新已张拉束",
+          fields=_STAGE_EVOLVE_FIELDS, apply=_apply_stage_evolve,
+          check=_check_stage_evolve, switch=("STAGEEVOL=1",),
+          outputs=("stage_prestress",), report="阶段束龄期演化",
+          boundary="要求 FINAL=1/C2D=1/全部阶段 TIME>0 且不倒退（内核校验）；"
+                   "不建立真实钢束单元"),
+    OptIn(key="secondary", label="主次弯矩分离（B-6）", group="材料",
+          summary="`SECONDARY=1`：每阶段真跑「仅本阶段预应力等效荷载」工况回算 "
+                  "M_r，逐梁端输出 M_1=Σ(−Pe·e_pn)、M_p2=M_r−M_1（JTG 3362 §6.1.6）",
+          fields=_SECONDARY_FIELDS, apply=_apply_secondary,
+          check=_check_secondary, switch=("SECONDARY=1",),
+          outputs=("stage_prestress_secondary",), report="主次弯矩分离",
+          boundary="Mr 只含本阶段预应力等效荷载，不含外荷载与累计效应；"
+                   "与 COUPLE=1 的水平偏心（EY/EYPROFILE）互斥"),
+    OptIn(key="couple", label="组合截面协同刚度（B-6b/c）", group="材料",
+          summary="`COUPLE=1`：阶段束按平行轴并入 EA/EIy（EA=Eeff·A+ΣEp·Ap）；"
+                  "可另给常量竖向偏心 EY 再并入 EIz/GJ（水平/扭转协同）",
+          fields=_COUPLE_FIELDS, apply=_apply_couple, check=_check_couple,
+          switch=("COUPLE=1",), outputs=("stage_section_stiffness",),
+          report="组合截面协同刚度",
+          boundary="要求每束给 AP=（m²）与 EP=（Pa）；只并入活跃钢束组合刚度，"
+                   "不虚构普通钢筋项；混凝土 E/G 按 Eeff(t) 同步折减"),
+    OptIn(key="bond", label="粘结滑移—开裂耦合（B-6d）", group="材料",
+          summary="`BOND=1`：8×4 Gauss 纤维开裂比 ρcr + 双线性 bond-slip"
+                  "（s=Lb·ρcr·σp/Ep，η 三段式），固定点迭代折减钢束组合刚度",
+          fields=_BOND_FIELDS, apply=_apply_bond, check=_check_bond,
+          switch=("BOND=1", "COUPLE=1"), outputs=("stage_bond_slip",),
+          report="粘结滑移—开裂耦合",
+          boundary="在 COUPLE=1 基础上生效；要求 0<BONDS0<BONDSU；"
+                   "唯象平均滑移折减，不含疲劳 S-N 与钢筋屈服"),
+    OptIn(key="crack_hist", label="累计裂缝历史（B-6e）", group="材料",
+          summary="`CRACKHIST=1`：受拉开裂不可逆——跨阶段按单元取即时 ρcr 的"
+                  "累计包络（RHOHIST），后续阶段消费包络计算滑移与 η",
+          fields=_CRACK_FIELDS, apply=_apply_crack_hist,
+          check=_check_crack_hist, switch=("CRACKHIST=1", "BOND=1", "COUPLE=1"),
+          outputs=("stage_bond_slip",), report="累计裂缝历史",
+          boundary="未勾「粘结滑移—开裂耦合」时按本条目 BONDL/BONDS0/BONDSU "
+                   "自动启用 BOND=1+COUPLE=1；只在首阶段之后的阶段生效；"
+                   "循环荷载退化（疲劳 S-N）无输入数据源仍不在列"),
+    OptIn(key="cable_live_state", label="索承全并发活载状态（B-7b）", group="索承体系",
+          summary="`*CABLE_BRIDGE LIVE_STATE=1`：成桥态一致切线刚度下输出逐车道×"
+                  "逐梁端 N/My/Vz 影响线（[GIRDER_LIVE_STATE]），同车头位置多车道"
+                  "并发完整状态与恒载组合",
+          fields=_CABLE_LIVE_FIELDS, apply=_apply_cable_live,
+          check=_check_cable_live, switch=("LIVE_STATE=1",),
+          outputs=("cable_live_state",), report="索承全并发活载状态",
+          needs_cable=True, kinds=KINDS_CABLE,
+          boundary="至少要定义一条 *LANE_3D；不含几何非线性活载重解与车桥耦合"
+                   "（血缘 assumptions 如实披露）"),
 )
 
 BY_KEY: dict[str, OptIn] = {s.key: s for s in SPECS}
