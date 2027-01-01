@@ -170,17 +170,20 @@ def main() -> int:
     check("闭环表登记自重口径",
           "cable_weight_audit_table" in r2l.tables())
 
+    # 内核已支持 *STAGE_GRAVITY（重力按阶段语义）；带重力模型应可解且
+    # 索力命中——旧「阶段链拒绝 GRAVITY」的限制已被阶段重力通道取代。
     gravity_model = build_single(t1, 7700.0, gravity=9.80665)
-    threw = False
-    msg = ""
     try:
-        run_closure(gravity_model, {1: t1}, "grillage3d", "l2_gravity")
+        rg = run_closure(gravity_model, {1: t1}, "grillage3d", "l2_gravity")
+        achieved = (rg.rows[0].achieved_N if rg.rows else 0.0)
+        threw, msg = False, ""
+        ok_g = abs(float(achieved) - t1) / t1 <= 1e-3
     except RuntimeError as exc:
-        threw = True
-        msg = str(exc)
-    check("负例 阶段模型拒绝 GRAVITY",
-          threw and "阶段求解暂不支持" in msg, msg[:160])
-    EVIDENCE["levels"]["L2_with_W"]["gravity_negative"] = msg[:500]
+        threw, msg, ok_g, achieved = True, str(exc), False, 0.0
+    check("带重力模型经阶段重力通道可解且索力命中",
+          (not threw) and ok_g,
+          f"T={achieved} target={t1} {msg[:80]}")
+    EVIDENCE["levels"]["L2_with_W"]["gravity_solve"] = f"T={achieved}"
 
     # 3. 双索两阶段：stage_nl 逐阶段命中，前索 L0 跨阶段继承。
     targets = {1: 200000.0, 2: 300000.0}

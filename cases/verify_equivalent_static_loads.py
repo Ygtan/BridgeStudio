@@ -486,6 +486,9 @@ def real_fem_checks() -> None:
                   and chk0 == [], str(chk0))
             max_set = next(x for x in doc["sets"] if x["control_side"] == "max")
             rep = esl.replay_model_3d(model, max_set)
+            # replay 双写顶层 loads（供 Midas 单工况导出）；solve 前清顶层
+            # ——数据已在 Stage3D.loads，内核显式拒绝顶层荷载与阶段混用。
+            rep.loads = []
             rr = solver_3d.solve(rep, out_dir=td, dat_name="esl3d_replay.dat")
             chk = esl.backcheck_response_3d(max_set, rr)
             scan = res.surface_vehicle["targets"][0]["results"][0]["effects"]["max_N"]

@@ -334,6 +334,9 @@ def build_multi_cable_stage_model(
 
     stage_list = (list(stages) if stages is not None else
                   [Stage3D(id=1, activate=list(elems))])
+    # 重力按阶段语义写入 Stage3D.gravity（内核 *STAGE_GRAVITY）。
+    # 此前写在顶层 model.gravity——阶段模型的 to_dat/内核都显式拒绝顶层
+    # *GRAVITY 与阶段混用（防静默失效），带重力的调用一直无法求解。
     g = -float(gravity) if gravity > 0.0 else 0.0
     model = ModelSpec3D(
         title="Midas multi-target cable tuning closure",
@@ -345,6 +348,8 @@ def build_multi_cable_stage_model(
         elements=elements,
         boundaries=boundaries,
         stages=stage_list,
-        gravity=(0.0, 0.0, g),
     )
+    if stage_list and g != 0.0:
+        from model_spec_3d import StageGravity3D
+        stage_list[0].gravity = StageGravity3D(gx=0.0, gy=0.0, gz=g)
     return model
