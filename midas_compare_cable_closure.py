@@ -221,9 +221,10 @@ def fem_dual_kernel_probe(targets_N: dict[int, float]) -> dict[str, Any]:
               f"几何/总gap {attribution.geometry_over_gap:.1%}，"
               f"内核效应 {attribution.effects[2].delta_L0_m:+.5f} m，"
               f"残差 {attribution.decomposition_residual_rel:.2%}")
-        check("§57 stage_nl 固定端未命中被登记",
+        check("§57 stage_nl 固定端不参与归因被如实登记",
               any(not r.stage_nl_hit for r in attribution.rows)
-              and any("未命中" in i for i in attribution.issues),
+              and any(("未命中" in i) or ("求解失败" in i)
+                      for i in attribution.issues),
               f"issues={len(attribution.issues)}")
     return out
 

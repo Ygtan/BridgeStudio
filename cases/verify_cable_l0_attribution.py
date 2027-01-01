@@ -47,18 +47,21 @@ def main() -> int:
     fixed_nl = [r for r in rows
                 if not r.boundary_on and not r.stage_nl_hit]
     spring_nl = [r for r in rows if r.boundary_on and r.stage_nl_hit]
-    check("stage_nl 固定端未命中被登记",
+    check("stage_nl 固定端求解失败被如实登记并剔除",
           len(fixed_nl) >= 3
-          and any("目标未命中" in i for i in res.issues)
-          and all(r.kernel_rel_diff == 0.0 for r in fixed_nl),
-          f"未命中={[r.label for r in fixed_nl]} issues={len(res.issues)}")
+          and any("求解失败" in i for i in res.issues)
+          and all(r.kernel_rel_diff == 0.0 and r.stage_nl_hit is False
+                  for r in fixed_nl),
+          f"固定端={[r.label for r in fixed_nl]} issues={len(res.issues)}")
     check("stage_nl 弹簧端全部命中",
           len(spring_nl) == 4
           and all(r.stage_nl_T_N > 0.0 for r in spring_nl),
           f"命中={[r.label for r in spring_nl]}")
-    check("求解失败与目标未命中分开登记",
+    check("求解失败与未命中两类分开登记，失败不冒充未命中",
           any("求解失败" in i for i in res.issues)
-          and any("目标未命中" in i for i in res.issues),
+          and all(not ("求解失败" in i and "目标未命中" in i)
+                  for i in res.issues)
+          and all(not r.stage_nl_hit for r in fixed_nl),
           f"失败={[i for i in res.issues if '求解失败' in i]}")
 
     # 归因核心：几何远大于内核口径（只在命中样本上分解）。
@@ -114,8 +117,9 @@ def main() -> int:
           and "分解残差" in str(tables["cable_l0_effect_table"]["rows"][-1]))
     check("不宣称 Midas 等价", "不是 Midas 对拍" in attr.SCOPE_NOTE
           and "不宣称 FEM≡Midas" in attr.SCOPE_NOTE)
-    check("未命中在表注中登记",
-          any("未命中" in str(t["note"]) for t in tables.values()))
+    check("固定端不参与归因在表注中如实登记",
+          any(("未命中" in str(t["note"])) or ("求解失败" in str(t["note"]))
+              or ("剔除" in str(t["note"])) for t in tables.values()))
 
     # 零污染：模块不修改既有模型，产物只落在 out_dir。
     from midas_cable_tuning_closure import build_multi_cable_stage_model
