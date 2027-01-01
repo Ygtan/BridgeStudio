@@ -299,13 +299,30 @@ def _run_exe(model, out_dir: str | Path, dat_name: str,
 
 
 def _run_cabi(model, out_dir: str | Path, dat_name: str) -> tuple[Path, list[dict], dict]:
-    """默认口径下走 fem_eigen_c.dll 进程内求解，与 exe 输出逐字节一致。"""
+    """默认口径下走 fem_eigen_c.dll 进程内求解，与 exe 输出逐字节一致。
+
+    未收敛阶段（C ABI 返回 ERR_SOLVE）时：内核**已写出** `.nlstage.txt`
+    与诊断（B-5 契约「未收敛仍写出」），照常回读结果并在诊断里如实登记
+    `converged=false`——与 exe 口径「未收敛仍写出、由调用方回读」语义对齐，
+    不把未收敛抛成异常让下游无法取到部分平衡结果（不可达目标回读探针
+    依赖该语义）。
+    """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     dat = (out / dat_name).resolve()
     dat.write_text(model.to_dat(compact=False), encoding="utf-8")
-    r = CABI.FemEigenCAbi().solve_3d_nonlinear(dat)
-    return dat, parse_nlstage(r["result_text"]), r["diagnostics"]
+    diag: dict = {}
+    result = Path(str(dat) + ".nlstage.txt")
+    try:
+        r = CABI.FemEigenCAbi().solve_3d_nonlinear(dat)
+        diag = r["diagnostics"]
+    except CABI.CAbiError as exc:
+        if not result.is_file():
+            raise
+        diag = dict(getattr(exc, "diagnostics", None) or {})
+        diag["converged"] = False
+        diag["not_converged_note"] = str(exc.native_error or exc)
+    return dat, parse_nlstage(result.read_text(encoding="utf-8")), diag
 
 
 def _solve(model, out_dir: str | Path, dat_name: str,
