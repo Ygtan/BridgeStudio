@@ -253,6 +253,82 @@ def offline_contracts() -> None:
     check("显式 damage_limit=25 时同一 D=20.53 判 ok",
           r_zero["miner"]["status"] == "ok" and r_zero["status"] == "ok")
 
+    # ---------------------------------------------------------------- 变幅雨流谱
+    import copy
+
+    import fatigue_d60 as fd
+
+    spec_bins = fs.rainflow_bins([0.0, 100.0, 20.0, 80.0, 0.0])
+    check("变幅谱基准：4 转折点序列 → Δσ=100×1.0 与 Δσ=60×1.0 两档",
+          _bins_txt(spec_bins) == [(100.0, 50.0, 1.0), (60.0, 50.0, 1.0)],
+          str(_bins_txt(spec_bins)))
+    sstate = copy.deepcopy(state)
+    sstate["spectrum"] = {
+        "status": "ok",
+        "rows": [{"elem": 1, "end": "i", "samples": 5, "range_MPa": 100.0,
+                  "cycles_per_pass": 2.0, "bins": spec_bins}],
+        "note": "单次通过谱",
+    }
+    sstate["rows"] = [{"elem": 1, "end": "i", "sigma_delta_MPa": 100.0, "ok": None}]
+    sa = fs.attach_traffic_damage(sstate, sn_curve=CURVE,
+                                  traffic={"cycles": 1.0e6})
+    check("变幅谱挂接：D=1e6/2e6 + 1e6/N(60)=0.5+0.108=0.608（非等幅 0.5）",
+          abs(sa["miner"]["damage"] - 0.608) < 1e-9
+          and sa["miner"]["method"] == "rainflow_spectrum"
+          and sa["status"] == "ok",
+          f"D={sa['miner']['damage']:.6g}")
+    check("变幅谱挂接：逐端档位明细（n_pass/n/N_f/damage）与合计自洽",
+          len(sa["miner"]["rows"][0]["bins"]) == 2
+          and abs(sa["miner"]["rows"][0]["n"] - 2.0e6) < 1e-6
+          and abs(sa["miner"]["rows"][0]["cycles_per_pass"] - 2.0) < 1e-12
+          and all(abs(b["n"] - b["n_per_pass"] * 1.0e6) < 1e-6
+                  for b in sa["miner"]["rows"][0]["bins"])
+          and abs(sum(b["damage"] for b in sa["miner"]["rows"][0]["bins"])
+                  - sa["miner"]["rows"][0]["damage"]) < 1e-15)
+    check("变幅谱挂接：逐档表与说明列（2 档变幅），入参不被修改",
+          "fatigue_spectrum_miner_table" in sa["tables"]
+          and len(sa["tables"]["fatigue_spectrum_miner_table"]["rows"]) == 2
+          and sa["tables"]["fatigue_miner_table"]["rows"][0][6] == "2 档变幅"
+          and "变幅雨流谱" in sa["miner"]["note"]
+          and "miner" not in sstate and "miner" not in sstate["spectrum"])
+    check("同一基准状态无 spectrum 时仍走等幅近似（D=0.5+0.0625=0.5625）",
+          abs(fs.attach_traffic_damage(
+              state, sn_curve=CURVE, traffic={"cycles": 1.0e6}
+          )["miner"]["damage"] - 0.5625) < 1e-12
+          and fs.attach_traffic_damage(
+              state, sn_curve=CURVE, traffic={"cycles": 1.0e6}
+          )["miner"]["method"] == "equal_amplitude")
+    sref = copy.deepcopy(sstate)
+    sref["spectrum"] = {"status": "refused", "rows": [], "note": "模型 I 无时程"}
+    sr1 = fs.attach_traffic_damage(sref, sn_curve=CURVE,
+                                   traffic={"cycles": 1.0e6})
+    check("谱被拒绝时 Miner 如实拒绝、不退回等幅近似",
+          sr1["miner"]["status"] == "refused" and sr1["miner"]["damage"] is None
+          and "变幅谱不可用" in sr1["miner"]["note"]
+          and sr1["status"] == "stress_range_only")
+    smiss = copy.deepcopy(sstate)
+    smiss["rows"].append({"elem": 2, "end": "i", "sigma_delta_MPa": 50.0,
+                          "ok": None})
+    sr2 = fs.attach_traffic_damage(smiss, sn_curve=CURVE,
+                                   traffic={"cycles": 1.0e6})
+    check("谱缺任一端（E2.i）整表拒绝、不混用等幅近似",
+          sr2["miner"]["status"] == "refused"
+          and "变幅谱缺 E2.i" in sr2["miner"]["note"])
+    sconst = copy.deepcopy(sstate)
+    sconst["spectrum"]["rows"][0]["bins"] = []
+    sconst["spectrum"]["rows"][0]["cycles_per_pass"] = 0.0
+    sr3 = fs.attach_traffic_damage(sconst, sn_curve=CURVE,
+                                   traffic={"cycles": 1.0e6})
+    check("常值时程（空谱档）→ D=0、N_f=None、如实标无变幅循环",
+          sr3["miner"]["status"] == "ok" and sr3["miner"]["damage"] == 0.0
+          and sr3["miner"]["rows"][0]["N_f"] is None
+          and sr3["miner"]["life_factor"] is None
+          and sr3["tables"]["fatigue_miner_table"]["rows"][0][6] == "无变幅循环")
+    check("spectrum 非 bool 显式拒绝",
+          fd.evaluate(None, None, model="III", spectrum="yes")["status"] == "refused"
+          and "bool" in fd.evaluate(None, None, model="III",
+                                    spectrum=1)["note"])
+
 
 # ---------------------------------------------------------------- 真内核端到端
 
@@ -343,6 +419,100 @@ def live_checks() -> None:
         check("HTML：默认疲劳章仍空串，挂接后含 Miner 表与判定边界",
               _fatigue_html(base) == "" and "Palmgren-Miner" in _fatigue_html(r)
               and "不作规范合格判定" in _fatigue_html(r))
+
+        # ---- 逐位置变幅雨流谱（模型 II/III）----
+        sp = solve_2d(spec, out_dir=root / "sp", dat_name="t.dat",
+                      fatigue={"model": "III", "sn_curve": CURVE,
+                               "traffic": traffic, "spectrum": True})
+        sst = sp.fatigue
+        srows = sst.get("spectrum") or {}
+        base_by_key = {(x["elem"], x["end"]): x for x in sst["rows"]}
+        range_align = all(
+            abs(sr["range_MPa"]
+                - base_by_key[(sr["elem"], sr["end"])]["sigma_delta_MPa"])
+            <= 1e-9 * max(1.0, sr["range_MPa"])
+            for sr in srows.get("rows") or [])
+        check("真跑：模型 III 变幅谱逐端 range_MPa 与应力幅 Δσ 一致且非空",
+              srows.get("status") == "ok" and len(srows["rows"]) == len(sst["rows"])
+              and all(sr["bins"] and sr["cycles_per_pass"] >= 1.0
+                      for sr in srows["rows"])
+              and range_align,
+              f"{len(srows.get('rows') or [])} 端")
+        n_total = 365.0 * 2000.0 * 100.0
+        cur = fs.SNCurve.from_dict(CURVE)
+        manual = 0.0
+        for sr in srows.get("rows") or []:
+            for b in sr["bins"]:
+                Nf = cur.cycles_to_failure(b["delta_sigma_MPa"])
+                if Nf is not None and Nf != float("inf"):
+                    manual += b["n"] * n_total / Nf
+        mn_s = sst.get("miner") or {}
+        check("真跑：变幅谱 Miner 与逐档手工累计一致（method=rainflow_spectrum）",
+              mn_s.get("method") == "rainflow_spectrum"
+              and mn_s.get("status") in ("ok", "fail")
+              and abs(mn_s["damage"] - manual) <= 1e-9 * max(1.0, manual)
+              and all(len(x.get("bins") or []) >= 1 for x in mn_s.get("rows") or [])
+              and "fatigue_spectrum_miner_table" in sst["tables"]
+              and "fatigue_pass_spectrum_table" in sst["tables"]
+              and sst["checks"][-1]["status"] == mn_s["status"],
+              f"D={mn_s.get('damage'):.6g} manual={manual:.6g}")
+        check("真跑：变幅谱不改 .dat、diagnostics 仅追加一行且标注变幅雨流谱",
+              sp.dat_text == base.dat_text
+              and sp.diagnostics[:len(base.diagnostics)] == base.diagnostics
+              and len(sp.diagnostics) == len(base.diagnostics) + 1
+              and "变幅雨流谱" in sp.diagnostics[-1])
+        check("真跑：变幅谱作用清单 F 仍 evaluated_check_only 且注记雨流谱",
+              sp.action_scope["actions"]["F"]["status"] == "evaluated_check_only"
+              and "Miner" in sp.action_scope["actions"]["F"]["note"]
+              and "变幅雨流谱" in sp.action_scope["actions"]["F"]["note"])
+        eq3 = solve_2d(spec, out_dir=root / "eq3", dat_name="t.dat",
+                       fatigue={"model": "III", "sn_curve": CURVE,
+                                "traffic": traffic})
+        check("真跑：同模型等幅近似与变幅雨流谱写出口径不同（非静默同值）",
+              eq3.fatigue["miner"]["method"] == "equal_amplitude"
+              and abs(eq3.fatigue["miner"]["damage"] - mn_s["damage"])
+              > 1e-3 * max(mn_s["damage"], 1e-30),
+              f"eq={eq3.fatigue['miner']['damage']:.6g} sp={mn_s['damage']:.6g}")
+        check("真跑：默认 / 等幅路径不带 spectrum 键（零污染）",
+              "spectrum" not in base.fatigue and "spectrum" not in eq3.fatigue)
+        sp2 = solve_2d(spec, out_dir=root / "sp2", dat_name="t.dat",
+                       fatigue={"model": "III", "sn_curve": CURVE,
+                                "traffic": {"daily_vehicles": 2000, "years": 200},
+                                "spectrum": True})
+        check("真跑：变幅谱通过次数翻倍 → 损伤精确翻倍",
+              abs(sp2.fatigue["miner"]["damage"] - 2.0 * mn_s["damage"])
+              <= 1e-9 * max(1e-30, mn_s["damage"]))
+        sp_ii = solve_2d(spec, out_dir=root / "spii", dat_name="t.dat",
+                         fatigue={"model": "II", "sn_curve": CURVE,
+                                  "traffic": traffic, "spectrum": True})
+        check("真跑：模型 II 双车 12 轴同样产出变幅谱与 Miner",
+              sp_ii.fatigue["spectrum"]["status"] == "ok"
+              and sp_ii.fatigue["miner"]["method"] == "rainflow_spectrum"
+              and len(sp_ii.fatigue["spectrum"]["rows"]) > 0)
+        spi = solve_2d(spec, out_dir=root / "spi", dat_name="t.dat",
+                       fatigue={"model": "I", "sn_curve": CURVE,
+                                "traffic": traffic, "spectrum": True})
+        check("真跑：模型 I 请求变幅谱显式拒绝、Miner 不退回等幅、应力幅照常",
+              spi.fatigue["status"] == "stress_range_only"
+              and spi.fatigue["spectrum"]["status"] == "refused"
+              and "模型 I 为等效车道荷载" in spi.fatigue["spectrum"]["note"]
+              and spi.fatigue["miner"]["status"] == "refused"
+              and "变幅谱不可用" in spi.fatigue["miner"]["note"]
+              and len(spi.fatigue["rows"]) > 0
+              and spi.dat_text == base.dat_text
+              and len(spi.diagnostics) == len(base.diagnostics) + 1)
+        sp_only = solve_2d(spec, out_dir=root / "sponly", dat_name="t.dat",
+                           fatigue={"model": "III", "spectrum": True})
+        check("真跑：只请求变幅谱不配 S-N/交通量 → 出谱、不作 Miner",
+              sp_only.fatigue["status"] == "stress_range_only"
+              and sp_only.fatigue["spectrum"]["status"] == "ok"
+              and "miner" not in sp_only.fatigue
+              and "单次通过变幅雨流谱" in sp_only.diagnostics[-1])
+        hsp = _fatigue_html(sp)
+        check("HTML：变幅谱章含单次通过谱表与逐档 Miner 表",
+              "单次通过变幅应力谱" in hsp
+              and "疲劳变幅雨流谱逐档 Miner 累积" in hsp
+              and "变幅雨流谱" in hsp and _fatigue_html(base) == "")
         check("恢复默认：不传 fatigue 仍逐字节零污染",
               solve_2d(spec, out_dir=root / "r5", dat_name="t.dat").dat_text
               == base.dat_text)

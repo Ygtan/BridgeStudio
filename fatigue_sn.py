@@ -357,15 +357,66 @@ def _resolve_cycles(traffic: Any) -> tuple[float, dict[str, Any]]:
 # ---------------------------------------------------------------- 与应力幅通道合成
 
 
+def _spectrum_miner_rows(
+    rows: Sequence[Mapping[str, Any]], spec_state: Mapping[str, Any],
+    curve: SNCurve, n_total: float,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """变幅雨流谱 × 设计期通过次数 → 逐端 Miner 结果（缺任一端谱档即拒绝）。
+
+    每端按各档分别计 ``n_i = n_pass_i · n_total`` 与 ``D_i = n_i / N_i``，
+    端损伤为逐档求和；那条路径**不退回等幅近似**（不静默改口径）。
+    """
+    spec_map: dict[tuple[int, str], Mapping[str, Any]] = {}
+    for sr in spec_state.get("rows") or []:
+        if isinstance(sr, Mapping) and "elem" in sr and "end" in sr:
+            spec_map[(int(sr["elem"]), str(sr["end"]))] = sr
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        key = (int(r["elem"]), str(r["end"]))
+        sr = spec_map.get(key)
+        if sr is None:
+            return [], f"变幅谱缺 E{key[0]}.{key[1]}，不混用等幅近似"
+        detail: list[dict[str, Any]] = []
+        for b in sr.get("bins") or []:
+            ds = float(b["delta_sigma_MPa"])
+            n_pass = float(b["n"])
+            n = n_pass * n_total
+            Nf = curve.cycles_to_failure(ds) if ds > 0.0 else None
+            d = 0.0 if (Nf is None or Nf == float("inf") or Nf <= 0.0) else n / Nf
+            detail.append({
+                "delta_sigma_MPa": ds, "mean_MPa": float(b.get("mean_MPa", 0.0)),
+                "n_per_pass": n_pass, "n": n, "N_f": Nf, "damage": d,
+            })
+        D_end = sum(x["damage"] for x in detail)
+        total_cycles = sum(x["n"] for x in detail)
+        if detail:
+            dom = max(detail, key=lambda x: (x["damage"], x["delta_sigma_MPa"]))
+        else:
+            dom = {"delta_sigma_MPa": 0.0, "N_f": None}
+        out.append({
+            "elem": key[0], "end": key[1],
+            "delta_sigma_MPa": float(dom["delta_sigma_MPa"]),
+            "n": total_cycles, "N_f": dom["N_f"], "damage": D_end,
+            "method": "rainflow_spectrum",
+            "range_MPa": float(sr.get("range_MPa", 0.0)),
+            "cycles_per_pass": float(sr.get("cycles_per_pass", 0.0)),
+            "bins": detail,
+        })
+    return out, None
+
+
 def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
                           traffic: Any = None,
                           damage_limit: float = DEFAULT_DAMAGE_LIMIT) -> dict[str, Any]:
     """把「显式 S-N 曲线 + 通过次数」接到 ``fatigue_d60.evaluate`` 的结果上。
 
-    等幅近似：每个梁端取疲劳荷载模型真跑得到的 ``sigma_delta_MPa``，
-    ``n`` = 设计期总通过次数，``D_i = n / N(Δσ_i)``。返回新的结果字典
-    （不原地改入参）；数据源缺失 / 非法时原应力幅口径不变，``miner.status
-    = refused`` 并给中文原因，不补零、不伪造损伤。
+    默认等幅近似：每个梁端取疲劳荷载模型真跑得到的 ``sigma_delta_MPa``，
+    ``n`` = 设计期总通过次数，``D_i = n / N(Δσ_i)``。若 ``state`` 带
+    ``spectrum``（由 ``evaluate(..., spectrum=True)`` 产出）且 ``status='ok'``，
+    改为按单次通过变幅雨流谱逐档 × 通过次数累计；``spectrum.status='refused'``
+    时如实拒绝、不退回等幅近似。返回新的结果字典（不原地改入参）；数据源
+    缺失 / 非法时原应力幅口径不变，``miner.status=refused`` 并给中文原因，
+    不补零、不伪造损伤。
     """
     out: dict[str, Any] = dict(state)
     base = {
@@ -393,28 +444,49 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
         out["miner"] = base
         return out
 
+    spec_state = state.get("spectrum")
+    if isinstance(spec_state, Mapping) and spec_state.get("status") == "refused":
+        base["note"] = "变幅谱不可用：" + str(spec_state.get("note") or "")
+        out["miner"] = base
+        return out
+    use_spectrum = (isinstance(spec_state, Mapping)
+                    and spec_state.get("status") == "ok")
+
     mrows: list[dict[str, Any]] = []
-    for r in rows:
-        ds = float(r["sigma_delta_MPa"])
-        Nf = None if ds <= 0.0 else curve.cycles_to_failure(ds)
-        d = 0.0 if (Nf is None or Nf == float("inf") or Nf <= 0.0) else n_total / Nf
-        mrows.append({
-            "elem": r["elem"], "end": r["end"], "delta_sigma_MPa": ds,
-            "n": n_total, "N_f": Nf, "damage": d,
-        })
+    if use_spectrum:
+        mrows, spec_err = _spectrum_miner_rows(rows, spec_state, curve, n_total)
+        if spec_err:
+            base["note"] = spec_err
+            out["miner"] = base
+            return out
+    else:
+        for r in rows:
+            ds = float(r["sigma_delta_MPa"])
+            Nf = None if ds <= 0.0 else curve.cycles_to_failure(ds)
+            d = 0.0 if (Nf is None or Nf == float("inf") or Nf <= 0.0) else n_total / Nf
+            mrows.append({
+                "elem": r["elem"], "end": r["end"], "delta_sigma_MPa": ds,
+                "n": n_total, "N_f": Nf, "damage": d,
+            })
     D = sum(x["damage"] for x in mrows)
     worst = max(mrows, key=lambda x: x["damage"])
     ok = D <= lim
     w_nf = "—" if worst["N_f"] is None else f"{worst['N_f']:.3e} 次"
+    if use_spectrum:
+        n_bins = sum(len(x.get("bins") or []) for x in mrows)
+        method_txt = f"变幅雨流谱：每端分档累计共 {n_bins} 档"
+    else:
+        method_txt = "等幅近似"
     miner_state = {
         "source": SOURCE, "schema": SCHEMA, "status": "ok" if ok else "fail",
         "basis": BASIS, "curve": curve.as_dict(), "traffic": traffic_info,
         "cycles": n_total, "damage_limit": lim, "damage": D, "rows": mrows,
         "worst": worst, "life_factor": (lim / D) if D > 0.0 else None,
+        "method": "rainflow_spectrum" if use_spectrum else "equal_amplitude",
         "note": (
             f"Palmgren-Miner 线性累积损伤 D={D:.4g}（限值 {lim:g}）；最不利 "
             f"E{worst['elem']}.{worst['end']} Δσ={worst['delta_sigma_MPa']:.2f} MPa，"
-            f"N_f={w_nf}，通过次数 n={n_total:.3e} 次（等幅近似）；"
+            f"N_f={w_nf}，通过次数 n={n_total:.3e} 次（{method_txt}）；"
             f"S-N 曲线来源：{curve.source}；"
             + ("满足 D ≤ 限值" if ok else "超出 D > 限值")
             + "；线弹性应力幅 + 线性损伤，不含平均应力 / 次序效应修正与裂纹扩展，"
@@ -438,17 +510,38 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
             tables[key] = {**t, "note": str(t["note"]).replace(
                 "不含 PSC、钢筋连接细节与 S-N 累积损伤",
                 "不含 PSC 与钢筋连接细节；累积损伤见疲劳 Miner 表")}
+
+    def _row_tag(r: Mapping[str, Any]) -> str:
+        if r["damage"] > lim:
+            return "过限值"
+        if "bins" in r:
+            return (f"{len(r['bins'])} 档变幅" if r["bins"] else "无变幅循环")
+        return "不计损伤" if r["N_f"] is None else "—"
+
     tables["fatigue_miner_table"] = {
         "title": "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线 + 通过次数数据源）",
         "headers": ["单元", "端", "Δσ (MPa)", "N_f (次)", "n (次)", "D_i", "说明"],
         "rows": [[
             r["elem"], r["end"], f"{r['delta_sigma_MPa']:.2f}",
             ("—" if r["N_f"] is None else f"{r['N_f']:.3e}"),
-            f"{r['n']:.3e}", f"{r['damage']:.3e}",
-            ("不计损伤" if r["N_f"] is None else ("过限值" if r["damage"] > lim else "—")),
+            f"{r['n']:.3e}", f"{r['damage']:.3e}", _row_tag(r),
         ] for r in mrows],
         "note": miner_state["note"],
     }
+    if use_spectrum:
+        tables["fatigue_spectrum_miner_table"] = {
+            "title": "疲劳变幅雨流谱逐档 Miner 累积（单次通过谱 × 设计期通过次数）",
+            "headers": ["单元", "端", "档", "Δσ (MPa)", "均值 (MPa)",
+                        "每次通过 n_pass", "设计期 n", "N_f (次)", "D_i"],
+            "rows": [[
+                r["elem"], r["end"], i + 1,
+                f"{b['delta_sigma_MPa']:.2f}", f"{b['mean_MPa']:.2f}",
+                f"{b['n_per_pass']:g}", f"{b['n']:.3e}",
+                ("—" if b["N_f"] is None else f"{b['N_f']:.3e}"),
+                f"{b['damage']:.3e}",
+            ] for r in mrows for i, b in enumerate(r.get("bins") or [])],
+            "note": miner_state["note"],
+        }
     out["tables"] = tables
 
     unv = []

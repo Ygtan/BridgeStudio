@@ -226,8 +226,10 @@ def _evaluate_model_I(res: Any, spec: Any, *, lanes: Sequence[int] | None,
     return out
 
 
-def _evaluate_vehicle_model(res: Any, model: str, *, lanes: Sequence[int] | None,
-                            step_m: float, direction: str) -> dict[tuple[int, str], dict[str, float]]:
+def _evaluate_vehicle_model(
+    res: Any, model: str, *, lanes: Sequence[int] | None,
+    step_m: float, direction: str, with_histories: bool = False,
+) -> Any:
     from vehicle_load_2d import force_state_group, moving_load_state_response
 
     infl = getattr(res, "influence", None) or {}
@@ -235,6 +237,7 @@ def _evaluate_vehicle_model(res: Any, model: str, *, lanes: Sequence[int] | None
     if infl.get("status") != "ok" or not curves_by_lane:
         raise ValueError("缺少同批 influence_lane<id>.txt 影响线曲线，模型 II/III 无法真跑")
     out: dict[tuple[int, str], dict[str, float]] = {}
+    histories: dict[tuple[int, str], dict[str, Any]] = {}
     for lid, curves in sorted(curves_by_lane.items(), key=lambda kv: int(kv[0])):
         if lanes is not None and int(lid) not in lanes:
             continue
@@ -251,8 +254,16 @@ def _evaluate_vehicle_model(res: Any, model: str, *, lanes: Sequence[int] | None
             ext = scan["extremes"]
             out[key] = {c: float(ext[c]["max"]) - float(ext[c]["min"])
                         for c in ("N", "My", "Vz")}
+            if with_histories:
+                tracer = scan.get("tracer") or []
+                histories[key] = {
+                    "lane": int(lid), "label": str(label),
+                    "my": [float(row[2]) for row in tracer],
+                }
     if not out:
         raise ValueError(f"疲劳模型 {model} 未产出任何梁端完整状态")
+    if with_histories:
+        return out, histories
     return out
 
 
@@ -269,6 +280,7 @@ def evaluate(
     sn_curve: Mapping[str, Any] | Any | None = None,
     traffic: Mapping[str, Any] | None = None,
     damage_limit: float = 1.0,
+    spectrum: bool = False,
 ) -> dict[str, Any]:
     """产出 JTG D60 §4.3.7 疲劳效应与 RC 受拉钢筋应力幅字典。
 
@@ -277,6 +289,10 @@ def evaluate(
     显式给出 ``sn_curve``（S-N 曲线参数，来源必填）与 ``traffic``（通过次数
     数据源）时，追加 Palmgren-Miner 线性累积损伤（``miner`` 键与
     ``fatigue_miner_table`` 表）；缺任一数据源不补默认值，如实拒绝。
+    ``spectrum=True`` 时对模型 II/III 逐车头位置应力时程做 ASTM E1049-85
+    雨流计数，产出单次通过变幅应力谱（``spectrum`` 键与
+    ``fatigue_pass_spectrum_table`` 表），并让 Miner 按变幅谱累积而非等幅
+    近似；模型 I 是等效车道荷载、无逐位置时程，显式拒绝变幅谱。
     """
     m = str(model).strip().upper()
     out: dict[str, Any] = {
@@ -287,6 +303,10 @@ def evaluate(
     if m not in MODELS:
         out["status"] = "refused"
         out["note"] = f"未知疲劳荷载模型 {model!r}（仅 I/II/III）"
+        return out
+    if not isinstance(spectrum, bool):
+        out["status"] = "refused"
+        out["note"] = "spectrum 仅接受 bool（True 启用逐位置变幅雨流谱）"
         return out
     lim = None if allowable_MPa is None else _f(allowable_MPa)
     if allowable_MPa is not None and (lim is None or lim <= 0.0):
@@ -312,13 +332,20 @@ def evaluate(
         out["note"] = "lanes 必须为空（全部车道）或正整数车道号集合"
         return out
 
+    histories: dict[tuple[int, str], dict[str, Any]] | None = None
     try:
         if m == "I":
             deltas = _evaluate_model_I(res, spec, lanes=lane_set,
                                        functional=functional)
         else:
-            deltas = _evaluate_vehicle_model(res, m, lanes=lane_set,
-                                             step_m=step_m, direction=direction)
+            if spectrum:
+                deltas, histories = _evaluate_vehicle_model(
+                    res, m, lanes=lane_set, step_m=step_m,
+                    direction=direction, with_histories=True)
+            else:
+                deltas = _evaluate_vehicle_model(res, m, lanes=lane_set,
+                                                 step_m=step_m,
+                                                 direction=direction)
     except Exception as exc:  # noqa: BLE001  显式拒绝，不静默补零
         out["status"] = "refused"
         out["note"] = f"疲劳模型 {m} 求解失败：{type(exc).__name__}: {exc}"
@@ -400,6 +427,88 @@ def evaluate(
             "note": out["note"] + " 仅受弯 RC 构件；不含 PSC、钢筋连接细节与 S-N 累积损伤。",
         },
     }
+    # 逐位置变幅雨流谱（opt-in）：只有模型 II/III 才有逐车头位置应力时程。
+    if spectrum:
+        import fatigue_sn as _fsn
+
+        if m == "I":
+            out["spectrum"] = {
+                "source": SOURCE, "status": "refused", "rows": [],
+                "method": "rainflow_astm_e1049_85_4",
+                "note": ("模型 I 为等效车道荷载（0.3q 满布同号区 + 0.7P 置于最不利"
+                         "位置），没有逐车头位置应力时程，无法做雨流计数；变幅谱请"
+                         "改用模型 II/III，或对实测/仿真时程用 "
+                         "fatigue_sn.evaluate_history。"),
+            }
+        else:
+            spec_rows: list[dict[str, Any]] = []
+            problems: list[str] = []
+            for r in rows:
+                eid, end = int(r["elem"]), str(r["end"])
+                info = (histories or {}).get((eid, end))
+                if not info or not info.get("my"):
+                    problems.append(f"E{eid}.{end} 缺逐位置弯矩时程")
+                    continue
+                tt = type_by_id.get(int(getattr(elem_by_id[eid], "type_id", -1)))
+                rb = rb_map.get(int(getattr(tt, "id"))) if tt is not None else None
+                if rb is None:
+                    problems.append(f"E{eid}.{end} 缺配筋参数，无法换算应力时程")
+                    continue
+                denom = 0.87 * rb["As"] * rb["h0"]
+                stress = [float(v) / denom for v in info["my"]]
+                lo, hi = min(stress), max(stress)
+                if hi - lo <= 0.0:
+                    bins: list[dict[str, float]] = []
+                else:
+                    try:
+                        bins = _fsn.rainflow_bins(stress)
+                    except Exception as exc:  # noqa: BLE001  显式拒绝，不补零
+                        problems.append(f"E{eid}.{end} 雨流计数失败：{exc}")
+                        continue
+                spec_rows.append({
+                    "elem": eid, "end": end,
+                    "lane": info.get("lane"), "label": info.get("label"),
+                    "samples": len(stress), "range_MPa": hi - lo,
+                    "cycles_per_pass": sum(float(b["n"]) for b in bins),
+                    "bins": bins,
+                })
+            if problems:
+                out["spectrum"] = {
+                    "source": SOURCE, "status": "refused", "rows": [],
+                    "method": "rainflow_astm_e1049_85_4",
+                    "note": "；".join(dict.fromkeys(problems)),
+                }
+            elif not spec_rows:
+                out["spectrum"] = {
+                    "source": SOURCE, "status": "refused", "rows": [],
+                    "method": "rainflow_astm_e1049_85_4",
+                    "note": "没有任何梁端产出变幅应力谱（不补零）",
+                }
+            else:
+                out["spectrum"] = {
+                    "source": SOURCE, "status": "ok", "rows": spec_rows,
+                    "method": "rainflow_astm_e1049_85_4",
+                    "basis": ("ASTM E1049-85 §4.4 四点雨流计数；JTG D60-2015 §4.3.7 "
+                              f"模型 {m} 逐车头位置应力时程（每通过一次）"),
+                    "note": (f"按 JTG D60-2015 §4.3.7 模型 {m} 逐车头位置应力时程做 "
+                             "ASTM E1049-85 雨流计数，得到单次通过变幅应力谱；谱只描述"
+                             "一次通过，设计期累积损伤须另配通过次数与显式 S-N 曲线。"),
+                }
+                out["tables"]["fatigue_pass_spectrum_table"] = {
+                    "title": (f"JTG D60-2015 §4.3.7 疲劳荷载模型 {m} "
+                              "单次通过变幅应力谱（逐位置雨流计数）"),
+                    "headers": ["单元", "端", "Δσ (MPa)", "均值 (MPa)",
+                                "n（单次通过）"],
+                    "rows": [[r["elem"], r["end"],
+                              _fmt(float(b["delta_sigma_MPa"]), 2),
+                              _fmt(float(b["mean_MPa"]), 2),
+                              f"{float(b['n']):g}"]
+                             for r in spec_rows for b in r["bins"]],
+                    "note": out["spectrum"]["note"],
+                }
+        if out["spectrum"]["status"] == "refused":
+            out["note"] = (str(out.get("note") or "")
+                           + " 变幅谱未产出：" + str(out["spectrum"]["note"]))
     out["unverified"] = [{
         "key": "concrete_fatigue_code_limit",
         "name": "混凝土构件疲劳规范限值与累积损伤",
@@ -433,16 +542,25 @@ def status_text(state: Mapping[str, Any]) -> str:
             (state.get("checks") or [{}])[0].get("detail") or "")
         mn = state.get("miner") or {}
         if len(state.get("checks") or []) > 1 and mn.get("damage") is not None:
-            head += (f"；Miner 累积损伤 D={mn['damage']:.4g}"
-                     f"（限值 {mn['damage_limit']:g}）")
+            if mn.get("method") == "rainflow_spectrum":
+                head += (f"；Miner 累积损伤 D={mn['damage']:.4g}"
+                         f"（限值 {mn['damage_limit']:g}，变幅雨流谱）")
+            else:
+                head += (f"；Miner 累积损伤 D={mn['damage']:.4g}"
+                         f"（限值 {mn['damage_limit']:g}）")
         return head
     if st == "stress_range_only":
         rows = state.get("rows") or []
         worst = max(rows, key=lambda r: r["sigma_delta_MPa"]) if rows else None
-        return (f"JTG D60 §4.3.7 疲劳模型 {model} 应力幅（不作合格判定）："
-                + (f"最不利 E{worst['elem']}.{worst['end']} "
-                   f"Δσs={worst['sigma_delta_MPa']:.2f} MPa"
-                   if worst else "无有效梁端"))
+        txt = (f"JTG D60 §4.3.7 疲劳模型 {model} 应力幅（不作合格判定）："
+               + (f"最不利 E{worst['elem']}.{worst['end']} "
+                  f"Δσs={worst['sigma_delta_MPa']:.2f} MPa"
+                  if worst else "无有效梁端"))
+        sp = state.get("spectrum") or {}
+        if sp.get("status") == "ok":
+            n_bins = sum(len(r.get("bins") or []) for r in sp.get("rows") or [])
+            txt += f"；单次通过变幅雨流谱 {n_bins} 档"
+        return txt
     if st == "refused":
         return "JTG D60 §4.3.7 疲劳通道整章拒绝：" + str(state.get("note") or "")
     return "JTG D60 §4.3.7 疲劳通道：" + str(state.get("note") or "未请求")

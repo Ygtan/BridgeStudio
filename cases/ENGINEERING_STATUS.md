@@ -8629,3 +8629,45 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       真内核 CB01 模型 I 端到端缺数据源拒绝 / 通过次数翻倍损伤翻倍 / 超限 fail /
       `.dat` 零污染 / diagnostics 仅 +1 / HTML 表）；`verify_fatigue_d60.py`
       **40/40** 保持；便携包已同步。
+
+222. **疲劳变幅应力谱：模型 II/III 逐车头位置应力时程的雨流谱与 Miner 分档累计（2027-01-01，第 221 条续）**：
+    - **问题**：第 221 条 Miner 仍是等幅近似——每次通过只取疲劳荷载模型
+      全过程的单一应力幅 Δσ（max−min）乘总通过次数，忽略了多轴车辆过桥
+      时逐位置应力反复与较小幅值循环，累积损伤口径偏粗。
+    - **数据源与实现**：`fatigue_d60.evaluate` 新增 opt-in 参数
+      `spectrum=True`（仅接受 bool，其余显式拒绝）：
+      ① 模型 II/III 复用 `moving_load_state_response` 的逐车头位置弯矩
+         时程 `tracer`（`My(s)`），按 `σ(s)=My(s)/(0.87·As·h0)` 换算应力
+         时程，交 `fatigue_sn.rainflow_bins` 做 ASTM E1049-85 §4.4 雨流
+         计数，产出单次通过变幅谱 `spectrum`（逐端 `samples` / `range_MPa`
+         / `cycles_per_pass` / 档位 `bins`）与
+         `fatigue_pass_spectrum_table`；档位 `n` 为每通过一次的次数，可含
+         半循环 0.5；既有应力幅行不变（`range_MPa` 与 Δσs 逐位一致）。
+      ② 模型 I 为等效车道荷载（0.3q 满布同号区 + 0.7P 最不利位置），
+         没有逐车头位置时程：`spectrum=True` 时 `spectrum.status=refused`
+         并中文说明改用模型 II/III 或对实测时程用
+         `fatigue_sn.evaluate_history`，应力幅口径照常产出、不补零。
+      ③ 常数时程（无变幅）该端谱档为空、如实标「无变幅循环」。
+      缺逐端时程 / 配筋参数 / 雨流失败一律整段拒绝并给具体端号，不静默
+      退回等幅近似。
+    - **Miner 变幅累计**：`fatigue_sn.attach_traffic_damage` 检测到
+      `spectrum.status=ok` 时改走 `_spectrum_miner_rows`：每端逐档
+      `n_i = n_pass_i · n_total`、`D_i = n_i/N(Δσ_i)`、端损伤为逐档和；
+      `miner.method='rainflow_spectrum'`（无谱时仍 `equal_amplitude`，
+      默认输出逐位不变），新增逐档表 `fatigue_spectrum_miner_table`
+      （单元/端/档/Δσ/均值/n_pass/设计期 n/N_f/D_i）。谱被拒绝或任一端
+      缺谱档时 `miner.status=refused`，**不退回等幅近似**。
+    - **零污染与呈现**：默认（不传 spectrum）输出逐位不变、结果无
+      `spectrum` 键；`.dat` 逐字节不变、diagnostics 仅追加一行（状态标注
+      「变幅雨流谱」）；`default_action_scope` 的 F 仅加注「变幅雨流谱」，
+      仍 `evaluated_check_only`、仍列未验清单。HTML 自动渲染两张谱表。
+    - **验证**：`cases/verify_fatigue_sn.py` 升级 **77/77**（新增 20 项：谱
+      基准 4 转折点两档、挂接 D=0.608 与逐档明细、无谱仍等幅 0.5625、谱
+      拒绝 / 缺端 / 空谱与常数时程、非 bool 拒绝、真内核模型 III/II 变幅谱
+      与逐档手工累计一致、等幅 vs 变幅口径差异、通过次数翻倍损伤翻倍、
+      模型 I 拒绝且 Miner 不退回、只请求谱不作 Miner、`.dat`/diagnostics
+      零污染、HTML 双表）；`verify_fatigue_d60.py` 40/40、
+      `verify_action_scope.py` 28/28 保持。
+    - **边界**：仍为线弹性应力幅 + 线性 Miner，不含平均应力（Goodman）/
+      次序效应 / 裂纹扩展 / PSC 预应力筋；谱为单次通过的一次性时程（等幅
+      车队），不含车队混合谱叠加；未与 Midas 疲劳逐值对拍，不升格能力矩阵。

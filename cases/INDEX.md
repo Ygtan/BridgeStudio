@@ -541,3 +541,14 @@ FEM `test_cable_tension_only` 29/29、BridgeStudio 端到端 23/23，覆盖单�
 等幅近似挂接 `miner` 键、`fatigue_miner_table` 与判定级 Check，缺数据源如实
 拒绝且应力幅口径不变。默认零污染；守卫 `cases/verify_fatigue_sn.py` **57/57**
 （注册 CI）；未与 Midas 疲劳逐值对拍，不升格能力矩阵。
+
+## 33. 疲劳变幅应力谱与 Miner 分档累计（第 222 条，2027-01-01）
+
+`fatigue_d60.evaluate(..., spectrum=True)` 对模型 II/III 用逐车头位置弯矩时程
+（`moving_load_state_response` 的 `tracer`）换算 σ(s) 做 ASTM E1049-85 雨流计数，
+产出单次通过变幅谱 `spectrum` 与 `fatigue_pass_spectrum_table`；模型 I 等效车道
+荷载无逐位置时程，显式拒绝且 Miner 不退回等幅近似。`fatigue_sn.attach_traffic_damage`
+检测到 ok 谱时改按逐档 `n_i = n_pass_i·n_total` 累计（`miner.method='rainflow_spectrum'`），
+新增 `fatigue_spectrum_miner_table`；无谱时仍等幅近似、默认零污染。守卫
+`cases/verify_fatigue_sn.py` **77/77**（真内核模型 II/III 端到端）；未与 Midas
+疲劳逐值对拍，不升格能力矩阵。
