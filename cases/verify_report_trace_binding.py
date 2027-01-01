@@ -610,12 +610,15 @@ def main() -> int:
           st_off[0].check_name == "施工阶段索力 STAGE8 E62"
           and st_off[0].status == "fail" and st_off[0].conclusion == _CC8)
 
-    # 真内核端到端：三种体系全部判定条目绑定呈现
+    # 真内核端到端：三种体系全部判定条目绑定呈现（可 SKIP，与 [4]/[5] 同门）
+    exe_cab = ROOT.parent / "FEM-Eigen" / "build" / "cable_solver.exe"
+    if not exe_cab.is_file():
+        print("  SKIP 索承真内核端到端（缺 cable_solver.exe）")
     from solver_3d import solve as _solve8  # noqa: E402
     from model_doc import ModelDoc as _MD8  # noqa: E402
     from collections import Counter as _C8
-    for kind, want_bound in (("cable_stayed", 4), ("suspension", 7),
-                             ("arch_3d", 3)):
+    for kind, want_bound in ((("cable_stayed", 4), ("suspension", 7),
+                              ("arch_3d", 3)) if exe_cab.is_file() else ()):
         doc = _MD8(kind, {}, dimension="3d")
         with tempfile.TemporaryDirectory(prefix="bs_trb_cable_") as td8:
             r8 = _solve8(doc.model, out_dir=Path(td8) / kind)
