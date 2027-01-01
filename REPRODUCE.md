@@ -77,6 +77,17 @@ python cases\run_all.py freeze                 :: 人工核对数值后显式刷
    `cases/run_all.py list`，不是归档遗漏。CB3D18 已于 2026-11-20 立项
    （`cases/CB3D18_truss_3d/` 空间钢桁架；与 FEM 侧
    `tests/benchmark/stable_path_3d/` 的同名 benchmark 编号复用，注意区分）。
+5. **守卫全景扫描要串行**：`python cases/guard_sweep.py` 默认串行实跑
+   guards.yml 全部 157 条命令（cases 142 + scripts/verify 14 + ruff）。
+   `--jobs` 并行对共享 `out/` 产物目录或 safe-delete 清理预算
+   （`scope=turn` 按进程组累计，阈值 50）的守卫不安全——会出现
+   `SAFE_DELETE_BULK_CONFIRM_REQUIRED` 假 FAIL 与对拍计数失真；
+   `--jobs` 仅作快速初筛，FAIL 项必须串行复核后再定性。
+6. **CI 无内核 SKIP 掩盖真内核语义漂移**：Ubuntu runner 上没有
+   FEM-Eigen exe，部分守卫在无内核环境整段 SKIP（或退化到离线锚点），
+   真内核路径的回归 CI 看不见（2027-01-01 实例：live_state_2d 默认行为
+   变更、MCT solve-ready 适配缺失均靠本地全景实跑暴露）。换机/大版本后
+   先在有内核的环境跑一次 `guard_sweep.py` 串行全景。
 
 ## 5. 运行产物清理（阶段 O）
 
