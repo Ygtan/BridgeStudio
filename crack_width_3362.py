@@ -423,7 +423,9 @@ def _evaluate_psc(res: Any, spec: Any, out: dict[str, Any]) -> dict[str, Any]:
     }]
     out["unverified"] = [{
         "key": "psc_fatigue", "name": "PSC 疲劳验算",
-        "status": "not_supported", "reason": "无疲劳应力幅/循环次数通道。"},
+        "status": "not_supported",
+        "reason": ("本裂缝宽度章不含疲劳；PSC 应力幅与显式 S-N Miner 见 2D "
+                   "opt-in 疲劳通道（fatigue_d60 / fatigue_sn），非规范验算。")},
     ]
     out["note"] = (
         "B 类 PSC 按 §6.4.4-11 计算开裂截面受拉钢筋应力增量 σss，"

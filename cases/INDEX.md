@@ -563,3 +563,14 @@ FEM `test_cable_tension_only` 29/29、BridgeStudio 端到端 23/23，覆盖单�
 `families_for_check`；`derive_traces_from_result` 自动派生。
 `verify_report_trace_binding` **67/67**、`verify_fatigue_sn` **80/80**；
 不改变 F 未验口径与能力矩阵。
+
+## 35. B 类 PSC 疲劳应力幅（第 224 条，2027-01-01）
+
+`fatigue_d60.evaluate` 对含预应力束的模型改走 B 类 PSC 支路：Δσ=ΔM/[(Ap+As) z]，
+z 按 JTG 3362 §6.4.4-12/§6.4.4-5 取成桥恒载 |M_G| 与同向 |M_p2| 状态内力臂
+（≤0.87h0），M_p2 取 `psc_crack.Mp2` 或同批 `psc_secondary` 分离值；契约沿用
+`RebarSpec2D.psc_crack`（Ap/Np0/ep，可选 gamma_f/Mp2）。行带 `section_type='PSC'`
+与 psc 明细，变幅雨流谱与 Miner 复用同一分母；缺 psc_crack / 缺 Mp2 / 缺 M_G 整章
+或逐端拒绝。`psc_closed_loop` 与 `crack_width_3362` 的 `psc_fatigue` 未验原因指向
+该通道（状态仍 not_supported）。守卫 `cases/verify_fatigue_sn.py` **92/92**；
+RC 路径逐位不变，不升格能力矩阵。

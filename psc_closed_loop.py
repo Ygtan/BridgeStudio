@@ -236,7 +236,10 @@ def evaluate(spec: Any, res: Any, *, design_attributes: Mapping[str, Any] | None
                     "EQUIV 与阶段束仍不开展。")},
         {"key": "psc_fatigue", "name": "PSC 疲劳验算",
          "status": "not_supported",
-         "reason": "无疲劳应力幅/循环次数通道。"},
+         "reason": ("本闭环不含疲劳应力幅/循环次数；PSC 受拉预应力筋+普通钢筋"
+                    "应力幅与显式 S-N Miner 见 2D opt-in 疲劳通道（fatigue_d60 / "
+                    "fatigue_sn，需 psc_crack 的 Ap/Np0/ep 与 psc_secondary 或显式 "
+                    "Mp2）；JTG 3362-2018 未设混凝土疲劳验算专章，不构成规范验算。")},
     ]
     if not has_detail:
         unverified.insert(0, {

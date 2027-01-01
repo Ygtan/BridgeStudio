@@ -506,10 +506,18 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
 
     tables = dict(state.get("tables") or {})
     for key, t in list(tables.items()):
-        if isinstance(t, dict) and "含 PSC、钢筋连接细节与 S-N 累积损伤" in str(t.get("note", "")):
-            tables[key] = {**t, "note": str(t["note"]).replace(
+        if not isinstance(t, dict):
+            continue
+        note_t = str(t.get("note", ""))
+        if "不含 PSC、钢筋连接细节与 S-N 累积损伤" in note_t:
+            tables[key] = {**t, "note": note_t.replace(
                 "不含 PSC、钢筋连接细节与 S-N 累积损伤",
                 "不含 PSC 与钢筋连接细节；累积损伤见疲劳 Miner 表")}
+        elif "钢筋连接细节与 S-N 累积损伤" in note_t:
+            # B 类 PSC 应力幅表注（已含 PSC，只去掉「不含…S-N 累积损伤」口径）
+            tables[key] = {**t, "note": note_t.replace(
+                "钢筋连接细节与 S-N 累积损伤",
+                "钢筋连接细节；累积损伤见疲劳 Miner 表")}
 
     def _row_tag(r: Mapping[str, Any]) -> str:
         if r["damage"] > lim:

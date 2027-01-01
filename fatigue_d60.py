@@ -1,4 +1,4 @@
-"""JTG D60-2015 §4.3.7 疲劳荷载物理通道与 RC 受拉钢筋应力幅（2D，opt-in）。
+"""JTG D60-2015 §4.3.7 疲劳荷载物理通道与 RC / B 类 PSC 受拉钢筋应力幅（2D，opt-in）。
 
 规范依据与边界（先核清，不虚构条文）：
 
@@ -14,17 +14,26 @@
   1.0；本模块对车道影响线去除冲击系数（``impact→1.0``），不叠加冲击。
 * **JTG 3362-2018 全文未设混凝土构件疲劳验算专章**（目录第 6 章仅
   §6.1~§6.5、第 7 章 §7.1~§7.2）。因此本模块**只输出真实疲劳荷载效应
-  包络与 RC 受拉纵筋应力幅**：
-  ``Δσ_s = ΔM / (0.87 A_s h0)``（与 JTG 3362 §6.4.4-2 开裂截面应力同口径，
-  线性差分），**默认不设规范合格判据、不按应力比替代**。只有显式传入
+  包络与受拉钢筋应力幅**：
+  - RC 受弯构件：``Δσ_s = ΔM / (0.87 A_s h0)``（与 JTG 3362 §6.4.4-2
+    开裂截面应力同口径，线性差分）。
+  - B 类 PSC 受弯构件（模型含预应力束）：``Δσ = ΔM / [(A_p + A_s) z]``
+    （与 JTG 3362 §6.4.4-11 开裂截面纵向受拉钢筋（预应力筋+普通钢筋）应力
+    表达式对荷载弯矩的线性差分；``z`` 按 §6.4.4-12 / §6.4.4-5 取成桥恒载
+    弯矩与同向次弯矩 ``|M_p2|`` 状态的内力臂且不大于 ``0.87 h0``）。
+    需 ``RebarSpec2D`` 的 ``As/h/as_`` 与 ``psc_crack`` 契约（``Ap>0``、
+    ``Np0>0``、``ep``，可选 ``gamma_f``/``Mp2``）；``Mp2`` 取
+    ``psc_crack.Mp2`` 或同批 ``psc_secondary`` 真跑分离值，两者皆无整章拒绝，
+    不按 0 计算、不按 RC 公式替代。
+  **默认不设规范合格判据、不按应力比替代**。只有显式传入
   ``allowable_MPa``（例如专项评定或外部规范给出的限值）时才给出定量对照。
 
 数据来源全部是同批 ``solve_2d`` 已算出的 ``_live_state.txt`` 与
 ``_influence_lane<id>.txt``：模型 I 复用
 ``live_state_concurrent.generate_linear_response_states``，模型 II/III 复用
 ``vehicle_load_2d.moving_load_state_response``。纯 Python，**不写 .dat、不重解
-K·ΔU=R、不改 diagnostics、不污染默认并发组合与默认作用清单**；PSC 与缺配筋
-契约整章中文拒绝、不补零、不按 RC 公式替代。
+K·ΔU=R、不改 diagnostics、不污染默认并发组合与默认作用清单**；RC / PSC 缺
+对应契约整章中文拒绝、不补零、不互相按对方公式替代。
 """
 from __future__ import annotations
 
@@ -34,6 +43,9 @@ from typing import Any, Mapping, Sequence
 SOURCE = "bridgestudio.fatigue_d60"
 BASIS = ("JTG D60-2015 §4.3.7（疲劳荷载计算模型 I/II/III）、§4.1.7；"
          "JTG 3362-2018 §6.4.4-2 开裂截面受拉钢筋应力同口径（仅应力幅差分）")
+BASIS_PSC = ("JTG D60-2015 §4.3.7（疲劳荷载计算模型 I/II/III）、§4.1.7；"
+             "JTG 3362-2018 §6.4.4-11 开裂截面受拉钢筋（预应力筋+普通钢筋）"
+             "应力同口径（仅应力幅差分）、§6.4.4-12 / §6.4.4-5 内力臂 z")
 MODEL_I_Q_RATIO = 0.3
 MODEL_I_P_RATIO = 0.7
 MODEL_II_AXLES_KN = (40.0, 60.0, 105.0, 80.0, 80.0, 80.0)
@@ -172,6 +184,65 @@ def _has_prestress(spec: Any) -> bool:
     return False
 
 
+def _psc_fatigue_params(spec: Any) -> tuple[dict[int, dict[str, Any]],
+                                            dict[int, str]]:
+    """取 B 类 PSC 疲劳所需的 ``psc_crack`` 契约（Ap/Np0/ep，可选 gamma_f/Mp2）。
+
+    返回 (可用参数, 单元类型 id → 中文缺参原因)。与 ``crack_width_3362`` 共用
+    同一 ``RebarSpec2D.psc_crack`` 契约，但疲劳不需要 d/c/牌号/束种（表 6.4.2）
+    与 Ep（应力幅与弹模无关）；缺项不补零，由调用方整章拒绝。
+    """
+    out: dict[int, dict[str, Any]] = {}
+    why_map: dict[int, str] = {}
+    for t in getattr(spec, "elem_types", []) or []:
+        tid = int(getattr(t, "id"))
+        rb = getattr(t, "rebar", None)
+        if rb is None:
+            continue
+        psc = getattr(rb, "psc_crack", None)
+        if not isinstance(psc, Mapping):
+            why_map[tid] = ("缺 B 类 PSC 疲劳契约 psc_crack"
+                            "（需 Ap>0 / Np0>0 / ep，可选 gamma_f、Mp2）")
+            continue
+        missing: list[str] = []
+        ap = _f(psc.get("Ap"))
+        np0 = _f(psc.get("Np0"))
+        ep = _f(psc.get("ep"))
+        if ap is None or ap <= 0.0:
+            missing.append("受拉区预应力筋面积 Ap")
+        if np0 is None or np0 <= 0.0:
+            missing.append("消压合力 Np0（压为正）")
+        if ep is None:
+            missing.append("Np0 至受拉筋合力点距离 ep")
+        gf = _f(psc.get("gamma_f", 0.0))
+        if gf is None or gf < 0.0 or gf > 1.0:
+            missing.append("受压翼缘比 gamma_f（[0,1]，矩形为 0）")
+        mp2 = psc.get("Mp2")
+        if mp2 is not None and _f(mp2) is None:
+            missing.append("次弯矩 Mp2（N·m）")
+        if missing:
+            why_map[tid] = "缺 " + "、".join(missing)
+            continue
+        out[tid] = {"Ap": ap, "Np0": np0, "ep": ep,
+                    "gamma_f": gf, "Mp2_Nm": _f(mp2)}
+    return out, why_map
+
+
+def _psc_mp2_for(res: Any, key: tuple[int, str],
+                 p: Mapping[str, Any]) -> tuple[float | None, str]:
+    """B 类 PSC 次弯矩 M_p2（N·m）：显式契约优先，其次同批 TENDON 协同分离。"""
+    if p.get("Mp2_Nm") is not None:
+        return float(p["Mp2_Nm"]), "显式契约 Mp2"
+    sec = getattr(res, "psc_secondary", None) or {}
+    if str(sec.get("status") or "") == "ok":
+        for row in sec.get("rows") or []:
+            if (int(row.get("elem", -1)), str(row.get("end", ""))) == key:
+                val = _f(row.get("Mp2_Nm"))
+                if val is not None:
+                    return val, "同批 psc_secondary 分离"
+    return None, "缺后张超静定次弯矩 M_p2"
+
+
 def _extremes_from_states(states: Sequence[Any], lanes: Sequence[int] | None,
                           functional: str) -> dict[str, float] | None:
     """真实加载位置集合上取同一截面各分量 max/min（不拼伪并发）。"""
@@ -282,10 +353,13 @@ def evaluate(
     damage_limit: float = 1.0,
     spectrum: bool = False,
 ) -> dict[str, Any]:
-    """产出 JTG D60 §4.3.7 疲劳效应与 RC 受拉钢筋应力幅字典。
+    """产出 JTG D60 §4.3.7 疲劳效应与 RC / B 类 PSC 受拉钢筋应力幅字典。
 
     ``allowable_MPa`` 缺省时只输出应力幅（``status='stress_range_only'``），
     明确不作合格判定；显式给出正有限限值时才逐梁端对照（``ok`` / ``fail``）。
+    RC 受弯构件按 ``Δσs=ΔM/(0.87 As h0)``；模型含预应力束时按 B 类 PSC
+    ``Δσ=ΔM/[(Ap+As) z]``（``z`` 取成桥恒载 + 同向 ``Mp2`` 状态内力臂，
+    ``psc_crack`` 契约与同批 ``psc_secondary`` 分离值取参，缺参整章中文拒绝）。
     显式给出 ``sn_curve``（S-N 曲线参数，来源必填）与 ``traffic``（通过次数
     数据源）时，追加 Palmgren-Miner 线性累积损伤（``miner`` 键与
     ``fatigue_miner_table`` 表）；缺任一数据源不补默认值，如实拒绝。
@@ -314,16 +388,16 @@ def evaluate(
         out["note"] = "allowable_MPa 必须为正有限数；不设限值请传 None（仅算应力幅）"
         return out
 
-    if _has_prestress(spec):
-        out["status"] = "refused"
-        out["note"] = (
-            "本通道仅计算 RC 受拉纵筋应力幅；JTG 3362-2018 未设 PSC 疲劳验算专章，"
-            "预应力筋应力幅需 σpe/Ap/Ep 与开裂截面换算惯性矩，整章拒绝、不按 RC 公式替代。")
-        return out
+    psc_model = _has_prestress(spec)
     rb_map = _rc_rebar_params(spec)
+    psc_map, psc_why = _psc_fatigue_params(spec) if psc_model else ({}, {})
     if not rb_map:
         out["status"] = "refused"
-        out["note"] = "模型未挂含 As/h/as_ 的 RebarSpec2D 配筋契约，整章拒绝、不补零。"
+        out["note"] = (
+            "模型含预应力束：B 类 PSC 疲劳需 RebarSpec2D（As/h/as_）与 "
+            "psc_crack（Ap/Np0/ep，可选 gamma_f/Mp2）契约，整章拒绝、不补零。"
+            if psc_model else
+            "模型未挂含 As/h/as_ 的 RebarSpec2D 配筋契约，整章拒绝、不补零。")
         return out
 
     lane_set = None if lanes is None else {int(x) for x in lanes}
@@ -371,6 +445,61 @@ def evaluate(
             reasons.append(f"单元 {eid} 的单元类型 {t.id} 缺 As/h/as_ 配筋参数")
             continue
         dM = abs(float(delta["My"]))
+        if psc_model:
+            # B 类 PSC：Δσ = ΔM / [(Ap+As) z]；z 取成桥恒载 + 同向 |Mp2| 状态
+            # 的内力臂（§6.4.4-12 / §6.4.4-5，且 z ≤ 0.87 h0）。
+            p = psc_map.get(int(getattr(t, "id")))
+            if p is None:
+                reasons.append(
+                    f"单元类型 {t.id}：{psc_why.get(int(getattr(t, 'id')), '缺 psc_crack 契约')}")
+                continue
+            g = (getattr(res, "final_beam", None) or {}).get((int(eid), str(end)))
+            m0_nm = _f(g.get("My")) if isinstance(g, Mapping) else None
+            if m0_nm is None:
+                reasons.append(
+                    f"E{eid}.{end} 缺成桥态弯矩 M_G（final_beam），不按 M_G=0 计算")
+                continue
+            mp2_nm, _mp2_src = _psc_mp2_for(res, (int(eid), str(end)), p)
+            if mp2_nm is None:
+                reasons.append(
+                    f"E{eid}.{end} 缺后张次弯矩 Mp2：需 psc_secondary=True"
+                    "（METHOD=TENDON 真跑分离）或在 psc_crack 显式给出 Mp2，不按 0 计算")
+                continue
+            m0 = abs(m0_nm) * 1e3                       # N·mm
+            m_eff = m0 + abs(mp2_nm) * 1e3              # §6.4.4 注：同向不利叠加
+            e_mm = p["ep"] + m_eff / p["Np0"]
+            if e_mm <= 0.0:
+                reasons.append(
+                    f"E{eid}.{end}：式(6.4.4-12) 计算 e={e_mm:.3f} mm ≤ 0，"
+                    "不满足开裂截面内力臂模式")
+                continue
+            h0 = rb["h0"]
+            z = (0.87 - 0.12 * (1.0 - p["gamma_f"]) * (h0 / e_mm) ** 2) * h0
+            z = min(0.87 * h0, z)
+            if z <= 0.0:
+                reasons.append(
+                    f"E{eid}.{end}：式(6.4.4-5) 计算 z={z:.3f} mm ≤ 0")
+                continue
+            denom = (p["Ap"] + rb["As"]) * z
+            sigma = dM / denom
+            rows.append({
+                "elem": eid, "end": end, "model": m,
+                "dN_kN": float(delta["N"]) / 1e3,
+                "dMy_kNm": dM / 1e6,
+                "dVz_kN": float(delta["Vz"]) / 1e3,
+                "sigma_delta_MPa": sigma,
+                "allowable_MPa": lim,
+                "ok": None if lim is None else (sigma <= lim),
+                "section_type": "PSC",
+                "psc": {
+                    "M0_kNm": m0 / 1e6, "Mp2_kNm": abs(mp2_nm) / 1e3,
+                    "e_mm": e_mm, "z_mm": z,
+                    "Ap_mm2": p["Ap"], "As_mm2": rb["As"],
+                    "gamma_f": p["gamma_f"], "mp2_source": _mp2_src,
+                },
+                "stress_denom_mm3": denom,
+            })
+            continue
         sigma = dM / (0.87 * rb["As"] * rb["h0"])
         rows.append({
             "elem": eid, "end": end, "model": m,
@@ -383,38 +512,91 @@ def evaluate(
         })
     if not rows:
         out["status"] = "refused"
+        if psc_model and reasons:
+            out["reasons"] = list(dict.fromkeys(reasons))
         out["note"] = ("；".join(dict.fromkeys(reasons))
-                       or "没有可计算 RC 受拉纵筋应力幅的 BEAM 梁端")
+                       or ("没有可计算 B 类 PSC 受拉钢筋应力幅的 BEAM 梁端" if psc_model
+                           else "没有可计算 RC 受拉纵筋应力幅的 BEAM 梁端"))
         return out
     worst = max(rows, key=lambda r: r["sigma_delta_MPa"])
     out["rows"] = rows
+    is_psc = bool(psc_model)
+    skipped_txt = ""
+    if is_psc and reasons:
+        uniq = list(dict.fromkeys(reasons))
+        skipped_txt = (f" 另有 {len(uniq)} 类梁端未算：" + "；".join(uniq[:2]))
+    if is_psc:
+        out["basis"] = BASIS_PSC
+    sym = "Δσ" if is_psc else "Δσs"
     if lim is None:
         out["status"] = "stress_range_only"
-        out["note"] = (
-            f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应，"
-            "Δσs=ΔM/(0.87 As h0) 与 JTG 3362 §6.4.4-2 开裂截面同口径；"
-            "JTG 3362-2018 未设混凝土疲劳验算专章，未给许用应力幅，"
-            "仅输出应力幅，不作规范合格判定。")
+        if is_psc:
+            out["note"] = (
+                f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应；"
+                "Δσ=ΔM/[(Ap+As) z]（JTG 3362 §6.4.4-11 开裂截面受拉钢筋应力"
+                "对荷载弯矩的差分；z 按 §6.4.4-12/§6.4.4-5 取成桥恒载+同向 Mp2 "
+                "状态内力臂，且 z≤0.87h0）；JTG 3362-2018 未设混凝土疲劳验算"
+                "专章，未给许用应力幅，仅输出应力幅，不作规范合格判定"
+                "（不含 A 类/全预应力抗裂与平均应力修正）。" + skipped_txt)
+        else:
+            out["note"] = (
+                f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应，"
+                "Δσs=ΔM/(0.87 As h0) 与 JTG 3362 §6.4.4-2 开裂截面同口径；"
+                "JTG 3362-2018 未设混凝土疲劳验算专章，未给许用应力幅，"
+                "仅输出应力幅，不作规范合格判定。")
     else:
         all_ok = all(r["ok"] for r in rows)
         out["status"] = "ok" if all_ok else "fail"
         out["checks"] = [{
-            "name": f"JTG D60 §4.3.7 疲劳模型 {m} 受拉钢筋应力幅（显式限值）",
+            "name": (f"JTG D60 §4.3.7 疲劳模型 {m} B 类 PSC 受拉预应力筋"
+                     "+普通钢筋应力幅（显式限值）"
+                     if is_psc else
+                     f"JTG D60 §4.3.7 疲劳模型 {m} 受拉钢筋应力幅（显式限值）"),
             "status": "ok" if all_ok else "fail",
-            "basis": BASIS,
+            "basis": BASIS_PSC if is_psc else BASIS,
             "detail": (f"最不利 E{worst['elem']}.{worst['end']} "
-                       f"Δσs={worst['sigma_delta_MPa']:.2f} MPa ≤ "
+                       f"{sym}={worst['sigma_delta_MPa']:.2f} MPa ≤ "
                        f"显式限值 {lim:g} MPa（{len(rows)} 个梁端）" if all_ok else
                        f"最不利 E{worst['elem']}.{worst['end']} "
-                       f"Δσs={worst['sigma_delta_MPa']:.2f} MPa > "
+                       f"{sym}={worst['sigma_delta_MPa']:.2f} MPa > "
                        f"显式限值 {lim:g} MPa"),
         }]
-        out["note"] = (
-            f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应；"
-            f"应力幅 Δσs=ΔM/(0.87 As h0)，与用户显式限值 {lim:g} MPa 对照"
-            "（该限值非 JTG 3362-2018 条文规定，来源须由使用方说明）。")
-    out["tables"] = {
-        "fatigue_stress_range_table": {
+        if is_psc:
+            out["note"] = (
+                f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应；"
+                "应力幅 Δσ=ΔM/[(Ap+As) z]（z 取成桥恒载+同向 Mp2 状态内力臂，"
+                f"≤0.87h0），与用户显式限值 {lim:g} MPa 对照"
+                "（该限值非 JTG 3362-2018 条文规定，来源须由使用方说明）。"
+                + skipped_txt)
+        else:
+            out["note"] = (
+                f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应；"
+                f"应力幅 Δσs=ΔM/(0.87 As h0)，与用户显式限值 {lim:g} MPa 对照"
+                "（该限值非 JTG 3362-2018 条文规定，来源须由使用方说明）。")
+    if is_psc:
+        psc_table = {
+            "title": (f"JTG D60-2015 §4.3.7 疲劳荷载模型 {m} 应力幅"
+                      "（B 类 PSC 受拉预应力筋+普通钢筋）"),
+            "headers": ["单元", "端", "模型", "ΔN (kN)", "ΔMy (kN·m)",
+                        "ΔVz (kN)", "M0 (kN·m)", "Mp2 (kN·m)", "z (mm)",
+                        "Ap+As (mm²)", "Δσ (MPa)", "限值 (MPa)", "结论"],
+            "rows": [[r["elem"], r["end"], r["model"],
+                      _fmt(r["dN_kN"], 1), _fmt(r["dMy_kNm"], 2),
+                      _fmt(r["dVz_kN"], 1),
+                      _fmt(r["psc"]["M0_kNm"], 1), _fmt(r["psc"]["Mp2_kNm"], 1),
+                      _fmt(r["psc"]["z_mm"], 1),
+                      f"{r['psc']['Ap_mm2'] + r['psc']['As_mm2']:.0f}",
+                      _fmt(r["sigma_delta_MPa"], 2),
+                      _fmt(r["allowable_MPa"], 1),
+                      ("—" if r["ok"] is None else ("满足" if r["ok"] else "不满足"))]
+                     for r in rows],
+            "note": (out["note"]
+                     + " 仅受弯 B 类 PSC 构件（受拉预应力筋+普通钢筋）；"
+                     "z 取成桥恒载+同向 Mp2 状态内力臂（≤0.87h0）；"
+                     "不含 A 类/全预应力抗裂、钢筋连接细节与 S-N 累积损伤。"),
+        }
+    else:
+        psc_table = {
             "title": f"JTG D60-2015 §4.3.7 疲劳荷载模型 {m} 应力幅（RC 受拉纵筋）",
             "headers": ["单元", "端", "模型", "ΔN (kN)", "ΔMy (kN·m)",
                         "ΔVz (kN)", "Δσs (MPa)", "限值 (MPa)", "结论"],
@@ -425,8 +607,8 @@ def evaluate(
                       ("—" if r["ok"] is None else ("满足" if r["ok"] else "不满足"))]
                      for r in rows],
             "note": out["note"] + " 仅受弯 RC 构件；不含 PSC、钢筋连接细节与 S-N 累积损伤。",
-        },
-    }
+        }
+    out["tables"] = {"fatigue_stress_range_table": psc_table}
     # 逐位置变幅雨流谱（opt-in）：只有模型 II/III 才有逐车头位置应力时程。
     if spectrum:
         import fatigue_sn as _fsn
@@ -454,7 +636,7 @@ def evaluate(
                 if rb is None:
                     problems.append(f"E{eid}.{end} 缺配筋参数，无法换算应力时程")
                     continue
-                denom = 0.87 * rb["As"] * rb["h0"]
+                denom = _f(r.get("stress_denom_mm3")) or 0.87 * rb["As"] * rb["h0"]
                 stress = [float(v) / denom for v in info["my"]]
                 lo, hi = min(stress), max(stress)
                 if hi - lo <= 0.0:
@@ -524,9 +706,14 @@ def evaluate(
             out, sn_curve=sn_curve, traffic=traffic, damage_limit=damage_limit)
         miner = out.get("miner") or {}
         if miner.get("status") in ("ok", "fail"):
-            out["note"] = (
-                f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应；"
-                f"应力幅 Δσs=ΔM/(0.87 As h0)；" + str(miner.get("note") or ""))
+            if is_psc:
+                out["note"] = (
+                    f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应；"
+                    "应力幅 Δσ=ΔM/[(Ap+As) z]；" + str(miner.get("note") or ""))
+            else:
+                out["note"] = (
+                    f"按 JTG D60-2015 §4.3.7 模型 {m} 真跑疲劳荷载效应；"
+                    f"应力幅 Δσs=ΔM/(0.87 As h0)；" + str(miner.get("note") or ""))
         elif miner.get("status") == "refused":
             out["note"] = (str(out.get("note") or "")
                            + " Miner 未计算：" + str(miner.get("note") or ""))
@@ -552,9 +739,13 @@ def status_text(state: Mapping[str, Any]) -> str:
     if st == "stress_range_only":
         rows = state.get("rows") or []
         worst = max(rows, key=lambda r: r["sigma_delta_MPa"]) if rows else None
-        txt = (f"JTG D60 §4.3.7 疲劳模型 {model} 应力幅（不作合格判定）："
+        psc_rows = any(r.get("section_type") == "PSC" for r in rows)
+        sym = "Δσ" if psc_rows else "Δσs"
+        txt = (f"JTG D60 §4.3.7 疲劳模型 {model} "
+               + ("B 类 PSC " if psc_rows else "")
+               + "应力幅（不作合格判定）："
                + (f"最不利 E{worst['elem']}.{worst['end']} "
-                  f"Δσs={worst['sigma_delta_MPa']:.2f} MPa"
+                  f"{sym}={worst['sigma_delta_MPa']:.2f} MPa"
                   if worst else "无有效梁端"))
         sp = state.get("spectrum") or {}
         if sp.get("status") == "ok":

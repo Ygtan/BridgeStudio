@@ -8711,3 +8711,41 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       `verify_fatigue_d60` 40/40 保持；独立包 175/175。
     - **边界**：血缘只证「验算已做且对照完成」，不改变 F 作用未验状态与
       能力矩阵；不含 PSC 预应力筋应力幅与 Midas 疲劳逐值对拍。
+
+224. **B 类 PSC 疲劳通道：§6.4.4-11 开裂截面受拉钢筋应力幅差分（2027-01-01，PSC 侧续）**：
+    - **问题**：第 210/221/222/223 条疲劳通道只覆盖 RC 受弯构件，模型含预应力束
+      一律整章拒绝（「预应力筋应力幅需 σpe/Ap/Ep 与开裂截面换算惯性矩」）；F 作用
+      对 PSC 模型仍写「未开展」，PSC 闭环与裂缝宽度未验清单亦写「无疲劳应力幅通道」。
+    - **口径（与 JTG 3362 同源，不另造力学）**：B 类 PSC 受弯构件取 §6.4.4-11
+      开裂截面纵向受拉钢筋（预应力筋+普通钢筋）应力表达式对荷载弯矩的线性差分：
+      Δσ = ΔM / [(Ap+As) z]。内力臂 z 按 §6.4.4-12/§6.4.4-5 由成桥恒载弯矩
+      M_G（同批 final_beam，取幅值）与同向 |M_p2| 求 e = ep + (|M_G|+|M_p2|)/Np0，
+      z = [0.87 − 0.12(1−γ'_f)(h0/e)^2]·h0 且 z ≤ 0.87h0；M_p2 取 psc_crack.Mp2
+      显式值或同批 psc_secondary（METHOD=TENDON 真跑分离），两者皆无整章拒绝、
+      不按 0 计算。契约沿用 crack_width_3362 同一 RebarSpec2D.psc_crack
+      （Ap>0、Np0>0、ep，可选 gamma_f/Mp2；疲劳不需 d/c/牌号/束种，也不要 Ep）。
+    - **通道接线**：fatigue_d60.evaluate 去掉「含预应力束整章拒绝」，按模型是否
+      含预应力束分 RC / B 类 PSC 两路：行带 section_type='PSC' 与 psc 明细
+      （M0/Mp2/e/z/Ap+As/mp2_source）、stress_denom_mm3=(Ap+As)z；模型 II/III
+      变幅雨流谱的应力换算与 Miner 均复用同一分母（range_MPa 与 Δσ 逐位一致）；
+      显式 allowable_MPa 判定条目名与 basis 改 PSC 口径；应力幅表列改为
+      M0/Mp2/z/Ap+As/Δσ；缺 psc_crack / 缺 Mp2 / 缺 M_G / e≤0 / z≤0 逐端拒绝并
+      汇总原因，部分端未算在注中如实列出。诊断句加「B 类 PSC」、作用清单 F 说明
+      分 RC / PSC 两种措辞（仍 evaluated_check_only、仍列未验清单）。
+    - **未验清单同步**：psc_closed_loop 与 crack_width_3362 的 psc_fatigue 项
+      原因由「无疲劳应力幅/循环次数通道」改为指向 2D opt-in 疲劳通道（需
+      psc_crack 的 Ap/Np0/ep 与 psc_secondary 或显式 Mp2），状态仍 not_supported
+      （闭环/裂缝章本身不含疲劳，JTG 3362 未设混凝土疲劳验算专章）。
+    - **默认零污染**：RC 路径文案 / 表列 / 数值逐位不变；PSC 路径 .dat 逐字节
+      不变、diagnostics 仅追加一行；默认不传 fatigue 时输出与旧版逐位一致。
+    - **验证**：cases/verify_fatigue_sn.py 升级 80→**92/92**（新增 12 项：PSC 模型
+      不再拒绝且逐端与 §6.4.4-11/12/5 手工复算一致、z≤0.87h0、表列与表注、零污染、
+      显式限值 ok/fail 两态与判定条目、缺 psc_crack 与缺 Mp2 拒绝不按 RC 公式/不按
+      0 替代、同批 psc_secondary 分离逐端取 M_p2 一致、Miner 逐行与手工一致且表注
+      更新、作用清单同步、模型 III 变幅谱 range_MPa 对齐与零污染）；
+      verify_fatigue_d60 40/40、verify_psc_secondary_crack 30/30、
+      verify_psc_closed_loop 13/13、verify_crack_width_3362 21/21 保持。
+    - **边界**：线弹性应力幅 + 线性 Miner 仍不变；z 取恒载+同向 Mp2 状态的固定
+      内力臂（小幅循环线性差分），不做开裂截面换算惯性矩逐状态重算 / 未裂截面
+      刚度，不含 A 类/全预应力抗裂、平均应力修正、次序效应、裂纹扩展、钢筋连接
+      细节；未与 Midas PSC 疲劳逐值对拍，不升格能力矩阵。
