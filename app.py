@@ -1100,10 +1100,28 @@ if doc.kind != "beam" and _cap.get("solve2d"):
              "B 类 PSC 按 §6.4.4-11 用 N_p0/e_p/M_p2，需 RebarSpec2D.psc_crack "
              "显式给 Ap/Ep/Np0/ep/prestress_type，M_p2 取自同批 psc_secondary_2d "
              "或显式 Mp2；缺任一项整章中文拒绝、不补零，不以 RC 公式替代 PSC。")
+    _anticrack2d_on = st.checkbox(
+        "同时输出 JTG 3362 §6.3.1 正截面抗裂验算（全预应力 / A 类，opt-in，默认关闭）",
+        value=False, key="anticrack2d_opt",
+        help="全预应力按工艺取 σ_st−0.85σ_pc≤0（预制）/ 0.80σ_pc（分段浇筑或砂浆"
+             "接缝）；A 类同时判频遇 σ_st−σ_pc≤0.7f_tk 与准永久 σ_lt−σ_pc≤0。"
+             "需 RebarSpec2D.psc_crack 显式给 Np0/e_p0_mm/crack_class（全预应力"
+             "另需 fabrication）与同批频遇/准永久并发状态；缺任一项整章中文拒绝、"
+             "不补零。B 类按 §6.3.1 第 1 款 3) 自重不消压仍未开展，整章拒绝。")
+    _shearcrack2d_on = st.checkbox(
+        "同时输出 JTG 3362 §6.3.1 第 2 款 / §6.3.3 斜截面抗裂验算（σ_tp，opt-in，默认关闭）",
+        value=False, key="shearcrack2d_opt",
+        help="全预应力预制 ≤0.6f_tk、现场浇筑 ≤0.4f_tk；A/B 类预制 ≤0.7f_tk、"
+             "现场浇筑 ≤0.5f_tk。主拉应力 σ_tp 由 σ_cx=σ_pc+M_s·y0/I0、显式 σ_cy "
+             "与 τ=V_s·S0/(b·I0)−τ_bend 逐频遇并发状态计算取包络。需 "
+             "psc_crack[\"oblique\"] 显式给 b_mm/S0_mm3/I0_mm4/y0_mm/sigma_cy_MPa/"
+             "tau_bend_MPa/site_type；缺任一项整章中文拒绝、不补零。")
     _requested_checks = [name for flag, name in (
         (_strength2d_on, "截面应力"),
         (_capacity2d_on, "抗弯/抗剪承载力"),
         (_crack2d_on, "裂缝宽度"),
+        (_anticrack2d_on, "正截面抗裂"),
+        (_shearcrack2d_on, "斜截面抗裂"),
     ) if flag]
     if _requested_checks:
         st.caption("本次求解自动请求的 2D 设计验算："
@@ -1115,11 +1133,13 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         help="仅 2D 非阶段 METHOD=TENDON 模型适用：清空外荷载后真跑同一内核，"
              "按 M_p2=M_r−M_1 逐梁端分离次弯矩；METHOD=EQUIV 与阶段束拒绝。")
     _fatigue_on = st.checkbox(
-        "计算 JTG D60 §4.3.7 疲劳荷载应力幅（opt-in，默认关闭，需 RC 配筋契约）",
+        "计算 JTG D60 §4.3.7 疲劳荷载应力幅（opt-in，默认关闭，需 RC / B 类 PSC 配筋契约）",
         value=False, key="fatigue_opt",
         help="模型 I 为等效车道荷载 0.3q/0.7p（去冲击），模型 II 双车、模型 III 单车；"
-             "Δσs=ΔM/(0.87As·h0)。JTG 3362-2018 未设混凝土疲劳验算专章，"
-             "未给许用应力幅时只输出应力幅、不作规范合格判定；PSC 整章拒绝。")
+             "RC 受弯 Δσs=ΔM/(0.87As·h0)；模型含预应力束时改走 B 类 PSC "
+             "Δσ=ΔM/[(Ap+As)z]，需 psc_crack（Ap/Np0/ep）与同批 psc_secondary 或"
+             "显式 Mp2，缺参整章拒绝。JTG 3362-2018 未设混凝土疲劳验算专章，"
+             "未给许用应力幅时只输出应力幅、不作规范合格判定。")
     _fatigue_model_on = None
     _fatigue_limit_on = None
     if _fatigue_on:
@@ -1335,6 +1355,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                    fatigue_model=_fatigue_model_on,
                                    fatigue_allowable_MPa=_fatigue_limit_on,
                                    crack_width_2d=_crack2d_on,
+                                   crack_resistance_2d=_anticrack2d_on,
+                                   shear_crack_2d=_shearcrack2d_on,
                                    psc_secondary_2d=_psc2d_on)
                 st.session_state.solve2d = {"dat_text": _dat_now_2d,
                                             "params_sha256": doc.content_sha256,
@@ -1354,6 +1376,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                                             "capacity2d": _capacity2d_on,
                                             "capacity2dcfg": _capacity2d_cfg,
                                             "crack2d": _crack2d_on,
+                                            "anticrack2d": _anticrack2d_on,
+                                            "shearcrack2d": _shearcrack2d_on,
                                             "psc2d": _psc2d_on,
                                             "fatigue_model": _fatigue_model_on,
                                             "fatigue_limit": _fatigue_limit_on,
@@ -1397,6 +1421,8 @@ if doc.kind != "beam" and _cap.get("solve2d"):
                  or str(_s2d.get("opt2dcfg", "")) != _opt2d_cfg
                  or str(_s2d.get("fatigue_model", "")) != str(_fatigue_model_on or "")
                  or _s2d.get("fatigue_limit") != _fatigue_limit_on
+                 or bool(_s2d.get("anticrack2d", False)) != _anticrack2d_on
+                 or bool(_s2d.get("shearcrack2d", False)) != _shearcrack2d_on
                  or bool(_s2d.get("compact2ddat", False)) != _compact2d_on):
         st.warning("模型参数、求解开关或求解器/产物已变化，下方结果来自上一次求解，"
                    "已隐藏。请重新点上方按钮。")

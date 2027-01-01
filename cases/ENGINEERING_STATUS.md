@@ -8864,3 +8864,25 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       §6.3.3-4 自动算 σ_cy,pv，也不含横向预应力/横向温度梯度/汽车偏载框架效应
       σ_cy,ph/t/l；不含扭矩剪应力与箱梁顶底板面内主应力；未与 Midas 斜截面
       抗裂逐值对拍；不升格能力矩阵。
+
+227. **2D 正/斜截面抗裂通道接入工作台与 `ModelDoc.solve`（2027-01-02，可达性补齐）**：
+    - **问题**：第 225/226 条新增的 `crack_resistance_3362` / `shear_crack_3362`
+      只挂在 `solve_2d(...)` 关键字上；`ModelDoc.solve` 签名未暴露、2D 工作台
+      无勾选框，界面与文档对象均无法触达（属「能算但入口没有」）。同时疲劳
+      勾选框 help 仍写「PSC 整章拒绝」，与第 224 条 B 类 PSC 疲劳已接通的现状
+      不符。
+    - **改动**：`model_doc.py::solve` 新增 `crack_resistance_2d: bool=False`、
+      `shear_crack_2d: bool=False`，透传 `solve_2d(crack_resistance=...,
+      shear_crack=...)`（默认 False → `not_requested`，不写 `.dat`、不改
+      diagnostics/报告）；`app.py` 新增两个 opt-in checkbox（默认 False，
+      `anticrack2d_opt` / `shearcrack2d_opt`），进「本次求解自动请求的 2D
+      设计验算」回显、`st.session_state.solve2d` 存档与旧结果失效检测；疲劳
+      勾选框 help 改为 RC / B 类 PSC 双口径说明。
+    - **验证**：`verify_crack_resistance_3362.py` 46 → **51/51**、
+      `verify_shear_crack_3362.py` 60 → **65/65**（各补 5 条：ModelDoc.solve
+      签名、透传字符串、checkbox 默认关闭、结果存档与失效检测、请求清单
+      回显）；回归 `verify_workbench_ui` 83/83、`verify_action_scope` 28/28、
+      `verify_psc_closed_loop` 13/13、`verify_optin_reachability` 173/173、
+      `verify_crack_width_3362` 21/21、`ruff` 全过。
+    - **边界**：只是可达性接线，不改抗裂公式与拒绝口径；两个开关同样默认
+      关闭（opt-in 零污染），不在默认开启之列。

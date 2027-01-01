@@ -348,6 +348,24 @@ def offline_contracts() -> None:
           and "整章拒绝" in sc.status_text(st_nostate)
           and "不适用" in sc.status_text(st_nopre))
 
+    print("[8b] 工作台与 ModelDoc.solve 可达性（第 227 条）")
+    import inspect
+    md_txt = (ROOT / "model_doc.py").read_text(encoding="utf-8")
+    app_txt = (ROOT / "app.py").read_text(encoding="utf-8")
+    from model_doc import ModelDoc
+    check("ModelDoc.solve 签名含 shear_crack_2d",
+          "shear_crack_2d" in inspect.signature(ModelDoc.solve).parameters)
+    check("ModelDoc.solve 透传 shear_crack 到 solve_2d",
+          "shear_crack=bool(shear_crack_2d)," in md_txt)
+    check("工作台 checkbox 存在且默认关闭（opt-in 零污染）",
+          'value=False, key="shearcrack2d_opt"' in app_txt)
+    check("工作台把勾选值传给 doc.solve 并存档/失效检测",
+          "shear_crack_2d=_shearcrack2d_on," in app_txt
+          and '"shearcrack2d": _shearcrack2d_on,' in app_txt
+          and 'bool(_s2d.get("shearcrack2d", False)) != _shearcrack2d_on' in app_txt)
+    check("工作台自动请求清单包含斜截面抗裂",
+          '(_shearcrack2d_on, "斜截面抗裂")' in app_txt)
+
 
 def live_checks() -> None:
     import tempfile

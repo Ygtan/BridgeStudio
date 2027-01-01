@@ -3723,6 +3723,8 @@ class ModelDoc:
                compact_2d_dat: bool = False, diagram_tables: bool = False,
                loss_profile_detail: bool = False,
                concurrent_3d: bool = False, crack_width_2d: bool = False,
+               crack_resistance_2d: bool = False,
+               shear_crack_2d: bool = False,
                psc_secondary_2d: bool = False,
                fatigue_model: str | None = None,
                fatigue_allowable_MPa: float | None = None):
@@ -3817,6 +3819,12 @@ class ModelDoc:
         False）：2D 非阶段从 `<stem>.loss.txt` 的同批 LF/DSL2D/DSL2PEAK/
         BRANCH 与模型 L 展开；3D 从 `stage_prestress_loss` 同源解析。
         只读解析、不重算、不接 σpe/Pe，默认不写 diagnostics、报告无痕。
+
+        `crack_resistance_2d`（第 225 条，默认 False）与 `shear_crack_2d`
+        （第 226 条，默认 False）把 2D 的 JTG 3362 §6.3 正截面 / 斜截面
+        抗裂通道透传给 `solve_2d`（`crack_resistance=` / `shear_crack=`）。
+        两者都是纯 Python opt-in 后处理，不写 `.dat`、不改默认诊断与报告；
+        不勾时结果字段为 `not_requested`，逐位不变。
         """
         # 即使调用方绕过界面校验，也不允许把未知组合体系偷偷送进单一体系
         # 内核。两类已放行：斜拉-悬索协作走 detect_kind → combo 第 5 键；
@@ -3908,6 +3916,8 @@ class ModelDoc:
                             "model": str(fatigue_model),
                             "allowable_MPa": fatigue_allowable_MPa}),
                         crack_width=bool(crack_width_2d),
+                        crack_resistance=bool(crack_resistance_2d),
+                        shear_crack=bool(shear_crack_2d),
                         psc_secondary=bool(psc_secondary_2d))
 
     # ------------------------------------------------------------ 展示

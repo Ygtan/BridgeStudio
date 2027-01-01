@@ -599,3 +599,12 @@ shear_crack=True)` opt-in、默认零污染，四出口新增章节与校核章�
 阶段 11 逐端血缘 `2D-斜截面抗裂`。`crack_resistance_3362` 的 `shear_anticrack`
 与 `psc_closed_loop` 的 `anticrack` 改为指向本模块（B 类自重不消压仍未开展）。
 守卫 `cases/verify_shear_crack_3362.py` **60/60**；未与 Midas 逐值对拍，不升格。
+
+## 38. 2D 抗裂通道接入工作台与 ModelDoc.solve（第 227 条，2027-01-02）
+
+`ModelDoc.solve` 新增 `crack_resistance_2d` / `shear_crack_2d` 并透传
+`solve_2d`；`app.py` 新增默认关闭的 `anticrack2d_opt` / `shearcrack2d_opt`
+勾选框，进本次自动请求清单回显、求解存档与旧结果失效检测；订正疲劳勾选框
+「PSC 整章拒绝」旧文案为 RC / B 类 PSC 双口径。默认不勾零污染。守卫
+`cases/verify_crack_resistance_3362.py` **51/51**、`cases/verify_shear_crack_3362.py`
+**65/65**（各 +5 条可达性断言）。

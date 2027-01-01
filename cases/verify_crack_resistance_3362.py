@@ -228,6 +228,24 @@ def offline_contracts() -> None:
           and "σst" in cr.status_text(st)
           and "整章拒绝" in cr.status_text(st_noq))
 
+    print("[7b] 工作台与 ModelDoc.solve 可达性（第 227 条）")
+    import inspect
+    md_txt = (ROOT / "model_doc.py").read_text(encoding="utf-8")
+    app_txt = (ROOT / "app.py").read_text(encoding="utf-8")
+    from model_doc import ModelDoc
+    check("ModelDoc.solve 签名含 crack_resistance_2d",
+          "crack_resistance_2d" in inspect.signature(ModelDoc.solve).parameters)
+    check("ModelDoc.solve 透传 crack_resistance 到 solve_2d",
+          "crack_resistance=bool(crack_resistance_2d)," in md_txt)
+    check("工作台 checkbox 存在且默认关闭（opt-in 零污染）",
+          'value=False, key="anticrack2d_opt"' in app_txt)
+    check("工作台把勾选值传给 doc.solve 并存档/失效检测",
+          "crack_resistance_2d=_anticrack2d_on," in app_txt
+          and '"anticrack2d": _anticrack2d_on,' in app_txt
+          and 'bool(_s2d.get("anticrack2d", False)) != _anticrack2d_on' in app_txt)
+    check("工作台自动请求清单包含正截面抗裂",
+          '(_anticrack2d_on, "正截面抗裂")' in app_txt)
+
 
 def live_checks() -> None:
     from bridgestudio.report import report_2d
