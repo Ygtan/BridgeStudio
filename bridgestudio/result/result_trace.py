@@ -20,6 +20,7 @@ from typing import Any, Iterable, Mapping
 TRACE_SCHEMA = "bridgestudio.control_trace"
 SOURCE_2D = "Solve2DResult.psc_closed_loop"
 SOURCE_2D_CRACK = "Solve2DResult.crack_width"
+SOURCE_2D_FATIGUE = "Solve2DResult.fatigue"
 SOURCE_CABLE_3D = "SolveResult.cables"
 SOURCE_STAGE_CABLE = "SolveResult.stage_cables"
 TRACE_VERSION = 1
@@ -187,6 +188,11 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
     cw2d = getattr(res, "crack_width", None)
     if isinstance(cw2d, Mapping) and cw2d.get("rows"):
         out.extend(crack_width_traces_2d(cw2d))
+    # B-8 阶段 9：2D 疲劳通道（opt-in）自动派生；仅「已判定」条目（显式
+    # 许用应力幅对照 / Miner 累积损伤）产出，stress_range_only 不产。
+    ftg2d = getattr(res, "fatigue", None)
+    if isinstance(ftg2d, Mapping):
+        out.extend(fatigue_traces_2d(ftg2d))
     # B-8 阶段 8：索承成桥态逐索（斜拉/悬索 [CABLE] 段）与施工阶段逐索。
     cbl = getattr(res, "cables", None)
     if isinstance(cbl, list) and cbl:
@@ -553,6 +559,9 @@ CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
     "成桥态混凝土应力（量级判据 0.5fck）": ("2D-PSC 成桥态混凝土应力",),
     "运营基本组合并发应力": ("2D-PSC 运营组合应力",),
     "RC 受弯构件最大裂缝宽度（JTG 3362 §6.4）": ("2D-RC 裂缝宽度",),
+    # ---- B-8 阶段 9：2D 疲劳通道判定条目（使用方显式限值 / S-N 曲线） ----
+    "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）": (
+        "2D-疲劳累积损伤",),
     # ---- B-8 阶段 8：索承/悬索体系自洽判定（证据 = [CABLE] 逐索 T） ----
     "几何闭合误差": ("索承成桥态",),
     "竖向平衡（ΣT·ez + 支座 = 桥面恒载）": ("索承成桥态",),
@@ -576,6 +585,8 @@ CHECK_TRACE_FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
     # f"末阶段索力 vs 设计目标（{n} 根）" / f"施工期索力峰值 vs 设计目标（{n} 根）"
     "末阶段索力 vs 设计目标（": ("施工阶段索力",),
     "施工期索力峰值 vs 设计目标（": ("施工阶段索力",),
+    # f"JTG D60 §4.3.7 疲劳模型 {m} 受拉钢筋应力幅（显式限值）"（B-8 阶段 9）
+    "JTG D60 §4.3.7 疲劳模型 ": ("2D-疲劳应力幅",),
 }
 
 STATE_BOUND_COMPLETE = "bound_complete"
@@ -603,6 +614,14 @@ def _families_for_check(c: Any) -> tuple[str, ...]:
         if name.startswith(prefix):
             return pfams
     return ()
+
+
+def families_for_check(check: Any) -> tuple[str, ...]:
+    """公开入口：解析 Check 的证据族（源头声明优先，名称注册表回退）。
+
+    报告层（report_2d）只持有 Check 对象时走此入口，避免自行猜族。
+    """
+    return _families_for_check(check)
 
 
 def bind_check_traces(checks: Iterable[Any],
@@ -810,6 +829,113 @@ def psc_closed_loop_traces_2d(closed_loop: Mapping[str, Any] | None) -> list[Con
                          "在本血缘中如实保留，不以近似公式替代"],
             source=SOURCE_2D,
         ))
+    return out
+
+
+def fatigue_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]:
+    """B-8 阶段 9：2D 疲劳通道（fatigue_d60）→ 统一控制血缘。
+
+    只产出**已判定**条目的逐端血缘：① 显式许用应力幅对照（``rows[*].ok``
+    非空）；② Palmgren-Miner 累积损伤（``miner.status`` 为 ok/fail）。
+    ``stress_range_only``（只给应力幅、无判据）、``refused`` /
+    ``not_requested`` 不产出——没有控制判据就没有「校核完成」可谈。判据值
+    来自使用方显式给出的许用应力幅 / S-N 曲线与通过次数（非 JTG 3362
+    条文）；``fail`` 仍是校核完成（验算已做、结论超限）。
+    """
+    st = state or {}
+    out: list[ControlTrace] = []
+    model = str(st.get("model") or "I")
+    rows = [r for r in (st.get("rows") or []) if isinstance(r, Mapping)]
+    if rows and all(r.get("ok") is not None for r in rows):
+        for r in rows:
+            eid, end = r.get("elem"), r.get("end")
+            ok = bool(r.get("ok"))
+            sig = (float(r["sigma_delta_MPa"])
+                   if _finite(r.get("sigma_delta_MPa")) else None)
+            lim = (float(r["allowable_MPa"])
+                   if _finite(r.get("allowable_MPa")) else None)
+            sv = f"{sig:.2f}" if sig is not None else "—"
+            lv = f"{lim:.2f}" if lim is not None else "—"
+            out.append(ControlTrace(
+                check_name=f"2D-疲劳应力幅 E{eid}/{end}",
+                status="pass" if ok else "fail",
+                location={"stage": "成桥态（线性疲劳荷载效应）",
+                          "load_case": f"疲劳荷载模型 {model}（JTG D60 §4.3.7）",
+                          "element": eid, "end": end, "fiber": "rebar"},
+                code_version="JTG D60-2015",
+                code_clause=(
+                    f"§4.3.7 疲劳荷载模型 {model}；许用应力幅为使用方显式"
+                    "限值（非 JTG 3362 条文规定）"),
+                parameter_sources=[
+                    {"name": k, "value": r.get(k),
+                     "source": f"{SOURCE_2D_FATIGUE}#rows"}
+                    for k in ("dN_kN", "dMy_kNm", "dVz_kN",
+                              "sigma_delta_MPa", "allowable_MPa")],
+                value=sig, limit=lim, unit="MPa",
+                detail=f"Δσs={sv} MPa / 显式限值 {lv} MPa",
+                assumptions=[
+                    "线弹性应力幅 Δσs=ΔM/(0.87·As·h0)，与 JTG 3362 §6.4.4-2 "
+                    "开裂截面应力同口径",
+                    "JTG 3362-2018 未设混凝土疲劳验算专章；限值由使用方显式"
+                    "给出，不构成规范验算通过"],
+                source=SOURCE_2D_FATIGUE,
+            ))
+    mn = st.get("miner") or {}
+    if (isinstance(mn, Mapping) and mn.get("status") in ("ok", "fail")
+            and mn.get("rows")):
+        lo = (float(mn["damage_limit"])
+              if _finite(mn.get("damage_limit")) else None)
+        method = str(mn.get("method") or "equal_amplitude")
+        spec_txt = ("变幅雨流谱（ASTM E1049-85 逐档累计）"
+                    if method == "rainflow_spectrum" else "等幅近似")
+        curve = mn.get("curve") or {}
+        src_name = str(curve.get("source") or "未声明")
+        for r in mn.get("rows") or []:
+            if not isinstance(r, Mapping):
+                continue
+            eid, end = r.get("elem"), r.get("end")
+            dmg = float(r["damage"]) if _finite(r.get("damage")) else None
+            ok = dmg is not None and lo is not None and dmg <= lo
+            params = [
+                {"name": k, "value": r.get(k),
+                 "source": f"{SOURCE_2D_FATIGUE}#miner.rows"}
+                for k in ("delta_sigma_MPa", "n", "N_f", "damage",
+                          "cycles_per_pass")]
+            params += [
+                {"name": k, "value": mn.get(k),
+                 "source": f"{SOURCE_2D_FATIGUE}#miner"}
+                for k in ("cycles", "damage_limit", "method")]
+            params += [
+                {"name": f"SNCurve.{k}", "value": curve.get(k),
+                 "source": f"{SOURCE_2D_FATIGUE}#miner.curve"}
+                for k in ("delta_sigma_C_MPa", "m", "source",
+                          "delta_sigma_D_MPa", "N_D", "m_beyond",
+                          "delta_sigma_L_MPa")
+                if k in curve]
+            dv = f"{dmg:.4g}" if dmg is not None else "—"
+            lv = f"{lo:g}" if lo is not None else "—"
+            detail = f"D={dv} / 限值 {lv}"
+            if method == "rainflow_spectrum":
+                detail += f"（{len(r.get('bins') or [])} 档变幅）"
+            out.append(ControlTrace(
+                check_name=f"2D-疲劳累积损伤 E{eid}/{end}",
+                status="pass" if ok else "fail",
+                location={"stage": "设计基准期交通荷载",
+                          "load_case": f"疲劳荷载模型 {model}（{spec_txt}）",
+                          "element": eid, "end": end, "fiber": "rebar"},
+                code_version=f"显式 S-N 曲线（{src_name}）",
+                code_clause=(
+                    "Palmgren-Miner 线性累积损伤 D=Σn/N；判据 D ≤ "
+                    "damage_limit（使用方显式，非规范条文判定）"),
+                parameter_sources=params,
+                value=dmg, limit=lo, unit="1", detail=detail,
+                assumptions=[
+                    "线弹性应力幅 + 线性 Palmgren-Miner 累积损伤；不含平均"
+                    "应力修正（Goodman）、次序效应、裂纹扩展与 PSC 预应力筋"
+                    "应力幅",
+                    "通过次数来自使用方交通量数据源；谱口径：" + spec_txt],
+                source=SOURCE_2D_FATIGUE,
+            ))
     return out
 
 

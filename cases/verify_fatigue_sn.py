@@ -513,6 +513,50 @@ def live_checks() -> None:
               "单次通过变幅应力谱" in hsp
               and "疲劳变幅雨流谱逐档 Miner 累积" in hsp
               and "变幅雨流谱" in hsp and _fatigue_html(base) == "")
+
+        # ---- B-8 阶段 9：疲劳通道进 2D 计算书校核章与逐端血缘 ----
+        from bridgestudio.result.result_trace import (
+            CONCLUSION_COMPLETE as _CC, bundle as _bundle,
+            derive_traces_from_result)
+        import report_2d as _r2d
+
+        ftr = [t for t in derive_traces_from_result(sp)
+               if t.check_name.startswith("2D-疲劳")]
+        check("真跑：疲劳通道自动派生 Miner 逐端血缘且校核完成",
+              len(ftr) == len(sp.fatigue["miner"]["rows"])
+              and all(t.conclusion == _CC and t.status == "pass"
+                      and "Palmgren-Miner" in t.code_clause for t in ftr)
+              and any("变幅雨流谱" in t.location["load_case"] for t in ftr),
+              f"{len(ftr)} 条")
+        rep_sp = _r2d.build_2d_document(sp, spec, control_traces=_bundle(ftr))
+        blk_sp = [b for b in rep_sp.blocks if b["type"] == "checks"]
+        au_sp = {a["check_name"]: a for a in blk_sp[0]["trace_audit"]}
+        mn_name = "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）"
+        check("真跑：2D 计算书进疲劳判定条目 / 变幅谱表与血缘绑定",
+              mn_name in {c.name for c in blk_sp[0]["items"]}
+              and au_sp[mn_name]["state"] == "bound_complete"
+              and au_sp[mn_name]["families"] == ("2D-疲劳累积损伤",)
+              and any("疲劳荷载应力幅与累积损伤" in str(b.get("text", ""))
+                      for b in rep_sp.blocks if b["type"] == "h1")
+              and {"fatigue_miner_table", "fatigue_spectrum_miner_table",
+                   "fatigue_pass_spectrum_table"} <= set(rep_sp.tables),
+              str(au_sp.get(mn_name, {}).get("state")))
+        r_al = solve_2d(spec, out_dir=root / "al", dat_name="t.dat",
+                        fatigue={"model": "I", "allowable_MPa": 1e6})
+        atr = [t for t in derive_traces_from_result(r_al)
+               if t.check_name.startswith("2D-疲劳应力幅")]
+        rep_al = _r2d.build_2d_document(
+            r_al, spec, control_traces=_bundle(atr))
+        blk_al = [b for b in rep_al.blocks if b["type"] == "checks"]
+        au_al = {a["check_name"]: a for a in blk_al[0]["trace_audit"]}
+        al_name = "JTG D60 §4.3.7 疲劳模型 I 受拉钢筋应力幅（显式限值）"
+        check("真跑：显式许用应力幅判定条目 → 逐端应力幅血缘绑定完成",
+              len(atr) == len(r_al.fatigue["rows"])
+              and all(t.status == "pass" and t.conclusion == _CC for t in atr)
+              and al_name in {c.name for c in blk_al[0]["items"]}
+              and au_al[al_name]["state"] == "bound_complete"
+              and au_al[al_name]["families"] == ("2D-疲劳应力幅",),
+              str(au_al.get(al_name, {}).get("state")))
         check("恢复默认：不传 fatigue 仍逐字节零污染",
               solve_2d(spec, out_dir=root / "r5", dat_name="t.dat").dat_text
               == base.dat_text)

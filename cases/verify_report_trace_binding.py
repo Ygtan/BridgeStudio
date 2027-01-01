@@ -15,7 +15,9 @@
   4. 负向：坏 schema 回退零污染；traces 无 check_name 时全部 unbound；
      conclusion 被篡改会如实计入未完成数；
   5. 有内核时端到端：STAGEEVOL 结果派生血缘 → 绑定 → 计算书呈现缺口；
-     并发梁格（concurrent_3d=True）应力验算源头声明族并绑定呈现。
+     并发梁格（concurrent_3d=True）应力验算源头声明族并绑定呈现；
+  6. B-8 阶段 9：疲劳通道逐端血缘（显式限值 / Miner）、2D 校核章判定条目
+     与疲劳章同现、HTML/DOCX 呈现及 not_requested 零污染。
 """
 
 from __future__ import annotations
@@ -634,6 +636,150 @@ def main() -> int:
                           for t in ts8),
                   f"血缘 {len(ts8)} 条 / 绑定完成 {n_bound} / "
                   f"{dict(states)}")
+
+    # ------------------- [9] 疲劳通道（opt-in）逐端血缘 + 2D 校核章/疲劳章
+    print("\n[9] 疲劳通道逐端血缘派生 + 2D 计算书校核章与疲劳章")
+    import fatigue_sn as fsn9  # noqa: E402
+    from bridgestudio.result.result_trace import (  # noqa: E402
+        CONCLUSION_COMPLETE as _CC9, fatigue_traces_2d,
+        families_for_check)
+
+    curve9 = {"delta_sigma_C_MPa": 100.0, "m": 3.0,
+              "source": "守卫显式曲线"}
+    base_fat = {
+        "source": "bridgestudio.fatigue_d60", "status": "fail", "model": "III",
+        "rows": [
+            {"elem": 2, "end": "i", "model": "III", "dN_kN": 1.0,
+             "dMy_kNm": 20.0, "dVz_kN": 2.0, "sigma_delta_MPa": 100.0,
+             "allowable_MPa": 120.0, "ok": True},
+            {"elem": 3, "end": "j", "model": "III", "dN_kN": 2.0,
+             "dMy_kNm": 30.0, "dVz_kN": 3.0, "sigma_delta_MPa": 150.0,
+             "allowable_MPa": 120.0, "ok": False}],
+        "checks": [{
+            "name": "JTG D60 §4.3.7 疲劳模型 III 受拉钢筋应力幅（显式限值）",
+            "status": "fail",
+            "basis": "JTG D60-2015 §4.3.7（疲劳荷载计算模型 I/II/III）",
+            "detail": "最不利 E3.j Δσs=150.00 MPa > 显式限值 120 MPa"}],
+        "tables": {"fatigue_stress_range_table": {
+            "title": "应力幅表", "headers": ["单元"], "rows": [["2"]],
+            "note": "仅受弯 RC 构件；不含 PSC、钢筋连接细节与 S-N 累积损伤。"}},
+        "unverified": [{"key": "concrete_fatigue_code_limit",
+                        "name": "混凝土构件疲劳规范限值与累积损伤",
+                        "status": "not_supported",
+                        "reason": "尚未开展 S-N/Miner 累积损伤验算。"}],
+        "note": "应力幅对照",
+        "spectrum": {
+            "source": "bridgestudio.fatigue_d60", "status": "ok",
+            "rows": [
+                {"elem": 2, "end": "i", "range_MPa": 100.0,
+                 "cycles_per_pass": 1.0,
+                 "bins": fsn9.rainflow_bins([0.0, 100.0, 0.0])},
+                {"elem": 3, "end": "j", "range_MPa": 150.0,
+                 "cycles_per_pass": 1.0,
+                 "bins": fsn9.rainflow_bins([0.0, 150.0, 0.0])}],
+            "note": "单次通过谱"},
+    }
+    fat_state = fsn9.attach_traffic_damage(
+        base_fat, sn_curve=curve9, traffic={"cycles": 1.0e6})
+    r_f = Solve2DResult()
+    r_f.fatigue = fat_state
+    r_f.live_disp = {5: (0.0, -0.012)}
+    ftr = [t for t in derive_any(r_f)
+           if t.check_name.startswith("2D-疲劳")]
+    st_tr = {t.check_name: t for t in ftr}
+    check("疲劳逐端血缘：显式限值 pass/fail 与 Miner pass/fail 均校核完成",
+          len(ftr) == 4
+          and st_tr["2D-疲劳应力幅 E2/i"].status == "pass"
+          and st_tr["2D-疲劳应力幅 E3/j"].status == "fail"
+          and st_tr["2D-疲劳应力幅 E3/j"].value == 150.0
+          and st_tr["2D-疲劳应力幅 E3/j"].limit == 120.0
+          and all(t.conclusion == _CC9 for t in ftr),
+          f"{len(ftr)} 条")
+    check("疲劳 Miner 血缘带 S-N 来源 / 通过次数 / 变幅谱口径与 D 值",
+          st_tr["2D-疲劳累积损伤 E2/i"].status == "pass"
+          and st_tr["2D-疲劳累积损伤 E3/j"].status == "fail"
+          and abs(st_tr["2D-疲劳累积损伤 E2/i"].value - 0.5) < 1e-9
+          and abs(st_tr["2D-疲劳累积损伤 E3/j"].value - 1.6875) < 1e-9
+          and "变幅雨流谱" in st_tr[
+              "2D-疲劳累积损伤 E2/i"].location["load_case"]
+          and any(p["name"] == "SNCurve.source" for p in st_tr[
+              "2D-疲劳累积损伤 E2/i"].parameter_sources)
+          and "Palmgren-Miner" in st_tr[
+              "2D-疲劳累积损伤 E2/i"].code_clause)
+    only_range = {
+        "source": "bridgestudio.fatigue_d60", "status": "stress_range_only",
+        "model": "I",
+        "rows": [{"elem": 2, "end": "i", "sigma_delta_MPa": 100.0,
+                  "allowable_MPa": None, "ok": None}],
+        "checks": [], "tables": {}, "unverified": [], "note": "",
+    }
+    check("stress_range_only / refused 不产出疲劳血缘（无判据无校核完成）",
+          fatigue_traces_2d(only_range) == []
+          and fatigue_traces_2d({"status": "refused", "rows": [],
+                                 "note": "x"}) == [])
+    dyn = Check("JTG D60 §4.3.7 疲劳模型 III 受拉钢筋应力幅（显式限值）",
+                False, "d", level="error")
+    miner_c = Check("疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）",
+                    False, "d", level="error")
+    check("血缘族注册：动态模型名走前缀、Miner 走精确名",
+          families_for_check(dyn) == ("2D-疲劳应力幅",)
+          and families_for_check(miner_c) == ("2D-疲劳累积损伤",)
+          and CHECK_TRACE_FAMILIES.get(miner_c.name) == ("2D-疲劳累积损伤",))
+    rep_f = report_2d.build_2d_document(r_f, spec2d,
+                                        control_traces=bundle(ftr))
+    blk_f = [b for b in rep_f.blocks if b["type"] == "checks"]
+    au_f = {a["check_name"]: a for a in blk_f[0]["trace_audit"]}
+    names_f = {c.name for c in blk_f[0]["items"]}
+    check("2D 校核章进两条疲劳判定条目并绑定 2D 疲劳族（均完成）",
+          dyn.name in names_f and miner_c.name in names_f
+          and au_f[dyn.name]["state"] == "bound_complete"
+          and au_f[dyn.name]["families"] == ("2D-疲劳应力幅",)
+          and au_f[miner_c.name]["state"] == "bound_complete"
+          and au_f[miner_c.name]["families"] == ("2D-疲劳累积损伤",),
+          str({k: v["state"] for k, v in au_f.items()
+               if k.startswith(("JTG D60", "疲劳累积"))}))
+    h1_f = [b["text"] for b in rep_f.blocks if b["type"] == "h1"]
+    check("2D 计算书出疲劳章与应力幅 / Miner / 变幅谱表",
+          any("疲劳荷载应力幅与累积损伤" in x for x in h1_f)
+          and {"fatigue_stress_range_table", "fatigue_miner_table",
+               "fatigue_spectrum_miner_table"} <= set(rep_f.tables)
+          and any("未验项：混凝土构件疲劳规范限值与累积损伤"
+                  in str(b.get("text"))
+                  for b in rep_f.blocks if b["type"] == "note"))
+    with tempfile.TemporaryDirectory(prefix="bs_trb_fat_") as td9:
+        h_f = report_3d.write_html(rep_f, Path(td9) / "fat.html")
+        htxt_f = h_f.read_text(encoding="utf-8")
+        check("2D 疲劳计算书 HTML 呈现校核血缘列与疲劳章表",
+              '<th class="l">血缘</th>' in htxt_f
+              and "疲劳荷载应力幅与累积损伤" in htxt_f
+              and "2D-疲劳累积损伤" in htxt_f)
+        dx9 = report_3d.write_docx(rep_f, Path(td9) / "fat.docx")
+        dxtxt9 = docx_text(dx9)
+        check("2D 疲劳计算书 DOCX 含疲劳章与血缘文字",
+              "疲劳荷载应力幅与累积损伤" in dxtxt9
+              and "2D-疲劳累积损伤" in dxtxt9)
+    r_nf = Solve2DResult()
+    r_nf.live_disp = {5: (0.0, -0.012)}
+    rep_nf = report_2d.build_2d_document(r_nf, spec2d)
+    check("2D 无疲劳请求（not_requested）整章不出现、校核章无疲劳条目",
+          not any("疲劳" in str(b.get("text", ""))
+                  for b in rep_nf.blocks if b["type"] in ("h1", "note"))
+          and not set(rep_nf.tables) & {
+              "fatigue_stress_range_table", "fatigue_miner_table",
+              "fatigue_spectrum_miner_table", "fatigue_pass_spectrum_table"}
+          and all("疲劳" not in c.name for b in rep_nf.blocks
+                  if b["type"] == "checks" for c in b["items"]))
+    r_or = Solve2DResult()
+    r_or.fatigue = only_range
+    r_or.live_disp = {5: (0.0, -0.012)}
+    rep_or = report_2d.build_2d_document(r_or, spec2d)
+    blk_or = [b for b in rep_or.blocks if b["type"] == "checks"]
+    check("stress_range_only 出疲劳章但不进校核章（无判据不冒充判定）",
+          any("疲劳荷载应力幅与累积损伤" in str(b.get("text", ""))
+              for b in rep_or.blocks if b["type"] == "h1")
+          and not any(c.name.startswith(("JTG D60 §4.3.7 疲劳",
+                                         "疲劳累积损伤"))
+                      for b in blk_or for c in b["items"]))
 
     n_pass = sum(ok for _, ok, _ in CHECKS)
     print("\n" + "=" * 78)

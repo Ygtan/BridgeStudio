@@ -552,3 +552,14 @@ FEM `test_cable_tension_only` 29/29、BridgeStudio 端到端 23/23，覆盖单�
 新增 `fatigue_spectrum_miner_table`；无谱时仍等幅近似、默认零污染。守卫
 `cases/verify_fatigue_sn.py` **77/77**（真内核模型 II/III 端到端）；未与 Midas
 疲劳逐值对拍，不升格能力矩阵。
+
+## 34. B-8 阶段 9：疲劳通道进 2D 计算书与逐端血缘（第 223 条，2027-01-01）
+
+`report_2d.build_2d_document` 新增疲劳章（与 `_fatigue_html` 同源：状态句 +
+全部疲劳表 + 未验项，`not_requested` 零污染），`ok`/`fail` 的疲劳判定条目
+进工程校核章；`result_trace.fatigue_traces_2d` 对已判定条目逐端出
+`2D-疲劳应力幅` / `2D-疲劳累积损伤` 血缘（缺判据的 `stress_range_only` 不
+产出），血缘族注册（动态模型名前缀 + Miner 精确名）与公开入口
+`families_for_check`；`derive_traces_from_result` 自动派生。
+`verify_report_trace_binding` **67/67**、`verify_fatigue_sn` **80/80**；
+不改变 F 未验口径与能力矩阵。

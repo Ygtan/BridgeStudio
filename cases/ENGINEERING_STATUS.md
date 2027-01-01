@@ -8671,3 +8671,43 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
     - **边界**：仍为线弹性应力幅 + 线性 Miner，不含平均应力（Goodman）/
       次序效应 / 裂纹扩展 / PSC 预应力筋；谱为单次通过的一次性时程（等幅
       车队），不含车队混合谱叠加；未与 Midas 疲劳逐值对拍，不升格能力矩阵。
+
+223. **B-8 阶段 9：疲劳通道进 2D 计算书四出口、工程校核章与逐端血缘（2027-01-01）**：
+    - **问题**：第 210/221/222 条把疲劳应力幅、S-N Miner 累积损伤与变幅谱
+      做进了求解与 diagnostics，但 2D 报告侧只有单页 HTML 的疲劳章——
+      DOCX/PDF/Report 四出口没有疲劳章，工程校核章不收疲劳判定条目，
+      B-8 血缘也没有疲劳族；求出了判定却进不了计算书。
+    - **计算书章（`report_2d.build_2d_document`）**：新增 ⑪′ 章「疲劳荷载
+      应力幅与累积损伤（JTG D60 §4.3.7）」，与 `_fatigue_html` 同源：状态
+      句 + `res.fatigue.tables` 全部表（应力幅 / 单次通过变幅谱 / Miner /
+      逐档 Miner）+ 未验项逐条；`not_requested` 时整章不出现（既有归档零
+      污染），`refused` / `stress_range_only` 也出章但如实写状态、不摆空表。
+      四出口（HTML/DOCX/CSV/PDF）经同一 `Report` 自动带出。
+    - **工程校核章**：`res.fatigue.status` 为 `ok`/`fail` 时把 `checks`
+      转判定级 Check 进校核章（显式许用应力幅对照、Palmgren-Miner 累积
+      损伤两条），说明自带「使用方显式限值 / 显式 S-N 曲线」口径；
+      `stress_range_only`（无判据）不进校核章、不冒充判定。作用清单 F 仍
+      `evaluated_check_only` 且仍列未验清单（不构成规范验算通过）。
+    - **B-8 血缘（`result_trace.fatigue_traces_2d`）**：只对**已判定**条目
+      逐端出 trace——① `2D-疲劳应力幅 E{e}/{end}`（status pass/fail，
+      值/限值 MPa，loc stage/load_case/element/end/fiber=rebar，来源
+      `Solve2DResult.fatigue#rows`）；② `2D-疲劳累积损伤 E{e}/{end}`
+      （D 值/限值、S-N 曲线来源、通过次数、`cycles_per_pass` 与变幅谱
+      口径，`code_version` 记显式曲线来源，`code_clause` 写明 Palmgren-Miner
+      非规范条文判定）。`stress_range_only` / `refused` / `not_requested`
+      不产出血缘。血缘族注册：精确名 `疲劳累积损伤 Palmgren-Miner（显式
+      S-N 曲线与通过次数）` → `2D-疲劳累积损伤`；前缀 `JTG D60 §4.3.7
+      疲劳模型 ` → `2D-疲劳应力幅`；新增公开入口 `families_for_check`
+      供报告层解析（源头声明优先，注册表回退）。`derive_traces_from_result`
+      自动派生；`batch_solve --trace` 随之覆盖疲劳通道。
+    - **验证**：`cases/verify_report_trace_binding.py` 升级 **67/67**
+      （新增 [9] 10 项：逐端血缘 4 条完成、Miner 口径与数值锚点 D=0.5 /
+      1.6875、stress_range_only/refused 不产血缘、动态名前缀与精确名注册、
+      2D 校核章绑定两族 bound_complete、疲劳章与三表、HTML 血缘列、DOCX
+      含疲劳章、not_requested 零污染、无判据不进校核章）；
+      `cases/verify_fatigue_sn.py` 升级 **80/80**（真内核模型 III 变幅谱
+      自动派生 Miner 血缘、`report_2d` 校核章 bound_complete、显式许用
+      应力幅逐端血缘绑定）；`verify_control_trace_report` 19/19、
+      `verify_fatigue_d60` 40/40 保持；独立包 175/175。
+    - **边界**：血缘只证「验算已做且对照完成」，不改变 F 作用未验状态与
+      能力矩阵；不含 PSC 预应力筋应力幅与 Midas 疲劳逐值对拍。

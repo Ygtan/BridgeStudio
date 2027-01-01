@@ -684,6 +684,25 @@ def build_2d_document(res: Any, spec: Any,
                 f"{c.get('detail', '')}（{c.get('basis', '')}）",
                 level="error",
                 trace_family=_CTF2D.get(name, ())))
+    # B-8 阶段 9：疲劳通道（opt-in）判定条目进校核章。只收已判定条目
+    # （显式许用应力幅对照 / Miner 累积损伤）；stress_range_only（无判据）
+    # 与 refused / not_requested 不进。条目说明自带「使用方显式限值 /
+    # 显式 S-N 曲线」口径，F 仍列未验清单、不构成规范验算通过。
+    ftg_state = getattr(res, "fatigue", None) or {}
+    if (ftg_state.get("status") in ("ok", "fail")
+            and isinstance(ftg_state.get("checks"), list)):
+        from bridgestudio.result.result_trace import (
+            families_for_check as _fam2d)
+        for c in ftg_state["checks"]:
+            if not isinstance(c, Mapping):
+                continue
+            name = str(c.get("name") or "")
+            item_f = Check(
+                name, c.get("status") == "ok",
+                f"{c.get('detail', '')}（{c.get('basis', '')}）",
+                level="error")
+            item_f.trace_family = _fam2d(item_f)
+            psc_checks.append(item_f)
     items2d: list[Check] = ([chk] if chk is not None else []) + psc_checks
     if not items2d:
         blocks.append({"type": "note", "text": NO_CHECK_NOTE})
@@ -1080,6 +1099,27 @@ def build_2d_document(res: Any, spec: Any,
             blocks.append({"type": "note",
                            "text": str(opt_2d.status_text(op))})
         blocks.append({"type": "note", "text": OPT_BOUNDARY_NOTE})
+
+    # ⑪′ 疲劳荷载应力幅与累积损伤（opt-in）：默认 not_requested 整章不出现，
+    #     与 HTML 疲劳章同源同表；refused / stress_range_only 也出章但如实写
+    #     状态与未验项，不摆空表、不把「没判据」写成合格。
+    fg = getattr(res, "fatigue", None) or {}
+    if fg.get("status") not in (None, "not_requested"):
+        import fatigue_d60 as _fatigue_d60
+
+        blocks.append({"type": "h1",
+                       "text": "疲劳荷载应力幅与累积损伤（JTG D60 §4.3.7）"})
+        blocks.append({"type": "note",
+                       "text": str(_fatigue_d60.status_text(fg))})
+        ft = fg.get("tables") or {}
+        for key, tb in ft.items():
+            add(key, tb)
+        for u in fg.get("unverified") or []:
+            if isinstance(u, Mapping):
+                blocks.append({
+                    "type": "note",
+                    "text": f"未验项：{u.get('name', '')}（{u.get('reason', '')}）",
+                })
 
     # ⑫ 诊断与能力边界
     blocks.append({"type": "h1", "text": "诊断与能力边界"})
