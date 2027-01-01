@@ -276,9 +276,10 @@ def group_real_kernel() -> None:
             m = _beam_model(direction=direction)
             p = tmp / f"{direction}.mct"
             mct_io.write_mct(m, p)
-            mr = mct_io.read_mct_text(p.read_text(encoding="utf-8")).model
+            mr_imp = mct_io.read_mct_text(p.read_text(encoding="utf-8"))
+            mr = mr_imp.model
             r0 = solve(m, out_dir=tmp / f"o_{direction}")
-            r1 = solve(mr, out_dir=tmp / f"r_{direction}")
+            r1 = solve(mr_imp.solve_model(), out_dir=tmp / f"r_{direction}")
             u0 = r0.final_disp.get((3, dof), math.nan)
             u1 = r1.final_disp.get((3, dof), math.nan)
             check(f"{direction} 梯形分布荷载：原模型/往返静力位移一致且命中闭式解",
@@ -291,9 +292,10 @@ def group_real_kernel() -> None:
         mrel.releases = [Release3D(elem=2, end="J", types=["MY"])]
         prel = tmp / "released.mct"
         mct_io.write_mct(mrel, prel)
-        mrel_r = mct_io.read_mct_text(prel.read_text(encoding="utf-8")).model
+        mrel_r_imp = mct_io.read_mct_text(prel.read_text(encoding="utf-8"))
+        mrel_r = mrel_r_imp.model
         rr0 = solve(mrel, out_dir=tmp / "rel_o")
-        rr1 = solve(mrel_r, out_dir=tmp / "rel_r")
+        rr1 = solve(mrel_r_imp.solve_model(), out_dir=tmp / "rel_r")
         check("带 MY 释放梁的 BEAMLOAD：原生 StageElemLoad3D 回读位移与六分量一致",
               mrel_r.releases == mrel.releases
               and _max_disp_diff(rr0, rr1) < 1e-8
@@ -304,9 +306,10 @@ def group_real_kernel() -> None:
         sm = _staged_unload_model()
         ps = tmp / "staged.mct"
         mct_io.write_mct(sm, ps)
-        sr = mct_io.read_mct_text(ps.read_text(encoding="utf-8")).model
+        sr_imp = mct_io.read_mct_text(ps.read_text(encoding="utf-8"))
+        sr = sr_imp.model
         s0 = solve(sm, out_dir=tmp / "so")
-        s1 = solve(sr, out_dir=tmp / "sr")
+        s1 = solve(sr_imp.solve_model(), out_dir=tmp / "sr")
         check("阶段分布荷载累加/卸荷后：原阶段模型与静态 MCT 往返位移一致",
               _max_disp_diff(s0, s1) < 1e-8,
               f"disp_diff={_max_disp_diff(s0, s1):.3g}")

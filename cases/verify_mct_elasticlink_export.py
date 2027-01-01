@@ -218,7 +218,8 @@ def offline_export_roundtrip() -> None:
     print("\n[2] *ELASTICLINK GEN/RIGID 回写、往返与未标记普通弹簧（离线）")
     with tempfile.TemporaryDirectory(prefix="bs_elnk_exp_") as td:
         tmp = Path(td)
-        gen = mct_io.read_mct_text(E._gen_mct()).model
+        gen_imp = mct_io.read_mct_text(E._gen_mct())
+        gen = gen_imp.model
         cv, _ = EF.to_canonical(gen)
         w, txt, back = _write_read(gen, tmp, "gen")
         glines = [ln for ln in txt.splitlines() if ln.startswith("101,")]
@@ -242,7 +243,8 @@ def offline_export_roundtrip() -> None:
               any(ln.startswith("101, 2, 3, GEN, 0,") for ln in t2.splitlines()),
               str([ln for ln in t2.splitlines() if ln.startswith("101,")]))
 
-        rig = mct_io.read_mct_text(E._rigid_beam_mct()).model
+        rig_imp = mct_io.read_mct_text(E._rigid_beam_mct())
+        rig = rig_imp.model
         _w, rtxt, rback = _write_read(rig, tmp, "rigid")
         check("RIGID 导出写原行并回读 6 CE 与行定义",
               "201, 2, 3, RIGID, 0, NO, 0.5, 0.5, GRP" in rtxt.splitlines()
@@ -256,7 +258,8 @@ def offline_export_roundtrip() -> None:
               "201, 2, 3, RIGID, 0, NO, 0.5, 0.5, GRP" in rtxt2.splitlines())
 
         per = "102, 2, 3, GEN, 0, YES, NO, NO, NO, NO, NO, 0, 0, 0, 0, 0, 0, NO, 0.5, 0.5, GRP"
-        one = mct_io.read_mct_text(E._gen_mct(link_line=per)).model
+        one_imp = mct_io.read_mct_text(E._gen_mct(link_line=per))
+        one = one_imp.model
         _w, otxt, oback = _write_read(one, tmp, "one")
         check("GEN R_SDx=YES 导出保留 YES 旗标，回读 1 CE 一致",
               per in otxt.splitlines() and oback.ok
@@ -266,7 +269,8 @@ def offline_export_roundtrip() -> None:
 
         mix_line = ("103, 2, 3, GEN, 0, NO, NO, NO, YES, NO, NO, "
                     "2e9, 0, 0, 0, 0, 0, NO, 0.5, 0.5, GRP")
-        mix = mct_io.read_mct_text(E._gen_mct(link_line=mix_line)).model
+        mix_imp = mct_io.read_mct_text(E._gen_mct(link_line=mix_line))
+        mix = mix_imp.model
         _w, mtxt, mback = _write_read(mix, tmp, "mix")
         expected_mix = ("103, 2, 3, GEN, 0, NO, NO, NO, YES, NO, NO, "
                         "2000000000, 0, 0, 0, 0, 0, NO, 0.5, 0.5, GRP")
@@ -276,7 +280,8 @@ def offline_export_roundtrip() -> None:
               and _ce_sets_equal(mix.ces, mback.model.ces),
               f"errs={mback.errors} springs={_springs(mback.model)}")
 
-        mm = mct_io.read_mct_text(E._gen_mct(mm=True)).model
+        mm_imp = mct_io.read_mct_text(E._gen_mct(mm=True))
+        mm = mm_imp.model
         _w, mmtxt, mmback = _write_read(mm, tmp, "mm")
         check("KN,MM GEN 导出为 N,M 的 2e9/3e9 并回读一致",
               any(ln.startswith("101, 2, 3, GEN, 0,")
@@ -287,7 +292,8 @@ def offline_export_roundtrip() -> None:
               == EF.to_canonical(mm)[0].get("mct_elastic_links"),
               str([ln for ln in mmtxt.splitlines() if ln.startswith("101,")]))
 
-        noid = mct_io.read_mct_text(_no_id_gen_mct()).model
+        noid_imp = mct_io.read_mct_text(_no_id_gen_mct())
+        noid = noid_imp.model
         _w, ntxt, nback = _write_read(noid, tmp, "noid")
         check("省略 iLINK 的旧 GEN 导出自动补正整数 iLINK 并回读一致",
               nback.ok and _springs(nback.model) == [(1, 2e9), (4, 3e9)]
@@ -296,7 +302,8 @@ def offline_export_roundtrip() -> None:
               and any(", 0.5, 0.5, GRP" in ln for ln in ntxt.splitlines()),
               str([ln for ln in ntxt.splitlines() if ", GEN, 0," in ln]))
 
-        mult = mct_io.read_mct_text(_multi_gen_mct()).model
+        mult_imp = mct_io.read_mct_text(_multi_gen_mct())
+        mult = mult_imp.model
         _w, mutxt, muback = _write_read(mult, tmp, "multi")
         check("同一节点对两行 GEN 独立回写 101/102，不合并、不丢组名",
               muback.ok and len(_springs(muback.model)) == 3
@@ -336,7 +343,8 @@ def offline_guards_and_stale() -> None:
     with tempfile.TemporaryDirectory(prefix="bs_elnk_guard_") as td:
         tmp = Path(td)
 
-        gen = mct_io.read_mct_text(E._gen_mct()).model
+        gen_imp = mct_io.read_mct_text(E._gen_mct())
+        gen = gen_imp.model
         # 改弹簧刚度 → 精确 ELNK 行失效，保留普通 GEN 汇总并告警
         m_bad_k = gen.model_copy(deep=True)
         sp = next(e for e in m_bad_k.elements if e.spring_k > 0)
@@ -350,7 +358,8 @@ def offline_guards_and_stale() -> None:
               and "101, 2, 3, GEN" not in btxt,
               str([x for x in bw if "ELASTICLINK" in x])[:170])
 
-        rig = mct_io.read_mct_text(E._rigid_beam_mct()).model
+        rig_imp = mct_io.read_mct_text(E._rigid_beam_mct())
+        rig = rig_imp.model
         r1 = rig.model_copy(deep=True)
         r1.ces[0].terms[0].coef += 0.1
         c1, w1 = EF.to_canonical(r1)
@@ -412,7 +421,8 @@ def offline_guards_and_stale() -> None:
         # 刚接/偏移 CE 不应被误判为 ELNK
         for label, txt in (("*RIGIDLINK", R._rigid_mct()),
                            ("*OFFSET", O._offset_mct())):
-            mm = mct_io.read_mct_text(txt).model
+            mm_imp = mct_io.read_mct_text(txt)
+            mm = mm_imp.model
             mcv, _ = EF.to_canonical(mm)
             _w, mtxt, _b = _write_read(mm, tmp, f"ce_{label.strip('*')}")
             check(f"{label} 的 CE 不误判为 *ELASTICLINK",
@@ -423,7 +433,8 @@ def offline_guards_and_stale() -> None:
 def offline_export_all() -> None:
     print("\n[4] export_all：GEN/RIGID 写回与 ANSYS/Abaqus 边界（离线）")
     with tempfile.TemporaryDirectory(prefix="bs_elnk_all_") as td:
-        rig = mct_io.read_mct_text(E._rigid_beam_mct()).model
+        rig_imp = mct_io.read_mct_text(E._rigid_beam_mct())
+        rig = rig_imp.model
         out = EF.export_all(rig, td, stem="rigid")
         ans = Path(out["paths"]["ansys"]).read_text(encoding="utf-8")
         abq = Path(out["paths"]["abaqus"]).read_text(encoding="utf-8")
@@ -442,7 +453,8 @@ def offline_export_all() -> None:
                       for ln in abq.splitlines() if "*ELASTICLINK" in ln),
               f"ans={'ELASTICLINK' in ans} abq={'ELASTICLINK' in abq}")
 
-        gen = mct_io.read_mct_text(E._gen_mct()).model
+        gen_imp = mct_io.read_mct_text(E._gen_mct())
+        gen = gen_imp.model
         out_g = EF.export_all(gen, td, stem="gen")
         gmct = Path(out_g["paths"]["midas"]).read_text(encoding="utf-8")
         check("export_all：GEN 写精确行，既有离散弹簧未导出 warning 保留",
@@ -465,9 +477,10 @@ def real_kernel() -> None:
 
     with tempfile.TemporaryDirectory(prefix="bs_elnk_real_") as td:
         tmp = Path(td)
-        gen0 = mct_io.read_mct_text(E._gen_mct()).model
+        gen0_imp = mct_io.read_mct_text(E._gen_mct())
+        gen0 = gen0_imp.model
         _w, _t, gen_back = _write_read(gen0, tmp, "gen_rt")
-        rg0 = solve(gen0, out_dir=tmp / "g0")
+        rg0 = solve(gen0_imp.solve_model(), out_dir=tmp / "g0")
         rg1 = solve(gen_back.solve_model(), out_dir=tmp / "g1")
         du_g = max(abs(rg0.final_disp[k] - rg1.final_disp.get(k, 0.0))
                    for k in rg0.final_disp)
@@ -477,9 +490,10 @@ def real_kernel() -> None:
               gen_back.ok and du_g < 1e-10 and near(ux, want_gen, 2e-5, 1e-12),
               f"u={ux:.9g} want={want_gen:.9g} dU={du_g:.3g}")
 
-        rig0 = mct_io.read_mct_text(E._rigid_beam_mct()).model
+        rig0_imp = mct_io.read_mct_text(E._rigid_beam_mct())
+        rig0 = rig0_imp.model
         _w, _t, rig_back = _write_read(rig0, tmp, "rig_rt")
-        rr0 = solve(rig0, out_dir=tmp / "r0")
+        rr0 = solve(rig0_imp.solve_model(), out_dir=tmp / "r0")
         rr1 = solve(rig_back.solve_model(), out_dir=tmp / "r1")
         du_r = max(abs(rr0.final_disp[k] - rr1.final_disp.get(k, 0.0))
                    for k in rr0.final_disp)
@@ -501,9 +515,10 @@ def real_kernel() -> None:
               and rigid_eq,
               f"u2={u2:.9g} u3={u3:.9g} want={want_rig:.9g} dU={du_r:.3g} dB={db_r:.3g}")
 
-        mm0 = mct_io.read_mct_text(E._gen_mct(mm=True)).model
+        mm0_imp = mct_io.read_mct_text(E._gen_mct(mm=True))
+        mm0 = mm0_imp.model
         _w, _t, mm_back = _write_read(mm0, tmp, "mm_rt")
-        rm0 = solve(mm0, out_dir=tmp / "m0")
+        rm0 = solve(mm0_imp.solve_model(), out_dir=tmp / "m0")
         rm1 = solve(mm_back.solve_model(), out_dir=tmp / "m1")
         du_m = max(abs(rm0.final_disp[k] - rm1.final_disp.get(k, 0.0))
                    for k in rm0.final_disp)

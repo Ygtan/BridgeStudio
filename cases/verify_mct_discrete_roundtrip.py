@@ -317,12 +317,14 @@ def group_real_kernel() -> None:
         tmp = Path(td)
         for mm in (False, True):
             label = "KN,MM" if mm else "N,M"
-            m0 = mct_io.read_mct_text(_discrete_mct(mm)).model
+            m0_imp = mct_io.read_mct_text(_discrete_mct(mm))
+            m0 = m0_imp.model
             p = tmp / f"{label}.mct"
             mct_io.write_mct(m0, p)
-            m1 = mct_io.read_mct_text(p.read_text(encoding="utf-8")).model
-            r0 = solve(m0, out_dir=tmp / f"orig_{label}")
-            r1 = solve(m1, out_dir=tmp / f"round_{label}")
+            m1_imp = mct_io.read_mct_text(p.read_text(encoding="utf-8"))
+            m1 = m1_imp.model
+            r0 = solve(m0_imp.solve_model(), out_dir=tmp / f"orig_{label}")
+            r1 = solve(m1_imp.solve_model(), out_dir=tmp / f"round_{label}")
             u0, u1 = (r.final_disp.get((2, 1), math.nan) for r in (r0, r1))
             f0 = float((r0.modal or {}).get("modes", [{}])[0].get("f", math.nan))
             f1 = float((r1.modal or {}).get("modes", [{}])[0].get("f", math.nan))

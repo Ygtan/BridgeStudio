@@ -534,8 +534,9 @@ def _real_kernel_checks() -> None:
     want_dx = -1.0e6 * 5.0 / (E_CONC * A_BEAM)
     with tempfile.TemporaryDirectory(prefix="bs_mct_tdn_") as td:
         tmp = Path(td)
-        m = mct_io.read_mct_text(_mct_text()).model
-        r = solve(m, out_dir=tmp / "basic")
+        m_imp = mct_io.read_mct_text(_mct_text())
+        m = m_imp.model
+        r = solve(m_imp.solve_model(), out_dir=tmp / "basic")
         dz = r.final_disp.get((2, 3), math.nan)
         dx = r.final_disp.get((2, 1), math.nan)
         my = [(r.final_beam.get(k) or {}).get("My", math.nan)
@@ -570,8 +571,9 @@ def _real_kernel_checks() -> None:
               f"N={(rk.final_beam.get((1,'i')) or {}).get('N')} "
               f"dz={rk.final_disp.get((2,3))} want={want_dzk:.9g}")
 
-        ms = mct_io.read_mct_text(_mct_text(static_load=True)).model
-        rs = solve(ms, out_dir=tmp / "static")
+        ms_imp = mct_io.read_mct_text(_mct_text(static_load=True))
+        ms = ms_imp.model
+        rs = solve(ms_imp.solve_model(), out_dir=tmp / "static")
         want_s = want_dz - 1000.0 * 10.0 ** 3 / (48.0 * ei)
         check("CONLOAD -1000 N + 钢束同阶段：位移严格叠加 = 0.00123958333 m",
               near(rs.final_disp.get((2, 3), math.nan), want_s, 1e-5),
