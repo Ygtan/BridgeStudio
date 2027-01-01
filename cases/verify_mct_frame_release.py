@@ -150,8 +150,8 @@ def group_real_kernel() -> None:
     imp = mct_io.read_mct_text(_release_mct())
     imp_f = mct_io.read_mct_text(_release_mct(frame_lines=None))
     with tempfile.TemporaryDirectory(prefix="bs_mct_rel_") as td:
-        rh = solve(imp.model, out_dir=Path(td) / "hinge")
-        rf = solve(imp_f.model, out_dir=Path(td) / "fixed")
+        rh = solve(imp.solve_model(), out_dir=Path(td) / "hinge")
+        rf = solve(imp_f.solve_model(), out_dir=Path(td) / "fixed")
         E, I, Lh, P = 2.0e11, 1.0e-4, 5.0, 10000.0
         want_h = -P * Lh ** 3 / (6.0 * E * I)
         want_f = -P * (2.0 * Lh) ** 3 / (192.0 * E * I)

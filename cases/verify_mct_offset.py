@@ -173,8 +173,8 @@ def group_real_kernel() -> None:
     imp_g = mct_io.read_mct_text(_offset_mct(
         offset_lines="1, GLOBAL, 2, 0, 0, 0, 0, 0, GRP"))
     with tempfile.TemporaryDirectory(prefix="bs_mct_offset_") as td:
-        re = solve(imp_e.model, out_dir=Path(td) / "element")
-        rg = solve(imp_g.model, out_dir=Path(td) / "global")
+        re = solve(imp_e.solve_model(), out_dir=Path(td) / "element")
+        rg = solve(imp_g.solve_model(), out_dir=Path(td) / "global")
         want = -1000.0 * 8.0 ** 3 / (3.0 * 2.0e11 * 1.0e-4)
         ue = re.final_disp.get((2, 3), math.nan)
         ug = rg.final_disp.get((2, 3), math.nan)

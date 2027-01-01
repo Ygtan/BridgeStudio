@@ -346,7 +346,7 @@ def _real_kernel_checks() -> None:
                        if with_load else None))
             _, _, imp, _ = _write_read(m, tmp, label)
             r0 = solve(m, out_dir=tmp / f"{label}_o")
-            r1 = solve(imp.model, out_dir=tmp / f"{label}_r")
+            r1 = solve(imp.solve_model(), out_dir=tmp / f"{label}_r")
             dz0 = r0.final_disp.get((2, 3), math.nan)
             dz1 = r1.final_disp.get((2, 3), math.nan)
             n0 = (r0.final_beam.get((1, "i")) or {}).get("N", math.nan)

@@ -163,7 +163,7 @@ def group_real_kernel() -> None:
         return
     imp = mct_io.read_mct_text(_spring_mct())
     with tempfile.TemporaryDirectory(prefix="bs_mct_spring_") as td:
-        res = solve(imp.model, out_dir=Path(td))
+        res = solve(imp.solve_model(), out_dir=Path(td))
         ux = res.final_disp.get((2, 1), math.nan)
         want = 1000.0 / (2.0e9 + 2.0e9)
         check("TRUSS(EA/L=2e9)+接地弹簧(2e9) 真跑命中 P/(2e9+k)",

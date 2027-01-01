@@ -407,7 +407,7 @@ def real_kernel() -> None:
         r2 = solve(add_m, out_dir=tmp / "a2")
         b1 = solve(add_back.model.model_copy(update={"stages": add_back.model.stages[:1]}),
                    out_dir=tmp / "ab1")
-        b2 = solve(add_back.model, out_dir=tmp / "ab2")
+        b2 = solve(add_back.solve_model(), out_dir=tmp / "ab2")
         u1 = r1.final_disp.get((3, 3), math.nan)
         u2 = r2.final_disp.get((3, 3), math.nan)
         check("两阶段线性叠加端挠度命中 -P1L³/(3EI) 与 -(P1+P2)L³/(3EI)",
@@ -489,7 +489,7 @@ def real_kernel() -> None:
         rd2 = solve(delay_m, out_dir=tmp / "d2")
         bd1 = solve(delay_back.model.model_copy(update={"stages": delay_back.model.stages[:1]}),
                     out_dir=tmp / "db1")
-        bd2 = solve(delay_back.model, out_dir=tmp / "db2")
+        bd2 = solve(delay_back.solve_model(), out_dir=tmp / "db2")
         dv1 = max(abs(rd1.final_disp[k] - bd1.final_disp.get(k, 0.0))
                   for k in rd1.final_disp)
         dv2 = max(abs(rd2.final_disp[k] - bd2.final_disp.get(k, 0.0))
@@ -507,7 +507,7 @@ def real_kernel() -> None:
         ])
         _w, detxt, deact_back = _write_read(deact_m, tmp, "deact")
         rd0 = solve(deact_m, out_dir=tmp / "de0")
-        rd1 = solve(deact_back.model, out_dir=tmp / "de1")
+        rd1 = solve(deact_back.solve_model(), out_dir=tmp / "de1")
         ddu = abs(rd0.final_disp.get((2, 3), math.nan)
                   - rd1.final_disp.get((2, 3), math.nan))
         b0 = rd0.final_beam.get((1, "i")) or {}
@@ -525,7 +525,7 @@ def real_kernel() -> None:
         comp = _comprehensive_model()
         _w, _t, comp_back = _write_read(comp, tmp, "comp")
         rc0 = solve(comp, out_dir=tmp / "c0")
-        rc1 = solve(comp_back.model, out_dir=tmp / "c1")
+        rc1 = solve(comp_back.solve_model(), out_dir=tmp / "c1")
         max_uc = max(abs(rc0.final_disp[k] - rc1.final_disp.get(k, 0.0))
                      for k in rc0.final_disp)
         max_bc = max(

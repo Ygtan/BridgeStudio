@@ -258,7 +258,7 @@ def live_group() -> None:
 
         def run(kind: str, load: float, name: str, model=None):
             m = model if model is not None else mct_io.read_mct_text(
-                _tc_mct(kind=kind, load=load)).model
+                _tc_mct(kind=kind, load=load)).solve_model()
             return solve(m, kind="grillage3d", out_dir=root / name,
                          dat_name=f"{name}.dat")
 
@@ -303,13 +303,13 @@ def live_group() -> None:
         mix_text = _tc_mct(load=+p, link_line=gen_line).replace(
             "*ELASTICLINK\n" + gen_line,
             "*ELASTICLINK\n" + gen_line + "\n" + tc_line)
-        r_mix_on = solve(mct_io.read_mct_text(mix_text).model,
+        r_mix_on = solve(mct_io.read_mct_text(mix_text).solve_model(),
                          kind="grillage3d", out_dir=root / "mix_on",
                          dat_name="mix.dat")
         mix_text_off = _tc_mct(load=-p, link_line=gen_line).replace(
             "*ELASTICLINK\n" + gen_line,
             "*ELASTICLINK\n" + gen_line + "\n" + tc_line)
-        r_mix_off = solve(mct_io.read_mct_text(mix_text_off).model,
+        r_mix_off = solve(mct_io.read_mct_text(mix_text_off).solve_model(),
                           kind="grillage3d", out_dir=root / "mix_off",
                           dat_name="mix.dat")
         check("GEN 背景弹簧 + TENS：受拉并联、受压 TENS 脱开",
@@ -325,7 +325,7 @@ def live_group() -> None:
         out_mct = root / "roundtrip.mct"
         mct_io.write_mct_from_canonical(canon, out_mct)
         imp_rt = mct_io.read_mct_file(out_mct)
-        r_rt = run("TENS", +p, "roundtrip", model=imp_rt.model)
+        r_rt = run("TENS", +p, "roundtrip", model=imp_rt.solve_model())
         check("MCT 导出→回读后活动集闭式解一致",
               imp_rt.ok
               and _close(r_rt.final_disp[(2, 3)], r_t.final_disp[(2, 3)], 1e-9)

@@ -167,13 +167,13 @@ def group_real_kernel() -> None:
     imp = mct_io.read_mct_text(_gen_mct())
     imp_rig = mct_io.read_mct_text(_rigid_beam_mct())
     with tempfile.TemporaryDirectory(prefix="bs_mct_elnk_") as td:
-        rg = solve(imp.model, out_dir=Path(td) / "gen")
+        rg = solve(imp.solve_model(), out_dir=Path(td) / "gen")
         ux = rg.final_disp.get((2, 1), math.nan)
         want_gen = 1000.0 / (2.0e9 + 2.0e9)
         check("TRUSS+GEN 轴簧并联真跑命中 P/(EA/L+k)",
               math.isclose(ux, want_gen, rel_tol=1e-5, abs_tol=1e-12),
               f"got={ux:.8g} want={want_gen:.8g}")
-        rr = solve(imp_rig.model, out_dir=Path(td) / "rigid")
+        rr = solve(imp_rig.solve_model(), out_dir=Path(td) / "rigid")
         uz2 = rr.final_disp.get((2, 3), math.nan)
         uz3 = rr.final_disp.get((3, 3), math.nan)
         want_rig = -1000.0 * 10.0 ** 3 / (3.0 * 2.0e11 * 1.0e-4)

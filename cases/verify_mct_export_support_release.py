@@ -158,7 +158,7 @@ def group_real_kernel() -> None:
         mct_io.write_mct(m, p)
         imp = mct_io.read_mct_text(p.read_text(encoding="utf-8"))
         r_orig = solve(m, out_dir=Path(td) / "orig")
-        r_round = solve(imp.model, out_dir=Path(td) / "round")
+        r_round = solve(imp.solve_model(), out_dir=Path(td) / "round")
         kb = 3.0 * E * I / (L ** 3)
         u_want = P / (kb + K_SPRING)
         u0 = r_orig.final_disp.get((2, 3), math.nan)

@@ -468,7 +468,7 @@ def real_kernel() -> None:
         gen0 = mct_io.read_mct_text(E._gen_mct()).model
         _w, _t, gen_back = _write_read(gen0, tmp, "gen_rt")
         rg0 = solve(gen0, out_dir=tmp / "g0")
-        rg1 = solve(gen_back.model, out_dir=tmp / "g1")
+        rg1 = solve(gen_back.solve_model(), out_dir=tmp / "g1")
         du_g = max(abs(rg0.final_disp[k] - rg1.final_disp.get(k, 0.0))
                    for k in rg0.final_disp)
         want_gen = 1000.0 / (2.0e9 + 2.0e9)
@@ -480,7 +480,7 @@ def real_kernel() -> None:
         rig0 = mct_io.read_mct_text(E._rigid_beam_mct()).model
         _w, _t, rig_back = _write_read(rig0, tmp, "rig_rt")
         rr0 = solve(rig0, out_dir=tmp / "r0")
-        rr1 = solve(rig_back.model, out_dir=tmp / "r1")
+        rr1 = solve(rig_back.solve_model(), out_dir=tmp / "r1")
         du_r = max(abs(rr0.final_disp[k] - rr1.final_disp.get(k, 0.0))
                    for k in rr0.final_disp)
         db_r = max(abs((rr0.final_beam.get(k) or {}).get(c, 0.0)
@@ -504,7 +504,7 @@ def real_kernel() -> None:
         mm0 = mct_io.read_mct_text(E._gen_mct(mm=True)).model
         _w, _t, mm_back = _write_read(mm0, tmp, "mm_rt")
         rm0 = solve(mm0, out_dir=tmp / "m0")
-        rm1 = solve(mm_back.model, out_dir=tmp / "m1")
+        rm1 = solve(mm_back.solve_model(), out_dir=tmp / "m1")
         du_m = max(abs(rm0.final_disp[k] - rm1.final_disp.get(k, 0.0))
                    for k in rm0.final_disp)
         ux_mm = rm1.final_disp.get((2, 1), math.nan)

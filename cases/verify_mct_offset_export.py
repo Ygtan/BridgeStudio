@@ -239,9 +239,9 @@ def offline_export_roundtrip() -> None:
               f"rels={len(rback.model.releases)} errors={rback.errors}")
 
         for label, mz in (
-            ("无 *OFFSET", mct_io.read_mct_text(O._offset_mct(include_offset=False)).model),
+            ("无 *OFFSET", mct_io.read_mct_text(O._offset_mct(include_offset=False)).solve_model()),
             ("零偏移", mct_io.read_mct_text(O._offset_mct(
-                offset_lines="1, ELEMENT, 0, 0, GRP")).model),
+                offset_lines="1, ELEMENT, 0, 0, GRP")).solve_model()),
         ):
             cvz, wz = EF.to_canonical(mz)
             _w, ztxt, _b = _write_read(mz, tmp, f"zero_{len(CHECKS)}")
@@ -430,10 +430,10 @@ def real_kernel() -> None:
             offset_lines="1, GLOBAL, 2, 0, 0, 0, 0, 0, GRP"))
         _w, _t, be = _write_read(me.model, tmp, "elem_rt")
         _w, _t, bg = _write_read(mg.model, tmp, "glob_rt")
-        re0 = solve(me.model, out_dir=tmp / "e0")
-        re1 = solve(be.model, out_dir=tmp / "e1")
-        rg0 = solve(mg.model, out_dir=tmp / "g0")
-        rg1 = solve(bg.model, out_dir=tmp / "g1")
+        re0 = solve(me.solve_model(), out_dir=tmp / "e0")
+        re1 = solve(be.solve_model(), out_dir=tmp / "e1")
+        rg0 = solve(mg.solve_model(), out_dir=tmp / "g0")
+        rg1 = solve(bg.solve_model(), out_dir=tmp / "g1")
 
         def _maxdiff(a, b):
             du = max(abs(a.final_disp[k] - b.final_disp.get(k, 0.0))
@@ -459,21 +459,23 @@ def real_kernel() -> None:
               and near(my_i, 8000.0, 2e-5, 1.0) and abs(my_j) < 1e-3,
               f"ue={ue:.8g} ug={ug:.8g} want={want:.8g} My={my_i:.6g}/{my_j:.3e}")
 
-        mb = mct_io.read_mct_text(O._offset_mct(
-            offset_lines="1, ELEMENT, 1, 2, GRP")).model
+        mb_imp = mct_io.read_mct_text(O._offset_mct(
+            offset_lines="1, ELEMENT, 1, 2, GRP"))
+        mb = mb_imp.model
         _w, _t, bb = _write_read(mb, tmp, "both_rt")
-        rb0 = solve(mb, out_dir=tmp / "b0")
-        rb1 = solve(bb.model, out_dir=tmp / "b1")
+        rb0 = solve(mb_imp.solve_model(), out_dir=tmp / "b0")
+        rb1 = solve(bb.solve_model(), out_dir=tmp / "b1")
         du_b, db_b = _maxdiff(rb0, rb1)
         check("真实 FEM 3D 双端偏移 MCT 往返：位移与六分量差 0",
               bb.ok and du_b < 1e-10 and db_b < 1e-4,
               f"dU={du_b:.3g} dB={db_b:.3g}")
 
-        imm = mct_io.read_mct_text(O._offset_mct(
-            mm=True, offset_lines="1, ELEMENT, 2000, 0, GRP")).model
+        imm_imp = mct_io.read_mct_text(O._offset_mct(
+            mm=True, offset_lines="1, ELEMENT, 2000, 0, GRP"))
+        imm = imm_imp.model
         _w, _t, ib = _write_read(imm, tmp, "mm_rt")
-        ri0 = solve(imm, out_dir=tmp / "m0")
-        ri1 = solve(ib.model, out_dir=tmp / "m1")
+        ri0 = solve(imm_imp.solve_model(), out_dir=tmp / "m0")
+        ri1 = solve(ib.solve_model(), out_dir=tmp / "m1")
         du_m, db_m = _maxdiff(ri0, ri1)
         u_mm = ri1.final_disp.get((2, 3), math.nan)
         check("KN,MM 偏移导出 N,M 回读求解：闭式解与往返均一致",

@@ -443,7 +443,7 @@ def _real_kernel() -> None:
         mct_txt = _mct(
             tail=_tail("3, 001000, 0, 0, -0.005, 0, 0, 0,"))
         imp = mct_io.read_mct_text(mct_txt, title="cantilever")
-        r = solve(imp.model, out_dir=tmp / "mct")
+        r = solve(imp.solve_model(), out_dir=tmp / "mct")
         dz_tip = r.final_disp.get((3, 3), math.nan)
         dz_mid = r.final_disp.get((2, 3), math.nan)
         ry_tip = r.final_disp.get((3, 5), math.nan)
@@ -464,7 +464,7 @@ def _real_kernel() -> None:
         ])
         _, _, back, _ = _write_read(m, tmp, "roundtrip")
         r0 = solve(m, out_dir=tmp / "r0")
-        r1 = solve(back.model, out_dir=tmp / "r1")
+        r1 = solve(back.solve_model(), out_dir=tmp / "r1")
         max_du = max(abs(r0.final_disp[k] - r1.final_disp.get(k, 0.0))
                      for k in r0.final_disp)
         max_db = max(
@@ -482,7 +482,7 @@ def _real_kernel() -> None:
             loads=[NodalLoad3D(node=2, dof=3, value=-1000.0)])
         _, _, mb, _ = _write_read(mm, tmp, "mixed_rt")
         m0 = solve(mm, out_dir=tmp / "m0")
-        m1 = solve(mb.model, out_dir=tmp / "m1")
+        m1 = solve(mb.solve_model(), out_dir=tmp / "m1")
         max_du2 = max(abs(m0.final_disp[k] - m1.final_disp.get(k, 0.0))
                       for k in m0.final_disp)
         max_db2 = max(

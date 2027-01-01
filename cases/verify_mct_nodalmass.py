@@ -139,7 +139,7 @@ def group_real_kernel() -> None:
     for mm in (False, True):
         imp = mct_io.read_mct_text(_mass_mct(mm=mm))
         with tempfile.TemporaryDirectory(prefix="bs_mct_mass_") as td:
-            res = solve(imp.model, out_dir=Path(td))
+            res = solve(imp.solve_model(), out_dir=Path(td))
             modes = (res.modal or {}).get("modes") or []
             f1 = float(modes[0].get("f", math.nan)) if modes else math.nan
             label = "KN,MM" if mm else "N,M"

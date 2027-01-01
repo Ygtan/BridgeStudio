@@ -81,6 +81,25 @@ class MctImport:
     def ok(self) -> bool:
         return not self.errors
 
+    def solve_model(self) -> "ModelSpec3D":
+        """solve-ready 拷贝：MCT 单阶段契约下清空顶层荷载。
+
+        导入层把全部荷载装进「全激活单阶段」，同时保留 ``model.loads``
+        等顶层字段供回读保真（MCT 往返逐字段一致）；3D 阶段求解内核
+        显式拒绝顶层荷载与阶段混用（防静默失效），因此 solve 前取本
+        方法返回的清空顶层深拷贝；原 ``self.model`` 不变。
+        """
+        m = self.model.model_copy(deep=True)
+        if m.stages:
+            m.loads = []
+            m.elem_loads = []
+            m.self_weights = []
+            m.gravity = (0.0, 0.0, 0.0)
+            m.uniform_temperature = None
+            m.element_temperatures = []
+            m.temp_profiles = []
+        return m
+
     def summary(self) -> dict[str, Any]:
         m = self.model
         return {
@@ -4051,10 +4070,15 @@ def read_mct_text(text: str, *, title: str = "", source: str = "",
                 prestress=list(prestress_imported))]
             if tendons_imported:
                 model.tendons = list(tendons_imported)
-            model.loads = list(loads)
-            # 阶段求解器拒绝顶层 *ELEMENT_LOAD / *GRAVITY；数据已进入 Stage3D。
+            # MCT 单阶段契约：全部荷载已进入 Stage3D。顶层字段**保留原值**
+            # 供回读保真（MCT 往返逐字段一致）；solve 前请用
+            # ``ImportedProject.solve_model()`` 取清空顶层的拷贝——
+            # 3D 阶段求解内核显式拒绝顶层荷载与阶段混用（防静默失效）。
             model.elem_loads = []
             model.gravity = (0.0, 0.0, 0.0)
+            model.uniform_temperature = None   # None 才表示「无顶层温度」
+            model.element_temperatures = []
+            model.temp_profiles = []
             notes.append(
                 f"已补一个「全激活」施工阶段（{len(model.elements)} 个单元、"
                 f"{len(loads)} 条节点力、{len(stage_elem_loads)} 组单元分布荷载"

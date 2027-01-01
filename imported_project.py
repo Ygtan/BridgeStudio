@@ -75,6 +75,27 @@ class ImportedProject:
                    source_sha256=src_hash, report=supplied, content_sha256=digest,
                    mct_semantics=semantics)
 
+    def solve_model(self) -> "ModelSpec3D":
+        """solve-ready 拷贝：MCT 单阶段契约下清空顶层荷载。
+
+        MCT 没有施工阶段，导入层把全部荷载装进「全激活单阶段」
+        （Stage3D.loads / elem_loads / gravity / 温度），同时保留
+        ``model.loads`` 等顶层字段供回读保真（MCT 往返逐字段一致）。
+        但 3D 阶段求解内核显式拒绝顶层荷载与阶段混用（防静默失效），
+        因此 solve 前用本方法取清空顶层的深拷贝；原 ``self.model``
+        不变，回读 / 保存 / 再导出语义不受影响。
+        """
+        m = self.model.model_copy(deep=True)
+        if m.stages:
+            m.loads = []
+            m.elem_loads = []
+            m.self_weights = []
+            m.gravity = (0.0, 0.0, 0.0)
+            m.uniform_temperature = None
+            m.element_temperatures = []
+            m.temp_profiles = []
+        return m
+
     def to_dict(self) -> dict[str, Any]:
         semantics = (self.mct_semantics
                      if self.mct_semantics is not None

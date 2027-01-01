@@ -225,7 +225,7 @@ def group_real_kernel() -> None:
         return
     imp = mct_io.read_mct_text(_rigid_mct())
     with tempfile.TemporaryDirectory(prefix="bs_mct_rigid_") as td:
-        res = solve(imp.model, out_dir=Path(td))
+        res = solve(imp.solve_model(), out_dir=Path(td))
         d = res.final_disp
         # 悬臂 10 m，刚臂 H=1 m，端力 P=-1000 N；M=-H·P
         E, I, L, H, P = 2.0e11, 1.0e-4, 10.0, 1.0, -1000.0
