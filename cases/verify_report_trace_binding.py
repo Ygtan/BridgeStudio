@@ -581,6 +581,57 @@ def main() -> int:
         check("2D 无审计包时零污染（无血缘列）",
               blk_none and all("trace_audit" not in b for b in blk_none))
 
+    # ------------------- [8] 索承/悬索/拱体系自洽判定条目的血缘绑定
+    print("\n[8] 索承成桥态 / 施工阶段索力血缘派生 + 三模型端到端绑定")
+    from bridgestudio.result.result_trace import (  # noqa: E402
+        CONCLUSION_COMPLETE as _CC8,
+        cable_completion_traces, stage_cable_traces)
+
+    # 离线锚点：T>0 pass / T<=0 fail（fail 仍是校核完成）
+    cl_off = cable_completion_traces(
+        [{"elem": 101, "anchor": 7, "T": 6.8e5, "L0": 36.38,
+          "chord": 36.40, "Ltarget": 36.40, "dL": 1.1e-10},
+         {"elem": 102, "anchor": 8, "T": -2.0, "L0": 30.0,
+          "chord": 30.0, "Ltarget": 30.0, "dL": 0.0}],
+        {"status": "ok", "converged": True, "niter": 6,
+         "err_kind": "erection_geometry", "error": ""})
+    check("索承成桥态逐索血缘：受拉 pass / 受压 fail 且均校核完成",
+          cl_off[0].status == "pass" and cl_off[0].conclusion == _CC8
+          and cl_off[1].status == "fail" and cl_off[1].conclusion == _CC8
+          and cl_off[1].value == -2.0,
+          f"{cl_off[0].status}/{cl_off[1].status}")
+    check("几何闭合血缘：收敛 pass + 过程量披露",
+          cl_off[2].status == "pass" and cl_off[2].conclusion == _CC8
+          and "converged=True" in cl_off[2].detail)
+    st_off = stage_cable_traces({(8, 62): {"T": -2.0, "L0": 167.8,
+                                           "target": 3.465e6, "dev": 0.0,
+                                           "Tdes": 3.465e6, "devDes": 0.0}})
+    check("施工阶段索血缘：键 (stage, elem) 与受压 fail",
+          st_off[0].check_name == "施工阶段索力 STAGE8 E62"
+          and st_off[0].status == "fail" and st_off[0].conclusion == _CC8)
+
+    # 真内核端到端：三种体系全部判定条目绑定呈现
+    from solver_3d import solve as _solve8  # noqa: E402
+    from model_doc import ModelDoc as _MD8  # noqa: E402
+    from collections import Counter as _C8
+    for kind, want_bound in (("cable_stayed", 4), ("suspension", 7),
+                             ("arch_3d", 3)):
+        doc = _MD8(kind, {}, dimension="3d")
+        with tempfile.TemporaryDirectory(prefix="bs_trb_cable_") as td8:
+            r8 = _solve8(doc.model, out_dir=Path(td8) / kind)
+            ts8 = derive_traces_from_result(r8)
+            au8 = bind_check_traces(r8.checks(), [t.to_dict() for t in ts8])
+            states = _C8(a["state"] for a in au8)
+            n_bound = sum(1 for a in au8
+                          if a["state"].startswith("bound")
+                          and a["n_complete"] == a["n_traces"])
+            check(f"{kind} 体系判定条目全部绑定（{want_bound} 条判定级）",
+                  n_bound >= want_bound
+                  and all(t.conclusion in (_CC8, CONCLUSION_INCOMPLETE)
+                          for t in ts8),
+                  f"血缘 {len(ts8)} 条 / 绑定完成 {n_bound} / "
+                  f"{dict(states)}")
+
     n_pass = sum(ok for _, ok, _ in CHECKS)
     print("\n" + "=" * 78)
     print(f"汇总: {n_pass}/{len(CHECKS)} PASS")

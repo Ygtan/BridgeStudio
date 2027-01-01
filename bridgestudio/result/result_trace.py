@@ -20,6 +20,8 @@ from typing import Any, Iterable, Mapping
 TRACE_SCHEMA = "bridgestudio.control_trace"
 SOURCE_2D = "Solve2DResult.psc_closed_loop"
 SOURCE_2D_CRACK = "Solve2DResult.crack_width"
+SOURCE_CABLE_3D = "SolveResult.cables"
+SOURCE_STAGE_CABLE = "SolveResult.stage_cables"
 TRACE_VERSION = 1
 
 CONCLUSION_COMPLETE = "校核完成"
@@ -185,6 +187,14 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
     cw2d = getattr(res, "crack_width", None)
     if isinstance(cw2d, Mapping) and cw2d.get("rows"):
         out.extend(crack_width_traces_2d(cw2d))
+    # B-8 阶段 8：索承成桥态逐索（斜拉/悬索 [CABLE] 段）与施工阶段逐索。
+    cbl = getattr(res, "cables", None)
+    if isinstance(cbl, list) and cbl:
+        out.extend(cable_completion_traces(
+            cbl, getattr(res, "cable_length", None)))
+    stc = getattr(res, "stage_cables", None)
+    if isinstance(stc, dict) and stc:
+        out.extend(stage_cable_traces(stc))
     pstate = getattr(res, "stage_prestress_state", None)
     if isinstance(pstate, Mapping):
         import psc_stage_timeline
@@ -543,6 +553,19 @@ CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
     "成桥态混凝土应力（量级判据 0.5fck）": ("2D-PSC 成桥态混凝土应力",),
     "运营基本组合并发应力": ("2D-PSC 运营组合应力",),
     "RC 受弯构件最大裂缝宽度（JTG 3362 §6.4）": ("2D-RC 裂缝宽度",),
+    # ---- B-8 阶段 8：索承/悬索体系自洽判定（证据 = [CABLE] 逐索 T） ----
+    "几何闭合误差": ("索承成桥态",),
+    "竖向平衡（ΣT·ez + 支座 = 桥面恒载）": ("索承成桥态",),
+    "索承担桥面恒载": ("索承成桥态",),
+    "索无受压": ("索承成桥态",),
+    "找形矢高命中": ("索承成桥态",),
+    "矢跨比": ("索承成桥态",),
+    "竖向平衡（Σ支座反力 = Σ竖向荷载）": ("索承成桥态",),
+    "索力达到找形目标（偏差 ≤ 10%）": ("索承成桥态",),
+    "主缆与吊索无受压": ("索承成桥态",),
+    "地锚体系自洽（梁轴力 ≈ 0）": ("索承成桥态",),
+    "吊索力均匀（最大/最小 ≤ 1.30）": ("索承成桥态",),
+    "施工阶段索不出现受压（全过程）": ("施工阶段索力",),
 }
 # 动态命名的 Check（名称带运行时计数的）按前缀匹配；前缀必须足够独特。
 CHECK_TRACE_FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
@@ -550,6 +573,9 @@ CHECK_TRACE_FAMILY_PREFIXES: dict[str, tuple[str, ...]] = {
     "有效预加力为正（": ("PSC阶段预应力状态",),
     # f"阶段 {last} 有效预加力合计"（当前唯一以「阶段 」开头的 Check）
     "阶段 ": ("PSC阶段预应力状态",),
+    # f"末阶段索力 vs 设计目标（{n} 根）" / f"施工期索力峰值 vs 设计目标（{n} 根）"
+    "末阶段索力 vs 设计目标（": ("施工阶段索力",),
+    "施工期索力峰值 vs 设计目标（": ("施工阶段索力",),
 }
 
 STATE_BOUND_COMPLETE = "bound_complete"
@@ -826,6 +852,96 @@ def crack_width_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]
                          "偏保守、不保证来自同一加载位置；汽车不计冲击；"
                          "B 类 PSC 裂缝宽度与钢束-混凝土协同仍未开展"],
             source=SOURCE_2D_CRACK,
+        ))
+    return out
+
+
+def cable_completion_traces(cables: Iterable[Any],
+                            cable_length: Mapping[str, Any] | None
+                            ) -> list[ControlTrace]:
+    """B-8 阶段 8：索承成桥态逐索血缘（斜拉/悬索共用 [CABLE] 段）。
+
+    逐索 T/L0/dL 全部入参数来源；``T <= 0`` 判 ``fail``——受压索是异常
+    信号（血缘层仍是校核完成：验算已做、结论超限/异常），与 Check 层的
+    体系判定（「索无受压」等）分层各司其职。找形坐标（悬索 cable_shape）
+    由调用方经 Check 层呈现，此处不重复派生。
+    """
+    out: list[ControlTrace] = []
+    for c in cables or []:
+        if not isinstance(c, Mapping):
+            continue
+        t = c.get("T")
+        ok = _finite(t) and t > 0
+        out.append(ControlTrace(
+            check_name=f"索承成桥态索力 E{c.get('elem')}",
+            status="pass" if ok else "fail",
+            location={"stage": "成桥态",
+                      "load_case": "自重+初应变非线性平衡",
+                      "element": c.get("elem"), "end": "cable"},
+            required_location=("stage", "load_case", "element", "end"),
+            code_version="FEM-Eigen 内核成桥态平衡解",
+            code_clause="[CABLE] 段逐索轴力（受压即异常信号）",
+            parameter_sources=[
+                {"name": k, "value": c.get(k), "source": f"{SOURCE_CABLE_3D}#cables"}
+                for k in ("T", "L0", "chord", "Ltarget", "dL")],
+            value=(float(t) if _finite(t) else None), unit="N",
+            detail=(f"T={t} L0={c.get('L0')} dL={c.get('dL')} "
+                    f"anchor={c.get('anchor')}"),
+            assumptions=["成桥索力来自内核非线性平衡解；线性阶段索按桁架"
+                         "允许受压，由调用方口径区分异常"],
+            source=SOURCE_CABLE_3D,
+        ))
+    cl = cable_length or {}
+    if isinstance(cl, Mapping) and cl.get("status"):
+        out.append(ControlTrace(
+            check_name="索承成桥态几何闭合",
+            status=("pass" if str(cl.get("status")) == "ok"
+                    and cl.get("converged") else "fail"),
+            location={"stage": "成桥态", "load_case": "几何闭合迭代",
+                      "element": "system", "end": "cable"},
+            required_location=("stage", "load_case", "element", "end"),
+            code_version="FEM-Eigen 内核",
+            code_clause="[LENGTH] 几何闭合迭代（MAXLENITER/TOL）",
+            parameter_sources=[
+                {"name": k, "value": cl.get(k),
+                 "source": f"{SOURCE_CABLE_3D}#cable_length"}
+                for k in ("status", "converged", "niter", "error", "kind")],
+            value=(_finite(cl.get("niter")) and float(cl["niter"]) or None),
+            unit="1",
+            detail=(f"status={cl.get('status')} converged={cl.get('converged')} "
+                    f"niter={cl.get('niter')} kind={cl.get('err_kind')}"),
+            assumptions=["几何闭合误差是过程收敛量，不作规范合格判定"],
+            source=SOURCE_CABLE_3D,
+        ))
+    return out
+
+
+def stage_cable_traces(stage_cables: Mapping[Any, Any]) -> list[ControlTrace]:
+    """B-8 阶段 8：施工阶段逐索血缘（拱桥调索等，键 (stage, elem)）。"""
+    out: list[ControlTrace] = []
+    for key, row in (stage_cables or {}).items():
+        if not isinstance(row, Mapping):
+            continue
+        st, eid = key if isinstance(key, tuple) else (None, None)
+        t = row.get("T")
+        out.append(ControlTrace(
+            check_name=f"施工阶段索力 STAGE{st} E{eid}",
+            status="pass" if (_finite(t) and t > 0) else "fail",
+            location={"stage": st, "load_case": "本阶段目标索力张拉",
+                      "element": eid, "end": "cable"},
+            required_location=("stage", "load_case", "element", "end"),
+            code_version="FEM-Eigen 内核阶段正装",
+            code_clause="[CABLE_STAGE] 逐阶段逐索轴力与目标偏差",
+            parameter_sources=[
+                {"name": k, "value": row.get(k),
+                 "source": f"{SOURCE_STAGE_CABLE}#stage_cables"}
+                for k in ("T", "L0", "target", "dev", "Tdes", "devDes")],
+            value=(float(t) if _finite(t) else None), unit="N",
+            detail=(f"T={t} target={row.get('target')} dev={row.get('dev')} "
+                    f"Tdes={row.get('Tdes')} devDes={row.get('devDes')}"),
+            assumptions=["阶段索力为目标索力张拉后的平衡值；线性阶段索按"
+                         "桁架允许受压，由调用方口径区分异常"],
+            source=SOURCE_STAGE_CABLE,
         ))
     return out
 
