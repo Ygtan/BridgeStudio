@@ -78,9 +78,21 @@ def live_chain() -> None:
         base_dir = Path(td) / "base"
         live_dir = Path(td) / "live"
         base = solve_2d(spec, out_dir=base_dir, dat_name="base.dat")
-        check("默认不请求完整状态：状态 not_requested 且不产文件",
-              base.live_state.get("status") == "not_requested"
-              and not (base_dir / "base_live_state.txt").exists())
+        # 2026-12-24（50d0aa5）产品决策：live_state_influence=None → 尽力而为
+        # 产出完整状态（有 exe 时 status=ok 并写 <stem>_live_state.txt）；
+        # 显式 False 才回到 not_requested。本守卫只跑在有内核的环境
+        # （无内核整段 SKIP），断言与该决策对齐，不回退旧行为。
+        check("默认尽力而为：完整状态 ok 且产出文件",
+              base.live_state.get("status") == "ok"
+              and (base_dir / "base_live_state.txt").exists(),
+              str(base.live_state.get("status")))
+        off_dir = Path(td) / "off"
+        base_off = solve_2d(spec, out_dir=off_dir, dat_name="off.dat",
+                            live_state_influence=False)
+        check("显式 live_state_influence=False：not_requested 且不产文件",
+              base_off.live_state.get("status") == "not_requested"
+              and not (off_dir / "off_live_state.txt").exists(),
+              str(base_off.live_state.get("status")))
 
         res = solve_2d(spec, out_dir=live_dir, dat_name="live.dat",
                        live_state_influence=True)
