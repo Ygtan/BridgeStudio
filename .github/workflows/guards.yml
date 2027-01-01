@@ -539,6 +539,9 @@ jobs:
       - name: JTG 3362 §6.4 RC 裂缝宽度验算守卫（缺参拒绝、PSC 未验）
         run: python cases/verify_crack_width_3362.py
 
+      - name: JTG 3362 §6.3 正截面抗裂验算守卫（全预应力/A 类、并发状态、缺参拒绝）
+        run: python cases/verify_crack_resistance_3362.py
+
       - name: 2D TENDON 协同主/次弯矩分离与 B 类 PSC 裂缝宽度守卫（opt-in）
         run: python cases/verify_psc_secondary_crack.py
 

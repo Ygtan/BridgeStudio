@@ -20,6 +20,7 @@ from typing import Any, Iterable, Mapping
 TRACE_SCHEMA = "bridgestudio.control_trace"
 SOURCE_2D = "Solve2DResult.psc_closed_loop"
 SOURCE_2D_CRACK = "Solve2DResult.crack_width"
+SOURCE_2D_ANTICRACK = "Solve2DResult.crack_resistance"
 SOURCE_2D_FATIGUE = "Solve2DResult.fatigue"
 SOURCE_CABLE_3D = "SolveResult.cables"
 SOURCE_STAGE_CABLE = "SolveResult.stage_cables"
@@ -188,6 +189,11 @@ def derive_traces_from_result(res: Any) -> list[ControlTrace]:
     cw2d = getattr(res, "crack_width", None)
     if isinstance(cw2d, Mapping) and cw2d.get("rows"):
         out.extend(crack_width_traces_2d(cw2d))
+    # B-8 阶段 10：2D 正截面抗裂（opt-in）自动派生；只有产出逐梁端 rows 时
+    # 才生成（refused / not_requested / not_applicable 不产）。
+    cr2d = getattr(res, "crack_resistance", None)
+    if isinstance(cr2d, Mapping) and cr2d.get("rows"):
+        out.extend(crack_resistance_traces_2d(cr2d))
     # B-8 阶段 9：2D 疲劳通道（opt-in）自动派生；仅「已判定」条目（显式
     # 许用应力幅对照 / Miner 累积损伤）产出，stress_range_only 不产。
     ftg2d = getattr(res, "fatigue", None)
@@ -559,6 +565,11 @@ CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
     "成桥态混凝土应力（量级判据 0.5fck）": ("2D-PSC 成桥态混凝土应力",),
     "运营基本组合并发应力": ("2D-PSC 运营组合应力",),
     "RC 受弯构件最大裂缝宽度（JTG 3362 §6.4）": ("2D-RC 裂缝宽度",),
+    # ---- B-8 阶段 10：2D 正截面抗裂判定条目（全预应力 / A 类） ----
+    "全预应力混凝土受弯构件正截面抗裂（JTG 3362 §6.3.1）": (
+        "2D-正截面抗裂",),
+    "A 类预应力混凝土受弯构件正截面抗裂（JTG 3362 §6.3.1）": (
+        "2D-正截面抗裂",),
     # ---- B-8 阶段 9：2D 疲劳通道判定条目（使用方显式限值 / S-N 曲线） ----
     "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）": (
         "2D-疲劳累积损伤",),
@@ -979,6 +990,101 @@ def crack_width_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]
                          "B 类 PSC 裂缝宽度与钢束-混凝土协同仍未开展"],
             source=SOURCE_2D_CRACK,
         ))
+    return out
+
+
+def crack_resistance_traces_2d(
+        state: Mapping[str, Any] | None) -> list[ControlTrace]:
+    """B-8 阶段 10：2D 正截面抗裂（crack_resistance_3362）→ 统一控制血缘。
+
+    逐梁端一行出 trace：全预应力一条（σ_st − k·σ_pc ≤ 0，式 6.3.1-1 /
+    6.3.1-2）；A 类两条（频遇 σ_st − σ_pc ≤ 0.7 f_tk，式 6.3.1-3；准永久
+    σ_lt − σ_pc ≤ 0，式 6.3.1-4）。``fail`` 仍是校核完成（验算已做、结论
+    超限）。refused / not_requested / not_applicable 不产出（调用方只在有
+    逐梁端 rows 时调用）。
+    """
+    st = state or {}
+    out: list[ControlTrace] = []
+    asm = [
+        "A_0/W_0 以模型 ElemTypeDef 的 A/WT/WB 代替（不做孔道换算截面折减）；"
+        "后张法预施应力阶段改用净截面 W_n 的注未单独建模",
+        "只做正截面抗裂：斜截面主拉应力 σ_tp 与 B 类自重不消压未开展",
+        "σ_st / σ_lt 取同批频遇 / 准永久并发状态逐状态包络（汽车不计冲击）；"
+        "未与 Midas PSC 抗裂逐值对拍",
+    ]
+    keys_f = ("Np0_kN", "e_p0_mm", "k_pc", "ftk_MPa",
+              "sigma_pc_top_MPa", "sigma_pc_bot_MPa",
+              "sigma_st_top_MPa", "sigma_st_bot_MPa")
+    keys_q = ("sigma_lt_top_MPa", "sigma_lt_bot_MPa")
+    for r in st.get("rows") or []:
+        if not isinstance(r, Mapping):
+            continue
+        cls = str(r.get("crack_class") or "")
+        eid, end = r.get("elem"), r.get("end")
+        edge = str(r.get("ctrl_freq_edge") or "")
+        fiber = "concrete_top" if edge == "上缘" else "concrete_bot"
+        loc = {"stage": "运营（频遇/准永久组合，2D）",
+               "load_case": "正截面抗裂验算",
+               "element": eid, "end": end, "fiber": fiber}
+        cf = (float(r["ctrl_freq_MPa"])
+              if _finite(r.get("ctrl_freq_MPa")) else None)
+        lf = (float(r["limit_freq_MPa"])
+              if _finite(r.get("limit_freq_MPa")) else None)
+        freq_ok = cf is not None and lf is not None and cf <= lf + 1e-9
+        params = [
+            {"name": k, "value": r.get(k),
+             "source": f"{SOURCE_2D_ANTICRACK}#rows"} for k in keys_f]
+        if cls == "full":
+            clause = str(r.get("basis") or
+                         "§6.3.1 第 1 款 1)（σ_st − k·σ_pc ≤ 0）")
+            detail = (f"{'预制 0.85' if r.get('fabrication') == 'precast' else '分段 0.80'}"
+                      f"：σst−{r.get('k_pc')}σpc={cf} MPa / 限值 {lf} MPa"
+                      f"（控制边 {edge}）")
+        else:
+            clause = ("§6.3.1 第 1 款 2) 式(6.3.1-3)（频遇 σ_st − σ_pc ≤ "
+                      "0.7 f_tk）、§6.3.2、§6.1.6")
+            detail = (f"A 类频遇：σst−σpc={cf} MPa / 限值 0.7f_tk={lf} MPa"
+                      f"（控制边 {edge}）")
+        out.append(ControlTrace(
+            check_name=f"2D-正截面抗裂 E{eid}/{end}",
+            status="pass" if freq_ok else "fail",
+            location=loc,
+            required_location=("stage", "load_case", "element", "end",
+                               "fiber"),
+            code_version="JTG 3362-2018",
+            code_clause=clause,
+            parameter_sources=params,
+            value=cf, limit=lf, unit="MPa",
+            detail=detail, assumptions=asm,
+            source=SOURCE_2D_ANTICRACK,
+        ))
+        if cls == "a":
+            cq = (float(r["ctrl_quasi_MPa"])
+                  if _finite(r.get("ctrl_quasi_MPa")) else None)
+            lq = (float(r["limit_quasi_MPa"])
+                  if _finite(r.get("limit_quasi_MPa")) else None)
+            quasi_ok = cq is not None and lq is not None and cq <= lq + 1e-9
+            params_q = list(params) + [
+                {"name": k, "value": r.get(k),
+                 "source": f"{SOURCE_2D_ANTICRACK}#rows"} for k in keys_q]
+            out.append(ControlTrace(
+                check_name=f"2D-正截面抗裂准永久 E{eid}/{end}",
+                status="pass" if quasi_ok else "fail",
+                location={**loc, "fiber": (
+                    "concrete_top" if r.get("ctrl_quasi_edge") == "上缘"
+                    else "concrete_bot")},
+                required_location=("stage", "load_case", "element", "end",
+                                   "fiber"),
+                code_version="JTG 3362-2018",
+                code_clause=("§6.3.1 第 1 款 2) 式(6.3.1-4)（准永久 σ_lt − "
+                             "σ_pc ≤ 0）、§6.3.2、§6.1.6"),
+                parameter_sources=params_q,
+                value=cq, limit=lq, unit="MPa",
+                detail=(f"A 类准永久：σlt−σpc={cq} MPa / 限值 {lq} MPa"
+                        f"（控制边 {r.get('ctrl_quasi_edge')}）"),
+                assumptions=asm,
+                source=SOURCE_2D_ANTICRACK,
+            ))
     return out
 
 

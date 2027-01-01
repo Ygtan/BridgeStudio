@@ -652,7 +652,7 @@ def psc_checks() -> None:
               "B 类 PSC 受拉预应力筋+普通钢筋" in tbl["title"]
               and {"M0 (kN·m)", "Mp2 (kN·m)", "z (mm)", "Ap+As (mm²)"}
               <= set(tbl["headers"])
-              and "不含 A 类/全预应力抗裂" in tbl["note"])
+              and "正截面抗裂见 crack_resistance_3362 §6.3" in tbl["note"])
         check("PSC：默认零污染（.dat 逐字节、diagnostics 仅 +1、未请求无疲劳章）",
               r.dat_text == base.dat_text
               and r.diagnostics[:len(base.diagnostics)] == base.diagnostics

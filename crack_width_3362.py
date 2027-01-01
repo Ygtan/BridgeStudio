@@ -434,7 +434,7 @@ def _evaluate_psc(res: Any, spec: Any, out: dict[str, Any]) -> dict[str, Any]:
         + "；M_p2 与 M_s 按最不利同向叠加（§6.4.4 注，偏保守），"
         "C2 用频遇/准永久包络极值配对、不保证同一加载位置；"
         "ρ_te 按 §6.4.5-1 仅取普通受拉钢筋 A_s，未把 A_p 并入有效配筋率；"
-        "不含 A 类/全预应力抗裂与 PSC 疲劳，未与 Midas 裂缝宽度逐值对拍。")
+        "不含 PSC 疲劳；A 类/全预应力正截面抗裂见 crack_resistance_3362 §6.3，未与 Midas 裂缝宽度逐值对拍。")
     out["tables"] = {
         "crack_width_table": {
             "title": "B 类预应力混凝土受弯构件最大裂缝宽度（JTG 3362 §6.4.4-11）",

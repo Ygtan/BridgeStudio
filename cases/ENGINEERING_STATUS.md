@@ -8749,3 +8749,61 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       内力臂（小幅循环线性差分），不做开裂截面换算惯性矩逐状态重算 / 未裂截面
       刚度，不含 A 类/全预应力抗裂、平均应力修正、次序效应、裂纹扩展、钢筋连接
       细节；未与 Midas PSC 疲劳逐值对拍，不升格能力矩阵。
+
+225. **JTG 3362 §6.3.1 / §6.3.2 正截面抗裂验算（2027-01-01，PSC 验算链续）**：
+    - **问题**：PSC 验算链长期只有 §6.4 裂缝宽度（B 类）与 §6.2 承载力/应力，
+      **正截面抗裂**（全预应力 σ_st − k·σ_pc ≤ 0、A 类频遇 0.7f_tk 与准永久
+      σ_lt−σ_pc ≤ 0）各文档边界反复写「不含 A 类/全预应力抗裂」，PSC 闭环与
+      疲劳/裂缝注只能把使用方引到规范条文，程序不产出可审查结果。
+    - **口径（逐条对规范）**：新增 `crack_resistance_3362.py`。§6.3.1 第 1 款
+      1) 全预应力：预制 0.85σ_pc（式 6.3.1-1）、分段浇筑或砂浆接缝纵向分块
+      0.80σ_pc（式 6.3.1-2），限值 0；2) A 类：作用频遇 σ_st − σ_pc ≤ 0.7 f_tk
+      （式 6.3.1-3）、作用准永久 σ_lt − σ_pc ≤ 0（式 6.3.1-4），两条同时判；
+      §6.3.2 σ_st = M_s/W_0、σ_lt = M_l/W_0；§6.1.6 σ_pc(上/下) =
+      N_p0/A_0 ∓ N_p0·e_p0/W_0（压为正）；f_tk 按表 3.1.3 经
+      `code_material.concrete(grade).ftk`；σ 以拉为正，只计拉（max(0,·)）。
+    - **契约与拒绝**：沿用 `RebarSpec2D.psc_crack` 字典，本项取 `Np0`（N，压为
+      正，>0）、`e_p0_mm`（mm，向下缘为正）、`crack_class`（"full"/"A"），全预
+      应力另需 `fabrication`（"precast"/"segmental"）。B 类按 §6.3.1 第 1 款
+      3) 只有「结构自重作用下控制截面受拉边缘不得消压」一条，需结构自重单独状
+      态，本模块未开展、整章中文拒绝，不当作 A 类算。无预应力束模型
+      `not_applicable`（指回 §6.4 裂缝宽度）；缺 psc_crack / 缺 Np0 / 缺
+      e_p0_mm / 缺 crack_class / 全预应力缺 fabrication / 材料无 kind='concrete'
+      或 grade / 缺 A、WT、WB（不按轴应力退化）/ 缺频遇并发状态 / A 类缺准永久
+      并发状态 / 单元类型未挂配筋契约，一律逐条中文原因拒绝，不补零、不猜工艺。
+    - **截面与符号**：A_0/W_0 取同批 `ElemTypeDef` 的 A/WT/WB（m / m³ 换算
+      mm² / mm³），**不做孔道换算截面折减**、未单独建模后张法预施应力阶段净截
+      面 W_n。抗裂必须区分上下缘受拉边，故 `_my_states` 保留 My **符号**并按
+      「各并发状态逐状态取上下缘再包络」，与 `crack_width_3362._states` 取
+      |My| 的口径区分开。σ_st 取 `frequent` 并发状态，σ_lt 取 `quasi` 并发
+      状态（汽车不计冲击）。
+    - **接线**：`solve_2d(..., crack_resistance=True)` 新增 opt-in 参数与
+      `Solve2DResult.crack_resistance`（默认 `not_requested`），产出逐梁端行 +
+      按类别各一条判定 `全预应力/A 类预应力混凝土受弯构件正截面抗裂（JTG 3362
+      §6.3.1）` + `crack_resistance_table`（14 列）+ 未验两项（`shear_anticrack`
+      斜截面主拉应力 §6.3.3、`b_class_decompression` B 类自重不消压）+ 注；
+      `report_2d` 校核章进判定级 Check、新增 ⑪″ 章（与 `_crack_resistance_html`
+      同源四出口）；`result_trace` 新增 `SOURCE_2D_ANTICRACK`、
+      `crack_resistance_traces_2d` 与两族注册（`2D-正截面抗裂` 全预应力/A 类频遇、
+      `2D-正截面抗裂准永久` A 类），`derive_traces_from_result` 自动派生（仅
+      rows 非空时）；`psc_closed_loop` 未验清单补 `anticrack`。
+    - **未验清单与文案**：疲劳与裂缝宽度注改为指向 `crack_resistance_3362 §6.3`
+      （不再笼统写「不含 A 类/全预应力抗裂」）；`psc_closed_loop` 的 `anticrack`
+      明确指出斜截面主拉应力与 B 类自重不消压仍未开展。
+    - **默认零污染**：默认不传 `crack_resistance` 时 `.dat` 逐字节不变、
+      diagnostics 逐位不变、四出口无「正截面抗裂」章；启用后 `.dat` 逐字节不
+      变、diagnostics 仅追加一行。
+    - **验证**：新增 `cases/verify_crack_resistance_3362.py` **46/46**（[1] 全预
+      制 0.85 闭式复算；[2] 分段 0.80 与预制 0.85 工艺分界（同一 M_s 下 0.85
+      pass / 0.80 fail）；[3] A 类 0.7f_tk=1.68 MPa（C40）与准永久 ≤ 0 双判据；
+      [4] 逐并发状态包络；[5] 等号 1e-9 容差；[6] 10 类拒绝 + A 类缺准永久拒绝
+      + 无预应力 not_applicable；[7] 表 / 未验 / 状态文本 / 默认零污染；[8] 全预
+      应力真内核 40 个梁端端到端（探针超限 → 提高 Np0 后全满足且逐端手算一致、
+      .dat 逐字节不变、diagnostics +1、HTML/四出口、B-8 血缘 40 条与校核章
+      bound_complete 40/40、降 Np0 后 fail）；[9] A 类真内核 40 行带 σ_lt、双判
+      据 ok、血缘 80 条）。回归 `verify_fatigue_sn` 92/92、`verify_crack_width_3362`
+      21/21、`verify_psc_closed_loop` 13/13、`verify_psc_secondary_crack` 30/30、
+      `verify_report_trace_binding` 67/67 保持。
+    - **边界**：不做孔道换算截面折减与净截面 W_n；不含斜截面主拉应力 σ_tp
+      （§6.3.3，需 S_0/(b I_0) 与 σ_cy 契约，不按 V/AW 冒充）与 B 类自重不消压；
+      未与 Midas PSC 抗裂逐值对拍；不升格能力矩阵。

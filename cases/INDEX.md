@@ -574,3 +574,16 @@ z 按 JTG 3362 §6.4.4-12/§6.4.4-5 取成桥恒载 |M_G| 与同向 |M_p2| 状�
 或逐端拒绝。`psc_closed_loop` 与 `crack_width_3362` 的 `psc_fatigue` 未验原因指向
 该通道（状态仍 not_supported）。守卫 `cases/verify_fatigue_sn.py` **92/92**；
 RC 路径逐位不变，不升格能力矩阵。
+
+## 36. 正截面抗裂验算（第 225 条，2027-01-01）
+
+新增 `crack_resistance_3362.py`：JTG 3362-2018 §6.3.1 第 1 款（全预应力预制
+0.85σ_pc / 分段 0.80σ_pc，A 类频遇 0.7f_tk 与准永久 0）、§6.3.2 σ_st=M_s/W_0、
+σ_lt=M_l/W_0、§6.1.6 σ_pc=N_p0/A_0∓N_p0·e_p0/W_0、表 3.1.3 f_tk；契约沿用
+`RebarSpec2D.psc_crack`（Np0/e_p0_mm/crack_class，全预应力另需 fabrication），
+B 类与缺参整章拒绝。`solve_2d(..., crack_resistance=True)` opt-in、默认零污染，
+四出口新增「正截面抗裂验算（JTG 3362 §6.3.1）」章与校核章判定条目；B-8 阶段 10
+逐端血缘 `2D-正截面抗裂`（A 类另 `2D-正截面抗裂准永久`）；`psc_closed_loop`
+未验清单补 `anticrack`（斜截面主拉应力与 B 类自重不消压仍未开展）。守卫
+`cases/verify_crack_resistance_3362.py` **46/46**；未与 Midas 逐值对拍，不升格
+能力矩阵。
