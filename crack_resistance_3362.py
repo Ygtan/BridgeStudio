@@ -14,6 +14,14 @@
       作用频遇组合    σ_st − σ_pc ≤ 0.7 f_tk
       作用准永久组合  σ_lt − σ_pc ≤ 0
 
+* B 类预应力混凝土构件（§6.3.1 第 1 款 3)）::
+
+      结构自重作用下控制截面受拉边缘不得消压   σ_G1 − σ_pc ≤ 0
+
+  ``σ_G1`` 只取 **结构自重单独状态**（仅 ``*GRAVITY`` + 材料
+  ``DENS``/``ADDMASS`` 的自动自重，见 ``self_weight_state_2d``）的弯矩，
+  不拿成桥态合并内力或阶段包络代替，也不计二期恒载 ``*SELF_WEIGHT``。
+
 §6.3.2 抗裂验算截面边缘混凝土法向拉应力::
 
     σ_st = M_s / W_0        （式 6.3.2-1，作用频遇组合弯矩）
@@ -31,9 +39,11 @@
 ``e_p0_mm``
     N_p0 作用点至换算截面重心的距离（mm，向下缘为正）。
 ``crack_class``
-    ``"full"``（全预应力）/ ``"A"``（A 类）。``"B"`` 类按 §6.3.1 第 1 款
-    3) 只有「结构自重作用下控制截面受拉边缘不得消压」一条，需结构自重
-    单独状态，本模块未开展、整章如实拒绝，不当作 A 类算。
+    ``"full"``（全预应力）/ ``"A"``（A 类）/ ``"B"``（B 类，按 §6.3.1 第
+    1 款 3) 只判结构自重作用下受拉边缘不得消压，见下）。
+``self_weight``
+    B 类判据消费的结构自重单独状态（``self_weight_state_2d`` 真跑仅结构
+    自重工况）；缺状态时 B 类整章拒绝，不按 A 类算、不补零弯矩。
 ``fabrication``
     ``"precast"``（预制，0.85）/ ``"segmental"``（分段浇筑或砂浆接缝的
     纵向分块，0.80）；仅全预应力类别需要。规范对全预应力只列这两类工艺，
@@ -48,7 +58,9 @@
   （psc_crack["oblique"] 显式给 b/S0/I0/y0/σ_cy/τ_bend）；**不按腹板平均
   剪应力 V/AW 冒充主拉应力**。
 * B 类「结构自重作用下控制截面受拉边缘不得消压」（§6.3.1 第 1 款 3)）
-  未开展；B 类裂缝宽度见 ``crack_width_3362``。
+  只认仅结构自重的独立内核工况：非阶段模型、只计自动重力自重；阶段模型
+  与缺状态一律拒绝（``self_weight_state_2d``），B 类裂缝宽度见
+  ``crack_width_3362``。
 * 只消费同批并发组合（频遇 / 准永久，汽车不计冲击）；无并发状态整章拒绝，
   不按单一包络或标准组合代替。
 * 未与 Midas PSC 抗裂验算逐值对拍。
@@ -58,6 +70,7 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 import code_material as cm
+from self_weight_state_2d import EXCLUDED_NOTE
 
 SOURCE = "bridgestudio.crack_resistance_3362"
 BASIS = ("JTG 3362-2018 §6.3.1 第 1 款（式 6.3.1-1 ~ 6.3.1-4）、"
@@ -72,11 +85,15 @@ BASIS_A = (
     "JTG 3362-2018 §6.3.1 第 1 款 2) 式(6.3.1-3)（频遇 σ_st − σ_pc ≤ "
     "0.7 f_tk）与式(6.3.1-4)（准永久 σ_lt − σ_pc ≤ 0）、§6.3.2、§6.1.6")
 
+BASIS_B = (
+    "JTG 3362-2018 §6.3.1 第 1 款 3)（B 类：结构自重作用下控制截面受拉边缘"
+    "不得消压，σ_G1 − σ_pc ≤ 0）、§6.1.6（σ_pc）")
+
 #: 全预应力 σ_pc 折减系数：预制 0.85（式 6.3.1-1）、分段浇筑或砂浆接缝
 #: 纵向分块 0.80（式 6.3.1-2）。规范对全预应力只列这两类工艺。
 FULL_PC_FACTOR = {"precast": 0.85, "segmental": 0.80}
-CLASSES = ("full", "a")
-CLASS_LABEL = {"full": "全预应力", "a": "A 类"}
+CLASSES = ("full", "a", "b")
+CLASS_LABEL = {"full": "全预应力", "a": "A 类", "b": "B 类"}
 
 _TOL = 1e-9          # MPa 级比较容差（只吸收浮点舍入，不放宽判据）
 
@@ -102,6 +119,17 @@ def _has_prestress(spec: Any) -> bool:
     return False
 
 
+def has_b_class(spec: Any) -> bool:
+    """模型梁单元类型的 psc_crack 是否含 B 类（需真跑仅结构自重单独工况）。"""
+    for t in getattr(spec, "elem_types", None) or []:
+        rb = getattr(t, "rebar", None)
+        psc = getattr(rb, "psc_crack", None) if rb is not None else None
+        if (isinstance(psc, Mapping)
+                and str(psc.get("crack_class") or "").strip().lower() == "b"):
+            return True
+    return False
+
+
 def _params(rb: Any, mat: Any) -> tuple[dict[str, Any], str | None]:
     """从 ``RebarSpec2D.psc_crack`` 与材料取 §6.3 所需参数；缺项中文原因。"""
     psc = getattr(rb, "psc_crack", None)
@@ -115,19 +143,15 @@ def _params(rb: Any, mat: Any) -> tuple[dict[str, Any], str | None]:
     e_p0 = _f(psc.get("e_p0_mm"))
     if e_p0 is None:
         missing.append("预加力偏心距 e_p0_mm（mm，向下缘为正）")
-    cls_raw = str(psc.get("crack_class") or "").strip()
-    cls = cls_raw.lower()
-    if cls == "b":
-        return {}, ("B 类预应力构件按 §6.3.1 第 1 款 3) 仅要求结构自重作用下"
-                    "控制截面受拉边缘不得消压（需结构自重单独状态），"
-                    "本模块未开展；B 类裂缝宽度见 §6.4 裂缝宽度章")
+    cls = str(psc.get("crack_class") or "").strip().lower()
     if cls not in CLASSES:
-        missing.append("预应力度类别 crack_class（\"full\" 全预应力或 \"A\" A 类）")
+        missing.append("预应力度类别 crack_class（\"full\" 全预应力 / \"A\" A 类 / "
+                       "\"B\" B 类）")
     fab = str(psc.get("fabrication") or "").strip().lower()
     if cls == "full" and fab not in FULL_PC_FACTOR:
         missing.append("全预应力制作工艺 fabrication（\"precast\" 取 0.85 或 "
                        "\"segmental\" 取 0.80）")
-    if cls == "a" and fab and fab not in FULL_PC_FACTOR:
+    if cls in ("a", "b") and fab and fab not in FULL_PC_FACTOR:
         missing.append("fabrication 取值未登记（仅 precast / segmental）")
     if missing:
         return {}, "缺 " + "、".join(missing) + "，整章拒绝，不补零"
@@ -135,6 +159,10 @@ def _params(rb: Any, mat: Any) -> tuple[dict[str, Any], str | None]:
     grade = str(getattr(mat, "grade", "") or "").strip().upper()
     if kind != "concrete":
         return {}, f"材料未显式给出构件类型 kind='concrete'（当前 {kind!r}）"
+    if cls == "b":
+        # B 类判据限值为 0，不用 f_tk；强度等级可留给其它验算，不在此强制
+        return {"Np0": np0, "e_p0_mm": e_p0, "class": cls, "fabrication": "",
+                "ftk": None, "concrete_grade": grade or "—"}, None
     if not grade:
         return {}, "材料未显式给出混凝土强度等级 grade"
     try:
@@ -178,8 +206,13 @@ def _my_states(res: Any, key: tuple[int, str], rule: str) -> list[float] | None:
     return vals if vals else None
 
 
-def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, Any]:
-    """产出 JTG 3362 §6.3 正截面抗裂验算字典；缺参整章中文拒绝。"""
+def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True,
+             self_weight: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """产出 JTG 3362 §6.3 正截面抗裂验算字典；缺参整章中文拒绝。
+
+    ``self_weight`` 是 B 类 §6.3.1 第 1 款 3) 消费的仅结构自重单独状态
+    （``self_weight_state_2d.evaluate`` 的产出）；缺状态时 B 类拒绝。
+    """
     out: dict[str, Any] = {
         "source": SOURCE, "status": "not_requested", "basis": BASIS,
         "reasons": [], "rows": [], "checks": [], "unverified": [],
@@ -194,6 +227,29 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
         out["note"] = ("模型未定义预应力束：§6.3 抗裂验算只适用于预应力混凝土"
                        "受弯构件，普通钢筋混凝土构件按 §6.4 裂缝宽度控制。")
         return out
+
+    sw = self_weight if isinstance(self_weight, Mapping) else None
+    sw_ok = sw is not None and sw.get("status") == "ok"
+    g1_by_end: dict[tuple[int, str], float] = {}
+    for r in (sw.get("rows") or []) if sw_ok else []:
+        if not isinstance(r, Mapping):
+            continue
+        mv = _f(r.get("M_Nm"))
+        if mv is None:
+            continue
+        try:
+            g1_by_end[(int(r.get("elem", 0)), str(r.get("end", "")))] = mv
+        except (TypeError, ValueError):
+            continue
+    if sw_ok:
+        out["self_weight"] = {
+            "status": "ok", "source": str(sw.get("source") or ""),
+            "reason": "", "rows": len(g1_by_end)}
+    elif sw is not None:
+        out["self_weight"] = {
+            "status": str(sw.get("status") or ""),
+            "source": str(sw.get("source") or ""),
+            "reason": str(sw.get("reason") or ""), "rows": 0}
 
     final = getattr(res, "final_beam", None) or {}
     elem_by_id = {int(e.id): e for e in (getattr(spec, "elements", []) or [])}
@@ -232,6 +288,53 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
         if swhy is not None:
             _reason(f"单元类型 {t.id}：{swhy}")
             continue
+
+        A, WT, WB = sp["A_mm2"], sp["WT_mm3"], sp["WB_mm3"]
+        np0, e0 = p["Np0"], p["e_p0_mm"]
+        spc_bot = np0 / A + np0 * e0 / WB        # MPa，压为正
+        spc_top = np0 / A - np0 * e0 / WT
+
+        if p["class"] == "b":
+            if not sw_ok:
+                w = (str((sw or {}).get("reason") or "未提供仅结构自重工况结果")
+                     if isinstance(sw, Mapping) else "未提供仅结构自重工况结果")
+                _reason(f"缺结构自重单独状态：{w}（B 类 §6.3.1 第 1 款 3) 需仅"
+                        "结构自重工况 M_G1，不能以成桥态合并值或阶段包络代替）")
+                continue
+            m1 = g1_by_end.get((int(eid), end))
+            if m1 is None:
+                _reason(f"结构自重单独状态缺 E{eid}.{end} 梁端弯矩 M_G1")
+                continue
+            m1_nmm = m1 * 1e3          # N·m → N·mm
+            sg1_bot = max(0.0, m1_nmm / WB)
+            sg1_top = max(0.0, -m1_nmm / WT)
+            b_bot = sg1_bot - spc_bot
+            b_top = sg1_top - spc_top
+            ctrl_g1 = max(b_bot, b_top)
+            edge_g1 = "下缘" if b_bot >= b_top else "上缘"
+            lim_g1 = 0.0
+            rows.append({
+                "elem": eid, "end": end, "crack_class": "b",
+                "fabrication": "—",
+                "Np0_kN": np0 / 1e3, "e_p0_mm": e0,
+                "A_mm2": A, "WT_mm3": WT, "WB_mm3": WB,
+                "ftk_MPa": None, "concrete_grade": p["concrete_grade"],
+                "k_pc": 1.0,
+                "sigma_pc_top_MPa": spc_top, "sigma_pc_bot_MPa": spc_bot,
+                "sigma_st_top_MPa": None, "sigma_st_bot_MPa": None,
+                "sigma_lt_top_MPa": None, "sigma_lt_bot_MPa": None,
+                "ctrl_freq_MPa": None, "ctrl_freq_edge": None,
+                "limit_freq_MPa": None,
+                "ctrl_quasi_MPa": None, "ctrl_quasi_edge": None,
+                "limit_quasi_MPa": None,
+                "M_G1_kNm": m1 / 1e3,
+                "sigma_g1_top_MPa": sg1_top, "sigma_g1_bot_MPa": sg1_bot,
+                "ctrl_g1_MPa": ctrl_g1, "ctrl_g1_edge": edge_g1,
+                "limit_g1_MPa": lim_g1,
+                "ok": bool(ctrl_g1 <= lim_g1 + _TOL), "basis": BASIS_B,
+            })
+            continue
+
         ms = _my_states(res, key, "frequent")
         if not ms:
             _reason("缺频遇并发设计状态，不能按 JTG 3362 §6.3.2-1 计算 σ_st")
@@ -243,11 +346,6 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
                 _reason("缺准永久并发设计状态，A 类式(6.3.1-4) σ_lt − σ_pc ≤ 0 "
                         "无法验算")
                 continue
-
-        A, WT, WB = sp["A_mm2"], sp["WT_mm3"], sp["WB_mm3"]
-        np0, e0 = p["Np0"], p["e_p0_mm"]
-        spc_bot = np0 / A + np0 * e0 / WB        # MPa，压为正
-        spc_top = np0 / A - np0 * e0 / WT
         # 边缘法向拉应力：各并发状态逐状态取上下缘，再取包络（拉为正，只计拉）
         st_bot = max(0.0, max(m_ / WB for m_ in ms))
         st_top = max(0.0, max(-m_ / WT for m_ in ms))
@@ -310,21 +408,29 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
         out["note"] = "没有可验算抗裂的预应力混凝土受弯梁端截面。"
         return out
 
-    # 判定条目按类别（全预应力 / A 类）各一条，名称稳定供 B-8 血缘族注册
+    # 判定条目按类别（全预应力 / A 类 / B 类）各一条，名称稳定供 B-8 血缘族注册
     checks: list[dict[str, Any]] = []
     check_names = {
         "full": "全预应力混凝土受弯构件正截面抗裂（JTG 3362 §6.3.1）",
         "a": "A 类预应力混凝土受弯构件正截面抗裂（JTG 3362 §6.3.1）",
+        "b": ("B 类预应力混凝土受弯构件结构自重下受拉边缘不得消压"
+              "（JTG 3362 §6.3.1）"),
     }
-    for cls in ("full", "a"):
+
+    def _margin(r: Mapping[str, Any]) -> float:
+        if r["crack_class"] == "b":
+            return float(r["ctrl_g1_MPa"]) - float(r["limit_g1_MPa"])
+        vals = [float(r["ctrl_freq_MPa"]) - float(r["limit_freq_MPa"])]
+        if r["ctrl_quasi_MPa"] is not None:
+            vals.append(float(r["ctrl_quasi_MPa"]) - float(r["limit_quasi_MPa"]))
+        return max(vals)
+
+    for cls in ("full", "a", "b"):
         grp = [r for r in rows if r["crack_class"] == cls]
         if not grp:
             continue
         all_ok = all(r["ok"] for r in grp)
-        worst = max(grp, key=lambda r: max(
-            r["ctrl_freq_MPa"] - r["limit_freq_MPa"],
-            (r["ctrl_quasi_MPa"] - r["limit_quasi_MPa"])
-            if r["ctrl_quasi_MPa"] is not None else -1e300))
+        worst = max(grp, key=_margin)
         e, ed = worst["elem"], worst["end"]
         if cls == "full":
             proc = ("预制 0.85" if worst["fabrication"] == "precast"
@@ -338,7 +444,7 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
                 f"σst−{worst['k_pc']:g}σpc={worst['ctrl_freq_MPa']:.3f} MPa "
                 + ("≤ 0" if worst["ok"] else "> 0")
                 + f"（{len(grp)} 个梁端）")
-        else:
+        elif cls == "a":
             detail = (
                 f"A 类：最不利 E{e}.{ed} 频遇 σst−σpc="
                 f"{worst['ctrl_freq_MPa']:.3f} MPa "
@@ -347,6 +453,17 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
                 f"{worst['ctrl_quasi_MPa']:.3f} MPa "
                 f"{'≤' if worst['ctrl_quasi_MPa'] <= worst['limit_quasi_MPa'] + _TOL else '>'} 0"
                 f"（{len(grp)} 个梁端）")
+        else:
+            edge = worst["ctrl_g1_edge"]
+            epc = (worst["sigma_pc_top_MPa"] if edge == "上缘"
+                   else worst["sigma_pc_bot_MPa"])
+            eg1 = (worst["sigma_g1_top_MPa"] if edge == "上缘"
+                   else worst["sigma_g1_bot_MPa"])
+            detail = (
+                f"B 类：最不利 E{e}.{ed} 结构自重 σG1={eg1:.2f} MPa − "
+                f"σpc={epc:.2f} MPa = {worst['ctrl_g1_MPa']:.3f} MPa "
+                + ("≤ 0" if worst["ok"] else "> 0")
+                + f"（M_G1={worst['M_G1_kNm']:.1f} kN·m，{len(grp)} 个梁端）")
         checks.append({
             "name": check_names[cls],
             "status": "ok" if all_ok else "fail",
@@ -365,21 +482,22 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
                     "shear_crack_3362（psc_crack[\"oblique\"] 显式给 "
                     "b/S0/I0/y0/σ_cy/τ_bend）；不按腹板平均剪应力 V/AW "
                     "冒充主拉应力。")},
-        {"key": "b_class_decompression",
-         "name": "B 类结构自重作用下受拉边缘不得消压（§6.3.1 第 1 款 3)）",
-         "status": "not_supported",
-         "reason": ("需结构自重单独状态与 B 类截面契约；B 类允许开裂，"
-                    "其裂缝宽度见 §6.4 裂缝宽度章。")},
     ]
     out["note"] = (
         "σ_st=M_s/W_0、σ_lt=M_l/W_0 取同批频遇/准永久并发状态逐状态包络"
         "（汽车不计冲击）；σ_pc=Np0/A_0 ± Np0·e_p0/W_0 取扣除全部损失后的"
         "预加力；A_0/W_0 以模型 ElemTypeDef 的 A/WT/WB 代替（不做孔道换算"
-        "截面折减）；f_tk 按 JTG 3362 表 3.1.3；斜截面主拉应力见 "
-        "shear_crack_3362 §6.3.3；不含 B 类自重不消压，未与 Midas PSC "
-        "抗裂逐值对拍。")
-    out["tables"] = {
-        "crack_resistance_table": {
+        "截面折减）；f_tk 按 JTG 3362 表 3.1.3；B 类按 §6.3.1 第 1 款 3) 只判"
+        "结构自重下受拉边缘不消压 σ_G1 − σ_pc ≤ 0，M_G1 取自仅结构自重单独"
+        "工况（非阶段、仅 *GRAVITY + 材料 DENS/ADDMASS 自动自重，不含 "
+        "*SELF_WEIGHT 二期/附加自重、预应力与其它荷载，见 self_weight_state_2d）；"
+        "斜截面主拉应力见 shear_crack_3362 §6.3.3；未与 Midas PSC 抗裂"
+        "逐值对拍。")
+    base_rows = [r for r in rows if r["crack_class"] != "b"]
+    b_rows = [r for r in rows if r["crack_class"] == "b"]
+    tables: dict[str, dict[str, Any]] = {}
+    if base_rows:
+        tables["crack_resistance_table"] = {
             "title": "预应力混凝土受弯构件正截面抗裂验算（JTG 3362 §6.3.1）",
             "headers": ["单元", "端", "类别", "σpc上 (MPa)", "σpc下 (MPa)",
                         "σst上 (MPa)", "σst下 (MPa)", "σlt上 (MPa)",
@@ -395,10 +513,27 @@ def evaluate(res: Any, spec: Any, *, use_concurrent: bool = True) -> dict[str, A
                 _fmt(r["ctrl_freq_MPa"], 3), _fmt(r["limit_freq_MPa"], 3),
                 _fmt(r["ctrl_quasi_MPa"], 3), _fmt(r["limit_quasi_MPa"], 3),
                 "满足" if r["ok"] else "不满足",
-            ] for r in rows],
+            ] for r in base_rows],
             "note": out["note"] + " 公式：" + BASIS,
-        },
-    }
+        }
+    if b_rows:
+        tables["b_decompression_table"] = {
+            "title": ("B 类预应力混凝土受弯构件结构自重下受拉边缘不消压"
+                      "（JTG 3362 §6.3.1）"),
+            "headers": ["单元", "端", "类别", "σpc上 (MPa)", "σpc下 (MPa)",
+                        "M_G1 (kN·m)", "σG1上 (MPa)", "σG1下 (MPa)",
+                        "控制值 (MPa)", "限值 (MPa)", "结论"],
+            "rows": [[
+                r["elem"], r["end"], "B 类",
+                _fmt(r["sigma_pc_top_MPa"]), _fmt(r["sigma_pc_bot_MPa"]),
+                _fmt(r["M_G1_kNm"], 1), _fmt(r["sigma_g1_top_MPa"]),
+                _fmt(r["sigma_g1_bot_MPa"]), _fmt(r["ctrl_g1_MPa"], 3),
+                _fmt(r["limit_g1_MPa"], 3), "满足" if r["ok"] else "不满足",
+            ] for r in b_rows],
+            "note": (out["note"] + " 公式：" + BASIS_B + "；结构自重单独状态："
+                     + EXCLUDED_NOTE),
+        }
+    out["tables"] = tables
     return out
 
 

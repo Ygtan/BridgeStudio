@@ -8886,3 +8886,75 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       `verify_crack_width_3362` 21/21、`ruff` 全过。
     - **边界**：只是可达性接线，不改抗裂公式与拒绝口径；两个开关同样默认
       关闭（opt-in 零污染），不在默认开启之列。
+
+228. **JTG 3362 §6.3.1 第 1 款 3) B 类结构自重下受拉边缘不消压（2027-01-02，PSC 验算链补最后一条 §6.3 缺口）**：
+    - **问题**：第 225 条补了全预应力 / A 类正截面抗裂后，`crack_resistance_3362`
+      的 `b_class_decompression` 与 `psc_closed_loop` 的 `anticrack` 一直写
+      「B 类结构自重不消压仍未开展」。该判据要「结构自重单独状态」——`final_beam`
+      是成桥态合并值（含预应力、二期、次内力/阶段累计），不能直接当结构自重。
+    - **口径（本轮拍板）**：结构自重单独状态 = **仅** `*GRAVITY` + 材料
+      `DENS`/`ADDMASS` 的自动自重；**排除** `*SELF_WEIGHT`（该段混着二期
+      恒载与附加质量，不区分，一律不计入结构自重）、预应力（预加力另按
+      §6.1.6 以 `σ_pc` 计入判据，不重复进 `M_G1`）、节点/单元荷载、温度、
+      支座沉降与车辆活载；**非阶段模型一次落架**——阶段模型中自重按激活
+      单元逐阶段施加，一次落架不等于阶段累计，显式 `not_supported`，不用
+      阶段包络或成桥态合并值代替；`gravity=0` 且无自动质量时 `not_applicable`。
+    - **新模块**：`self_weight_state_2d.py` 沿用 `psc_secondary_2d` 独立重跑
+      范式：深拷贝模型 → 清空 `nodal_loads` / `elem_loads` / `self_weights` /
+      `element_temperatures` / `temp_profiles` / `prestresses` /
+      `prestress_losses` / `settlement_actions` / `moving_load_*` /
+      `uniform_temperature` / `opt_2d` / `length_2d`，保留几何、截面、
+      材料（DENS）、约束与 `gravity` → 用 `example_mixed.exe` 真跑只写
+      `self_weight_only.dat` → 解析原梁单元 `M1/M2` 得逐梁端 `M_G1`（N·m）。
+      不改主 `.dat` 与默认结果。
+    - **判据**：`σ_G1 = M_G1 / W_0`（上/下缘按弯矩符号，只计拉 `max(0,·)`）；
+      控制值 `max(σ_G1上 − σ_pc上, σ_G1下 − σ_pc下) ≤ 0`（限值 0，容差 1e-9）。
+      `crack_class="B"` 与全预应力 / A 类共用 `RebarSpec2D.psc_crack`
+      （`Np0`、`e_p0_mm`、`crack_class`）；B 类不再要求 `fabrication` 与
+      `f_tk`（限值 0），仍要求 `Np0>0`、材料 `kind='concrete'`、`A/WT/WB`。
+      缺 `self_weight` 状态、状态非 ok、或状态缺该梁端 → 整章中文拒绝，不按
+      A 类算、不补零弯矩。
+    - **接线**：`solve_2d(..., crack_resistance=True)` 且
+      `crack_resistance_3362.has_b_class(spec)` 为真时才调
+      `self_weight_state_2d.evaluate(spec, out_dir=out, timeout=timeout)`，
+      把状态作为 `self_weight=` 传给 `crack_resistance_3362.evaluate`（全预
+      应力 / A 类模型不触发额外重跑）。B 类行进 `rows`、判定条目「B 类预应力
+      混凝土受弯构件结构自重下受拉边缘不得消压（JTG 3362 §6.3.1）」；表按类别
+      分：`crack_resistance_table` 只含全预应力/A 类，B 类另有
+      `b_decompression_table`（11 列：单元/端/类别/σpc 上/下/M_G1/σG1 上/下/
+      控制值/限值/结论）；未验清单移除 `b_class_decompression`，只留
+      `shear_anticrack`。`result_trace` 新增 B 类逐端 1 条 `2D-正截面抗裂`
+      （`value=ctrl_g1_MPa`、`limit=0`、clause 指 §6.3.1 第 1 款 3)，参数
+      含 `M_G1_kNm`/`sigma_g1_*`，fiber 按控制边），族注册 B 类判定名；
+      `psc_closed_loop.anticrack` 文案更新为「B 类并入正截面，另有自重单独
+      工况」；`app.py` 正截面抗裂 checkbox 标题/help 与 `model_doc.solve`
+      docstring 同步（B 类不再写「未开展、整章拒绝」）。`report_2d` 校核章
+      与 ⑪″ 章、`export_html` 表遍历均自动容纳 B 类。
+    - **默认零污染**：默认 `crack_resistance=False` 时 `.dat` / diagnostics /
+      四出口逐位不变；B 类启用后主 `.dat` 逐字节不变、diagnostics 仅 +1；
+      额外在 out 目录写 `self_weight_only.dat/.result`（opt-in，不动主结果）。
+    - **验证**：`cases/verify_crack_resistance_3362.py` 46 → **79/79**：
+      [6b] B 类离线闭式（σ_G1=M/W、控制值 σ_G1−σ_pc、限值 0、控制边按符号
+      转上缘、等号 1e-9 容差与略增超限、B 类不依赖并发状态、grade 空可算、
+      状态非 ok/缺梁端 refused、`has_b_class`）；[6c] `self_weight_state_2d`
+      独立单测（阶段 `not_supported`、`gravity=0` `not_applicable`、克隆
+      清空 `*SELF_WEIGHT`/`*PRESTRESS`/节点荷载/温度且保留 `*GRAVITY` 与
+      DENS、deepcopy 不改原模型、状态文本）；[10] B 类真内核端到端：两跨
+      连续梁 L=20m、A=0.72 m²、DENS=7850、gravity=−9.81 真跑仅结构自重
+      工况，中支点 `M_G1 = −wL²/8 = −2772.306 kN·m`、`M(8m)` 与闭式
+      `w(3Lx/8−x²/2)` 一致；逐端 `σ_G1=M_G1/W` 手算；探针 Np0 超限 fail、
+      提高 Np0 后全满足、判定 ok；主 `.dat` 逐字节不变、diagnostics 仅 +1；
+      HTML/四出口 `b_decompression_table` 与 B 类判定条目；B-8 血缘 40 条
+      均校核完成、参数含 `M_G1_kNm`/`sigma_g1_bot_MPa`、`limit=0.0`、校核章
+      bound_complete 40/40；全预应力/A 类模型无 `self_weight` 键（不重跑）。
+      回归：`verify_shear_crack_3362` 65/65、`verify_crack_width_3362`
+      21/21、`verify_psc_closed_loop` 13/13、`verify_psc_secondary_crack`
+      30/30、`verify_fatigue_sn` 92/92、`verify_report_trace_binding` 67/67、
+      `verify_action_scope` 28/28、`verify_optin_reachability` 173/173、
+      `verify_workbench_ui` 83/83、`verify_control_trace_report` 19/19、
+      `verify_default_concurrent_combo` 30/30、ruff 与 pytest 全过。
+    - **边界**：结构自重口径不含 `*SELF_WEIGHT`（二期恒载/显式自重）与
+      预应力；阶段模型不自作主张取阶段累计或包络；截面 A_0/W_0 仍以
+      `ElemTypeDef` 的 A/WT/WB 代替、不做孔道换算折减；B 类裂缝宽度仍走
+      §6.4 `crack_width_3362`；未与 Midas 自重单独工况逐值对拍；不升格
+      能力矩阵任何一项为 Y。

@@ -240,14 +240,16 @@ def evaluate(spec: Any, res: Any, *, design_attributes: Mapping[str, Any] | None
                     "应力幅与显式 S-N Miner 见 2D opt-in 疲劳通道（fatigue_d60 / "
                     "fatigue_sn，需 psc_crack 的 Ap/Np0/ep 与 psc_secondary 或显式 "
                     "Mp2）；JTG 3362-2018 未设混凝土疲劳验算专章，不构成规范验算。")},
-        {"key": "anticrack", "name": "A 类/全预应力正截面抗裂验算",
+        {"key": "anticrack", "name": "正截面/斜截面抗裂验算（全预应力 / A / B 类）",
          "status": "not_supported",
-         "reason": ("本闭环不含 JTG 3362 §6.3 抗裂；见 2D opt-in "
+         "reason": ("本闭环不含 JTG 3362 §6.3 抗裂；正截面见 2D opt-in "
                     "crack_resistance_3362（psc_crack 给 Np0/e_p0_mm/"
-                    "crack_class，全预应力另需 fabrication，并需同批频遇/"
-                    "准永久并发状态）；斜截面主拉应力见 2D opt-in "
-                    "shear_crack_3362（psc_crack[\"oblique\"] 显式给 "
-                    "b/S0/I0/y0/σ_cy/τ_bend）；B 类自重不消压仍未开展。")},
+                    "crack_class，全预应力另需 fabrication，全预应力/A 类需"
+                    "同批频遇/准永久并发状态；B 类按 §6.3.1 第 1 款 3) 判"
+                    "结构自重下不消压，另需非阶段、仅结构自重的独立内核"
+                    "工况，见 self_weight_state_2d）；斜截面主拉应力见 2D "
+                    "opt-in shear_crack_3362（psc_crack[\"oblique\"] 显式给 "
+                    "b/S0/I0/y0/σ_cy/τ_bend）。")},
     ]
     if not has_detail:
         unverified.insert(0, {

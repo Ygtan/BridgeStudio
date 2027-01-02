@@ -1101,13 +1101,16 @@ if doc.kind != "beam" and _cap.get("solve2d"):
              "显式给 Ap/Ep/Np0/ep/prestress_type，M_p2 取自同批 psc_secondary_2d "
              "或显式 Mp2；缺任一项整章中文拒绝、不补零，不以 RC 公式替代 PSC。")
     _anticrack2d_on = st.checkbox(
-        "同时输出 JTG 3362 §6.3.1 正截面抗裂验算（全预应力 / A 类，opt-in，默认关闭）",
+        "同时输出 JTG 3362 §6.3.1 正截面抗裂验算（全预应力 / A 类 / B 类，opt-in，默认关闭）",
         value=False, key="anticrack2d_opt",
         help="全预应力按工艺取 σ_st−0.85σ_pc≤0（预制）/ 0.80σ_pc（分段浇筑或砂浆"
-             "接缝）；A 类同时判频遇 σ_st−σ_pc≤0.7f_tk 与准永久 σ_lt−σ_pc≤0。"
-             "需 RebarSpec2D.psc_crack 显式给 Np0/e_p0_mm/crack_class（全预应力"
-             "另需 fabrication）与同批频遇/准永久并发状态；缺任一项整章中文拒绝、"
-             "不补零。B 类按 §6.3.1 第 1 款 3) 自重不消压仍未开展，整章拒绝。")
+             "接缝）；A 类同时判频遇 σ_st−σ_pc≤0.7f_tk 与准永久 σ_lt−σ_pc≤0；"
+             "B 类按 §6.3.1 第 1 款 3) 判结构自重作用下受拉边缘不消压 "
+             "σ_G1−σ_pc≤0，M_G1 由本程序自动真跑仅结构自重单独工况取得"
+             "（非阶段、只计 *GRAVITY + 材料 DENS/ADDMASS 自动自重，不含 "
+             "*SELF_WEIGHT 二期/附加自重与预应力）。需 RebarSpec2D.psc_crack 显式"
+             "给 Np0/e_p0_mm/crack_class（全预应力另需 fabrication），全预应力/"
+             "A 类另需同批频遇/准永久并发状态；缺任一项整章中文拒绝、不补零。")
     _shearcrack2d_on = st.checkbox(
         "同时输出 JTG 3362 §6.3.1 第 2 款 / §6.3.3 斜截面抗裂验算（σ_tp，opt-in，默认关闭）",
         value=False, key="shearcrack2d_opt",

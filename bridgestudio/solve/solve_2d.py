@@ -125,6 +125,7 @@ import crack_width_3362
 import crack_resistance_3362
 import shear_crack_3362
 import psc_secondary_2d
+import self_weight_state_2d
 from stage_lifecycle import (final_status_text, lifecycle_report_table,
                              lifecycle_summary)
 import vehicle_load_2d
@@ -261,8 +262,9 @@ class Solve2DResult:
     crack_width: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": crack_width_3362.SOURCE, "tables": {}})
-    # JTG 3362 §6.3.1 / §6.3.2 正截面抗裂（opt-in）：只消费并发频遇/准永久
-    # 状态与 psc_crack 的 Np0/e_p0_mm/crack_class；默认 "not_requested"。
+    # JTG 3362 §6.3.1 / §6.3.2 正截面抗裂（opt-in）：全预应力/A 类消费并发
+    # 频遇/准永久状态，B 类另需仅结构自重单独工况；psc_crack 给
+    # Np0/e_p0_mm/crack_class；默认 "not_requested"。
     crack_resistance: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": crack_resistance_3362.SOURCE,
@@ -1883,10 +1885,16 @@ def solve_2d(
     if crack_width:
         res.crack_width = crack_width_3362.evaluate(res, spec, use_concurrent=True)
         res.diagnostics.append(crack_width_3362.status_text(res.crack_width))
-    # ⑦′ JTG 3362 §6.3.1 / §6.3.2 正截面抗裂（opt-in，纯 Python）：
+    # ⑦′ JTG 3362 §6.3.1 / §6.3.2 正截面抗裂（opt-in）：全预应力/A 类消费
+    #    并发频遇/准永久状态；B 类 §6.3.1 第 1 款 3) 另需仅结构自重单独
+    #    工况（真跑 example_mixed.exe，清空其它全部作用），只在模型含 B 类
+    #    时才跑，避免对全预应力/A 类模型多调一次内核。
     if crack_resistance:
+        sw = None
+        if crack_resistance_3362.has_b_class(spec):
+            sw = self_weight_state_2d.evaluate(spec, out_dir=out, timeout=timeout)
         res.crack_resistance = crack_resistance_3362.evaluate(
-            res, spec, use_concurrent=True)
+            res, spec, use_concurrent=True, self_weight=sw)
         res.diagnostics.append(
             crack_resistance_3362.status_text(res.crack_resistance))
     # ⑦″ JTG 3362 §6.3.1 第 2 款 / §6.3.3 斜截面抗裂（opt-in，纯 Python）：

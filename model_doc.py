@@ -3824,7 +3824,12 @@ class ModelDoc:
         （第 226 条，默认 False）把 2D 的 JTG 3362 §6.3 正截面 / 斜截面
         抗裂通道透传给 `solve_2d`（`crack_resistance=` / `shear_crack=`）。
         两者都是纯 Python opt-in 后处理，不写 `.dat`、不改默认诊断与报告；
-        不勾时结果字段为 `not_requested`，逐位不变。
+        不勾时结果字段为 `not_requested`，逐位不变。正截面抗裂对 B 类
+        （`psc_crack["crack_class"]="B"`）另需仅结构自重单独工况：启用时
+        自动克隆模型真跑 `example_mixed.exe`（`self_weight_state_2d`），
+        只保留 `gravity` + 材料 `DENS`/`ADDMASS` 自动自重，清空
+        `*SELF_WEIGHT`（含二期恒载）、预应力与其它荷载；阶段模型不开展、
+        整章中文拒绝。全预应力 / A 类模型不触发该重跑。
         """
         # 即使调用方绕过界面校验，也不允许把未知组合体系偷偷送进单一体系
         # 内核。两类已放行：斜拉-悬索协作走 detect_kind → combo 第 5 键；

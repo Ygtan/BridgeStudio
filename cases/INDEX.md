@@ -608,3 +608,17 @@ shear_crack=True)` opt-in、默认零污染，四出口新增章节与校核章�
 「PSC 整章拒绝」旧文案为 RC / B 类 PSC 双口径。默认不勾零污染。守卫
 `cases/verify_crack_resistance_3362.py` **51/51**、`cases/verify_shear_crack_3362.py`
 **65/65**（各 +5 条可达性断言）。
+
+## 39. B 类结构自重下受拉边缘不消压（第 228 条，2027-01-02）
+
+新增 `self_weight_state_2d.py`：克隆模型清空 `*SELF_WEIGHT`、预应力、节点/
+单元荷载、温度、沉降与车辆，只保留 `*GRAVITY` + 材料 `DENS`/`ADDMASS` 自动
+自重与约束，用 `example_mixed.exe` 真跑仅结构自重工况得 `M_G1`（非阶段；
+阶段 `not_supported`、`gravity=0` `not_applicable`）。`crack_resistance_3362`
+支持 `crack_class="B"`：`σ_G1 = M_G1/W_0`、`σ_G1 − σ_pc ≤ 0`（限值 0），
+不再要求 `fabrication`/`f_tk`；缺自重状态整章拒绝。`solve_2d(..., crack_resistance=True)`
+仅在模型含 B 类时触发重跑；B 类产出 `b_decompression_table`（11 列）与判定条目，
+未验清单移除 `b_class_decompression`；B-8 血缘逐端 1 条 `2D-正截面抗裂`（limit=0）。
+守卫 `cases/verify_crack_resistance_3362.py` **79/79**（新增 B 类离线闭式、
+自重状态模块单测、真内核两跨连续梁闭式自重弯矩 −wL²/8 与 M(8m)、fail/ok
+路径、血缘 40 条 bound_complete）；未与 Midas 逐值对拍，不升格能力矩阵。
