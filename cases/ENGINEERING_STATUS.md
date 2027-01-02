@@ -9054,3 +9054,51 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       （Goodman）、应力比 ρ、次序效应、裂纹扩展与钢筋连接细节；JTG 3362-2018 未设
       混凝土疲劳验算专章，显式限值/损伤限值不构成规范合格判定，F 仍列未验清单；
       未与 Midas 疲劳逐值对拍，不升格能力矩阵。
+
+231. **Goodman 平均应力修正（opt-in，2027-01-02，疲劳通道续）**：
+    - **问题**：第 221~230 条的应力幅与 Miner 都是“对称循环（R=-1）”口径——雨流谱已带
+      `mean_MPa` 但未被使用：谱档里正平均应力（恒载 / 预应力静应力 + 活载均值）会低估
+      损伤，S-N 曲线本身又按对称循环定义，不能默认代入；同时使用方不能把常值平均应力
+      从全桥统一基准按端显式给出。
+    - **口径（显式数据源，不内置材料强度）**：`goodman={"ultimate_MPa": σ_u,
+      "mean_offset_MPa": 常值}`，仅 Goodman 线性修正
+      `Δσ_eq = Δσ·σ_u/(σ_u − max(σ_m,0))`；`σ_u` 必填（>0，不内置任何材料强度），
+      `mean_offset_MPa` 缺省 0、可标量或按 `"<单元>.<端>"` 映射且缺端整表拒绝（不补零）；
+      `σ_m ≤ 0` 不折减（保守取 Δσ），`σ_m ≥ σ_u` Goodman 线失效、中文拒绝（不输出负寿命）。
+    - **接线**：`fatigue_sn.goodman_equivalent` / `goodman_contract`；
+      `miner(..., goodman=)` 与 `evaluate_history(..., goodman=)`（单独调用只接受标量常值）；
+      `attach_traffic_damage(..., goodman=)` 贯通等幅（`σ_m` 只取常值）、变幅雨流谱与车队
+      混合谱（`σ_m`=档均值+常值）三通道，逐档以 `Δσ_eq` 反查 S-N 曲线算 `N_f`/`D_i`；
+      `fatigue_d60.evaluate(..., goodman=)` 早校验：未同时给 `sn_curve` + `traffic` 或
+      契约非法一律整章拒绝、不产出 `miner` 键。产出 `miner.goodman`（σ_u / 常值 /
+      公式 / basis）、逐档 `delta_sigma_eq_MPa` 与 `mean_total_MPa`、逐端主档
+      `delta_sigma_eq_MPa`、`fatigue_goodman_table`（Δσ/档均值/常值/合计/σ_u/Δσ_eq）、
+      `miner.note` 与表注口径由“不含平均应力修正”改为“已作 Goodman 平均应力修正”，
+      应力幅表注“不含平均应力修正”改为“平均应力修正见疲劳 Goodman 修正表”。
+    - **血缘 / 作用清单 / 展示**：`result_trace.fatigue_traces_2d` 的 Miner 血缘
+      `load_case` 追加“Goodman 平均应力修正 σ_u=… MPa”、`parameter_sources` 增
+      `goodman.ultimate_MPa` / `mean_offset_MPa` / `formula` 与 `delta_sigma_eq_MPa`、
+      `assumptions` 改为“含 Goodman 平均应力修正（σ_u 使用方显式给出、非规范条文规定），
+      不含次序效应、裂纹扩展…”；`default_action_scope` F 注记追加“，Goodman 平均应力
+      修正”；`status_text` 与 HTML 疲劳章按通用表遍历自动容纳。
+    - **默认零污染**：未传 `goodman` 时无 `goodman` 键、无 `fatigue_goodman_table`、
+      逐档无 `delta_sigma_eq_MPa`/`mean_total_MPa`、`note` 与旧版逐字一致；启用后
+      `.dat` 逐字节不变、diagnostics 仅 +1。
+    - **验证**：`cases/verify_fatigue_sn.py` 133 → **158/158**（新增 25 项：公式锚点
+      125.0 与 σ_m≤0 不折减、σ_m≥σ_u 拒绝、miner/evaluate_history 手算、契约非法 9 类、
+      单独 miner 拒绝按端映射、谱档 σ_m+常值≥σ_u 拒绝、变幅谱 / 等幅 / 车队三通道手算、
+      逐端映射缺端拒绝、对照表两行逐列、未传 goodman 零污染四查、`evaluate` 未配
+      sn_curve+traffic 拒/契约非法拒/默认无键、真跑模型 III+变幅谱+Goodman 逐档 Δσ_eq 与
+      N_f 手算一致且 D 与逐档再算一致、对照表齐全、诊断/表注、`.dat` 与 diagnostics +1、
+      作用清单 F、HTML 含表且默认链不含、Miner 逐端血缘位置/参数/假设、默认链无 Goodman
+      字样、全预应力 PSC 等幅通道逐端 Δσ_eq 与表注改指 Goodman 表）。回归
+      `verify_fatigue_d60` 40/40、`verify_report_trace_binding` 67/67、
+      `verify_action_scope` 28/28、`verify_workbench_ui` 83/83、
+      `verify_optin_reachability` 173/173、`verify_psc_closed_loop` 13/13、
+      `verify_default_concurrent_combo` 30/30、`verify_control_trace_report` 19/19、
+      `verify_capability_matrix` 477/477、`verify_midas_feature_gap` 76/76、ruff 全过。
+    - **边界**：只做 Goodman 线性修正（不含 Gerber / Smith 或平均应力斜线修正，不做
+      焊后 / 残余应力单独系数）；σ_u 与常值平均应力由使用方显式给出，压侧不折减是保守
+      处理而非规范条文；等幅近似无逐档均值只取常值；JTG 3362-2018 未设混凝土疲劳验算
+      专章，显式限值/损伤限值不构成规范合格判定，F 仍列未验清单；未与 Midas 疲劳逐值
+      对拍，不升格能力矩阵。

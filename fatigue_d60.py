@@ -49,6 +49,12 @@
 ``n = 占比 · 总通过次数 · n_pass`` 逐车型逐档叠加（``method='fleet_spectrum'``，
 优先于单次通过谱）；未请求时输出与旧版逐位一致。
 
+**平均应力修正（opt-in，``goodman={"ultimate_MPa": σ_u, "mean_offset_MPa": ...}``）**：
+仅作用于 S-N 曲线反查（须同时给 ``sn_curve`` + ``traffic``，否则整章拒绝）；逐档
+``Δσ_eq = Δσ·σ_u/(σ_u − max(σ_m,0))``，``σ_m`` 为该档均值 + 显式常值平均应力
+（标量或按 ``"<单元>.<端>"`` 映射、缺端拒绝），``σ_u`` 必填不内置材料强度；
+``σ_m ≤ 0`` 不折减（保守），``σ_m ≥ σ_u`` 拒绝；默认不启用、零污染。
+
 纯 Python，**不写 .dat、不重解
 K·ΔU=R、不改 diagnostics、不污染默认并发组合与默认作用清单**；RC / PSC 缺
 对应契约整章中文拒绝、不补零、不互相按对方公式替代。
@@ -635,6 +641,7 @@ def evaluate(
     damage_limit: float = 1.0,
     spectrum: bool = False,
     fleet: Sequence[Mapping[str, Any]] | None = None,
+    goodman: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """产出 JTG D60 §4.3.7 疲劳效应与 RC / PSC 应力幅字典。
 
@@ -658,6 +665,10 @@ def evaluate(
     雨流计数，产出 ``fleet`` 键与 ``fatigue_fleet_spectrum_table``；挂接
     ``sn_curve`` + ``traffic`` 时 Miner 按占比叠加（``method='fleet_spectrum'``,
     优先于单次通过谱）。缺参 / 未知键 / 占比不闭合整章拒绝、不补零。
+    ``goodman`` 给平均应力修正（``{"ultimate_MPa": σ_u, "mean_offset_MPa": ...}``，
+    σ_u 必填、常值可标量或按 ``"<单元>.<端>"`` 映射）：仅作用于 S-N 曲线反查
+    （须与 ``sn_curve`` + ``traffic`` 同时给出，否则整章拒绝），逐档
+    ``Δσ_eq=Δσ·σ_u/(σ_u−max(σ_m,0))``；未给时输出与旧版逐位一致。
     """
     m = str(model).strip().upper()
     out: dict[str, Any] = {
@@ -692,6 +703,22 @@ def evaluate(
         except ValueError as exc:
             out["status"] = "refused"
             out["note"] = f"车队混合谱契约无效：{exc}（整章拒绝、不补零）"
+            return out
+    if goodman is not None:
+        if sn_curve is None or traffic is None:
+            out["status"] = "refused"
+            out["note"] = (
+                "goodman 平均应力修正须与 sn_curve + traffic 同时给出：修正作用于 "
+                "S-N 曲线反查的应力幅（缺 S-N 曲线或通过次数时无可修正对象），"
+                "不单独生效、不补默认值。")
+            return out
+        import fatigue_sn as _fsn_gm
+
+        try:
+            _fsn_gm.goodman_contract(goodman)
+        except (ValueError, TypeError) as exc:
+            out["status"] = "refused"
+            out["note"] = f"goodman 平均应力修正契约无效：{exc}（整章拒绝、不补零）"
             return out
 
     psc_model = _has_prestress(spec)
@@ -1205,7 +1232,8 @@ def evaluate(
         import fatigue_sn as _fsn
 
         out = _fsn.attach_traffic_damage(
-            out, sn_curve=sn_curve, traffic=traffic, damage_limit=damage_limit)
+            out, sn_curve=sn_curve, traffic=traffic, damage_limit=damage_limit,
+            goodman=goodman)
         miner = out.get("miner") or {}
         if miner.get("status") in ("ok", "fail"):
             if is_psc:
@@ -1240,6 +1268,8 @@ def status_text(state: Mapping[str, Any]) -> str:
             else:
                 head += (f"；Miner 累积损伤 D={mn['damage']:.4g}"
                          f"（限值 {mn['damage_limit']:g}）")
+            if mn.get("goodman"):
+                head += "，Goodman 平均应力修正"
         return head
     if st == "stress_range_only":
         rows = state.get("rows") or []

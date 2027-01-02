@@ -803,3 +803,20 @@ C3 的索力 112578.7 全为正），所以对拍口径是"受拉线性状态"�
   占比）；逐端取最不利车道/标签；不含平均应力修正（Goodman）、应力比 ρ、次序效应、裂纹
   扩展与钢筋连接细节；未与 Midas 疲劳或车队混合疲劳逐值对拍；JTG 3362-2018 未设混凝土
   疲劳验算专章，限值由使用方显式给出、不构成规范合格判定，不升格能力矩阵。
+
+### 7.24 Goodman 平均应力修正（第 231 条，2027-01-02）
+
+- **已实现（opt-in，2D 后处理）**：`fatigue_sn` 新增 `goodman_equivalent` /
+  `goodman_contract`，`miner` / `evaluate_history` / `attach_traffic_damage` 与
+  `fatigue_d60.evaluate` 接受 `goodman={"ultimate_MPa": σ_u, "mean_offset_MPa": 常值}`：
+  仅 Goodman 线性修正 `Δσ_eq=Δσ·σ_u/(σ_u−max(σ_m,0))`，`σ_m` = 谱档均值 + 显式常值
+  （标量或按 `"<单元>.<端>"` 映射，缺端拒绝）；`σ_u` 必填不内置材料强度、`σ_m≤0` 不折减、
+  `σ_m≥σ_u` 拒绝；须与 `sn_curve` + `traffic` 同给，否则整章拒绝。贯通等幅 / 变幅雨流谱 /
+  车队混合谱三通道，逐档按 `Δσ_eq` 反查 S-N；产出 `miner.goodman`、逐档
+  `delta_sigma_eq_MPa` / `mean_total_MPa`、`fatigue_goodman_table`，血缘位置/参数/假设、
+  作用清单 F 注记、状态句与 HTML 表同步；默认零污染。
+- **仍未对拍 / 未覆盖**：只做 Goodman 线性修正（不含 Gerber / Smith / 平均应力斜线修正
+  与焊后残余应力系数）；`σ_u` 与常值平均应力由使用方显式给出，压侧不折减是保守处理而
+  非规范条文；等幅近似无逐档均值只取常值；未与 Midas 疲劳或平均应力修正逐值对拍；
+  JTG 3362-2018 未设混凝土疲劳验算专章，限值由使用方显式给出、不构成规范合格判定，
+  不升格能力矩阵。

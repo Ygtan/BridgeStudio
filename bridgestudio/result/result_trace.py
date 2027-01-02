@@ -954,9 +954,29 @@ def fatigue_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]:
             spec_txt = "等幅近似"
         curve = mn.get("curve") or {}
         src_name = str(curve.get("source") or "未声明")
+        gm = mn.get("goodman") if isinstance(mn.get("goodman"), Mapping) else None
+        if gm:
+            su_v = _finite(gm.get("ultimate_MPa"))
+            su_txt = "—" if su_v is None else f"{su_v:g}"
+            spec_txt += f"，Goodman 平均应力修正 σ_u={su_txt} MPa"
         unc_miner = any(str(x.get("psc_class") or "") in ("full", "a")
                         for x in rows)
-        if unc_miner:
+        if gm:
+            if unc_miner:
+                miner_fiber = "tendon"
+                miner_asm = [
+                    "线弹性应力幅 + Goodman 平均应力修正（σ_u 由使用方显式给出、"
+                    "非规范条文规定）+ 线性 Palmgren-Miner 累积损伤；不含次序效应、"
+                    "裂纹扩展与钢筋连接细节",
+                    "通过次数来自使用方交通量数据源；谱口径：" + spec_txt]
+            else:
+                miner_fiber = "rebar"
+                miner_asm = [
+                    "线弹性应力幅 + Goodman 平均应力修正（σ_u 由使用方显式给出、"
+                    "非规范条文规定）+ 线性 Palmgren-Miner 累积损伤；不含次序效应、"
+                    "裂纹扩展与 PSC 预应力筋应力幅",
+                    "通过次数来自使用方交通量数据源；谱口径：" + spec_txt]
+        elif unc_miner:
             miner_fiber = "tendon"
             miner_asm = [
                 "线弹性应力幅 + 线性 Palmgren-Miner 累积损伤；不含平均"
@@ -991,11 +1011,24 @@ def fatigue_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]:
                           "delta_sigma_D_MPa", "N_D", "m_beyond",
                           "delta_sigma_L_MPa")
                 if k in curve]
+            if gm:
+                params += [
+                    {"name": f"goodman.{k}", "value": gm.get(k),
+                     "source": f"{SOURCE_2D_FATIGUE}#miner.goodman"}
+                    for k in ("ultimate_MPa", "mean_offset_MPa", "formula")
+                    if k in gm]
+                if _finite(r.get("delta_sigma_eq_MPa")) is not None:
+                    params.append({
+                        "name": "delta_sigma_eq_MPa",
+                        "value": r.get("delta_sigma_eq_MPa"),
+                        "source": f"{SOURCE_2D_FATIGUE}#miner.rows"})
             dv = f"{dmg:.4g}" if dmg is not None else "—"
             lv = f"{lo:g}" if lo is not None else "—"
             detail = f"D={dv} / 限值 {lv}"
             if method == "rainflow_spectrum":
                 detail += f"（{len(r.get('bins') or [])} 档变幅）"
+            if gm:
+                detail += "（Goodman 平均应力修正）"
             out.append(ControlTrace(
                 check_name=f"2D-疲劳累积损伤 E{eid}/{end}",
                 status="pass" if ok else "fail",

@@ -23,6 +23,12 @@
     多车型各自按自身轴载/轴距真跑逐车头位置时程 → 各自雨流谱；设计期按
     ``n = 占比 · 总通过次数 · n_pass`` 逐车型逐档累计
     ``D = Σ_车型 占比 · N · Σ_i n_i / N_i``，占比之和必须为 1（不自动归一化）。
+* **平均应力修正（opt-in，``goodman={"ultimate_MPa": σ_u, "mean_offset_MPa": ...}``）**：
+  仅 Goodman 线性修正 ``Δσ_eq = Δσ·σ_u / (σ_u − max(σ_m, 0))``，其中 ``σ_m`` 为该档
+  均值 + 使用方显式给出的常值平均应力（恒载 / 预应力静应力基准，可标量或按
+  ``"<单元>.<端>"`` 映射、缺端拒绝）；``σ_u`` 必须由使用方显式给出（不内置材料
+  强度）。压 / 零平均应力不折减（保守取 ``Δσ``）；``σ_m ≥ σ_u`` 时 Goodman 线
+  失效、中文拒绝。默认不启用，未给时输出与旧版逐位一致。
 * **累积损伤**：Palmgren-Miner 线性准则 ``D = Σ n_i / N_i``，``N_i`` 由 S-N
   曲线反算；判据 ``D ≤ damage_limit``（默认 1.0，专项评定可显式改写）。低于
   截止限 ``delta_sigma_L_MPa`` 的循环落在无限寿命区、不计损伤，但如实记行。
@@ -60,6 +66,88 @@ def _positive(v: Any, name: str) -> float:
     if x <= 0.0:
         raise ValueError(f"{name} 必须为正有限数：{v!r}")
     return x
+
+
+GOODMAN_KEYS = ("ultimate_MPa", "mean_offset_MPa")
+GOODMAN_FORMULA = "Δσ_eq = Δσ·σ_u / (σ_u − max(σ_m, 0))"
+
+
+def goodman_equivalent(delta_sigma_MPa: Any, mean_MPa: Any,
+                       ultimate_MPa: Any) -> float:
+    """Goodman 平均应力修正：``Δσ_eq = Δσ·σ_u/(σ_u − max(σ_m, 0))``。
+
+    ``σ_u``（材料 / 构造疲劳极限强度，MPa）必须由使用方显式给出，本模块不内置
+    任何材料强度；``σ_m ≤ 0``（压 / 零平均应力）不折减、保守取 ``Δσ``；
+    ``σ_m ≥ σ_u`` 时 Goodman 线失效，中文拒绝（不输出负寿命 / 无穷寿命）。
+    """
+    ds = _positive(delta_sigma_MPa, "delta_sigma_MPa")
+    su = _positive(ultimate_MPa, "ultimate_MPa")
+    sm = _finite(mean_MPa, "mean_MPa")
+    if sm >= su:
+        raise ValueError(
+            f"平均拉应力 σ_m={sm:g} MPa ≥ σ_u={su:g} MPa，Goodman 线失效（不修正、不补零）")
+    if sm <= 0.0:
+        return ds
+    return ds * su / (su - sm)
+
+
+def goodman_contract(goodman: Any) -> dict[str, Any]:
+    """校验并归一化平均应力修正契约（未知键 / 缺 σ_u / 非法值一律拒绝）。"""
+    if not isinstance(goodman, Mapping):
+        raise ValueError(
+            "goodman 必须为 dict：{'ultimate_MPa': σ_u, 'mean_offset_MPa': 常值平均应力}")
+    unknown = sorted(set(goodman) - set(GOODMAN_KEYS))
+    if unknown:
+        raise ValueError(f"goodman 含未知键：{unknown}")
+    if "ultimate_MPa" not in goodman:
+        raise ValueError(
+            "goodman 缺必填参数：ultimate_MPa（σ_u 须由使用方显式给出，不内置默认值）")
+    su = _positive(goodman["ultimate_MPa"], "goodman.ultimate_MPa")
+    off = goodman.get("mean_offset_MPa", 0.0)
+    if isinstance(off, Mapping):
+        parsed: dict[tuple[int, str], float] = {}
+        for k, v in off.items():
+            s = str(k).strip()
+            if "." not in s:
+                raise ValueError(
+                    f"goodman.mean_offset_MPa 键须为 '<单元>.<端>'（如 '1.i'）：{k!r}")
+            a, b = s.split(".", 1)
+            try:
+                eid = int(a)
+            except ValueError:
+                raise ValueError(
+                    f"goodman.mean_offset_MPa 键单元号非整数：{k!r}") from None
+            if not b.strip():
+                raise ValueError(f"goodman.mean_offset_MPa 键缺端号：{k!r}")
+            parsed[(eid, b.strip())] = _finite(
+                v, f"goodman.mean_offset_MPa[{k}]")
+        if not parsed:
+            raise ValueError("goodman.mean_offset_MPa 映射为空（不补零；缺省传 0.0）")
+        return {"ultimate_MPa": su, "scalar": False, "offset_map": parsed,
+                "offset_value": 0.0}
+    return {"ultimate_MPa": su, "scalar": True,
+            "offset_value": _finite(off, "goodman.mean_offset_MPa"),
+            "offset_map": {}}
+
+
+def _goodman_offset(gm: Mapping[str, Any], key: tuple[int, str]) -> float:
+    if gm["scalar"]:
+        return float(gm["offset_value"])
+    m = gm["offset_map"]
+    if key not in m:
+        raise ValueError(
+            f"goodman.mean_offset_MPa 缺 E{key[0]}.{key[1]} 的常值平均应力"
+            "（不补零、不自动取 0）")
+    return float(m[key])
+
+
+def _goodman_bins(gm: Mapping[str, Any] | None, key: tuple[int, str],
+                  ds: float, mean: float) -> tuple[float, float | None]:
+    """单档 Goodman：返回 (Δσ_eq, σ_m 合计)；未启用时原样返回。"""
+    if gm is None:
+        return ds, None
+    sm = mean + _goodman_offset(gm, key)
+    return goodman_equivalent(ds, sm, gm["ultimate_MPa"]), sm
 
 
 # ---------------------------------------------------------------- S-N 曲线
@@ -208,12 +296,13 @@ def rainflow_bins(history: Sequence[float], *,
 # ---------------------------------------------------------------- Miner
 
 
-def _parse_bins(bins: Any) -> list[tuple[float, float]]:
-    """接受 [{"delta_sigma_MPa","n"}] 或 [(delta_sigma, n)]；非法即拒绝。"""
+def _parse_bins(bins: Any) -> list[tuple[float, float, float]]:
+    """接受 [{"delta_sigma_MPa","n", 可选 "mean_MPa"}] 或 [(Δσ, n)]；非法即拒绝。"""
     if bins is None:
         return []
-    out: list[tuple[float, float]] = []
+    out: list[tuple[float, float, float]] = []
     for item in bins:
+        mean = 0.0
         if isinstance(item, Mapping):
             if "delta_sigma_MPa" not in item or "n" not in item:
                 raise ValueError("应力谱档需含 delta_sigma_MPa 与 n")
@@ -221,6 +310,7 @@ def _parse_bins(bins: Any) -> list[tuple[float, float]]:
             n = _finite(item["n"], "n")
             if n < 0.0:
                 raise ValueError(f"循环次数不得为负：{n!r}")
+            mean = _finite(item.get("mean_MPa", 0.0), "mean_MPa")
         elif isinstance(item, (tuple, list)) and len(item) == 2:
             ds = _positive(item[0], "delta_sigma_MPa")
             n = _finite(item[1], "n")
@@ -228,13 +318,18 @@ def _parse_bins(bins: Any) -> list[tuple[float, float]]:
                 raise ValueError(f"循环次数不得为负：{n!r}")
         else:
             raise ValueError(f"无法解析的应力谱档：{item!r}")
-        out.append((ds, n))
+        out.append((ds, n, mean))
     return out
 
 
 def miner(curve: Any, bins: Any, *,
-          damage_limit: float = DEFAULT_DAMAGE_LIMIT) -> dict[str, Any]:
-    """Palmgren-Miner 线性累积损伤 D=Σn_i/N_i（N_i 由显式 S-N 曲线反算）。"""
+          damage_limit: float = DEFAULT_DAMAGE_LIMIT,
+          goodman: Any = None) -> dict[str, Any]:
+    """Palmgren-Miner 线性累积损伤 D=Σn_i/N_i（N_i 由显式 S-N 曲线反算）。
+
+    ``goodman`` 给定时逐档先作 Goodman 平均应力修正（``σ_m`` = 该档 ``mean_MPa``
+    + ``mean_offset_MPa``），再用 ``Δσ_eq`` 反查 S-N 曲线；默认 ``None`` 不改口径。
+    """
     c = curve if isinstance(curve, SNCurve) else SNCurve.from_dict(curve)
     lim = _positive(damage_limit, "damage_limit")
     out: dict[str, Any] = {
@@ -246,10 +341,38 @@ def miner(curve: Any, bins: Any, *,
     if not parsed:
         out["note"] = "应力谱为空：没有可计数的应力循环，不补零、不判定。"
         return out
+    gm: dict[str, Any] | None = None
+    if goodman is not None:
+        try:
+            gm = goodman_contract(goodman)
+            if not gm["scalar"]:
+                raise ValueError(
+                    "单独 miner 调用只接受标量 mean_offset_MPa；按端映射请走 "
+                    "attach_traffic_damage / fatigue_d60.evaluate")
+        except (ValueError, TypeError) as exc:
+            out["note"] = f"平均应力修正（Goodman）契约无效：{exc}"
+            return out
+        out["goodman"] = {
+            "ultimate_MPa": gm["ultimate_MPa"],
+            "mean_offset_MPa": gm["offset_value"],
+            "formula": GOODMAN_FORMULA,
+            "note": ("σ_u 由使用方显式给出、非规范条文规定；σ_m≤0 不折减（保守）；"
+                     "σ_m≥σ_u 拒绝"),
+        }
     rows: list[dict[str, Any]] = []
     skipped = 0
-    for ds, n in parsed:
-        Nf = c.cycles_to_failure(ds)
+    for ds, n, mean in parsed:
+        if gm is None:
+            ds_eq = ds
+        else:
+            try:
+                ds_eq = goodman_equivalent(ds, mean + gm["offset_value"],
+                                           gm["ultimate_MPa"])
+            except ValueError as exc:
+                out["note"] = (f"Goodman 修正失败（Δσ={ds:g} MPa、"
+                               f"σ_m={mean + gm['offset_value']:g} MPa）：{exc}")
+                return out
+        Nf = c.cycles_to_failure(ds_eq)
         if Nf is None:
             skipped += 1
             d = 0.0
@@ -257,7 +380,10 @@ def miner(curve: Any, bins: Any, *,
             d = 0.0
         else:
             d = n / Nf
-        rows.append({"delta_sigma_MPa": ds, "n": n, "N_f": Nf, "damage": d})
+        row = {"delta_sigma_MPa": ds, "n": n, "N_f": Nf, "damage": d}
+        if gm is not None:
+            row["delta_sigma_eq_MPa"] = ds_eq
+        rows.append(row)
     D = sum(r["damage"] for r in rows)
     worst = max(rows, key=lambda r: r["damage"])
     out["rows"] = rows
@@ -266,16 +392,21 @@ def miner(curve: Any, bins: Any, *,
     out["status"] = "ok" if D <= lim else "fail"
     out["life_factor"] = (lim / D) if D > 0.0 else None
     tail = f"；{skipped} 档低于截止限（无限寿命区）不计损伤" if skipped else ""
+    if gm is None:
+        gtxt = "线弹性应力幅 + 线性损伤，不含平均应力 / 次序效应修正与裂纹扩展。"
+    else:
+        gtxt = (f"线弹性应力幅 + Goodman 平均应力修正（σ_u={gm['ultimate_MPa']:g} "
+                "MPa）+ 线性损伤，不含次序效应修正与裂纹扩展。")
     out["note"] = (
         f"Palmgren-Miner 线性累积损伤 D={D:.6g}（限值 {lim:g}），"
-        f"{len(rows)} 档应力幅；S-N 曲线来源：{c.source}{tail}。"
-        + ("线弹性应力幅 + 线性损伤，不含平均应力 / 次序效应修正与裂纹扩展。"))
+        f"{len(rows)} 档应力幅；S-N 曲线来源：{c.source}{tail}。" + gtxt)
     return out
 
 
 def evaluate_history(history: Sequence[float], curve: Any, *,
                      damage_limit: float = DEFAULT_DAMAGE_LIMIT,
-                     residual: str = "half") -> dict[str, Any]:
+                     residual: str = "half",
+                     goodman: Any = None) -> dict[str, Any]:
     """实测 / 仿真应力时程 → 雨流计数 → Miner 累积损伤（一步式入口）。"""
     if isinstance(history, (str, bytes)):
         raise ValueError("应力时程必须是数值序列，不能是字符串")
@@ -284,7 +415,7 @@ def evaluate_history(history: Sequence[float], curve: Any, *,
     except TypeError:
         raise ValueError("应力时程必须是可迭代的数值序列") from None
     bins = rainflow_bins(pts, residual=residual)
-    out = miner(curve, bins, damage_limit=damage_limit)
+    out = miner(curve, bins, damage_limit=damage_limit, goodman=goodman)
     out["history_points"] = len(pts)
     out["bins"] = bins
     return out
@@ -364,11 +495,13 @@ def _resolve_cycles(traffic: Any) -> tuple[float, dict[str, Any]]:
 def _spectrum_miner_rows(
     rows: Sequence[Mapping[str, Any]], spec_state: Mapping[str, Any],
     curve: SNCurve, n_total: float,
+    gm: Mapping[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """变幅雨流谱 × 设计期通过次数 → 逐端 Miner 结果（缺任一端谱档即拒绝）。
 
     每端按各档分别计 ``n_i = n_pass_i · n_total`` 与 ``D_i = n_i / N_i``，
     端损伤为逐档求和；那条路径**不退回等幅近似**（不静默改口径）。
+    ``gm`` 启用时逐档以 ``Δσ_eq``（Goodman）反查 S-N 曲线。
     """
     spec_map: dict[tuple[int, str], Mapping[str, Any]] = {}
     for sr in spec_state.get("rows") or []:
@@ -385,19 +518,28 @@ def _spectrum_miner_rows(
             ds = float(b["delta_sigma_MPa"])
             n_pass = float(b["n"])
             n = n_pass * n_total
-            Nf = curve.cycles_to_failure(ds) if ds > 0.0 else None
+            mean = float(b.get("mean_MPa", 0.0))
+            try:
+                ds_eq, sm = _goodman_bins(gm, key, ds, mean)
+            except ValueError as exc:
+                return [], f"E{key[0]}.{key[1]} Goodman 修正失败：{exc}"
+            Nf = curve.cycles_to_failure(ds_eq) if ds_eq > 0.0 else None
             d = 0.0 if (Nf is None or Nf == float("inf") or Nf <= 0.0) else n / Nf
-            detail.append({
-                "delta_sigma_MPa": ds, "mean_MPa": float(b.get("mean_MPa", 0.0)),
+            entry: dict[str, Any] = {
+                "delta_sigma_MPa": ds, "mean_MPa": mean,
                 "n_per_pass": n_pass, "n": n, "N_f": Nf, "damage": d,
-            })
+            }
+            if gm is not None:
+                entry["mean_total_MPa"] = sm
+                entry["delta_sigma_eq_MPa"] = ds_eq
+            detail.append(entry)
         D_end = sum(x["damage"] for x in detail)
         total_cycles = sum(x["n"] for x in detail)
         if detail:
             dom = max(detail, key=lambda x: (x["damage"], x["delta_sigma_MPa"]))
         else:
             dom = {"delta_sigma_MPa": 0.0, "N_f": None}
-        out.append({
+        mrow: dict[str, Any] = {
             "elem": key[0], "end": key[1],
             "delta_sigma_MPa": float(dom["delta_sigma_MPa"]),
             "n": total_cycles, "N_f": dom["N_f"], "damage": D_end,
@@ -405,19 +547,24 @@ def _spectrum_miner_rows(
             "range_MPa": float(sr.get("range_MPa", 0.0)),
             "cycles_per_pass": float(sr.get("cycles_per_pass", 0.0)),
             "bins": detail,
-        })
+        }
+        if gm is not None and detail:
+            mrow["delta_sigma_eq_MPa"] = float(dom["delta_sigma_eq_MPa"])
+        out.append(mrow)
     return out, None
 
 
 def _fleet_miner_rows(
     rows: Sequence[Mapping[str, Any]], fleet_state: Mapping[str, Any],
     curve: SNCurve, n_total: float,
+    gm: Mapping[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
     """车队混合谱 × 设计期通过次数 → 逐端 Miner 结果（按车型占比叠加）。
 
     ``fleet_state['types']`` 为各车型（name/share/rows[bins]）；每端逐车型逐档
     ``n = share · n_total · n_pass``、``D_i = n / N_i``，端损伤为全部车型档位
     之和。缺任一车型任一端谱档即整表拒绝，不退回等幅近似、不补零。
+    ``gm`` 启用时逐档以 ``Δσ_eq``（Goodman）反查 S-N 曲线。
     """
     types = fleet_state.get("types") or []
     if not types:
@@ -451,15 +598,25 @@ def _fleet_miner_rows(
                 ds = float(b["delta_sigma_MPa"])
                 n_pass = float(b["n"])
                 n = n_pass * share * n_total
-                Nf = curve.cycles_to_failure(ds) if ds > 0.0 else None
+                mean = float(b.get("mean_MPa", 0.0))
+                try:
+                    ds_eq, sm = _goodman_bins(gm, key, ds, mean)
+                except ValueError as exc:
+                    return [], (f"车型「{name}」E{key[0]}.{key[1]} "
+                                f"Goodman 修正失败：{exc}")
+                Nf = curve.cycles_to_failure(ds_eq) if ds_eq > 0.0 else None
                 d = (0.0 if (Nf is None or Nf == float("inf") or Nf <= 0.0)
                      else n / Nf)
-                detail.append({
+                entry: dict[str, Any] = {
                     "delta_sigma_MPa": ds,
-                    "mean_MPa": float(b.get("mean_MPa", 0.0)),
+                    "mean_MPa": mean,
                     "vehicle": name, "share": share,
                     "n_per_pass": n_pass, "n": n, "N_f": Nf, "damage": d,
-                })
+                }
+                if gm is not None:
+                    entry["mean_total_MPa"] = sm
+                    entry["delta_sigma_eq_MPa"] = ds_eq
+                detail.append(entry)
         D_end = sum(x["damage"] for x in detail)
         total_cycles = sum(x["n"] for x in detail)
         cpp = sum(x["n_per_pass"] * x["share"] for x in detail)
@@ -468,20 +625,24 @@ def _fleet_miner_rows(
             dom = max(detail, key=lambda x: (x["damage"], x["delta_sigma_MPa"]))
         else:
             dom = {"delta_sigma_MPa": 0.0, "N_f": None}
-        out.append({
+        mrow: dict[str, Any] = {
             "elem": key[0], "end": key[1],
             "delta_sigma_MPa": float(dom["delta_sigma_MPa"]),
             "n": total_cycles, "N_f": dom["N_f"], "damage": D_end,
             "method": "fleet_spectrum",
             "range_MPa": rng, "cycles_per_pass": cpp,
             "vehicles": len(maps), "bins": detail,
-        })
+        }
+        if gm is not None and detail:
+            mrow["delta_sigma_eq_MPa"] = float(dom["delta_sigma_eq_MPa"])
+        out.append(mrow)
     return out, None
 
 
 def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
                           traffic: Any = None,
-                          damage_limit: float = DEFAULT_DAMAGE_LIMIT) -> dict[str, Any]:
+                          damage_limit: float = DEFAULT_DAMAGE_LIMIT,
+                          goodman: Any = None) -> dict[str, Any]:
     """把「显式 S-N 曲线 + 通过次数」接到 ``fatigue_d60.evaluate`` 的结果上。
 
     默认等幅近似：每个梁端取疲劳荷载模型真跑得到的 ``sigma_delta_MPa``，
@@ -494,6 +655,11 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
     ``fleet.status='refused'`` 时如实拒绝、不改走其它近似。返回新的结果字典
     （不原地改入参）；数据源缺失 / 非法时原应力幅口径不变，
     ``miner.status=refused`` 并给中文原因，不补零、不伪造损伤。
+
+    ``goodman`` 给出时（``{"ultimate_MPa": σ_u, "mean_offset_MPa": 常值}``）
+    逐档先作 Goodman 平均应力修正（``σ_m`` = 档均值 + 常值，可标量或按
+    ``"<单元>.<端>"`` 映射、缺端拒绝），再以 ``Δσ_eq`` 反查 S-N 曲线；
+    等幅近似通道无逐档均值，``σ_m`` 只取常值。未给时输出与旧版逐位一致。
     """
     out: dict[str, Any] = dict(state)
     base = {
@@ -520,6 +686,14 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
         base["note"] = f"疲劳数据源无效：{exc}"
         out["miner"] = base
         return out
+    gm: dict[str, Any] | None = None
+    if goodman is not None:
+        try:
+            gm = goodman_contract(goodman)
+        except (ValueError, TypeError) as exc:
+            base["note"] = f"平均应力修正（Goodman）契约无效：{exc}"
+            out["miner"] = base
+            return out
 
     fleet_state = state.get("fleet")
     use_fleet = isinstance(fleet_state, Mapping)
@@ -538,13 +712,15 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
 
     mrows: list[dict[str, Any]] = []
     if use_fleet:
-        mrows, fleet_err = _fleet_miner_rows(rows, fleet_state, curve, n_total)
+        mrows, fleet_err = _fleet_miner_rows(
+            rows, fleet_state, curve, n_total, gm=gm)
         if fleet_err:
             base["note"] = fleet_err
             out["miner"] = base
             return out
     elif use_spectrum:
-        mrows, spec_err = _spectrum_miner_rows(rows, spec_state, curve, n_total)
+        mrows, spec_err = _spectrum_miner_rows(
+            rows, spec_state, curve, n_total, gm=gm)
         if spec_err:
             base["note"] = spec_err
             out["miner"] = base
@@ -552,12 +728,31 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
     else:
         for r in rows:
             ds = float(r["sigma_delta_MPa"])
-            Nf = None if ds <= 0.0 else curve.cycles_to_failure(ds)
+            key = (int(r["elem"]), str(r["end"]))
+            sm: float | None = None
+            if gm is not None:
+                try:
+                    sm = _goodman_offset(gm, key)
+                    ds_eq = (goodman_equivalent(ds, sm, gm["ultimate_MPa"])
+                             if ds > 0.0 else ds)
+                except ValueError as exc:
+                    base["note"] = (
+                        f"E{key[0]}.{key[1]} Goodman 修正失败：{exc}")
+                    out["miner"] = base
+                    return out
+            else:
+                ds_eq = ds
+            Nf = None if ds_eq <= 0.0 else curve.cycles_to_failure(ds_eq)
             d = 0.0 if (Nf is None or Nf == float("inf") or Nf <= 0.0) else n_total / Nf
-            mrows.append({
+            mrow: dict[str, Any] = {
                 "elem": r["elem"], "end": r["end"], "delta_sigma_MPa": ds,
                 "n": n_total, "N_f": Nf, "damage": d,
-            })
+            }
+            if gm is not None:
+                mrow["mean_MPa"] = 0.0
+                mrow["mean_total_MPa"] = sm
+                mrow["delta_sigma_eq_MPa"] = ds_eq
+            mrows.append(mrow)
     D = sum(x["damage"] for x in mrows)
     worst = max(mrows, key=lambda x: x["damage"])
     ok = D <= lim
@@ -572,7 +767,15 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
         method_txt = f"变幅雨流谱：每端分档累计共 {n_bins} 档"
     else:
         method_txt = "等幅近似"
-    miner_state = {
+    if gm is not None:
+        method_txt += (f"；已作 Goodman 平均应力修正（σ_u={gm['ultimate_MPa']:g} "
+                       "MPa，Δσ_eq=Δσ·σ_u/(σ_u−max(σ_m,0))）")
+    if gm is None:
+        tail_txt = "；线弹性应力幅 + 线性损伤，不含平均应力 / 次序效应修正与裂纹扩展，"
+    else:
+        tail_txt = ("；线弹性应力幅 + Goodman 平均应力修正 + 线性损伤，"
+                    "不含次序效应修正与裂纹扩展，")
+    miner_state: dict[str, Any] = {
         "source": SOURCE, "schema": SCHEMA, "status": "ok" if ok else "fail",
         "basis": BASIS, "curve": curve.as_dict(), "traffic": traffic_info,
         "cycles": n_total, "damage_limit": lim, "damage": D, "rows": mrows,
@@ -585,9 +788,20 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
             f"N_f={w_nf}，通过次数 n={n_total:.3e} 次（{method_txt}）；"
             f"S-N 曲线来源：{curve.source}；"
             + ("满足 D ≤ 限值" if ok else "超出 D > 限值")
-            + "；线弹性应力幅 + 线性损伤，不含平均应力 / 次序效应修正与裂纹扩展，"
-            "不构成规范验算通过。"),
+            + tail_txt
+            + "不构成规范验算通过。"),
     }
+    if gm is not None:
+        offset_repr = (gm["offset_value"] if gm["scalar"] else
+                       {f"{e}.{end}": v for (e, end), v in
+                        gm["offset_map"].items()})
+        miner_state["goodman"] = {
+            "ultimate_MPa": gm["ultimate_MPa"],
+            "mean_offset_MPa": offset_repr,
+            "formula": GOODMAN_FORMULA,
+            "basis": ("Goodman 线性平均应力修正；σ_u 与常值平均应力由使用方显式"
+                      "给出、非规范条文规定；σ_m≤0 不折减（保守），σ_m≥σ_u 拒绝"),
+        }
     out["miner"] = miner_state
 
     checks = list(state.get("checks") or [])
@@ -616,6 +830,11 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
             tables[key] = {**t, "note": note_t.replace(
                 "钢筋连接细节与 S-N 累积损伤",
                 "钢筋连接细节；累积损伤见疲劳 Miner 表")}
+        if gm is not None and "不含平均应力修正" in str(tables[key].get("note", "")):
+            tables[key] = {**tables[key], "note": str(
+                tables[key]["note"]).replace(
+                    "不含平均应力修正",
+                    "平均应力修正见疲劳 Goodman 修正表")}
 
     def _row_tag(r: Mapping[str, Any]) -> str:
         if r["damage"] > lim:
@@ -668,6 +887,29 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
             "note": miner_state["note"],
         }
     out["tables"] = tables
+
+    if gm is not None:
+        tables["fatigue_goodman_table"] = {
+            "title": ("Goodman 平均应力修正逐档对照（σ_m = 档均值 + 常值平均应力）"),
+            "headers": ["单元", "端", "Δσ (MPa)", "σ_m档均值 (MPa)",
+                        "σ_m常值 (MPa)", "σ_m合计 (MPa)", "σ_u (MPa)",
+                        "Δσ_eq (MPa)"],
+            "rows": [[
+                r["elem"], r["end"],
+                f"{b['delta_sigma_MPa']:.2f}",
+                f"{float(b.get('mean_MPa', 0.0)):.2f}",
+                f"{float(b.get('mean_total_MPa', 0.0)) - float(b.get('mean_MPa', 0.0)):.2f}",
+                f"{float(b.get('mean_total_MPa', 0.0)):.2f}",
+                f"{gm['ultimate_MPa']:g}",
+                f"{float(b['delta_sigma_eq_MPa']):.2f}",
+            ] for r in mrows for b in (
+                r.get("bins") or [r] if r.get("bins") is not None else [r])],
+            "note": (
+                f"Goodman 线性修正 {GOODMAN_FORMULA}；σ_u={gm['ultimate_MPa']:g} MPa "
+                "与常值平均应力均由使用方显式给出，非规范条文规定；σ_m≤0 不折减"
+                "（保守），σ_m≥σ_u 拒绝；等幅近似通道无逐档均值，σ_m 只取常值。"
+                "Miner 表 N_f / D_i 由 Δσ_eq 反查 S-N 曲线。"),
+        }
 
     unv = []
     for u in (state.get("unverified") or []):

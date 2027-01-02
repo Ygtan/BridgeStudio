@@ -1357,9 +1357,342 @@ def fleet_live_checks() -> None:
                       for sr in fl_u["types"][0]["rows"]))
 
 
+def goodman_offline_contracts() -> None:
+    """Goodman 平均应力修正离线契约：公式、拒绝、三通道、逐端映射与零污染。"""
+    import copy
+
+    import fatigue_d60 as fd
+
+    cur = fs.SNCurve.from_dict(CURVE)
+    ds_eq_expect = 100.0 * 400.0 / 300.0
+    check("Goodman 公式 Δσ_eq=Δσ·σ_u/(σ_u−max(σ_m,0))：拉均值放大、压/零均值不折减",
+          abs(fs.goodman_equivalent(100.0, 100.0, 400.0) - ds_eq_expect) < 1e-12
+          and fs.goodman_equivalent(100.0, 0.0, 400.0) == 100.0
+          and fs.goodman_equivalent(100.0, -80.0, 400.0) == 100.0)
+    check("Goodman：σ_m≥σ_u / σ_u≤0 / 非数值拒绝",
+          _raises(lambda: fs.goodman_equivalent(100.0, 400.0, 400.0))
+          and _raises(lambda: fs.goodman_equivalent(100.0, 450.0, 400.0))
+          and _raises(lambda: fs.goodman_equivalent(100.0, 10.0, 0.0))
+          and _raises(lambda: fs.goodman_equivalent(100.0, float("nan"), 400.0)))
+
+    bins = [{"delta_sigma_MPa": 100.0, "mean_MPa": 100.0, "n": 1.0e4},
+            {"delta_sigma_MPa": 60.0, "mean_MPa": -50.0, "n": 2.0e4}]
+    d0 = fs.miner(CURVE, bins)
+    dg = fs.miner(CURVE, bins, goodman={"ultimate_MPa": 400.0})
+    manual = (1.0e4 / cur.cycles_to_failure(ds_eq_expect)
+              + 2.0e4 / cur.cycles_to_failure(60.0))
+    check("miner 挂 Goodman：逐档按 Δσ_eq 反查 S-N、压均值档不折减（手算一致）",
+          abs(dg["damage"] - manual) < 1e-12 * max(1.0, manual)
+          and dg["goodman"]["ultimate_MPa"] == 400.0
+          and abs(dg["rows"][0]["delta_sigma_eq_MPa"] - ds_eq_expect) < 1e-12
+          and dg["rows"][1]["delta_sigma_eq_MPa"] == 60.0
+          and dg["damage"] > d0["damage"]
+          and "Goodman 平均应力修正" in dg["note"]
+          and "goodman" not in d0)
+    h = fs.evaluate_history(
+        [0.0, 140.0, 0.0], CURVE,
+        goodman={"ultimate_MPa": 420.0, "mean_offset_MPa": 10.0})
+    eq_h = fs.goodman_equivalent(140.0, 80.0, 420.0)
+    check("evaluate_history 挂 Goodman：σ_m=谱档均值+常值，D 按 Δσ_eq 反算",
+          h["bins"][0]["mean_MPa"] == 70.0
+          and abs(h["rows"][0]["delta_sigma_eq_MPa"] - eq_h) < 1e-12
+          and abs(h["damage"] - 1.0 / cur.cycles_to_failure(eq_h)) < 1e-15
+          and "goodman" not in fs.evaluate_history([0.0, 140.0, 0.0], CURVE))
+
+    bad_gm = [
+        ("非 dict", "x", "必须为 dict"),
+        ("缺 σ_u", {"mean_offset_MPa": 20.0}, "缺必填参数：ultimate_MPa"),
+        ("未知键", {"ultimate_MPa": 400.0, "k": 1}, "未知键"),
+        ("σ_u 非正", {"ultimate_MPa": 0.0}, "ultimate_MPa"),
+        ("σ_u 非数值", {"ultimate_MPa": "高"}, "ultimate_MPa"),
+        ("映射空", {"ultimate_MPa": 400.0, "mean_offset_MPa": {}}, "映射为空"),
+        ("映射键非法", {"ultimate_MPa": 400.0, "mean_offset_MPa": {"1": 3.0}},
+         "键须为 '<单元>.<端>'"),
+        ("映射单元非整", {"ultimate_MPa": 400.0, "mean_offset_MPa": {"a.i": 3.0}},
+         "键单元号非整数"),
+        ("映射值非数值", {"ultimate_MPa": 400.0, "mean_offset_MPa": {"1.i": "x"}},
+         "mean_offset_MPa[1.i]"),
+    ]
+    ok_rej = True
+    for label, g, kw in bad_gm:
+        r = fs.miner(CURVE, bins, goodman=g)
+        if not (r["status"] == "refused" and kw in r["note"]
+                and "goodman" not in r):
+            ok_rej = False
+            print(f"    goodman 拒绝断言失败：{label} → {r['status']} / {r['note']}")
+    check("goodman 契约非法（非 dict / 缺 σ_u / 未知键 / 映射非法）→ Miner 拒绝",
+          ok_rej)
+    r_map = fs.miner(CURVE, bins,
+                     goodman={"ultimate_MPa": 400.0,
+                              "mean_offset_MPa": {"1.i": 5.0}})
+    check("单独 miner 调用拒绝按端映射 mean_offset_MPa（指向 attach 通道）",
+          r_map["status"] == "refused"
+          and "单独 miner 调用只接受标量" in r_map["note"])
+    r_sm = fs.miner(CURVE, [{"delta_sigma_MPa": 100.0, "mean_MPa": 400.0, "n": 1.0}],
+                    goodman={"ultimate_MPa": 400.0})
+    check("谱档 σ_m+常值 ≥ σ_u → Goodman 线失效、Miner 拒绝（不补零）",
+          r_sm["status"] == "refused" and "Goodman 线失效" in r_sm["note"]
+          and r_sm["damage"] is None)
+
+    spec_state = {"status": "ok", "note": "单次谱", "rows": [
+        {"elem": 1, "end": "i", "samples": 3, "range_MPa": 100.0,
+         "cycles_per_pass": 1.0,
+         "bins": [{"delta_sigma_MPa": 100.0, "mean_MPa": 50.0, "n": 1.0}]},
+        {"elem": 1, "end": "j", "samples": 3, "range_MPa": 50.0,
+         "cycles_per_pass": 1.0,
+         "bins": [{"delta_sigma_MPa": 50.0, "mean_MPa": -20.0, "n": 2.0}]}]}
+    base = {
+        "status": "stress_range_only", "model": "III",
+        "rows": [{"elem": 1, "end": "i", "sigma_delta_MPa": 100.0, "ok": None},
+                 {"elem": 1, "end": "j", "sigma_delta_MPa": 50.0, "ok": None}],
+        "checks": [],
+        "tables": {"fatigue_stress_range_table": {
+            "title": "t", "headers": [], "rows": [],
+            "note": "仅受弯 RC 构件；不含 PSC、钢筋连接细节与 S-N 累积损伤。"}},
+        "unverified": [], "note": "base",
+        "spectrum": copy.deepcopy(spec_state),
+    }
+    n_total = 1.0e6
+    off_map = {"1.i": 30.0, "1.j": 0.0}
+    og = fs.attach_traffic_damage(
+        base, sn_curve=CURVE, traffic={"cycles": n_total},
+        goodman={"ultimate_MPa": 400.0, "mean_offset_MPa": off_map})
+    mg = og["miner"]
+    eq_i = fs.goodman_equivalent(100.0, 80.0, 400.0)
+    manual_g = (1.0 * n_total / cur.cycles_to_failure(eq_i)
+                + 2.0 * n_total / cur.cycles_to_failure(50.0))
+    check("变幅谱挂 Goodman：逐端按 档均值+常值 修正、D 手算一致",
+          mg["status"] in ("ok", "fail") and mg["method"] == "rainflow_spectrum"
+          and abs(mg["damage"] - manual_g) < 1e-12 * max(1.0, manual_g)
+          and mg["goodman"]["ultimate_MPa"] == 400.0
+          and mg["goodman"]["mean_offset_MPa"] == off_map
+          and abs(mg["rows"][0]["delta_sigma_eq_MPa"] - eq_i) < 1e-12
+          and mg["rows"][1]["delta_sigma_eq_MPa"] == 50.0
+          and mg["rows"][0]["bins"][0]["mean_total_MPa"] == 80.0
+          and "Goodman 平均应力修正" in mg["note"]
+          and "fatigue_goodman_table" in og["tables"])
+    gtab = og["tables"]["fatigue_goodman_table"]
+    check("变幅谱挂 Goodman：修正对照表逐档两行、σ_m 合计与 Δσ_eq 对齐表头",
+          len(gtab["rows"]) == 2
+          and gtab["rows"][0][0] == 1 and gtab["rows"][0][1] == "i"
+          and gtab["rows"][0][2] == "100.00" and gtab["rows"][0][4] == "30.00"
+          and gtab["rows"][0][5] == "80.00" and gtab["rows"][0][6] == "400"
+          and gtab["rows"][0][7] == "125.00"
+          and gtab["rows"][1][7] == "50.00"
+          and "Δσ_eq = Δσ·σ_u / (σ_u − max(σ_m, 0))" in gtab["note"])
+    o0 = fs.attach_traffic_damage(base, sn_curve=CURVE, traffic={"cycles": n_total})
+    check("未传 goodman：miner 无 goodman 键、无修正表、档位无 eq 字段（零污染）",
+          "goodman" not in o0["miner"]
+          and "fatigue_goodman_table" not in o0["tables"]
+          and all("delta_sigma_eq_MPa" not in b
+                  for r in o0["miner"]["rows"] for b in r.get("bins") or [])
+          and "Goodman" not in o0["miner"]["note"])
+
+    om = fs.attach_traffic_damage(
+        base, sn_curve=CURVE, traffic={"cycles": n_total},
+        goodman={"ultimate_MPa": 400.0, "mean_offset_MPa": {"1.i": 30.0}})
+    check("按端映射缺 E1.j → Miner 拒绝且不补零",
+          om["miner"]["status"] == "refused"
+          and "缺 E1.j 的常值平均应力" in om["miner"]["note"]
+          and om["miner"]["damage"] is None)
+    oh = fs.attach_traffic_damage(
+        base, sn_curve=CURVE, traffic={"cycles": n_total},
+        goodman={"ultimate_MPa": 400.0})
+    check("匀质标量常值缺省 0：压均值档不折减、拉均值档放大（与手算一致）",
+          oh["miner"]["status"] in ("ok", "fail")
+          and abs(oh["miner"]["damage"] - (
+              1.0 * n_total / cur.cycles_to_failure(fs.goodman_equivalent(
+                  100.0, 50.0, 400.0))
+              + 2.0 * n_total / cur.cycles_to_failure(50.0))) < 1e-12)
+
+    eq_base = copy.deepcopy(base)
+    eq_base.pop("spectrum")
+    oe = fs.attach_traffic_damage(
+        eq_base, sn_curve=CURVE, traffic={"cycles": n_total},
+        goodman={"ultimate_MPa": 400.0, "mean_offset_MPa": 20.0})
+    eq_eq = fs.goodman_equivalent(100.0, 20.0, 400.0)
+    manual_e = (n_total / cur.cycles_to_failure(eq_eq)
+                + n_total / cur.cycles_to_failure(
+                    fs.goodman_equivalent(50.0, 20.0, 400.0)))
+    check("等幅近似通道挂 Goodman：σ_m 只取常值、D 手算一致且出修正表",
+          oe["miner"]["status"] in ("ok", "fail")
+          and oe["miner"]["method"] == "equal_amplitude"
+          and abs(oe["miner"]["damage"] - manual_e) < 1e-12 * max(1.0, manual_e)
+          and oe["miner"]["rows"][0]["delta_sigma_eq_MPa"] == eq_eq
+          and oe["miner"]["rows"][0]["mean_MPa"] == 0.0
+          and len(oe["tables"]["fatigue_goodman_table"]["rows"]) == 2)
+
+    fl_state = {"status": "ok", "note": "车队谱", "types": [
+        {"name": "车A", "share": 1.0, "rows": [
+            {"elem": 1, "end": "i", "range_MPa": 100.0,
+             "bins": [{"delta_sigma_MPa": 100.0, "mean_MPa": 60.0, "n": 1.0}]},
+            {"elem": 1, "end": "j", "range_MPa": 50.0,
+             "bins": [{"delta_sigma_MPa": 50.0, "mean_MPa": 0.0, "n": 1.0}]}]}]}
+    fb = copy.deepcopy(base)
+    fb.pop("spectrum")
+    fb["fleet"] = fl_state
+    of = fs.attach_traffic_damage(
+        fb, sn_curve=CURVE, traffic={"cycles": n_total},
+        goodman={"ultimate_MPa": 500.0, "mean_offset_MPa": 40.0})
+    mf = of["miner"]
+    eq_f = fs.goodman_equivalent(100.0, 100.0, 500.0)
+    manual_f = (n_total / cur.cycles_to_failure(eq_f)
+                + n_total / cur.cycles_to_failure(
+                    fs.goodman_equivalent(50.0, 40.0, 500.0)))
+    check("车队混合谱挂 Goodman：逐档 档均值+常值 修正、D 手算一致",
+          mf["status"] in ("ok", "fail") and mf["method"] == "fleet_spectrum"
+          and abs(mf["damage"] - manual_f) < 1e-12 * max(1.0, manual_f)
+          and mf["rows"][0]["bins"][0]["delta_sigma_eq_MPa"] == eq_f
+          and mf["rows"][0]["bins"][0]["mean_total_MPa"] == 100.0
+          and len(of["tables"]["fatigue_goodman_table"]["rows"]) == 2)
+    fbad = copy.deepcopy(fb)
+    fbad["fleet"]["types"][0]["rows"][0]["bins"][0]["mean_MPa"] = 500.0
+    ofb = fs.attach_traffic_damage(
+        fbad, sn_curve=CURVE, traffic={"cycles": n_total},
+        goodman={"ultimate_MPa": 500.0, "mean_offset_MPa": 40.0})
+    check("车队谱某档 σ_m+常值 ≥ σ_u → 整表拒绝（不跳过该档）",
+          ofb["miner"]["status"] == "refused"
+          and "Goodman 线失效" in ofb["miner"]["note"]
+          and ofb["miner"]["damage"] is None)
+
+    r1 = fd.evaluate(None, None, model="I", goodman={"ultimate_MPa": 400.0})
+    check("goodman 未配 sn_curve + traffic → 整章拒绝（不单独生效）",
+          r1["status"] == "refused"
+          and "须与 sn_curve + traffic 同时给出" in r1["note"]
+          and "miner" not in r1 and "goodman" not in r1)
+    r2 = fd.evaluate(None, None, model="I", sn_curve=CURVE,
+                     traffic={"cycles": 1.0},
+                     goodman={"mean_offset_MPa": 10.0})
+    check("goodman 契约非法 → 整章拒绝（早于求解、不产出 miner）",
+          r2["status"] == "refused"
+          and "goodman 平均应力修正契约无效" in r2["note"]
+          and "缺必填参数" in r2["note"]
+          and "miner" not in r2)
+    r3 = fd.evaluate(None, None, model="I", sn_curve=CURVE,
+                     traffic={"cycles": 1.0})
+    check("默认不传 goodman：输出无 goodman 键（零污染）",
+          "goodman" not in r3 and "miner" not in r3)
+
+
+def goodman_live_checks() -> None:
+    """Goodman 端到端：真跑谱通道逐档手算、等幅 PSC、表注、诊断、血缘、HTML。"""
+    from bridgestudio.result.result_trace import (
+        CONCLUSION_COMPLETE as _CC, derive_traces_from_result)
+    from export_html import _fatigue_html
+    from solve_2d import solve_2d
+
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        spec = _live_spec()
+        base = solve_2d(spec, out_dir=root / "gb_base", dat_name="t.dat")
+        traffic = {"daily_vehicles": 2000, "years": 100}
+        rs = solve_2d(spec, out_dir=root / "gb_std", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE, "traffic": traffic})
+        std = rs.fatigue
+        mn0 = std.get("miner") or {}
+        check("真跑：未传 goodman → Miner 无 goodman 键与表、档位无 eq 字段",
+              "goodman" not in mn0
+              and "fatigue_goodman_table" not in (std.get("tables") or {})
+              and all("delta_sigma_eq_MPa" not in b
+                      for r in mn0.get("rows") or []
+                      for b in r.get("bins") or []))
+        su, off = 500.0, 25.0
+        rg = solve_2d(spec, out_dir=root / "gb_gm", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE, "traffic": traffic,
+                               "goodman": {"ultimate_MPa": su,
+                                           "mean_offset_MPa": off}})
+        stg = rg.fatigue
+        mng = stg.get("miner") or {}
+        cur = fs.SNCurve.from_dict(CURVE)
+        manual = 0.0
+        cond = bool(mng.get("rows"))
+        for r in mng.get("rows") or []:
+            for b in r.get("bins") or []:
+                eq = fs.goodman_equivalent(
+                    b["delta_sigma_MPa"], b["mean_MPa"] + off, su)
+                manual += b["n"] / cur.cycles_to_failure(eq)
+                cond = cond and (
+                    abs(b["delta_sigma_eq_MPa"] - eq) < 1e-9
+                    and abs(b["N_f"] - cur.cycles_to_failure(eq))
+                    <= 1e-9 * max(1.0, cur.cycles_to_failure(eq)))
+        check("真跑：模型 III 变幅谱 + Goodman → 逐档 Δσ_eq/N_f 手算一致、"
+              "D 与逐档再算一致",
+              cond and manual > 0
+              and mng.get("status") in ("ok", "fail")
+              and abs(mng["damage"] - manual) <= 1e-9 * max(1.0, manual)
+              and mng["goodman"]["ultimate_MPa"] == su
+              and mng["goodman"]["mean_offset_MPa"] == off,
+              f"D={mng.get('damage'):.6g} manual={manual:.6g}")
+        nbins = sum(len(r.get("bins") or []) for r in mng.get("rows") or [])
+        check("真跑：Goodman 对照表逐档齐全、表注/Miner 注/诊断同步标 Goodman",
+              "fatigue_goodman_table" in (stg.get("tables") or {})
+              and len(stg["tables"]["fatigue_goodman_table"]["rows"]) == nbins
+              and nbins > 0
+              and "Goodman 平均应力修正" in mng["note"]
+              and "Goodman 平均应力修正" in rg.diagnostics[-1]
+              and "Goodman 平均应力修正" in stg["note"])
+        check("真跑：Goodman .dat 逐字节不变、diagnostics 仅 +1、"
+              "F 仍 evaluated_check_only 且注记 Goodman",
+              rg.dat_text == base.dat_text
+              and rg.diagnostics[:len(base.diagnostics)] == base.diagnostics
+              and len(rg.diagnostics) == len(base.diagnostics) + 1
+              and rg.action_scope["actions"]["F"]["status"]
+              == "evaluated_check_only"
+              and "Goodman 平均应力修正" in rg.action_scope["actions"]["F"]["note"])
+        h = _fatigue_html(rg)
+        check("真跑：HTML 疲劳章含 Goodman 修正表与说明，默认链不含",
+              "Goodman 平均应力修正逐档对照" in h
+              and "Δσ_eq = Δσ·σ_u" in h
+              and "Goodman 平均应力修正逐档对照" not in _fatigue_html(rs))
+        tr = [t for t in derive_traces_from_result(rg)
+              if t.check_name.startswith("2D-疲劳累积损伤")]
+        tr0 = [t for t in derive_traces_from_result(rs)
+               if t.check_name.startswith("2D-疲劳累积损伤")]
+        check("真跑：Miner 逐端血缘标 Goodman（位置/参数/假设），"
+              "默认链无 Goodman 字样",
+              len(tr) == len(mng.get("rows") or []) and len(tr) > 0
+              and all(t.status == "pass" and t.conclusion == _CC
+                      and "Goodman 平均应力修正" in t.location["load_case"]
+                      and any(p.get("name") == "goodman.ultimate_MPa"
+                              for p in t.parameter_sources)
+                      and any("Goodman 平均应力修正" in a
+                              for a in t.assumptions)
+                      and "Goodman 平均应力修正" in t.detail
+                      for t in tr)
+              and len(tr0) > 0
+              and all("Goodman" not in t.location["load_case"]
+                      and not any(p.get("name", "").startswith("goodman.")
+                                  for p in t.parameter_sources)
+                      for t in tr0))
+        mu = _psc_model(1, psc_crack=PSC_UNC, with_influence=True)
+        ru = solve_2d(mu, out_dir=root / "gb_pu", dat_name="t.dat",
+                      fatigue={"model": "III", "sn_curve": CURVE,
+                               "traffic": {"cycles": 1.0e6},
+                               "goodman": {"ultimate_MPa": su,
+                                           "mean_offset_MPa": 40.0}})
+        stu = ru.fatigue
+        mnu = stu.get("miner") or {}
+        rows_u = stu.get("rows") or []
+        check("真跑：全预应力 PSC 等幅通道挂 Goodman → 逐端 Δσ_eq 按 "
+              "σ_m=常值 修正、表注改指 Goodman 表",
+              mnu.get("status") in ("ok", "fail")
+              and mnu.get("method") == "equal_amplitude"
+              and len(mnu.get("rows") or []) == len(rows_u) and len(rows_u) > 0
+              and all(
+                  abs(r["delta_sigma_eq_MPa"] - fs.goodman_equivalent(
+                      s["sigma_delta_MPa"], 40.0, su)) < 1e-12
+                  for r, s in zip(mnu["rows"], rows_u))
+              and "平均应力修正见疲劳 Goodman 修正表"
+              in stu["tables"]["fatigue_stress_range_table"]["note"]
+              and "fatigue_goodman_table" in stu["tables"])
+
+
 def main() -> int:
     offline_contracts()
     fleet_offline_contracts()
+    goodman_offline_contracts()
     try:
         live_checks()
     except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
@@ -1376,6 +1709,10 @@ def main() -> int:
         fleet_live_checks()
     except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
         print(f"  SKIP  车队混合谱端到端项：{type(exc).__name__}: {exc}")
+    try:
+        goodman_live_checks()
+    except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
+        print(f"  SKIP  Goodman 平均应力修正端到端项：{type(exc).__name__}: {exc}")
     n = len(CHECKS)
     failed = [c for c in CHECKS if not c[1]]
     print(f"\n{n - len(failed)}/{n} 通过")

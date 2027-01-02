@@ -644,3 +644,17 @@ II/III）：各车型按自身显式轴载/轴距逐车头位置扫描（逐端�
 单次通过谱），追加 `fatigue_fleet_miner_table`、判定条目、逐端血缘（`load_case` 标车队混合谱）
 与 2D 校核章绑定、作用清单 F 注记同步；默认零污染。守卫 `cases/verify_fatigue_sn.py`
 **133/133**；不含平均应力修正、不内置车队统计，未与 Midas 疲劳逐值对拍，不升格能力矩阵。
+
+## 42. Goodman 平均应力修正（第 231 条，2027-01-02）
+
+`fatigue_sn` 新增 opt-in Goodman 线性修正 `Δσ_eq=Δσ·σ_u/(σ_u−max(σ_m,0))`：`σ_u`
+（`ultimate_MPa`）必填且不内置材料强度，`mean_offset_MPa` 缺省 0、可标量或按
+`"<单元>.<端>"` 映射、缺端整表拒绝；`σ_m` = 谱档均值 + 常值，`σ_m≤0` 不折减、`σ_m≥σ_u`
+拒绝。`miner(..., goodman=)`、`evaluate_history(..., goodman=)`、
+`attach_traffic_damage(..., goodman=)` 与 `fatigue_d60.evaluate(..., goodman=)` 贯通等幅 /
+变幅雨流谱 / 车队混合谱三通道（须与 `sn_curve` + `traffic` 同给，否则整章拒绝），逐档按
+`Δσ_eq` 反查 S-N 曲线；产出 `miner.goodman`、逐档 `delta_sigma_eq_MPa` /
+`mean_total_MPa`、`fatigue_goodman_table`，判定条目注记、血缘位置/参数/假设、作用清单 F
+与 HTML 表同步；默认不启用、零污染。守卫 `cases/verify_fatigue_sn.py` **158/158**；
+不含 Gerber/Smith 修正，σ_u 与常值平均应力由使用方显式给出，未与 Midas 疲劳逐值对拍，
+不升格能力矩阵。

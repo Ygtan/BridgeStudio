@@ -234,6 +234,8 @@ def build_action_scope(
                         how = "，变幅雨流谱"
                     else:
                         how = ""
+                    if mn.get("goodman"):
+                        how += "，Goodman 平均应力修正"
                     miner_txt = (
                         f"；另按显式 S-N 曲线（来源：{(mn.get('curve') or {}).get('source', '未声明')}）"
                         f"与通过次数作线性 Miner 累积损伤 D={mn['damage']:.4g}"
