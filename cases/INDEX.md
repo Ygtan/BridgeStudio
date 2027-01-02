@@ -632,3 +632,15 @@ As=0 全预应力仍可算。主判量 Δσp，显式限值、Palmgren-Miner、�
 应力换算系数）、逐端血缘（fiber=tendon）与 2D 校核章绑定同源接入；未裂截面与 B 类混用
 两表并存。默认零污染。守卫 `cases/verify_fatigue_sn.py` **111/111**；未与 Midas 疲劳
 逐值对拍，不升格能力矩阵。
+
+## 41. 车队混合谱叠加（第 230 条，2027-01-02）
+
+`fatigue_d60.evaluate(..., fleet=[{name, share, axles_kN, spacings_m}, ...])`（仅车辆模型
+II/III）：各车型按自身显式轴载/轴距逐车头位置扫描（逐端取最不利车道/标签）→ 同一应力换算
+口径（RC / B 类 / 全预应力·A 类）→ ASTM E1049-85 雨流计数得单次通过谱，产出 `fleet` 键与
+`fatigue_fleet_spectrum_table`；占比之和必须为 1（容差 1e-6、不自动归一化），缺参 / 未知键 /
+占比不闭合整章拒绝。挂接 `sn_curve` + `traffic` 时 `fatigue_sn` 按
+`n = 占比 × 总通过次数 × n_pass` 逐车型逐档叠加 Miner（`method='fleet_spectrum'`，优先于
+单次通过谱），追加 `fatigue_fleet_miner_table`、判定条目、逐端血缘（`load_case` 标车队混合谱）
+与 2D 校核章绑定、作用清单 F 注记同步；默认零污染。守卫 `cases/verify_fatigue_sn.py`
+**133/133**；不含平均应力修正、不内置车队统计，未与 Midas 疲劳逐值对拍，不升格能力矩阵。

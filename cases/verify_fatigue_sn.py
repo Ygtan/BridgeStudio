@@ -1018,8 +1018,348 @@ def uncracked_psc_checks() -> None:
               and "B 类开裂截面" in mt["note"])
 
 
+def fleet_offline_contracts() -> None:
+    """车队混合谱离线契约：占比叠加、拒绝、优先级与零污染。"""
+    import copy
+
+    import fatigue_d60 as fd
+
+    cur = fs.SNCurve.from_dict(CURVE)
+    n_total = 1.0e6
+    fleet_state = {
+        "status": "ok",
+        "types": [
+            {"name": "重车", "share": 0.6, "rows": [
+                {"elem": 1, "end": "i", "range_MPa": 100.0,
+                 "bins": [{"delta_sigma_MPa": 100.0, "mean_MPa": 50.0,
+                           "n": 2.0}]},
+                {"elem": 1, "end": "j", "range_MPa": 50.0,
+                 "bins": [{"delta_sigma_MPa": 50.0, "mean_MPa": 25.0,
+                           "n": 1.0}]}]},
+            {"name": "轻车", "share": 0.4, "rows": [
+                {"elem": 1, "end": "i", "range_MPa": 80.0,
+                 "bins": [{"delta_sigma_MPa": 80.0, "mean_MPa": 40.0,
+                           "n": 1.0}]},
+                {"elem": 1, "end": "j", "range_MPa": 40.0,
+                 "bins": [{"delta_sigma_MPa": 40.0, "mean_MPa": 20.0,
+                           "n": 2.0}]}]},
+        ],
+        "note": "车队谱",
+    }
+    base = {
+        "status": "stress_range_only", "model": "III",
+        "rows": [{"elem": 1, "end": "i", "sigma_delta_MPa": 100.0, "ok": None},
+                 {"elem": 1, "end": "j", "sigma_delta_MPa": 50.0, "ok": None}],
+        "checks": [],
+        "tables": {"fatigue_stress_range_table": {
+            "title": "t", "headers": [], "rows": [],
+            "note": "仅受弯 RC 构件；不含 PSC、钢筋连接细节与 S-N 累积损伤。"}},
+        "unverified": [{"key": "concrete_fatigue_code_limit", "name": "x",
+                        "reason": "旧口径"}],
+        "note": "base", "fleet": copy.deepcopy(fleet_state),
+    }
+    out = fs.attach_traffic_damage(base, sn_curve=CURVE,
+                                  traffic={"cycles": n_total})
+    mn = out["miner"]
+    manual = 0.0
+    for r in base["rows"]:
+        key = (r["elem"], r["end"])
+        for t in fleet_state["types"]:
+            sr = next(x for x in t["rows"] if (x["elem"], x["end"]) == key)
+            for b in sr["bins"]:
+                nf = cur.cycles_to_failure(b["delta_sigma_MPa"])
+                manual += b["n"] * t["share"] * n_total / nf
+    check("车队混合谱挂接：D = Σ_车型 占比·N·n_pass/N_f（逐档手工一致）",
+          mn.get("status") == "ok" and mn.get("method") == "fleet_spectrum"
+          and abs(mn.get("damage", -1.0) - manual) <= 1e-12 * max(1.0, manual)
+          and abs(manual - 0.7655) < 1e-9 and out["status"] == "ok",
+          f"D={mn.get('damage'):.6g} manual={manual:.6g}")
+    rows_i = next(x for x in mn.get("rows") or [] if x["end"] == "i")
+    rows_j = next(x for x in mn.get("rows") or [] if x["end"] == "j")
+    check("车队混合谱挂接：逐端档位带车型/占比，cycles_per_pass 为占比加权",
+          len(rows_i["bins"]) == 2 and len(rows_j["bins"]) == 2
+          and abs(rows_i["cycles_per_pass"] - (2.0 * 0.6 + 1.0 * 0.4)) < 1e-12
+          and abs(rows_j["cycles_per_pass"] - (1.0 * 0.6 + 2.0 * 0.4)) < 1e-12
+          and {b["vehicle"] for b in rows_i["bins"]} == {"重车", "轻车"}
+          and all(abs(b["n"] - b["n_per_pass"] * b["share"] * n_total) < 1e-6
+                  for b in rows_i["bins"])
+          and rows_i.get("vehicles") == 2)
+    check("车队混合谱挂接：判定条目 / 逐车型逐档表 / 行标签与表注同步",
+          any(c["name"] == "疲劳累积损伤 Palmgren-Miner"
+              "（显式 S-N 曲线、通过次数与车队混合谱）"
+              for c in out["checks"])
+          and "fatigue_fleet_miner_table" in out["tables"]
+          and len(out["tables"]["fatigue_fleet_miner_table"]["rows"]) == 4
+          and out["tables"]["fatigue_miner_table"]["rows"][0][6]
+          == "2 档（2 车型）"
+          and "车队混合谱" in mn["note"]
+          and "累积损伤见疲劳 Miner 表"
+          in out["tables"]["fatigue_stress_range_table"]["note"])
+    check("车队混合谱挂接：入参不被原地修改（无 miner 键写入原 fleet/state）",
+          "miner" not in base and "fatigue_fleet_miner_table"
+          not in (base.get("tables") or {}))
+
+    both = copy.deepcopy(base)
+    both["spectrum"] = {
+        "status": "ok", "note": "单次谱",
+        "rows": [{"elem": 1, "end": "i", "samples": 3, "range_MPa": 10.0,
+                  "cycles_per_pass": 1.0,
+                  "bins": [{"delta_sigma_MPa": 10.0, "mean_MPa": 5.0, "n": 1.0}]},
+                 {"elem": 1, "end": "j", "samples": 3, "range_MPa": 10.0,
+                  "cycles_per_pass": 1.0,
+                  "bins": [{"delta_sigma_MPa": 10.0, "mean_MPa": 5.0, "n": 1.0}]}],
+    }
+    ob = fs.attach_traffic_damage(both, sn_curve=CURVE,
+                                  traffic={"cycles": n_total})
+    check("同时给车队混合谱与单次通过谱：Miner 按车队混合谱（不静默改口径）",
+          ob["miner"]["method"] == "fleet_spectrum"
+          and abs(ob["miner"]["damage"] - mn["damage"]) < 1e-12
+          and "fatigue_fleet_miner_table" in ob["tables"]
+          and "fatigue_spectrum_miner_table" not in ob["tables"])
+
+    rf = copy.deepcopy(base)
+    rf["fleet"] = {"status": "refused", "types": [], "note": "模型 I 无轴列"}
+    orf = fs.attach_traffic_damage(rf, sn_curve=CURVE,
+                                   traffic={"cycles": n_total})
+    check("车队混合谱被拒绝时 Miner 如实拒绝、不回退单次谱 / 等幅近似",
+          orf["miner"]["status"] == "refused"
+          and orf["miner"]["damage"] is None
+          and "车队混合谱不可用" in orf["miner"]["note"]
+          and orf["status"] == "stress_range_only")
+
+    rm = copy.deepcopy(base)
+    rm["fleet"]["types"][1]["rows"] = rm["fleet"]["types"][1]["rows"][:1]
+    orm = fs.attach_traffic_damage(rm, sn_curve=CURVE,
+                                   traffic={"cycles": n_total})
+    check("车队混合谱缺某车型某端 → 整表拒绝（不混用等幅/单次谱）",
+          orm["miner"]["status"] == "refused"
+          and "车队混合谱缺车型「轻车」的 E1.j" in orm["miner"]["note"])
+    re_ = copy.deepcopy(base)
+    re_["fleet"]["types"] = []
+    ore = fs.attach_traffic_damage(re_, sn_curve=CURVE,
+                                   traffic={"cycles": n_total})
+    rz = copy.deepcopy(base)
+    rz["fleet"]["types"][0]["share"] = 0.0
+    orz = fs.attach_traffic_damage(rz, sn_curve=CURVE,
+                                   traffic={"cycles": n_total})
+    check("车队混合谱空车型 / 零占比条目 → 拒绝",
+          ore["miner"]["status"] == "refused"
+          and "缺车型数据" in ore["miner"]["note"]
+          and orz["miner"]["status"] == "refused"
+          and "占比必须为正有限数" in orz["miner"]["note"])
+
+    # ---- evaluate 契约校验（早于内核扫描，离线即可验证整章拒绝）----
+    good = [{"name": "车A", "share": 1.0,
+             "axles_kN": [120.0, 120.0], "spacings_m": [3.0]}]
+    cases = [
+        ("模型 I 拒绝", "I", good, "模型 I"),
+        ("fleet 非列表", "III", "车A", "必须为车型字典列表"),
+        ("fleet 空列表", "III", [], "不能为空列表"),
+        ("条目非 dict", "III", ["车A"], "必须为 dict"),
+        ("未知键", "III", [{**good[0], "x": 1}], "未知键"),
+        ("缺 share", "III", [{k: v for k, v in good[0].items() if k != "share"}],
+         "缺必填参数：share"),
+        ("车型名为空", "III", [{**good[0], "name": " "}], "车型名不能为空"),
+        ("车型名重复", "III", [good[0], {**good[0], "share": 1.0}], "车型名重复"),
+        ("占比之和 ≠ 1", "III", [{**good[0], "share": 0.9}], "占比之和为 0.9"),
+        ("占比 0", "III", [{**good[0], "share": 0.0}], "占比 share"),
+        ("占比 > 1", "III", [{**good[0], "share": 1.2}], "占比 share"),
+        ("轴载空列表", "III", [{**good[0], "axles_kN": []}], "axles_kN"),
+        ("轴载非正", "III", [{**good[0], "axles_kN": [120.0, -5.0]}],
+         "轴载必须为正"),
+        ("轴距数量不匹配", "III", [{**good[0], "spacings_m": [1.0, 2.0]}],
+         "轴距数量"),
+        ("轴距非正", "III", [{**good[0], "spacings_m": [-1.0]}], "轴距必须为正"),
+    ]
+    ok_rej = True
+    for label, model, fl, kw in cases:
+        r = fd.evaluate(None, None, model=model, fleet=fl)
+        if not (r["status"] == "refused" and kw in r["note"]
+                and "fleet" not in r):
+            ok_rej = False
+            print(f"    拒绝断言失败：{label} → {r['status']} / {r['note']}")
+    check("车队契约非法 / 模型 I → 整章拒绝且不产出 fleet 键（不补默认车）",
+          ok_rej)
+    r_sh = fd.evaluate(None, None, model="III", fleet=[{**good[0], "share": 0.6}])
+    check("车队占比不自动归一化（明示容差与原文原因）",
+          "占比之和为 0.6" in r_sh["note"]
+          and "不自动归一化" in r_sh["note"])
+    r_def = fd.evaluate(None, None, model="I")
+    check("默认不传 fleet：输出无 fleet 键（零污染）",
+          "fleet" not in r_def and "fleet" not in fd.evaluate(
+              None, None, model="I", sn_curve=CURVE,
+              traffic={"cycles": 1.0}))
+
+
+def fleet_live_checks() -> None:
+    """车队混合谱真内核端到端（单一车型对照 / 线性叠加 / PSC 同源 / 血缘）。"""
+    from export_html import _fatigue_html
+    from solve_2d import solve_2d
+
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        spec = _live_spec()
+        base = solve_2d(spec, out_dir=root / "fl_base", dat_name="t.dat")
+        traffic = {"daily_vehicles": 2000, "years": 100}
+        one = [{"name": "标准车", "share": 1.0,
+                "axles_kN": [120.0] * 4, "spacings_m": [1.2, 6.0, 1.2]}]
+        r1 = solve_2d(spec, out_dir=root / "fl_one", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE, "traffic": traffic,
+                               "fleet": one})
+        st1 = r1.fatigue
+        fl1 = st1.get("fleet") or {}
+        mn1 = st1.get("miner") or {}
+        rs = solve_2d(spec, out_dir=root / "fl_std", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE, "traffic": traffic})
+        std = rs.fatigue.get("miner") or {}
+        rows_align = (
+            len(mn1.get("rows") or []) == len(std.get("rows") or [])
+            and len(mn1.get("rows") or []) > 0
+            and all(
+                abs(a["damage"] - b["damage"])
+                <= 1e-9 * max(1.0, b["damage"])
+                and len(a["bins"]) == len(b["bins"])
+                and all(abs(x["delta_sigma_MPa"] - y["delta_sigma_MPa"]) <= 1e-12
+                        and abs(x["n"] - y["n"]) <= 1e-9 * max(1.0, y["n"])
+                        for x, y in zip(a["bins"], b["bins"]))
+                for a, b in zip(mn1["rows"], std["rows"])))
+        check("车队真跑：单车型=标准模型 III 轴列、占比 1.0 → 谱与损伤与"
+              "标准变幅谱通道一致",
+              st1["status"] in ("ok", "fail") and fl1.get("status") == "ok"
+              and mn1.get("method") == "fleet_spectrum"
+              and abs(mn1.get("damage", -1.0) - std.get("damage", -2.0))
+              <= 1e-9 * max(1.0, std.get("damage") or 1.0)
+              and rows_align,
+              f"D={mn1.get('damage'):.6g} std={std.get('damage'):.6g}")
+
+        heavy = {"name": "重车", "share": 0.7,
+                 "axles_kN": [120.0] * 4, "spacings_m": [1.2, 6.0, 1.2]}
+        light = {"name": "轻车", "share": 0.3,
+                 "axles_kN": [60.0] * 4, "spacings_m": [1.2, 6.0, 1.2]}
+        rl = solve_2d(spec, out_dir=root / "fl_light", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE, "traffic": traffic,
+                               "fleet": [{**light, "share": 1.0}]})
+        r2 = solve_2d(spec, out_dir=root / "fl_mix", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE, "traffic": traffic,
+                               "fleet": [heavy, light]})
+        st2 = r2.fatigue
+        mn2 = st2.get("miner") or {}
+        da = mn1.get("damage")
+        dl = (rl.fatigue.get("miner") or {}).get("damage")
+        mix_ok = (da is not None and dl is not None
+                  and abs(mn2.get("damage", -1.0) - (0.7 * da + 0.3 * dl))
+                  <= 1e-9 * max(1.0, mn2.get("damage") or 1.0)
+                  and abs(mn2["damage"] - da) > 1e-3 * max(da, 1e-30))
+        check("车队真跑：混合占比 0.7/0.3 损伤 = 0.7·D_重 + 0.3·D_轻（线性叠加）",
+              mn2.get("method") == "fleet_spectrum" and mix_ok,
+              f"Dmix={mn2.get('damage'):.6g} 加权="
+              f"{(0.7 * (da or 0) + 0.3 * (dl or 0)):.6g}")
+        check("车队真跑：两张车队表齐全、占比合计 1、逐档带车型/占比",
+              {"fatigue_fleet_spectrum_table", "fatigue_fleet_miner_table"}
+              <= set(st2.get("tables") or {})
+              and len((st2.get("fleet") or {}).get("types") or []) == 2
+              and abs((st2.get("fleet") or {}).get("shares_sum", 0.0) - 1.0)
+              < 1e-12
+              and st2["tables"]["fatigue_fleet_miner_table"]["rows"]
+              and all(b.get("vehicle") and b.get("share") is not None
+                      for row in mn2.get("rows") or []
+                      for b in row.get("bins") or []))
+        check("车队真跑：.dat 逐字节不变、diagnostics 仅 +1 且标车队混合谱、"
+              "默认无 fleet 键",
+              r2.dat_text == base.dat_text
+              and r2.diagnostics[:len(base.diagnostics)] == base.diagnostics
+              and len(r2.diagnostics) == len(base.diagnostics) + 1
+              and "车队混合谱" in r2.diagnostics[-1]
+              and "fleet" not in base.fatigue
+              and "fleet" not in rs.fatigue)
+        check("车队真跑：作用清单 F 仍 evaluated_check_only 且注记车队混合谱",
+              r2.action_scope["actions"]["F"]["status"] == "evaluated_check_only"
+              and "车队混合谱" in r2.action_scope["actions"]["F"]["note"]
+              and "Miner" in r2.action_scope["actions"]["F"]["note"])
+        h2 = _fatigue_html(r2)
+        check("车队真跑：HTML 疲劳章含车队单次通过谱表与车队 Miner 表",
+              "车队混合谱单次通过变幅应力谱" in h2
+              and "车队混合谱逐车型逐档累计" in h2
+              and "车队混合谱" in h2 and _fatigue_html(base) == "")
+
+        from bridgestudio.result.result_trace import (
+            CONCLUSION_COMPLETE as _CC, bundle as _bundle,
+            derive_traces_from_result)
+        import report_2d as _r2d
+
+        ftr = [t for t in derive_traces_from_result(r2)
+               if t.check_name.startswith("2D-疲劳累积损伤")]
+        check("车队真跑：Miner 逐端血缘标车队混合谱且校核完成",
+              len(ftr) == len(mn2.get("rows") or []) and len(ftr) > 0
+              and all(t.status == "pass" and t.conclusion == _CC
+                      and "车队混合谱" in t.location["load_case"]
+                      for t in ftr),
+              f"{len(ftr)} 条")
+        rep = _r2d.build_2d_document(r2, spec, control_traces=_bundle(ftr))
+        blk = [b for b in rep.blocks if b["type"] == "checks"]
+        au = {a["check_name"]: a for a in blk[0]["trace_audit"]}
+        nm = ("疲劳累积损伤 Palmgren-Miner"
+              "（显式 S-N 曲线、通过次数与车队混合谱）")
+        check("车队真跑：2D 计算书进车队 Miner 判定条目并绑定 2D-疲劳累积损伤族",
+              nm in {c.name for c in blk[0]["items"]}
+              and au[nm]["state"] == "bound_complete"
+              and au[nm]["families"] == ("2D-疲劳累积损伤",)
+              and {"fatigue_fleet_spectrum_table",
+                   "fatigue_fleet_miner_table"} <= set(rep.tables),
+              str(au.get(nm, {}).get("state")))
+        ri = solve_2d(spec, out_dir=root / "fl_i", dat_name="t.dat",
+                      fatigue={"model": "I", "fleet": one})
+        check("车队真跑：模型 I 请求车队混合谱整章拒绝、零污染",
+              ri.fatigue["status"] == "refused"
+              and "模型 I" in ri.fatigue["note"]
+              and "fleet" not in ri.fatigue
+              and ri.dat_text == base.dat_text
+              and len(ri.diagnostics) == len(base.diagnostics) + 1)
+
+        # PSC：B 类（应力分母 (Ap+As)z）与全预应力（stress_scale）在车队谱同源
+        mb = _psc_model(1, psc_crack={**PSC_CONTRACT, "Mp2": 0.0},
+                        with_influence=True)
+        rb = solve_2d(mb, out_dir=root / "fl_pb", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE, "traffic": {"cycles": 1.0e6},
+                               "fleet": one})
+        stb = rb.fatigue
+        track = {(x["elem"], x["end"]): x["sigma_delta_MPa"]
+                 for x in stb.get("rows") or []}
+        fl_b = stb.get("fleet") or {}
+        check("车队真跑：B 类 PSC 车队谱 range_MPa 与 Δσ=ΔM/[(Ap+As)z] 一致",
+              fl_b.get("status") == "ok"
+              and (stb.get("miner") or {}).get("method") == "fleet_spectrum"
+              and len(fl_b.get("types") or []) == 1
+              and all(abs(sr["range_MPa"] - track[(sr["elem"], sr["end"])])
+                      <= 1e-9 * max(1.0, sr["range_MPa"])
+                      for sr in fl_b["types"][0]["rows"]))
+        mu = _psc_model(1, psc_crack=PSC_UNC, with_influence=True)
+        ru = solve_2d(mu, out_dir=root / "fl_pu", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE, "traffic": {"cycles": 1.0e6},
+                               "fleet": one})
+        stu = ru.fatigue
+        track_u = {(x["elem"], x["end"]): x["sigma_delta_MPa"]
+                   for x in stu.get("rows") or []}
+        fl_u = stu.get("fleet") or {}
+        check("车队真跑：全预应力 PSC 车队谱 range_MPa 与 "
+              "Δσp=α_Ep·ΔM·e_p0/I0 一致",
+              fl_u.get("status") == "ok"
+              and (stu.get("miner") or {}).get("method") == "fleet_spectrum"
+              and len(fl_u.get("types") or []) == 1
+              and all(abs(sr["range_MPa"] - track_u[(sr["elem"], sr["end"])])
+                      <= 1e-9 * max(1.0, sr["range_MPa"])
+                      for sr in fl_u["types"][0]["rows"]))
+
+
 def main() -> int:
     offline_contracts()
+    fleet_offline_contracts()
     try:
         live_checks()
     except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
@@ -1032,6 +1372,10 @@ def main() -> int:
         uncracked_psc_checks()
     except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
         print(f"  SKIP  全预应力/A 类 PSC 疲劳端到端项：{type(exc).__name__}: {exc}")
+    try:
+        fleet_live_checks()
+    except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
+        print(f"  SKIP  车队混合谱端到端项：{type(exc).__name__}: {exc}")
     n = len(CHECKS)
     failed = [c for c in CHECKS if not c[1]]
     print(f"\n{n - len(failed)}/{n} 通过")

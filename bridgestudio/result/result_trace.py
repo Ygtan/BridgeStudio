@@ -589,6 +589,8 @@ CHECK_TRACE_FAMILIES: dict[str, tuple[str, ...]] = {
     # ---- B-8 阶段 9：2D 疲劳通道判定条目（使用方显式限值 / S-N 曲线） ----
     "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）": (
         "2D-疲劳累积损伤",),
+    "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线、通过次数与车队混合谱）": (
+        "2D-疲劳累积损伤",),
     # ---- B-8 阶段 8：索承/悬索体系自洽判定（证据 = [CABLE] 逐索 T） ----
     "几何闭合误差": ("索承成桥态",),
     "竖向平衡（ΣT·ez + 支座 = 桥面恒载）": ("索承成桥态",),
@@ -944,8 +946,12 @@ def fatigue_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]:
         lo = (float(mn["damage_limit"])
               if _finite(mn.get("damage_limit")) else None)
         method = str(mn.get("method") or "equal_amplitude")
-        spec_txt = ("变幅雨流谱（ASTM E1049-85 逐档累计）"
-                    if method == "rainflow_spectrum" else "等幅近似")
+        if method == "fleet_spectrum":
+            spec_txt = "车队混合谱（各车型逐车头位置雨流计数，按占比叠加）"
+        elif method == "rainflow_spectrum":
+            spec_txt = "变幅雨流谱（ASTM E1049-85 逐档累计）"
+        else:
+            spec_txt = "等幅近似"
         curve = mn.get("curve") or {}
         src_name = str(curve.get("source") or "未声明")
         unc_miner = any(str(x.get("psc_class") or "") in ("full", "a")

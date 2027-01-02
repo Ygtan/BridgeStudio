@@ -19,6 +19,10 @@
     设计基准期年数、年增长率、车道系数）→ 设计期内标准疲劳车总通过次数 →
     等幅应力谱（显式近似：每次通过产生该梁端疲劳荷载模型的一个应力循环）。
   - ``miner(curve, bins)``：直接喂外部雨流计数直方图。
+  - **车队混合谱叠加**（opt-in，``fatigue_d60.evaluate(..., fleet=[...])``）：
+    多车型各自按自身轴载/轴距真跑逐车头位置时程 → 各自雨流谱；设计期按
+    ``n = 占比 · 总通过次数 · n_pass`` 逐车型逐档累计
+    ``D = Σ_车型 占比 · N · Σ_i n_i / N_i``，占比之和必须为 1（不自动归一化）。
 * **累积损伤**：Palmgren-Miner 线性准则 ``D = Σ n_i / N_i``，``N_i`` 由 S-N
   曲线反算；判据 ``D ≤ damage_limit``（默认 1.0，专项评定可显式改写）。低于
   截止限 ``delta_sigma_L_MPa`` 的循环落在无限寿命区、不计损伤，但如实记行。
@@ -405,6 +409,76 @@ def _spectrum_miner_rows(
     return out, None
 
 
+def _fleet_miner_rows(
+    rows: Sequence[Mapping[str, Any]], fleet_state: Mapping[str, Any],
+    curve: SNCurve, n_total: float,
+) -> tuple[list[dict[str, Any]], str | None]:
+    """车队混合谱 × 设计期通过次数 → 逐端 Miner 结果（按车型占比叠加）。
+
+    ``fleet_state['types']`` 为各车型（name/share/rows[bins]）；每端逐车型逐档
+    ``n = share · n_total · n_pass``、``D_i = n / N_i``，端损伤为全部车型档位
+    之和。缺任一车型任一端谱档即整表拒绝，不退回等幅近似、不补零。
+    """
+    types = fleet_state.get("types") or []
+    if not types:
+        return [], "车队混合谱缺车型数据，不补零"
+    maps: list[tuple[str, float, dict[tuple[int, str], Mapping[str, Any]]]] = []
+    for t in types:
+        if not isinstance(t, Mapping) or not str(t.get("name") or "").strip():
+            return [], "车队混合谱车型条目非法（缺车型名）"
+        share = t.get("share")
+        try:
+            sh = float(share)
+        except (TypeError, ValueError):
+            return [], f"车队车型「{t.get('name')}」占比非数值：{share!r}"
+        if not (sh > 0.0) or sh != sh or abs(sh) == float("inf"):
+            return [], f"车队车型「{t.get('name')}」占比必须为正有限数：{share!r}"
+        m: dict[tuple[int, str], Mapping[str, Any]] = {}
+        for sr in t.get("rows") or []:
+            if isinstance(sr, Mapping) and "elem" in sr and "end" in sr:
+                m[(int(sr["elem"]), str(sr["end"]))] = sr
+        maps.append((str(t["name"]), sh, m))
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        key = (int(r["elem"]), str(r["end"]))
+        detail: list[dict[str, Any]] = []
+        for name, share, m in maps:
+            sr = m.get(key)
+            if sr is None:
+                return [], (f"车队混合谱缺车型「{name}」的 "
+                            f"E{key[0]}.{key[1]}，不混用等幅近似")
+            for b in sr.get("bins") or []:
+                ds = float(b["delta_sigma_MPa"])
+                n_pass = float(b["n"])
+                n = n_pass * share * n_total
+                Nf = curve.cycles_to_failure(ds) if ds > 0.0 else None
+                d = (0.0 if (Nf is None or Nf == float("inf") or Nf <= 0.0)
+                     else n / Nf)
+                detail.append({
+                    "delta_sigma_MPa": ds,
+                    "mean_MPa": float(b.get("mean_MPa", 0.0)),
+                    "vehicle": name, "share": share,
+                    "n_per_pass": n_pass, "n": n, "N_f": Nf, "damage": d,
+                })
+        D_end = sum(x["damage"] for x in detail)
+        total_cycles = sum(x["n"] for x in detail)
+        cpp = sum(x["n_per_pass"] * x["share"] for x in detail)
+        rng = max(float(m[key].get("range_MPa", 0.0)) for _, _, m in maps)
+        if detail:
+            dom = max(detail, key=lambda x: (x["damage"], x["delta_sigma_MPa"]))
+        else:
+            dom = {"delta_sigma_MPa": 0.0, "N_f": None}
+        out.append({
+            "elem": key[0], "end": key[1],
+            "delta_sigma_MPa": float(dom["delta_sigma_MPa"]),
+            "n": total_cycles, "N_f": dom["N_f"], "damage": D_end,
+            "method": "fleet_spectrum",
+            "range_MPa": rng, "cycles_per_pass": cpp,
+            "vehicles": len(maps), "bins": detail,
+        })
+    return out, None
+
+
 def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
                           traffic: Any = None,
                           damage_limit: float = DEFAULT_DAMAGE_LIMIT) -> dict[str, Any]:
@@ -414,9 +488,12 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
     ``n`` = 设计期总通过次数，``D_i = n / N(Δσ_i)``。若 ``state`` 带
     ``spectrum``（由 ``evaluate(..., spectrum=True)`` 产出）且 ``status='ok'``，
     改为按单次通过变幅雨流谱逐档 × 通过次数累计；``spectrum.status='refused'``
-    时如实拒绝、不退回等幅近似。返回新的结果字典（不原地改入参）；数据源
-    缺失 / 非法时原应力幅口径不变，``miner.status=refused`` 并给中文原因，
-    不补零、不伪造损伤。
+    时如实拒绝、不退回等幅近似。若 ``state`` 带 ``fleet``（由
+    ``evaluate(..., fleet=[...])`` 产出）且 ``status='ok'``，则按车队混合谱
+    逐车型占比叠加累计（``method='fleet_spectrum'``，优先于单次通过谱）；
+    ``fleet.status='refused'`` 时如实拒绝、不改走其它近似。返回新的结果字典
+    （不原地改入参）；数据源缺失 / 非法时原应力幅口径不变，
+    ``miner.status=refused`` 并给中文原因，不补零、不伪造损伤。
     """
     out: dict[str, Any] = dict(state)
     base = {
@@ -444,16 +521,29 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
         out["miner"] = base
         return out
 
+    fleet_state = state.get("fleet")
+    use_fleet = isinstance(fleet_state, Mapping)
+    if use_fleet and fleet_state.get("status") != "ok":
+        base["note"] = "车队混合谱不可用：" + str(fleet_state.get("note") or "")
+        out["miner"] = base
+        return out
     spec_state = state.get("spectrum")
-    if isinstance(spec_state, Mapping) and spec_state.get("status") == "refused":
+    if (not use_fleet and isinstance(spec_state, Mapping)
+            and spec_state.get("status") == "refused"):
         base["note"] = "变幅谱不可用：" + str(spec_state.get("note") or "")
         out["miner"] = base
         return out
-    use_spectrum = (isinstance(spec_state, Mapping)
+    use_spectrum = (not use_fleet and isinstance(spec_state, Mapping)
                     and spec_state.get("status") == "ok")
 
     mrows: list[dict[str, Any]] = []
-    if use_spectrum:
+    if use_fleet:
+        mrows, fleet_err = _fleet_miner_rows(rows, fleet_state, curve, n_total)
+        if fleet_err:
+            base["note"] = fleet_err
+            out["miner"] = base
+            return out
+    elif use_spectrum:
         mrows, spec_err = _spectrum_miner_rows(rows, spec_state, curve, n_total)
         if spec_err:
             base["note"] = spec_err
@@ -472,7 +562,12 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
     worst = max(mrows, key=lambda x: x["damage"])
     ok = D <= lim
     w_nf = "—" if worst["N_f"] is None else f"{worst['N_f']:.3e} 次"
-    if use_spectrum:
+    if use_fleet:
+        n_types = len(fleet_state.get("types") or [])
+        n_bins = sum(len(x.get("bins") or []) for x in mrows)
+        method_txt = (f"车队混合谱：{n_types} 车型按占比叠加，"
+                      f"每端分档累计共 {n_bins} 档")
+    elif use_spectrum:
         n_bins = sum(len(x.get("bins") or []) for x in mrows)
         method_txt = f"变幅雨流谱：每端分档累计共 {n_bins} 档"
     else:
@@ -482,7 +577,8 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
         "basis": BASIS, "curve": curve.as_dict(), "traffic": traffic_info,
         "cycles": n_total, "damage_limit": lim, "damage": D, "rows": mrows,
         "worst": worst, "life_factor": (lim / D) if D > 0.0 else None,
-        "method": "rainflow_spectrum" if use_spectrum else "equal_amplitude",
+        "method": ("fleet_spectrum" if use_fleet else
+                   ("rainflow_spectrum" if use_spectrum else "equal_amplitude")),
         "note": (
             f"Palmgren-Miner 线性累积损伤 D={D:.4g}（限值 {lim:g}）；最不利 "
             f"E{worst['elem']}.{worst['end']} Δσ={worst['delta_sigma_MPa']:.2f} MPa，"
@@ -496,7 +592,9 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
 
     checks = list(state.get("checks") or [])
     checks.append({
-        "name": "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）",
+        "name": ("疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线、通过次数与车队混合谱）"
+                 if use_fleet else
+                 "疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线与通过次数）"),
         "status": miner_state["status"], "basis": BASIS,
         "detail": miner_state["note"],
     })
@@ -522,6 +620,9 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
     def _row_tag(r: Mapping[str, Any]) -> str:
         if r["damage"] > lim:
             return "过限值"
+        if r.get("method") == "fleet_spectrum":
+            return (f"{len(r['bins'])} 档（{r.get('vehicles', 0)} 车型）"
+                    if r["bins"] else "无变幅循环")
         if "bins" in r:
             return (f"{len(r['bins'])} 档变幅" if r["bins"] else "无变幅循环")
         return "不计损伤" if r["N_f"] is None else "—"
@@ -548,6 +649,22 @@ def attach_traffic_damage(state: Mapping[str, Any], *, sn_curve: Any,
                 ("—" if b["N_f"] is None else f"{b['N_f']:.3e}"),
                 f"{b['damage']:.3e}",
             ] for r in mrows for i, b in enumerate(r.get("bins") or [])],
+            "note": miner_state["note"],
+        }
+    if use_fleet:
+        tables["fatigue_fleet_miner_table"] = {
+            "title": ("疲劳累积损伤 Palmgren-Miner 车队混合谱逐车型逐档累计"
+                      "（占比 × 设计期通过次数 × 单次通过谱）"),
+            "headers": ["车型", "占比", "单元", "端", "Δσ (MPa)", "均值 (MPa)",
+                        "每次通过 n_pass", "设计期 n", "N_f (次)", "D_i"],
+            "rows": [[
+                b.get("vehicle", ""), f"{float(b.get('share', 0.0)):g}",
+                r["elem"], r["end"],
+                f"{b['delta_sigma_MPa']:.2f}", f"{b['mean_MPa']:.2f}",
+                f"{b['n_per_pass']:g}", f"{b['n']:.3e}",
+                ("—" if b["N_f"] is None else f"{b['N_f']:.3e}"),
+                f"{b['damage']:.3e}",
+            ] for r in mrows for b in (r.get("bins") or [])],
             "note": miner_state["note"],
         }
     out["tables"] = tables

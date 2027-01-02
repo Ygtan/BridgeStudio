@@ -228,8 +228,12 @@ def build_action_scope(
                 mn = fatigue_result.get("miner") or {}
                 miner_txt = ""
                 if mn.get("damage") is not None:
-                    how = ("，变幅雨流谱"
-                           if mn.get("method") == "rainflow_spectrum" else "")
+                    if mn.get("method") == "fleet_spectrum":
+                        how = "，车队混合谱"
+                    elif mn.get("method") == "rainflow_spectrum":
+                        how = "，变幅雨流谱"
+                    else:
+                        how = ""
                     miner_txt = (
                         f"；另按显式 S-N 曲线（来源：{(mn.get('curve') or {}).get('source', '未声明')}）"
                         f"与通过次数作线性 Miner 累积损伤 D={mn['damage']:.4g}"

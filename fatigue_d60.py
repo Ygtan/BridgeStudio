@@ -38,7 +38,18 @@
 数据来源全部是同批 ``solve_2d`` 已算出的 ``_live_state.txt`` 与
 ``_influence_lane<id>.txt``：模型 I 复用
 ``live_state_concurrent.generate_linear_response_states``，模型 II/III 复用
-``vehicle_load_2d.moving_load_state_response``。纯 Python，**不写 .dat、不重解
+``vehicle_load_2d.moving_load_state_response``。
+
+**车队混合谱（opt-in，``fleet=[{name, share, axles_kN, spacings_m}, ...]``）**：
+仅车辆模型 II/III 可用（模型 I 为等效车道荷载、无车辆轴列，显式拒绝）。每个
+车型按自身显式轴载/轴距构造影响线扫描工况，逐端取最不利车道/标签的弯矩时程
+→ 按同一应力换算口径（RC / B 类 / 全预应力·A 类）→ ASTM E1049-85 雨流计数
+得单次通过谱；占比之和必须为 1（容差 1e-6，不自动归一化），缺参 / 未知键 /
+占比不闭合整章拒绝。挂接 ``sn_curve`` + ``traffic`` 时 Miner 按
+``n = 占比 · 总通过次数 · n_pass`` 逐车型逐档叠加（``method='fleet_spectrum'``，
+优先于单次通过谱）；未请求时输出与旧版逐位一致。
+
+纯 Python，**不写 .dat、不重解
 K·ΔU=R、不改 diagnostics、不污染默认并发组合与默认作用清单**；RC / PSC 缺
 对应契约整章中文拒绝、不补零、不互相按对方公式替代。
 """
@@ -66,6 +77,8 @@ MODEL_II_MIN_CENTER_GAP_M = 40.0
 MODEL_III_AXLES_KN = (120.0, 120.0, 120.0, 120.0)
 MODEL_III_SPACINGS_M = (1.2, 6.0, 1.2)
 MODELS = ("I", "II", "III")
+FLEET_KEYS = ("name", "share", "axles_kN", "spacings_m")
+_FLEET_SHARE_TOL = 1e-6
 
 
 def _f(v: Any) -> float | None:
@@ -386,6 +399,227 @@ def _evaluate_vehicle_model(
     return out
 
 
+def _fleet_params(fleet: Any) -> list[dict[str, Any]]:
+    """校验车队混合谱车型清单（显式轴载/轴距/占比，缺参或占比不闭合即拒绝）。"""
+    if isinstance(fleet, (str, bytes, Mapping)) or not isinstance(fleet, (list, tuple)):
+        raise ValueError("fleet 必须为车型字典列表（name/share/axles_kN/spacings_m）")
+    if not fleet:
+        raise ValueError("fleet 不能为空列表：至少给一个车型，不补默认车")
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    total = 0.0
+    for i, item in enumerate(fleet, start=1):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"fleet 第 {i} 项必须为 dict：{type(item).__name__}")
+        unknown = sorted(set(item) - set(FLEET_KEYS))
+        if unknown:
+            raise ValueError(f"fleet 第 {i} 项含未知键：{unknown}")
+        for k in FLEET_KEYS:
+            if k not in item:
+                raise ValueError(f"fleet 第 {i} 项缺必填参数：{k}")
+        name = str(item.get("name") or "").strip()
+        if not name:
+            raise ValueError(f"fleet 第 {i} 项车型名不能为空")
+        if name in seen:
+            raise ValueError(f"fleet 车型名重复：{name}")
+        seen.add(name)
+        share = _f(item.get("share"))
+        if share is None or share <= 0.0 or share > 1.0:
+            raise ValueError(
+                f"车型「{name}」占比 share 必须在 (0,1]：{item.get('share')!r}")
+        ax_raw = item.get("axles_kN")
+        if (isinstance(ax_raw, (str, bytes))
+                or not isinstance(ax_raw, (list, tuple)) or not ax_raw):
+            raise ValueError(f"车型「{name}」axles_kN 必须为非空轴载列表（kN）")
+        axles: list[float] = []
+        for w in ax_raw:
+            wv = _f(w)
+            if wv is None or wv <= 0.0:
+                raise ValueError(f"车型「{name}」轴载必须为正有限数（kN）：{w!r}")
+            axles.append(wv)
+        sp_raw = item.get("spacings_m")
+        if isinstance(sp_raw, (str, bytes)) or not isinstance(sp_raw, (list, tuple)):
+            raise ValueError(
+                f"车型「{name}」spacings_m 必须为轴距列表（m，数量=轴数-1）")
+        if len(sp_raw) != len(axles) - 1:
+            raise ValueError(
+                f"车型「{name}」轴距数量 {len(sp_raw)} 与轴数 {len(axles)} 不匹配"
+                "（应为轴数-1）")
+        spacings: list[float] = []
+        for sp in sp_raw:
+            sv = _f(sp)
+            if sv is None or sv <= 0.0:
+                raise ValueError(f"车型「{name}」轴距必须为正有限数（m）：{sp!r}")
+            spacings.append(sv)
+        axle_offsets(spacings)  # 复用统一轴距合法性检查
+        total += share
+        out.append({"name": name, "share": share,
+                    "axles_kN": axles, "spacings_m": spacings})
+    if abs(total - 1.0) > _FLEET_SHARE_TOL:
+        raise ValueError(
+            f"各车型占比之和为 {total:.9g}，必须为 1（容差 {_FLEET_SHARE_TOL:g}），"
+            "不自动归一化")
+    return out
+
+
+def _fleet_case(t: Mapping[str, Any], *, label: str, lane: int,
+                step_m: float, direction: str) -> Any:
+    """按车型显式轴载/轴距构造影响线扫描工况（``MovingLoadCase2D``）。"""
+    from vehicle_load_2d import Axle2D, MovingLoadCase2D
+
+    offs = axle_offsets(t["spacings_m"])
+    axles = [Axle2D(load=float(w) * 1000.0, offset=float(o))
+             for w, o in zip(t["axles_kN"], offs)]
+    return MovingLoadCase2D(
+        name=f"FLEET_{t['name']}", label=label, lane=int(lane),
+        step_m=float(step_m), direction=str(direction).strip().upper(),
+        axles=axles)
+
+
+def _evaluate_fleet_scans(
+    res: Any, types: Sequence[Mapping[str, Any]], *,
+    lanes: Sequence[int] | None, step_m: float, direction: str,
+) -> list[dict[str, Any]]:
+    """逐车型真跑影响线扫描，逐端取最不利车道/标签的弯矩时程（N·mm）。"""
+    from vehicle_load_2d import force_state_group, moving_load_state_response
+
+    infl = getattr(res, "influence", None) or {}
+    curves_by_lane = infl.get("lanes") or {}
+    if infl.get("status") != "ok" or not curves_by_lane:
+        raise ValueError(
+            "缺少同批 influence_lane<id>.txt 影响线曲线，车队混合谱无法真跑")
+    out: list[dict[str, Any]] = []
+    for t in types:
+        best: dict[tuple[int, str], tuple[float, dict[str, Any]]] = {}
+        for lid, curves in sorted(curves_by_lane.items(),
+                                  key=lambda kv: int(kv[0])):
+            if lanes is not None and int(lid) not in lanes:
+                continue
+            for label in sorted(curves):
+                if force_state_group(curves, label) is None:
+                    continue
+                case = _fleet_case(t, label=label, lane=int(lid),
+                                   step_m=step_m, direction=direction)
+                scan = moving_load_state_response(curves, case)
+                if scan is None or scan.get("status") != "ok":
+                    continue
+                grp = scan["group"]
+                key = (int(grp["elem"]),
+                       "i" if int(grp["end"]) == 1 else "j")
+                ext = scan["extremes"]
+                rng = float(ext["My"]["max"]) - float(ext["My"]["min"])
+                if key not in best or rng > best[key][0]:
+                    best[key] = (rng, {
+                        "lane": int(lid), "label": str(label),
+                        "my": [float(row[2])
+                               for row in (scan.get("tracer") or [])],
+                    })
+        if not best:
+            raise ValueError(f"车型「{t['name']}」未产出任何梁端完整状态")
+        out.append({"name": t["name"], "share": t["share"],
+                    "axles_kN": list(t["axles_kN"]),
+                    "spacings_m": list(t["spacings_m"]),
+                    "scans": {k: v[1] for k, v in best.items()}})
+    return out
+
+
+def _stress_history(r: Mapping[str, Any], my: Sequence[float],
+                    type_by_id: Mapping[int, Any],
+                    elem_by_id: Mapping[int, Any],
+                    rb_map: Mapping[int, Mapping[str, float]]) -> list[float]:
+    """弯矩时程（N·mm）→ 钢筋/预应力筋应力时程（MPa）；缺配筋参数显式拒绝。
+
+    全预应力 / A 类未裂截面乘 ``stress_scale``（Δσp=(Ep/Ec)·ΔM·e_p0/I0）；
+    B 类用 ``stress_denom_mm3``=(Ap+As)·z；RC 用 0.87·As·h0。
+    """
+    scale = _f(r.get("stress_scale"))
+    if scale is not None:
+        return [float(v) * scale for v in my]
+    eid, end = int(r["elem"]), str(r["end"])
+    tt = type_by_id.get(int(getattr(elem_by_id[eid], "type_id", -1)))
+    rb = rb_map.get(int(getattr(tt, "id"))) if tt is not None else None
+    if rb is None:
+        raise ValueError(f"E{eid}.{end} 缺配筋参数，无法换算应力时程")
+    denom = _f(r.get("stress_denom_mm3")) or 0.87 * rb["As"] * rb["h0"]
+    return [float(v) / denom for v in my]
+
+
+def _fleet_spectrum(
+    res: Any, rows: Sequence[Mapping[str, Any]],
+    types: Sequence[Mapping[str, Any]], *, model: str,
+    lanes: Sequence[int] | None, step_m: float, direction: str,
+    type_by_id: Mapping[int, Any], elem_by_id: Mapping[int, Any],
+    rb_map: Mapping[int, Mapping[str, float]],
+) -> dict[str, Any]:
+    """车队混合谱：逐车型逐车头位置雨流计数（单次通过谱，按占比叠加）。"""
+    import fatigue_sn as _fsn
+
+    out: dict[str, Any] = {
+        "source": SOURCE, "status": "refused",
+        "method": "rainflow_astm_e1049_85_4", "types": [],
+        "shares_sum": None, "note": "",
+    }
+    rows_by_key = {(int(r["elem"]), str(r["end"])): r for r in rows}
+    try:
+        scans = _evaluate_fleet_scans(res, types, lanes=lanes, step_m=step_m,
+                                      direction=direction)
+    except Exception as exc:  # noqa: BLE001  显式拒绝，不补零
+        out["note"] = f"车队混合谱扫描失败：{type(exc).__name__}: {exc}"
+        return out
+    out_types: list[dict[str, Any]] = []
+    for t, sc in zip(types, scans):
+        trows: list[dict[str, Any]] = []
+        for key in sorted(rows_by_key):
+            info = sc["scans"].get(key)
+            if info is None:
+                out["note"] = (
+                    f"车型「{t['name']}」缺 E{key[0]}.{key[1]} 的逐位置弯矩"
+                    "时程（与标准模型梁端不对齐，不补零）")
+                return out
+            r = rows_by_key[key]
+            try:
+                stress = _stress_history(r, info["my"], type_by_id,
+                                         elem_by_id, rb_map)
+            except ValueError as exc:
+                out["note"] = f"车型「{t['name']}」{exc}"
+                return out
+            lo, hi = min(stress), max(stress)
+            if hi - lo <= 0.0:
+                bins: list[dict[str, float]] = []
+            else:
+                try:
+                    bins = _fsn.rainflow_bins(stress)
+                except Exception as exc:  # noqa: BLE001  显式拒绝，不补零
+                    out["note"] = (
+                        f"车型「{t['name']}」E{key[0]}.{key[1]} 雨流计数失败："
+                        f"{exc}")
+                    return out
+            trows.append({
+                "elem": key[0], "end": key[1],
+                "lane": info["lane"], "label": info["label"],
+                "samples": len(stress), "range_MPa": hi - lo,
+                "cycles_per_pass": sum(float(b["n"]) for b in bins),
+                "bins": bins,
+            })
+        out_types.append({"name": t["name"], "share": t["share"],
+                          "axles_kN": list(t["axles_kN"]),
+                          "spacings_m": list(t["spacings_m"]),
+                          "rows": trows})
+    shares_txt = "、".join(f"{t['name']} {t['share']:g}" for t in types)
+    shares_sum = sum(float(t["share"]) for t in types)
+    out["status"] = "ok"
+    out["types"] = out_types
+    out["shares_sum"] = shares_sum
+    out["note"] = (
+        f"车队混合谱：{len(types)} 车型按占比叠加（{shares_txt}；占比合计 "
+        f"{shares_sum:.6g}），各车型按自身显式轴载/轴距逐车头位置扫描"
+        f"（模型 {model}，逐端取最不利车道/标签），单次通过变幅谱做 "
+        "ASTM E1049-85 雨流计数；设计期按 n = 占比 × 总通过次数 × n_pass "
+        "累计（Miner 见疲劳 Miner 表）；不含平均应力修正、应力比 ρ、顺序"
+        "效应与裂纹扩展，不构成规范合格判定。")
+    return out
+
+
 def evaluate(
     res: Any,
     spec: Any,
@@ -400,6 +634,7 @@ def evaluate(
     traffic: Mapping[str, Any] | None = None,
     damage_limit: float = 1.0,
     spectrum: bool = False,
+    fleet: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """产出 JTG D60 §4.3.7 疲劳效应与 RC / PSC 应力幅字典。
 
@@ -418,6 +653,11 @@ def evaluate(
     雨流计数，产出单次通过变幅应力谱（``spectrum`` 键与
     ``fatigue_pass_spectrum_table`` 表），并让 Miner 按变幅谱累积而非等幅
     近似；模型 I 是等效车道荷载、无逐位置时程，显式拒绝变幅谱。
+    ``fleet`` 给车队混合谱（车型清单 ``{name, share, axles_kN, spacings_m}``，
+    占比之和必须为 1）：仅车辆模型 II/III 可用，逐车型按自身轴载/轴距扫描并
+    雨流计数，产出 ``fleet`` 键与 ``fatigue_fleet_spectrum_table``；挂接
+    ``sn_curve`` + ``traffic`` 时 Miner 按占比叠加（``method='fleet_spectrum'``,
+    优先于单次通过谱）。缺参 / 未知键 / 占比不闭合整章拒绝、不补零。
     """
     m = str(model).strip().upper()
     out: dict[str, Any] = {
@@ -438,6 +678,21 @@ def evaluate(
         out["status"] = "refused"
         out["note"] = "allowable_MPa 必须为正有限数；不设限值请传 None（仅算应力幅）"
         return out
+    fleet_types: list[dict[str, Any]] | None = None
+    if fleet is not None:
+        if m == "I":
+            out["status"] = "refused"
+            out["note"] = (
+                "车队混合谱需逐车型车头位置影响线扫描（模型 II/III）；模型 I 为"
+                "等效车道荷载、无车辆轴列，请改用模型 II/III 或对显式时程用 "
+                "fatigue_sn.evaluate_history。")
+            return out
+        try:
+            fleet_types = _fleet_params(fleet)
+        except ValueError as exc:
+            out["status"] = "refused"
+            out["note"] = f"车队混合谱契约无效：{exc}（整章拒绝、不补零）"
+            return out
 
     psc_model = _has_prestress(spec)
     rb_map = _rc_rebar_params(spec)
@@ -831,6 +1086,32 @@ def evaluate(
                 "note": out["note"] + " 仅受弯 RC 构件；不含 PSC、钢筋连接细节与 S-N 累积损伤。",
             }
         out["tables"] = {"fatigue_stress_range_table": psc_table}
+    # 车队混合谱（opt-in）：多车型各自真跑逐车头位置时程 → 雨流谱 → 占比叠加。
+    # 未请求时不出现 fleet 键与表（零污染）。
+    if fleet_types is not None:
+        fst = _fleet_spectrum(
+            res, rows, fleet_types, model=m, lanes=lane_set, step_m=step_m,
+            direction=direction, type_by_id=type_by_id, elem_by_id=elem_by_id,
+            rb_map=rb_map)
+        out["fleet"] = fst
+        if fst["status"] == "ok":
+            out["tables"]["fatigue_fleet_spectrum_table"] = {
+                "title": ("车队混合谱单次通过变幅应力谱（逐车型雨流计数，"
+                          "按占比叠加）"),
+                "headers": ["车型", "占比", "单元", "端", "Δσ (MPa)",
+                            "均值 (MPa)", "n（单次通过）"],
+                "rows": [[t["name"], f"{float(t['share']):g}", r["elem"],
+                          r["end"],
+                          _fmt(float(b["delta_sigma_MPa"]), 2),
+                          _fmt(float(b["mean_MPa"]), 2),
+                          f"{float(b['n']):g}"]
+                         for t in fst["types"] for r in t["rows"]
+                         for b in r["bins"]],
+                "note": fst["note"],
+            }
+        else:
+            out["note"] = (str(out.get("note") or "")
+                           + " 车队混合谱未产出：" + str(fst["note"]))
     # 逐位置变幅雨流谱（opt-in）：只有模型 II/III 才有逐车头位置应力时程。
     if spectrum:
         import fatigue_sn as _fsn
@@ -853,19 +1134,12 @@ def evaluate(
                 if not info or not info.get("my"):
                     problems.append(f"E{eid}.{end} 缺逐位置弯矩时程")
                     continue
-                tt = type_by_id.get(int(getattr(elem_by_id[eid], "type_id", -1)))
-                rb = rb_map.get(int(getattr(tt, "id"))) if tt is not None else None
-                scale = _f(r.get("stress_scale"))
-                if scale is not None:
-                    # 全预应力 / A 类未裂截面：Δσp=(Ep/Ec)·ΔM·e_p0/I0，直接乘
-                    # 应力换算系数（e_p0=0 时 scale=0 → 零应力时程，无变幅）。
-                    stress = [float(v) * scale for v in info["my"]]
-                elif rb is None:
-                    problems.append(f"E{eid}.{end} 缺配筋参数，无法换算应力时程")
+                try:
+                    stress = _stress_history(r, info["my"], type_by_id,
+                                             elem_by_id, rb_map)
+                except ValueError as exc:
+                    problems.append(str(exc))
                     continue
-                else:
-                    denom = _f(r.get("stress_denom_mm3")) or 0.87 * rb["As"] * rb["h0"]
-                    stress = [float(v) / denom for v in info["my"]]
                 lo, hi = min(stress), max(stress)
                 if hi - lo <= 0.0:
                     bins: list[dict[str, float]] = []
@@ -957,7 +1231,10 @@ def status_text(state: Mapping[str, Any]) -> str:
             (state.get("checks") or [{}])[0].get("detail") or "")
         mn = state.get("miner") or {}
         if len(state.get("checks") or []) > 1 and mn.get("damage") is not None:
-            if mn.get("method") == "rainflow_spectrum":
+            if mn.get("method") == "fleet_spectrum":
+                head += (f"；Miner 累积损伤 D={mn['damage']:.4g}"
+                         f"（限值 {mn['damage_limit']:g}，车队混合谱）")
+            elif mn.get("method") == "rainflow_spectrum":
                 head += (f"；Miner 累积损伤 D={mn['damage']:.4g}"
                          f"（限值 {mn['damage_limit']:g}，变幅雨流谱）")
             else:
@@ -993,6 +1270,9 @@ def status_text(state: Mapping[str, Any]) -> str:
         if sp.get("status") == "ok":
             n_bins = sum(len(r.get("bins") or []) for r in sp.get("rows") or [])
             txt += f"；单次通过变幅雨流谱 {n_bins} 档"
+        fl = state.get("fleet") or {}
+        if fl.get("status") == "ok":
+            txt += f"；车队混合谱 {len(fl.get('types') or [])} 车型"
         return txt
     if st == "refused":
         return "JTG D60 §4.3.7 疲劳通道整章拒绝：" + str(state.get("note") or "")

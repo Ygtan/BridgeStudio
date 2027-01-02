@@ -9008,3 +9008,49 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       效应、裂纹扩展与钢筋连接细节；JTG 3362-2018 未设混凝土疲劳验算专章，显式
       限值不构成规范合格判定，F 仍列未验清单；未与 Midas PSC 疲劳逐值对拍，
       不升格能力矩阵。
+
+230. **车队混合谱叠加：逐车型逐车头位置雨流计数 + 按占比叠加 Miner（2027-01-02，疲劳通道续）**：
+    - **问题**：第 221~229 条的 Miner 累积只有「单一谱 × 总通过次数」一个口径——
+      等幅近似用一个疲劳车应力幅乘全部通过次数，变幅谱（模型 II/III）也只是单一
+      标准车单次通过谱；实际交通为多车型混合，不同轴载/轴距车型的应力谱不同，
+      `D = Σ_车型 share·N·Σ n_pass/N_f` 没有出口，只能人工在表外拼算。
+    - **口径（显式数据源，不内置车队统计）**：`fatigue_d60.evaluate(..., fleet=[...])`
+      给车型清单 `{name, share, axles_kN, spacings_m}`：每车型按其显式轴载（kN）与
+      轴距（m）构造 `MovingLoadCase2D` 影响线扫描工况，逐端取最不利车道/标签弯矩
+      时程（N·mm）→ 按模型同一应力换算口径（全预应力/A 类 `stress_scale`、B 类
+      `stress_denom_mm3`、RC `0.87As·h0`）得应力时程 → ASTM E1049-85 雨流计数得
+      该车型单次通过谱。占比之和必须为 1（容差 1e-6、不自动归一化），缺参 / 未知键 /
+      重复车型名 / 轴载或轴距非正 / 轴距数量与轴数不匹配 / 模型 I 一律整章中文拒绝、
+      不补默认车。
+    - **接线**：`fatigue_sn._fleet_miner_rows` 逐端逐车型逐档
+      `n = share · n_total · n_pass`、`D_i = n / N_i`，端损伤为全部车型档位之和，
+      `cycles_per_pass` 为占比加权；`attach_traffic_damage` 在 `state["fleet"]` 存在时
+      走 `method='fleet_spectrum'`（优先于单次通过谱，不回退等幅近似），产出
+      `fatigue_fleet_miner_table`（车型/占比/单元/端/Δσ/均值/n_pass/设计期 n/N_f/D_i）、
+      判定条目「疲劳累积损伤 Palmgren-Miner（显式 S-N 曲线、通过次数与车队混合谱）」、
+      行标签「N 档（K 车型）」；`fatigue_d60` 产出 `fleet` 键与
+      `fatigue_fleet_spectrum_table`（车型/占比/单元/端/Δσ/均值/n）。血缘
+      `fatigue_traces_2d` 的 `load_case` 标「车队混合谱（各车型逐车头位置雨流计数，
+      按占比叠加）」、注册名入 `CHECK_TRACE_FAMILIES` 绑定 `2D-疲劳累积损伤`；
+      `default_action_scope` F 的 Miner 说明标「，车队混合谱」；`report_2d` 校核章与
+      ⑪′ 章、HTML 疲劳章按通用表遍历自动容纳；`status_text` 标「车队混合谱 K 车型」。
+    - **默认零污染**：未请求 `fleet` 时不出现 `fleet` 键与两张车队表、`.dat` 与
+      diagnostics 逐位不变；启用后 `.dat` 逐字节不变、diagnostics 仅 +1。
+    - **验证**：`cases/verify_fatigue_sn.py` 111 → **133/133**（新增 22 项：离线
+      `D = Σ share·N·n_pass/N_f` 手工复算 0.7655、占比加权 cycles_per_pass、
+      逐车型逐档表与行标签、车队谱优先于单次谱、入参不被改写、车队拒绝不回退、
+      缺车型某端整表拒绝、空车型/零占比拒绝、15 类契约/模型 I 拒绝与不自动归一化、
+      默认无 fleet 键；真内核：单车型=标准模型 III 轴列占比 1.0 与标准变幅谱通道
+      逐档一致、0.7/0.3 混合损伤 = 0.7·D_重 + 0.3·D_轻、两张车队表与占比合计 1、
+      `.dat` 逐字节与 diagnostics +1、作用清单 F、HTML 车队表、Miner 逐端血缘
+      load_case、2D 计算书判定条目 bound_complete、模型 I 请求整章拒绝零污染、
+      B 类与全预应力 PSC 车队谱 range 与 Δσ 同源一致）。回归 `verify_fatigue_d60`
+      40/40、`verify_report_trace_binding` 67/67、`verify_action_scope` 28/28、
+      `verify_workbench_ui` 83/83、`verify_optin_reachability` 173/173、
+      `verify_psc_closed_loop` 13/13、`verify_default_concurrent_combo` 30/30、
+      `verify_control_trace_report` 19/19、ruff 全过、合流 46/46 无差异。
+    - **边界**：车型轴载/轴距/占比全部由使用方显式给出（不内置交通调查或标准车队
+      占比）；逐端取最不利车道/标签（单车道多标签结果一致）；不含平均应力修正
+      （Goodman）、应力比 ρ、次序效应、裂纹扩展与钢筋连接细节；JTG 3362-2018 未设
+      混凝土疲劳验算专章，显式限值/损伤限值不构成规范合格判定，F 仍列未验清单；
+      未与 Midas 疲劳逐值对拍，不升格能力矩阵。
