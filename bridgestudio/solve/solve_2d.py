@@ -130,6 +130,7 @@ from stage_lifecycle import (final_status_text, lifecycle_report_table,
                              lifecycle_summary)
 import vehicle_load_2d
 import diagram_tables as dg_tables
+import fatigue_kernel_2d
 
 
 class SolverUnavailable2D(RuntimeError):
@@ -280,6 +281,13 @@ class Solve2DResult:
     fatigue: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",
                                  "source": "bridgestudio.fatigue_d60", "tables": {}})
+    # 2D 内核循环退化明细（opt-in，BridgeSpec.fatigue_2d + *STAGE FATIGUE=1）：
+    # 只读 <stem>.stage.fatigue.txt 的 [FATIGUE2D] 段（唯象刚度折减，
+    # 不构成规范疲劳验算合格判定）；默认 "not_requested"。
+    kernel_fatigue: dict[str, Any] = field(
+        default_factory=lambda: {"status": "not_requested",
+                                 "source": fatigue_kernel_2d.SOURCE_2D,
+                                 "rows": [], "tables": {}})
     # 2D TENDON 协同主/次弯矩分离（opt-in）：真跑仅预应力求 M_p2，
     # 默认 "not_applicable"；EQUIV/阶段束显式 not_supported。
     psc_secondary: dict[str, Any] = field(
@@ -483,6 +491,11 @@ class Solve2DResult:
         """STAGEEVOL=1 阶段状态历史表：非 state_ok 时为空 dict。"""
         t = prestress_stage_state.table(self.prestress_stage_state)
         return {"prestress_stage_state_table": t} if t else {}
+
+    def kernel_fatigue_tables(self) -> dict[str, dict[str, Any]]:
+        """2D 内核循环退化明细表：非 ok 时为空 dict（不补零）。"""
+        t = fatigue_kernel_2d.table(self.kernel_fatigue)
+        return {"fatigue_kernel_2d_table": t} if t else {}
 
     def prestress_stage_state_psc_tables(self) -> dict[str, dict[str, Any]]:
         """STAGEEVOL=1 最后阶段当前状态 PSC 辅助表：非 ok 时为空 dict。"""
@@ -1072,6 +1085,17 @@ def solve_2d(
     模式下都由全部阶段 min/max 得到，但 `res.final_beam` / `res.final_disp`
     的取值位置不同（见口径 1），`res.backward_stages` 显式记录阶段顺序。
 
+    2D 内核循环退化（`BridgeSpec.fatigue_2d` + 单个 `*STAGE FATIGUE=1`，
+    opt-in）：模型显式给出 `*FATIGUE2D`（S-N 曲线 + 逐单元应力谱档）时，
+    `to_dat()` 才写这两个段并给 `example_stage.exe` 追加 `--fatigue-detail`；
+    求解按 Miner 线性损伤 `D=Σn_i/N_i` 折减 `E_eff=E·(1−D)`，本函数只读
+    `<stem>.stage.fatigue.txt` 的 `[FATIGUE2D]` 段进 `res.kernel_fatigue`
+    （表由 `res.kernel_fatigue_tables()` 取）并追加一条中文诊断。
+    这是唯象刚度折减（未含平均应力修正、次序效应、裂纹扩展），**不构成规范
+    疲劳验算合格判定**；与 Python 侧 `fatigue=` 的 JTG D60 应力幅通道是两个
+    独立开关、互不替代。默认（`fatigue_2d=None`）`.dat`/命令行/输出/diagnostics
+    逐位不变；与 `backward_stages` 互斥（倒拆分支不消费该开关），提前中文拒绝。
+
     用法::
 
         spec = build_beam_bridge(span=30, n_spans=3, staged=True, lane=True)
@@ -1106,6 +1130,17 @@ def solve_2d(
         # diagnostics 会进 report_2d.Report 与 HTML，四出口同源带上这条口径说明。
         res.diagnostics.append(compact_dat_2d.DIAGNOSTIC)
 
+    # 2D 循环退化（opt-in）：BridgeSpec.fatigue_2d 与 *STAGE FATIGUE=1 同时
+    # 出现时才写 *FATIGUE2D 段并追加 --fatigue-detail；默认零污染。
+    _has_kernel_fatigue = bool(
+        getattr(spec, "fatigue_2d", None)
+        and getattr(spec.fatigue_2d, "bins", None))
+    if _has_kernel_fatigue and backward_stages:
+        raise ValueError(
+            "backward_stages 与 fatigue_2d 互斥：内核 --backward 倒拆分支"
+            "不消费 *STAGE FATIGUE=1（倒拆量是参考量，不参与循环退化）。"
+            "请分开两次求解。")
+
     # ① 恒载/施工阶段 → 成桥态
     if spec.stages:
         exe = _find_exe("example_stage.exe")
@@ -1139,7 +1174,12 @@ def solve_2d(
             _stage_force_path.unlink()
         if _want_stage_state and _stage_state_path.exists():
             _stage_state_path.unlink()
+        _stage_fatigue_path = out / (dat_path.stem + ".stage.fatigue.txt")
+        if _has_kernel_fatigue and _stage_fatigue_path.exists():
+            _stage_fatigue_path.unlink()   # 不读上一次求解的残留
         _flags: list[str] = []
+        if _has_kernel_fatigue:
+            _flags.append("--fatigue-detail")
         if _want_stage_loss:
             _flags.append("--stage-loss-detail")
         if stage_force_detail:
@@ -1249,6 +1289,19 @@ def solve_2d(
                 spec, res.prestress_stage_state)
             res.diagnostics.append(
                 psc_stage_2d.state_status_text(res.prestress_stage_state_psc))
+        if _has_kernel_fatigue:
+            if not _stage_fatigue_path.is_file():
+                res.kernel_fatigue = {
+                    "status": "no_output",
+                    "source": fatigue_kernel_2d.SOURCE_2D,
+                    "rows": [], "tables": {},
+                    "stdout": (stdout or "")[-500:]}
+            else:
+                res.kernel_fatigue =                     fatigue_kernel_2d.parse_stage_fatigue_txt(
+                        _stage_fatigue_path.read_text(
+                            encoding="utf-8", errors="replace"))
+            res.diagnostics.append(
+                fatigue_kernel_2d.status_text(res.kernel_fatigue))
         # 迭代/反算模式下内核写的是另一个文件名，不能再去读 _stages.txt。
         if camber_iterate:
             stages_path = out / (dat_path.stem + "_stages_camber_iterated.txt")
@@ -1866,6 +1919,7 @@ def solve_2d(
                     "backward_stages": bool(backward_stages),
                     "diagram_tables": bool(diagram_tables),
                     "live_state_influence": bool(want_live_state),
+                    "kernel_fatigue": bool(_has_kernel_fatigue),
                 },
             },
         )

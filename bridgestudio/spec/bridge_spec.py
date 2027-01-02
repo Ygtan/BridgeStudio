@@ -622,6 +622,54 @@ class Prestress2D(BaseModel):
             f"LOSSREF={self.loss_ref} METHOD={self.method}" + tail)
 
 
+class FatigueBin2D(BaseModel):
+    """`*FATIGUE2D` 一条应力谱档行：`ELEM=<id> DSIG=<Δσ Pa> N=<循环次数>`。
+
+    同一单元可给多档，内核按 Miner 线性累积 `D = Σ n_i / N_i` 求和。
+    """
+
+    elem: int
+    dsig: float          # 应力幅 Δσ（Pa），必须 > 0
+    n: float             # 循环次数（次），必须 > 0
+
+
+class Fatigue2DSpec(BaseModel):
+    """2D 循环退化数据段（`*FATIGUE2D`，opt-in，需配合 `*STAGE FATIGUE=1`）。
+
+    与 `fatigue_sn.SNCurve` 同源的 S-N 口径：两段折线 + 截止限
+    `Δσ≥Δσ_D: N=N_C·(Δσ_C/Δσ)^m`；`Δσ_L≤Δσ<Δσ_D: N=N_D·(Δσ_D/Δσ)^m2`；
+    `Δσ<Δσ_L` 无限寿命不计损伤。本契约只把输入显式写给内核，不重算曲线；
+    内核侧是唯象刚度折减，不构成规范疲劳验算合格判定（未含平均应力修正）。
+    """
+
+    sigma_c: float = 0.0                  # SNC：Δσ_C（Pa）
+    m: float = 0.0                        # M：Δσ≥Δσ_D 段斜率
+    n_c: float = 2.0e6                    # NC：Δσ_C 对应寿命（次，缺省 2e6）
+    sigma_d: float | None = None          # DSD：折点 Δσ_D（Pa），三段键同时给
+    n_d: float | None = None              # ND：折点寿命，需与 NC·(SNC/DSD)^M 自洽
+    m2: float | None = None               # M2：Δσ_L≤Δσ<Δσ_D 段斜率
+    sigma_l: float | None = None          # DSL：截止限 Δσ_L（Pa）
+    bins: list[FatigueBin2D] = Field(default_factory=list)
+
+    def has_knee(self) -> bool:
+        return self.sigma_d is not None or self.n_d is not None or self.m2 is not None
+
+    def to_dat(self) -> list[str]:
+        """输出 `*FATIGUE2D` 段数据行：一条 S-N 参数行 + 逐档谱行。"""
+        parts = [f"SNC={self.sigma_c:.6g}", f"M={self.m:.6g}",
+                 f"NC={self.n_c:.6g}"]
+        if self.has_knee():
+            parts.extend([f"DSD={float(self.sigma_d):.6g}",
+                          f"ND={float(self.n_d):.6g}",
+                          f"M2={float(self.m2):.6g}"])
+        if self.sigma_l is not None:
+            parts.append(f"DSL={self.sigma_l:.6g}")
+        lines = [" ".join(parts)]
+        for b in self.bins:
+            lines.append(f"ELEM={b.elem} DSIG={b.dsig:.6g} N={b.n:.6g}")
+        return lines
+
+
 class Stage2D(BaseModel):
     """施工阶段（`*STAGE`）。2D 内核用 ACTIVE=/DEACTIVE= 激活/钝化单元。
 
@@ -650,6 +698,10 @@ class Stage2D(BaseModel):
     # STAGEEVOL=1 束按当前龄期有效力 ±Pe 操作，放张期间不追加龄期增量。
     prestress_release: list[tuple[int, int]] = Field(default_factory=list)
     prestress_reactivate: list[tuple[int, int]] = Field(default_factory=list)
+    # 循环退化 opt-in（*STAGE ... FATIGUE=1）：阶段求解时按 *FATIGUE2D 的
+    # S-N 曲线与应力谱档做 Miner 损伤折减 E_eff=E·(1−D)。默认 False →
+    # *STAGE 行逐字节不变；只能有一个阶段开启。
+    fatigue: bool = False
 
 
 JTG_D60_QK_KN_M = 10.5
@@ -1257,6 +1309,10 @@ class BridgeSpec(BaseModel):
     # 折减/初应变。默认空表 → 一个字节不多写（与 *CREEP_MODEL/*STAGE_CREEP 互不替代）。
     creep_specs: list[TopCreepDef] = Field(default_factory=list)
     shrinkage_specs: list[TopShrinkageDef] = Field(default_factory=list)
+    # 2D 施工阶段循环退化数据（opt-in，*STAGE FATIGUE=1 + *FATIGUE2D）：
+    # 默认 None → to_dat() 一个字节不多写；真源在本 BridgeSpec，
+    # 不进 model_doc.DEFAULTS / FIELDS（与 length_2d / opt_2d 同约定）。
+    fatigue_2d: Fatigue2DSpec | None = None
 
     # ------------------------------------------------------------ 校验
 
@@ -1433,6 +1489,90 @@ class BridgeSpec(BaseModel):
         stage_ids = [st.id for st in self.stages]
         if len(set(stage_ids)) != len(stage_ids):
             errs.append("存在重复施工阶段 id")
+
+        # 2D 循环退化（opt-in *STAGE FATIGUE=1 + *FATIGUE2D）输入契约：
+        # 与内核 readModel2D 的一致性校验和 solveModel2DStages 的求解期
+        # 拒绝同口径，提前以中文拦下，不补零、不静默忽略。
+        _fatigue_stages = [st for st in self.stages if st.fatigue]
+        if _fatigue_stages and self.fatigue_2d is None:
+            errs.append(
+                "施工阶段 " + "、".join(str(st.id) for st in _fatigue_stages)
+                + " 写了 FATIGUE=1，但模型缺 fatigue_2d（*FATIGUE2D 数据段："
+                  "S-N 参数 + 应力谱档）")
+        if self.fatigue_2d is not None:
+            f2 = self.fatigue_2d
+            if not _fatigue_stages:
+                errs.append(
+                    "模型给了 fatigue_2d（*FATIGUE2D）但没有任何阶段设 "
+                    "FATIGUE=1，数据没有生效路径（不静默忽略）")
+            elif len(_fatigue_stages) > 1:
+                errs.append(
+                    "只能有一个阶段设 FATIGUE=1（当前阶段 "
+                    + "、".join(str(st.id) for st in _fatigue_stages)
+                    + "）；否则同一份应力谱会被重复计入，内核同样拒绝")
+            if not (math.isfinite(f2.sigma_c) and f2.sigma_c > 0.0
+                    and math.isfinite(f2.m) and f2.m > 0.0
+                    and math.isfinite(f2.n_c) and f2.n_c > 0.0):
+                errs.append("fatigue_2d 的 S-N 参数需满足 sigma_c>0、m>0、n_c>0")
+            if f2.has_knee():
+                if f2.sigma_d is None or f2.n_d is None or f2.m2 is None:
+                    errs.append(
+                        "fatigue_2d 的折点 sigma_d / n_d / m2 必须同时给出"
+                        "（两段折线）")
+                else:
+                    if not (math.isfinite(f2.sigma_d)
+                            and 0.0 < f2.sigma_d <= f2.sigma_c):
+                        errs.append(
+                            "fatigue_2d 的 sigma_d 需满足 0 < sigma_d ≤ sigma_c")
+                    if not (math.isfinite(f2.n_d) and f2.n_d > 0.0
+                            and math.isfinite(f2.m2) and f2.m2 > 0.0):
+                        errs.append("fatigue_2d 的 n_d / m2 必须 > 0")
+                    elif (math.isfinite(f2.n_c) and f2.n_c > 0.0
+                          and math.isfinite(f2.sigma_c) and f2.sigma_c > 0.0
+                          and math.isfinite(f2.sigma_d) and f2.sigma_d > 0.0
+                          and math.isfinite(f2.m) and f2.m > 0.0):
+                        expect = f2.n_c * (f2.sigma_c / f2.sigma_d) ** f2.m
+                        if abs(f2.n_d - expect) > 1e-3 * expect:
+                            errs.append(
+                                "fatigue_2d 的 n_d 与 n_c·(sigma_c/sigma_d)^m "
+                                f"不自洽（期望 {expect:.6g}，收到 {f2.n_d:.6g}）")
+            if f2.sigma_l is not None:
+                upper = f2.sigma_d if f2.sigma_d is not None else f2.sigma_c
+                if not (math.isfinite(f2.sigma_l)
+                        and 0.0 < f2.sigma_l <= upper):
+                    errs.append(
+                        "fatigue_2d 的 sigma_l 需满足 0 < sigma_l ≤ 折点/σ_c")
+            if not f2.bins:
+                errs.append(
+                    "fatigue_2d 给了 S-N 参数行但没有任何应力谱档（bins："
+                    "每条 ELEM/DSIG/N）")
+            for b in f2.bins:
+                if b.elem not in elem_ids:
+                    errs.append(
+                        f"fatigue_2d 应力谱档引用了不存在的单元 {b.elem}")
+                if not (math.isfinite(b.dsig) and b.dsig > 0.0):
+                    errs.append(
+                        f"fatigue_2d 单元 {b.elem} 的 dsig（Δσ）必须 > 0")
+                if not (math.isfinite(b.n) and b.n > 0.0):
+                    errs.append(
+                        f"fatigue_2d 单元 {b.elem} 的 n（循环次数）必须 > 0")
+            if len(_fatigue_stages) == 1 and all(b.elem in elem_ids
+                                                 for b in f2.bins):
+                _tgt = _fatigue_stages[0]
+                _active: set[int] = set()
+                for _st in sorted(self.stages, key=lambda x: x.id):
+                    for _eid in _st.activate:
+                        _active.add(_eid)
+                    for _eid in _st.deactivate:
+                        _active.discard(_eid)
+                    if _st is _tgt:
+                        break
+                _missing = sorted({b.elem for b in f2.bins
+                                   if b.elem not in _active})
+                if _missing:
+                    errs.append(
+                        f"fatigue_2d 应力谱档的单元 {_missing} 在 FATIGUE=1 阶段 "
+                        f"{_tgt.id} 未激活（内核求解期同样会拒绝）")
         _stage_evolve_used = False
         for _st in self.stages:
             for _ps in _st.prestresses:
@@ -2252,6 +2392,8 @@ class BridgeSpec(BaseModel):
                 if s.prestress_reactivate:
                     parts.append("PRESTRESS_ON=" + ",".join(
                         f"{int(a)}:{int(b)}" for a, b in sorted(s.prestress_reactivate)))
+                if s.fatigue:
+                    parts.append("FATIGUE=1")
                 out.append(" ".join(parts))
             out.append("")
             if any(s.loads for s in self.stages):
@@ -2448,6 +2590,13 @@ class BridgeSpec(BaseModel):
             out.append("*SHRINKAGE")
             for sh in self.shrinkage_specs:
                 out.append(sh.to_dat())
+            out.append("")
+
+        if self.fatigue_2d is not None and self.fatigue_2d.bins:
+            out.append("! 2D 施工阶段循环退化数据（opt-in：*STAGE FATIGUE=1 + "
+                       "*FATIGUE2D；唯象刚度折减，不构成规范疲劳验算判定）")
+            out.append("*FATIGUE2D")
+            out.extend(self.fatigue_2d.to_dat())
             out.append("")
 
         out.append("*END")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""B-5 FEM-Eigen 稳定 C ABI 的 Python ctypes 客户端（v1.1）。
+"""B-5 FEM-Eigen 稳定 C ABI 的 Python ctypes 客户端（v1.3）。
 
 不依赖子进程、不解析命令行输出：
   - ``fem_eigen_c_solve_3d`` 进程内求解 3D 线性阶段，写出兼容
@@ -8,7 +8,10 @@
   - ``fem_eigen_c_solve_3d_nonlinear`` 进程内求解 3D 几何非线性施工阶段，
     写出与 ``example_3d_stage_nl.exe`` 逐字节一致的 ``.nlstage.txt``；
   - ``fem_eigen_c_solve_2d``（v1.2 增补）进程内求解 2D 线性模型，写出与
-    ``example_mixed.exe`` 逐字节一致的 ``.result``（SimplicialLDLT）。
+    ``example_mixed.exe`` 逐字节一致的 ``.result``（SimplicialLDLT）；
+  - ``fem_eigen_c_solve_2d_stage``（v1.3 增补）进程内求解 2D 施工阶段模型，
+    写出与 ``example_stage.exe`` 逐字节一致的 ``<stem>_stages.txt`` 与
+    可选的疲劳退化明细 ``<stem>.stage.fatigue.txt``（``*STAGE FATIGUE=1``）。
 
 两者均返回结构化诊断 JSON，错误码与 ``include/fem/fem_eigen_c.h`` 逐项对应；
 C++ 异常不会越过 ABI 边界，一律转为 ``FEM_EIGEN_C_ERR_EXCEPTION (-1)`` 与 last_error。
@@ -23,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 ABI_VERSION = 1
-VERSION_STRING = "1.2.0"
+VERSION_STRING = "1.3.0"
 REQUIRED_SYMBOLS = (
     "fem_eigen_c_abi_version",
     "fem_eigen_c_version_string",
@@ -31,6 +34,7 @@ REQUIRED_SYMBOLS = (
     "fem_eigen_c_solve_3d",
     "fem_eigen_c_solve_3d_nonlinear",
     "fem_eigen_c_solve_2d",
+    "fem_eigen_c_solve_2d_stage",
     "fem_eigen_c_free_string",
 )
 RETURN_CODES = {
@@ -104,6 +108,10 @@ class FemEigenCAbi:
         lib.fem_eigen_c_solve_2d.argtypes = [
             ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         lib.fem_eigen_c_solve_2d.restype = ctypes.c_int
+        lib.fem_eigen_c_solve_2d_stage.argtypes = [
+            ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_void_p)]
+        lib.fem_eigen_c_solve_2d_stage.restype = ctypes.c_int
         lib.fem_eigen_c_solve_3d_nonlinear.argtypes = [
             ctypes.c_char_p, ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)]
         lib.fem_eigen_c_solve_3d_nonlinear.restype = ctypes.c_int
@@ -204,6 +212,73 @@ class FemEigenCAbi:
             "result_text": out.read_text(encoding="utf-8", errors="replace"),
         }
 
+    def solve_2d_stage(
+        self, dat_path: str | Path,
+        stages_path: str | Path | None = None,
+        fatigue_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """进程内 2D 施工阶段求解（v1.3 增补，与 example_stage.exe 逐字节一致）。
+
+        ``stages_path`` 为 None 时写 ``<stem>_stages.txt``；``fatigue_path``
+        为 None 时由内核决定：模型含 ``*STAGE FATIGUE=1`` 才写
+        ``<stem>.stage.fatigue.txt``，否则跳过（不摆零值行）。显式给出
+        ``fatigue_path`` 时总是写出（无疲劳阶段则写 ``ERROR=no_stage_fatigue``）。
+        非线性分析类型不在本导出范围，与 v1.2 的 2D 线性导出同口径。
+        """
+        dat = Path(dat_path).expanduser().resolve()
+        if not dat.is_file():
+            msg = f"输入 .dat 不存在：{dat}"
+            raise CAbiError(msg, code=1, native_error=msg)
+        stages = (Path(stages_path).expanduser().resolve()
+                  if stages_path is not None
+                  else Path(str(dat.parent / (dat.stem + "_stages.txt"))))
+        stages.parent.mkdir(parents=True, exist_ok=True)
+        stages.unlink(missing_ok=True)   # 防读到上一次残留
+        fatigue: Path | None = None
+        if fatigue_path is not None:
+            fatigue = Path(fatigue_path).expanduser().resolve()
+            fatigue.parent.mkdir(parents=True, exist_ok=True)
+            fatigue.unlink(missing_ok=True)
+        raw_out = ctypes.c_void_p()
+        rc = int(self._lib.fem_eigen_c_solve_2d_stage(
+            os.fsencode(str(dat)), os.fsencode(str(stages)),
+            os.fsencode(str(fatigue)) if fatigue is not None else None,
+            ctypes.byref(raw_out)))
+        diag: dict[str, Any] = {}
+        if raw_out.value:
+            try:
+                diag = json.loads(ctypes.string_at(raw_out.value).decode("utf-8"))
+            except (UnicodeError, json.JSONDecodeError) as exc:
+                raise CAbiError(f"2D 阶段诊断 JSON 解析失败：{exc}",
+                                code=rc) from exc
+            finally:
+                self._lib.fem_eigen_c_free_string(raw_out)
+        if rc != 0:
+            raise CAbiError(
+                f"C ABI 2D 阶段求解失败（{RETURN_CODES.get(rc, str(rc))}）："
+                f"{self.last_error() or '无错误详情'}",
+                code=rc, native_error=self.last_error(), diagnostics=diag)
+        if not stages.is_file():
+            raise CAbiError(f"C ABI 未写出阶段结果：{stages}", code=4)
+        written_fatigue = diag.get("fatigue_path")
+        fatigue_file = Path(written_fatigue) if written_fatigue else None
+        if fatigue is not None and not fatigue.is_file():
+            raise CAbiError(f"C ABI 未写出疲劳明细：{fatigue}", code=4)
+        return {
+            "returncode": rc,
+            "dll": str(self.path),
+            "abi_version": self.abi_version,
+            "version": self.version_string(),
+            "diagnostics": diag,
+            "stages_path": str(stages),
+            "stages_text": stages.read_text(encoding="utf-8", errors="replace"),
+            "fatigue_path": str(fatigue_file) if fatigue_file else None,
+            "fatigue_text": (fatigue_file.read_text(encoding="utf-8",
+                                                     errors="replace")
+                             if fatigue_file and fatigue_file.is_file() else None),
+            "fatigue_written": bool(fatigue_file and fatigue_file.is_file()),
+        }
+
     def solve_3d_nonlinear(
         self, dat_path: str | Path, result_path: str | Path | None = None
     ) -> dict[str, Any]:
@@ -269,6 +344,14 @@ def solve_3d(dat_path: str | Path, summary_path: str | Path, *,
 def solve_2d(dat_path: str | Path, result_path: str | Path | None = None, *,
              dll_path: str | Path | None = None) -> dict[str, Any]:
     return FemEigenCAbi(dll_path).solve_2d(dat_path, result_path)
+
+
+def solve_2d_stage(dat_path: str | Path,
+                   stages_path: str | Path | None = None,
+                   fatigue_path: str | Path | None = None, *,
+                   dll_path: str | Path | None = None) -> dict[str, Any]:
+    return FemEigenCAbi(dll_path).solve_2d_stage(dat_path, stages_path,
+                                                 fatigue_path)
 
 
 def solve_3d_nonlinear(dat_path: str | Path,

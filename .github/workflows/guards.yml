@@ -569,6 +569,9 @@ jobs:
       - name: 疲劳 S-N 曲线 / 雨流计数 / Palmgren-Miner 累积损伤守卫（opt-in）
         run: python cases/verify_fatigue_sn.py
 
+      - name: 2D 施工阶段循环退化内核 opt-in 守卫（*STAGE FATIGUE=1 + *FATIGUE2D；无内核 SKIP 真跑）
+        run: python cases/verify_kernel_fatigue_2d.py
+
       - name: 箱梁翼缘有效宽度（剪力滞）可审查报告层守卫（opt-in）
         run: python cases/verify_shear_lag_report.py
 

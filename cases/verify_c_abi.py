@@ -3,7 +3,7 @@
 """B-5 C ABI 稳定共享库守卫（v1.1：3D 线性 + 3D 几何非线性）。
 
 钉死：
-  1. ``fem_eigen_c.h`` 的 ABI 版本、返回码与 6 个导出符号和 Python 客户端一致；
+  1. ``fem_eigen_c.h`` 的 ABI 版本、返回码与 7 个导出符号和 Python 客户端一致；
   2. DLL 可加载、版本协商通过，线性求解产出结构化诊断 JSON 与兼容摘要；
   3. 线性与 exe ``example_3d_grillage.exe`` 同模型位移/内力包络逐值对拍；
   4. 非线性求解产出 ``.nlstage.txt``、Newton/收敛诊断，与
@@ -75,6 +75,44 @@ def stage_nl_model():
     )
 
 
+STAGE_FATIGUE_DAT = """# cabi 2d stage + fatigue probe
+*TITLE
+cabi_2d_stage
+*NODE
+1 0.0 0.0
+2 5.0 0.0
+3 10.0 0.0
+*ET
+1 BEAM
+*MP
+1 E=3.0e10
+*R
+1 A=0.18 I=0.0054 WT=0.09 WB=0.09
+*TYPE,1
+*MAT,1
+*REAL,1
+*EN,1,1,2
+*EN,2,2,3
+*BOUNDARY
+1 1 0.0
+1 2 0.0
+3 2 0.0
+*STAGE
+1 ACTIVE=1-2 TIME=100 FATIGUE=1
+2 TIME=200
+*STAGE_LOAD
+1 NODE=2 DOF=2 VALUE=-1000.0
+*FATIGUE2D
+SNC=120e6 M=3.0 NC=2e6
+ELEM=1 DSIG=120e6 N=1e6
+ELEM=2 DSIG=120e6 N=1e6
+*END
+"""
+
+STAGE_PLAIN_DAT = (STAGE_FATIGUE_DAT.replace(" FATIGUE=1", "")
+                   .split("*FATIGUE2D")[0] + "*END\n")
+
+
 def max_rel_diff(a: dict, b: dict) -> float:
     keys = set(a) & set(b)
     if not keys:
@@ -111,7 +149,7 @@ def static_guards() -> None:
     h = header.read_text(encoding="utf-8") if header.is_file() else ""
     all_symbols = ("abi_version", "version_string", "last_error",
                    "solve_3d", "solve_3d_nonlinear", "solve_2d",
-                   "free_string")
+                   "solve_2d_stage", "free_string")
     check("ABI 版本与全部导出符号在头中声明",
           f"#define FEM_EIGEN_C_ABI_VERSION {CABI.ABI_VERSION}" in h
           and f'#define FEM_EIGEN_C_VERSION_STRING "{CABI.VERSION_STRING}"' in h
@@ -314,6 +352,109 @@ def live_guards() -> None:
             except CABI.CAbiError as exc:
                 check("2D 缺失输入返回稳定错误码与原生错误",
                       exc.code == 1 and bool(exc.native_error))
+
+
+        # ---- v1.3：solve_2d_stage 与 example_stage.exe 逐字节对拍 ----
+        stage_exe = ROOT.parent / "FEM-Eigen" / "build" / "example_stage.exe"
+        if not stage_exe.is_file():
+            stage_exe = None
+        if stage_exe is None:
+            print("  SKIP  未检出 example_stage.exe，跳过 2D 阶段逐字节对拍")
+        else:
+            fat_dat = td / "cabi_stage_fat.dat"
+            fat_dat.write_text(STAGE_FATIGUE_DAT, encoding="utf-8",
+                               newline="\n")
+            r_exe = subprocess.run(
+                [str(stage_exe), str(fat_dat), "--fatigue-detail"], cwd=td,
+                capture_output=True, text=True, timeout=120)
+            exe_stages = td / "cabi_stage_fat_stages.txt"
+            exe_fatigue = td / "cabi_stage_fat.stage.fatigue.txt"
+            check("example_stage.exe 写出阶段结果与疲劳明细",
+                  r_exe.returncode == 0 and exe_stages.is_file()
+                  and exe_fatigue.is_file(),
+                  f"rc={r_exe.returncode}")
+            exe_stages_bytes = (exe_stages.read_bytes()
+                                if exe_stages.is_file() else b"")
+            exe_fatigue_bytes = (exe_fatigue.read_bytes()
+                                 if exe_fatigue.is_file() else b"")
+            r_st = client.solve_2d_stage(fat_dat)
+            d_st = r_st["diagnostics"]
+            check("solve_2d_stage 诊断 JSON 结构化（kind/solver/stages/fatigue）",
+                  r_st["returncode"] == 0 and d_st.get("kind") == "2d_stage"
+                  and d_st.get("solver") == "SimplicialLDLT"
+                  and d_st.get("stages") == 2 and d_st.get("nodes") == 3
+                  and d_st.get("elements") == 2
+                  and d_st.get("fatigue_stages") == 1
+                  and d_st.get("fatigue_rows") == 2
+                  and abs(float(d_st.get("fatigue_max_damage", 0.0)) - 0.5)
+                  < 1e-12
+                  and d_st.get("version") == CABI.VERSION_STRING,
+                  str({k: d_st.get(k) for k in
+                       ("kind", "stages", "fatigue_stages", "fatigue_rows")}))
+            check("solve_2d_stage：_stages.txt 与 exe 逐字节一致",
+                  Path(r_st["stages_path"]).read_bytes() == exe_stages_bytes,
+                  f"{len(exe_stages_bytes)}B")
+            check("solve_2d_stage：疲劳明细与 exe --fatigue-detail 逐字节一致",
+                  r_st["fatigue_path"] is not None
+                  and Path(r_st["fatigue_path"]).read_bytes()
+                  == exe_fatigue_bytes
+                  and "DAMAGE_STAGE=0.5" in (r_st["fatigue_text"] or "")
+                  and "E_EFF=15000000000" in r_st["fatigue_text"],
+                  f"{len(exe_fatigue_bytes)}B")
+            alt_s = td / "alt_stage" / "s.txt"
+            alt_f = td / "alt_stage" / "f.txt"
+            r_alt = client.solve_2d_stage(fat_dat, alt_s, alt_f)
+            check("solve_2d_stage 显式路径写出且内容与 exe 一致",
+                  r_alt["returncode"] == 0 and alt_s.is_file()
+                  and alt_f.is_file()
+                  and alt_s.read_bytes() == exe_stages_bytes
+                  and alt_f.read_bytes() == exe_fatigue_bytes)
+
+            plain_dat = td / "cabi_stage_plain.dat"
+            plain_dat.write_text(STAGE_PLAIN_DAT, encoding="utf-8",
+                                 newline="\n")
+            r_exe_plain = subprocess.run([str(stage_exe), str(plain_dat)],
+                                         cwd=td, capture_output=True,
+                                         text=True, timeout=120)
+            exe_plain_stages = td / "cabi_stage_plain_stages.txt"
+            exe_plain_bytes = (exe_plain_stages.read_bytes()
+                               if exe_plain_stages.is_file() else b"")
+            r_plain = client.solve_2d_stage(plain_dat)
+            check("无疲劳模型：rc=0、默认不写明细、阶段结果与 exe 一致",
+                  r_plain["returncode"] == 0
+                  and r_exe_plain.returncode == 0
+                  and r_plain["fatigue_path"] is None
+                  and r_plain["diagnostics"].get("fatigue_stages") == 0
+                  and r_plain["diagnostics"].get("fatigue_path") is None
+                  and Path(r_plain["stages_path"]).read_bytes()
+                  == exe_plain_bytes)
+            explicit = td / "explicit_fatigue.txt"
+            r_exp = client.solve_2d_stage(plain_dat, None, explicit)
+            check("无疲劳模型 + 显式 fatigue_path → ERROR 段且无零值行",
+                  r_exp["returncode"] == 0 and explicit.is_file()
+                  and "ERROR=no_stage_fatigue" in explicit.read_text("utf-8")
+                  and "DAMAGE_STAGE=" not in explicit.read_text("utf-8"))
+            try:
+                client.solve_2d_stage(td / "missing_stage.dat")
+                check("2D 阶段缺失输入抛出异常", False)
+            except CABI.CAbiError as exc:
+                check("2D 阶段缺失输入返回稳定错误码与原生错误",
+                      exc.code == 1 and bool(exc.native_error))
+            lib = client._lib
+            out_st = ctypes.c_void_p()
+            rc_st = lib.fem_eigen_c_solve_2d_stage(None, None, None,
+                                                   ctypes.byref(out_st))
+            check("2D 阶段 NULL dat_path 返回 1 且置空输出指针",
+                  rc_st == 1 and not out_st.value
+                  and bool(client.last_error()))
+            rc_st2 = lib.fem_eigen_c_solve_2d_stage(
+                str(fat_dat).encode(), b"", None, None)
+            check("2D 阶段空 stages_path 返回 1",
+                  rc_st2 == 1 and bool(client.last_error()))
+            rc_st3 = lib.fem_eigen_c_solve_2d_stage(
+                str(fat_dat).encode(), None, b"", None)
+            check("2D 阶段空 fatigue_path 返回 1",
+                  rc_st3 == 1 and bool(client.last_error()))
 
 
 def main() -> int:

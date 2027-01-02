@@ -1,7 +1,7 @@
 输出侧对账报告（OUTPUT_PARITY）
 ==============================================================================
 
-判据 7/7 通过；内核产物 31 个，表格 31 条
+判据 7/7 通过；内核产物 32 个，表格 32 条
 
 口径
   1. 产物清单每次运行都重新扫内核 *.{cpp,hpp} 的字符串面量，表格过期即 FAIL。
@@ -41,6 +41,7 @@
   .stage.loss.txt          pipeline   example_stage.cpp --stage-loss-detail
   .stage.force.txt         pipeline   example_stage.cpp --stage-prestress-force
   .stage.state.txt         pipeline   example_stage.cpp（STAGEEVOL=1 逐阶段束状态）
+  .stage.fatigue.txt       pipeline   example_stage.cpp --fatigue-detail / fem_eigen_c_solve_2d_stage
   .nlstage.txt             pipeline   example_3d_stage_nl.cpp
   .backward.txt            pipeline   example_3d_stage_backward.cpp
   .backward_nl.txt         pipeline   example_3d_stage_backward.cpp --nl
@@ -75,6 +76,7 @@
   .stage.loss.txt          .prestress_loss_2d.parse_stage_loss_txt                                             阶段分项损失，与非阶段 .loss.txt 严格隔离
   .stage.force.txt         .prestress_loss_2d.parse_stage_force_txt                                            阶段有效预加力 Pe=P·loss（不是分项损失，两个文件可同时开）
   .stage.state.txt         .prestress_stage_state.parse_state_txt                                              B-6a 逐阶段龄期演化状态；solve_2d 自动读入并供 psc_stage_timeline 同源互核与截面形成时间轴
+  .stage.fatigue.txt       .fatigue_kernel_2d.parse_stage_fatigue_txt       fatigue_kernel_2d.parse_stage_fatigue_txt 2D 施工阶段循环退化（opt-in *STAGE FATIGUE=1 + *FATIGUE2D）逐阶段逐单元 Miner 损伤与 E_eff；solve_2d 在模型显式给 fatigue_2d 时追加 --fatigue-detail 并读入 res.kernel_fatigue
   .nlstage.txt             .fem_eigen_stage_nl.parse_nlstage                                                   3D 非线性施工阶段逐阶段收敛量与位移
   .backward.txt            .fem_eigen_stage_nl.parse_backward                                                  3D 施工阶段倒拆（线性口径）：**首项是成桥态**，按阶段号递减
   .backward_nl.txt         .fem_eigen_stage_nl.parse_backward                                                  3D 施工阶段倒拆（非线性口径，索承体系用这个）：首项同样是成桥态
@@ -84,10 +86,10 @@
 
 判据明细
 ------------------------------------------------------------------------------
-PASS  C1 内核源码枚举到了产物（扫描本身有效）    [31 个：.backward.txt, .backward_nl.txt, .curvature.txt, .length.txt, .loss.txt, .modal.txt, .newton.txt, .nlstage.txt, .opt.txt…]
-PASS  C2 表格覆盖内核全部产物，且没有凭空多写    [31/31 一一对应]
-PASS  C3 每个「有解析器」的声明都可验证（模块存在 + 出现产物名 + 入口可调用）    [29 条全过]
+PASS  C1 内核源码枚举到了产物（扫描本身有效）    [32 个：.backward.txt, .backward_nl.txt, .curvature.txt, .length.txt, .loss.txt, .modal.txt, .newton.txt, .nlstage.txt, .opt.txt…]
+PASS  C2 表格覆盖内核全部产物，且没有凭空多写    [32/32 一一对应]
+PASS  C3 每个「有解析器」的声明都可验证（模块存在 + 出现产物名 + 入口可调用）    [30 条全过]
 PASS  C4 alt_parser（同产物第二解析入口）同样可验证    [1 条]
-PASS  C5 声明了 reader 的接线点都可验证（模块 + def + 可调用 + 出现产物名）    [2/28 条 pipeline 已写成可验接线点，其余为历史条目]
+PASS  C5 声明了 reader 的接线点都可验证（模块 + def + 可调用 + 出现产物名）    [3/29 条 pipeline 已写成可验接线点，其余为历史条目]
 PASS  C6 每条 redundant 都写了覆盖者，且覆盖者自己真的被读    [2 条全过]
-PASS  C7 状态四分无未知值且 gap 为 0    [module=1、pipeline=28、redundant=2]
+PASS  C7 状态四分无未知值且 gap 为 0    [module=1、pipeline=29、redundant=2]

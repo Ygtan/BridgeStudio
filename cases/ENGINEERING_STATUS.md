@@ -9102,3 +9102,46 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       处理而非规范条文；等幅近似无逐档均值只取常值；JTG 3362-2018 未设混凝土疲劳验算
       专章，显式限值/损伤限值不构成规范合格判定，F 仍列未验清单；未与 Midas 疲劳逐值
       对拍，不升格能力矩阵。
+
+232. **2D 施工阶段循环退化（内核 opt-in `*STAGE FATIGUE=1` + `*FATIGUE2D` + C ABI v1.3，2027-01-03）**：
+    - **问题**：3D `CRACKHIST=1` 注释里长期挂着「循环荷载退化（疲劳 S-N）无输入数据源」；
+      2D 施工阶段此前只有徐变/收缩/预应力折减，没有循环荷载下的刚度退化通道，内核侧
+      「有 S-N 后处理（Python 侧 `fatigue_sn`）却回不到施工阶段刚度」。
+    - **内核口径（唯象，显式数据源）**：`*STAGE` 行新增 `FATIGUE=0/1`（缺省 0），新段
+      `*FATIGUE2D` 给一条 S-N 参数行（`SNC/M/NC[/DSD/ND/M2][/DSL]`，与 `fatigue_sn.SNCurve`
+      同源两段折线 + 截止限）与逐单元谱档行（`ELEM/DSIG/N`，同单元多档求和）；解析期校验
+      开关/曲线/谱档三者同时存在、`FATIGUE=1` 仅一阶段、折点三键成对且 `ND` 与
+      `NC·(SNC/DSD)^M` 相对差 ≤1e-3、`DSL` 不超折点/SNC、单元须存在且在疲劳阶段已激活；
+      求解期按 `D=Σn_i/N_i`、`E_eff=E·(1−D)` 只折减本阶段求解用单元副本，累计损伤跨阶段
+      保持、`D≥1` 显式拒绝；明细 `<stem>.stage.fatigue.txt` 含 `[FATIGUE2D]`
+      `SCHEMA/NROW` 与逐行 `STAGE E DAMAGE_STAGE DAMAGE_TOTAL E_BASE E_EFF`，无疲劳
+      阶段写 `ERROR=no_stage_fatigue` 不摆零值行。默认（无该开关）读取、求解、输出逐位不变；
+      倒拆分支不消费；不含平均应力修正、次序效应、裂纹扩展与钢筋连接细节。
+    - **C ABI**：语义版本 1.2.0 → 1.3.0（ABI 主版本仍 1，只增符号），新增
+      `fem_eigen_c_solve_2d_stage(dat, stages_path, fatigue_path, out_diag_json)`，与
+      `example_stage.exe` 共用 `formatStageResults2D` / `formatStageFatigueSection2D`
+      写出，`_stages.txt` 与 `<stem>.stage.fatigue.txt` 逐字节一致；诊断 JSON
+      `kind=2d_stage` 含 stages/nodes/elements/fatigue_stages/fatigue_rows/
+      fatigue_max_damage/stages_path/fatigue_path/version/elapsed_ms。
+    - **FEM-Eigen 验证**：新增 `fatigue_degradation_2d`（`tests/test_fatigue_2d.cpp`）与
+      `c_abi_2d_stage`（`tests/test_c_abi_2d_stage.py`）两项 CTest，全量 **71/71 PASS**；
+      D=0.5 全单元折减位移恰为基准 ×2、跨阶段保持、截止限 D=0 位移不变、17 类解析拒绝 +
+      D≥1/未激活求解拒绝、DLL 与 exe 两出口逐字节一致；`examples/example_stage.cpp`
+      新增 `--fatigue-detail`；`README/USER_MANUAL/input_format/CHANGELOG` 同步。
+    - **BridgeStudio 接入**：`bridge_spec.Fatigue2DSpec` / `FatigueBin2D` /
+      `Stage2D.fatigue` / `BridgeSpec.fatigue_2d`（真源在 BridgeSpec、不进 model_doc，
+      与 `length_2d`/`opt_2d` 同约定），`to_dat()` 仅显式给出时写 `*STAGE ... FATIGUE=1`
+      与 `*FATIGUE2D`，`validate_model()` 13 类中文拒绝（含激活校验与 `n_d` 自洽）；
+      `solve_2d` 追加 `--fatigue-detail`、读入 `res.kernel_fatigue` 与
+      `kernel_fatigue_tables()`、诊断 +1、运行清单 `kernel_fatigue` 登记、与
+      `backward_stages` 互斥；新增 `fatigue_kernel_2d.py`（`[FATIGUE2D]` 解析/表格/
+      中文状态，坏段不给半表）；`fem_eigen_cabi.py` v1.3.0 新增 `solve_2d_stage`，
+      `verify_output_parity` 登记 `.stage.fatigue.txt`（32/32 一一对应）。
+    - **验证**：`cases/verify_kernel_fatigue_2d.py` **46/46**（契约/零污染/13 类拒绝/
+      解析坏段 10 类/真跑 D=0.5 位移 ×2、跨阶段保持、表可达、清单、倒拆互斥）；
+      `cases/verify_c_abi.py` 升级 **38/38**（v1.3 符号 + 2D 阶段与疲劳明细 DLL↔exe
+      逐字节 + 无疲劳默认不写 + ERROR 段 + 4 类负向）；回归 `verify_fatigue_sn` 158/158、
+      `verify_output_parity` 7/7、`verify_optin_reachability` 173/173、ruff 全过。
+    - **边界**：唯象刚度折减、S-N 曲线与谱档全由使用方显式给出，单阶段单曲线、
+      倒拆不消费、未含 Goodman 平均应力修正与疲劳验算限值判定，3D 侧同缺口仍列；
+      未与 Midas 疲劳逐值对拍，不升格能力矩阵。

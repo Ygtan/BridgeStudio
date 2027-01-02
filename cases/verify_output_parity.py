@@ -153,6 +153,15 @@ PRODUCTS: list[dict[str, Any]] = [
          parser=("prestress_stage_state", "parse_state_txt"), status="pipeline",
          note="B-6a 逐阶段龄期演化状态；solve_2d 自动读入并供 "
               "psc_stage_timeline 同源互核与截面形成时间轴"),
+    dict(prod=".stage.fatigue.txt",
+         writer="example_stage.cpp --fatigue-detail / "
+                "fem_eigen_c_solve_2d_stage",
+         parser=("fatigue_kernel_2d", "parse_stage_fatigue_txt"),
+         status="pipeline",
+         reader="fatigue_kernel_2d.parse_stage_fatigue_txt",
+         note="2D 施工阶段循环退化（opt-in *STAGE FATIGUE=1 + *FATIGUE2D）"
+              "逐阶段逐单元 Miner 损伤与 E_eff；solve_2d 在模型显式给 "
+              "fatigue_2d 时追加 --fatigue-detail 并读入 res.kernel_fatigue"),
 
     # ---- example_3d_stage_nl.exe -----------------------------------------
     dict(prod=".nlstage.txt", writer="example_3d_stage_nl.cpp",

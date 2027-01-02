@@ -658,3 +658,14 @@ II/III）：各车型按自身显式轴载/轴距逐车头位置扫描（逐端�
 与 HTML 表同步；默认不启用、零污染。守卫 `cases/verify_fatigue_sn.py` **158/158**；
 不含 Gerber/Smith 修正，σ_u 与常值平均应力由使用方显式给出，未与 Midas 疲劳逐值对拍，
 不升格能力矩阵。
+
+## 43. 2D 施工阶段循环退化（内核 opt-in `*STAGE FATIGUE=1` + `*FATIGUE2D`，第 232 条，2027-01-03）
+
+FEM-Eigen 2D 施工阶段按 Miner `D=Σn_i/N_i`、`E_eff=E·(1−D)` 折减刚度（S-N 两段折线 +
+截止限，曲线与逐单元谱档显式输入），`[FATIGUE2D]` 逐阶段逐单元明细由
+`example_stage.exe --fatigue-detail` 与 C ABI v1.3 `fem_eigen_c_solve_2d_stage`
+双出口逐字节一致写出；BridgeStudio 侧 `BridgeSpec.fatigue_2d` + `Stage2D.fatigue`
+→ `solve_2d` 读入 `res.kernel_fatigue`（`kernel_fatigue_tables()`），校验与内核同口径，
+默认零污染，与倒拆互斥。唯象刚度折减，不构成规范疲劳验算合格判定。守卫
+`cases/verify_kernel_fatigue_2d.py` **46/46**、`cases/verify_c_abi.py` **38/38**；
+未与 Midas 疲劳逐值对拍，不升格能力矩阵。
