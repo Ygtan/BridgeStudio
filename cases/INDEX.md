@@ -622,3 +622,13 @@ shear_crack=True)` opt-in、默认零污染，四出口新增章节与校核章�
 守卫 `cases/verify_crack_resistance_3362.py` **79/79**（新增 B 类离线闭式、
 自重状态模块单测、真内核两跨连续梁闭式自重弯矩 −wL²/8 与 M(8m)、fail/ok
 路径、血缘 40 条 bound_complete）；未与 Midas 逐值对拍，不升格能力矩阵。
+
+## 40. 全预应力 / A 类 PSC 疲劳应力幅（第 229 条，2027-01-02）
+
+`fatigue_d60.evaluate` 按 `psc_crack["crack_class"]` 分流：全预应力 / A 类走未裂截面
+线弹性 `Δσp=(Ep/Ec)·ΔM·|e_p0|/I0`、混凝土边缘 `Δσc=ΔM/W0`（W0 取同批 ElemTypeDef
+WT/WB，不做孔道换算折减）；契约显式给 Ep/Ec/I0_mm4/e_p0_mm，缺参或未知类别整章拒绝，
+As=0 全预应力仍可算。主判量 Δσp，显式限值、Palmgren-Miner、模型 III 变幅谱（同一
+应力换算系数）、逐端血缘（fiber=tendon）与 2D 校核章绑定同源接入；未裂截面与 B 类混用
+两表并存。默认零污染。守卫 `cases/verify_fatigue_sn.py` **111/111**；未与 Midas 疲劳
+逐值对拍，不升格能力矩阵。

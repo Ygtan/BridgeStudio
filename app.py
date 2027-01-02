@@ -1136,13 +1136,15 @@ if doc.kind != "beam" and _cap.get("solve2d"):
         help="仅 2D 非阶段 METHOD=TENDON 模型适用：清空外荷载后真跑同一内核，"
              "按 M_p2=M_r−M_1 逐梁端分离次弯矩；METHOD=EQUIV 与阶段束拒绝。")
     _fatigue_on = st.checkbox(
-        "计算 JTG D60 §4.3.7 疲劳荷载应力幅（opt-in，默认关闭，需 RC / B 类 PSC 配筋契约）",
+        "计算 JTG D60 §4.3.7 疲劳荷载应力幅（opt-in，默认关闭，需 RC / PSC 配筋契约）",
         value=False, key="fatigue_opt",
         help="模型 I 为等效车道荷载 0.3q/0.7p（去冲击），模型 II 双车、模型 III 单车；"
-             "RC 受弯 Δσs=ΔM/(0.87As·h0)；模型含预应力束时改走 B 类 PSC "
-             "Δσ=ΔM/[(Ap+As)z]，需 psc_crack（Ap/Np0/ep）与同批 psc_secondary 或"
-             "显式 Mp2，缺参整章拒绝。JTG 3362-2018 未设混凝土疲劳验算专章，"
-             "未给许用应力幅时只输出应力幅、不作规范合格判定。")
+             "RC 受弯 Δσs=ΔM/(0.87As·h0)；模型含预应力束时按 crack_class 分流："
+             "全预应力 / A 类走未裂截面线弹性 Δσp=(Ep/Ec)·ΔM·|e_p0|/I0（另列混凝土"
+             "边缘 Δσc=ΔM/W0），需 psc_crack 显式给 Ep/Ec/I0_mm4/e_p0_mm；"
+             "B 类（或缺省）走开裂截面 Δσ=ΔM/[(Ap+As)z]，需 psc_crack（Ap/Np0/ep）"
+             "与同批 psc_secondary 或显式 Mp2；缺参整章拒绝。JTG 3362-2018 未设"
+             "混凝土疲劳验算专章，未给许用应力幅时只输出应力幅、不作规范合格判定。")
     _fatigue_model_on = None
     _fatigue_limit_on = None
     if _fatigue_on:
@@ -1152,7 +1154,7 @@ if doc.kind != "beam" and _cap.get("solve2d"):
             help="模型 I 对应无限寿命等效车道荷载；模型 I 不满足时按模型 II 双车；"
                  "桥面系构件用模型 III 单车。")
         _fatigue_limit_in = st.number_input(
-            "RC 受拉纵筋许用应力幅 Δσ（MPa，0 = 不限值，仅算应力幅）",
+            "受拉钢筋 / 预应力筋许用应力幅 Δσ（MPa，0 = 不限值，仅算应力幅）",
             min_value=0.0, value=0.0, step=10.0, key="fatigue_limit_opt")
         _fatigue_limit_on = float(_fatigue_limit_in) if _fatigue_limit_in > 0.0 else None
     _cap2d_supported = hasattr(doc.model, "elem_types")

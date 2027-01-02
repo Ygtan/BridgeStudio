@@ -275,7 +275,7 @@ class Solve2DResult:
         default_factory=lambda: {"status": "not_requested",
                                  "source": shear_crack_3362.SOURCE,
                                  "tables": {}})
-    # JTG D60 §4.3.7 疲劳荷载效应与 RC / B 类 PSC 受拉钢筋应力幅（opt-in）：默认
+    # JTG D60 §4.3.7 疲劳荷载效应与 RC / 全预应力·A 类·B 类 PSC 应力幅（opt-in）：默认
     # "not_requested"；不写 .dat、不改 diagnostics，无限值时不作合格判定。
     fatigue: dict[str, Any] = field(
         default_factory=lambda: {"status": "not_requested",

@@ -8958,3 +8958,53 @@ RC-P2（EQUIV 用固定 Pe 外力，无筋-混凝土协同，也不含分项损�
       `ElemTypeDef` 的 A/WT/WB 代替、不做孔道换算折减；B 类裂缝宽度仍走
       §6.4 `crack_width_3362`；未与 Midas 自重单独工况逐值对拍；不升格
       能力矩阵任何一项为 Y。
+
+229. **全预应力 / A 类 PSC 疲劳应力幅：未裂截面 Δσp=(Ep/Ec)·ΔM·|e_p0|/I0（2027-01-02，疲劳通道续）**：
+    - **问题**：第 221~224 条疲劳通道只覆盖 RC 与 B 类开裂截面 PSC；全预应力 /
+      A 类模型含预应力束却只能走 B 类公式或被「缺 psc_crack」拒绝，`midas_feature_gap`
+      与能力矩阵反复写「不含 PSC 预应力筋应力幅 / 未裂截面刚度」。设计基准期疲劳
+      对未裂截面的预应力筋与混凝土边缘应力幅没有出口。
+    - **口径（JTG 3362 未设疲劳专章，按线弹性同口径取应力幅、不虚构限值）**：
+      全预应力 / A 类受弯构件按**未裂截面线弹性平截面假定**——
+      ① 预应力筋应力幅 `Δσp = (Ep/Ec)·ΔM·|e_p0|/I0`；
+      ② 混凝土上/下缘应力幅 `Δσc = ΔM/W0`（W0 取同批 `ElemTypeDef.WT/WB`，
+      不做孔道换算折减、不反推毛截面矩）。
+      主判量为预应力筋应力幅 Δσp（显式 `allowable_MPa` 对照对象也是 Δσp），
+      混凝土边缘只作信息列；不含平均应力修正与应力比 ρ。
+    - **契约与分流**：仍用 `RebarSpec2D.psc_crack`，按 `crack_class` 分流——
+      `"full"` / `"A"` 需显式给 `Ep`（MPa）、`Ec`（MPa）、`I0_mm4`（mm⁴）、
+      `e_p0_mm`（mm，向下缘为正，取绝对值；`=0` 时 Δσp=0、仍出边缘 Δσc）；
+      `"B"` 或缺省维持第 224 条开裂截面 `Δσ=ΔM/[(Ap+As) z]` 逐位不变；
+      未知类别、缺 Ep/Ec/I0_mm4/e_p0_mm、缺 WT/WB 一律整章中文拒绝、不补零、
+      不互相按对类公式替代；全预应力 / A 类不再强制 `As/h/as_`（As=0 可用），
+      B 类仍要求。
+    - **接线**：`fatigue_d60.evaluate` 逐类产出 `psc_class`、`psc` 明细
+      （Ep/Ec/alpha_Ep/I0_mm4/e_p0_mm/WT/WB/Δσc上/下）与 `stress_scale`
+      （模型 III 变幅谱按同一应力换算系数换算时程）；应力幅表
+      `fatigue_stress_range_table`（14 列：单元/端/模型/ΔN/ΔMy/ΔVz/e_p0/I0/
+      α_Ep/Δσp/Δσc上/Δσc下/限值/结论）；同模型混用未裂截面类与 B 类时两张表
+      并存（`fatigue_stress_range_table` + `fatigue_stress_range_uncracked_table`）。
+      判定条目名「JTG D60 §4.3.7 疲劳模型 {m} 全预应力/A 类 PSC 未裂截面预应力筋
+      应力幅（显式限值）」；`default_action_scope` 的 F 分 RC / B 类 / 全预应力·A 类
+      三种措辞（仍 `evaluated_check_only`、仍列未验清单）；`result_trace.
+      fatigue_traces_2d` 对未裂截面行 `fiber="tendon"`、参数带
+      α_Ep/I0_mm4/e_p0_mm/Ep/Ec/Δσc，Miner 血缘边界同步去掉「无 PSC 预应力筋
+      应力幅」；`report_2d` 校核章与 ⑪′ 章、HTML 表遍历自动容纳；`app.py` 疲劳
+      勾选框标题/help 与许用应力幅标签同步为 RC / PSC 双口径。
+    - **默认零污染**：未请求疲劳时 `.dat` / diagnostics / 四出口逐位不变；启用后
+      主 `.dat` 逐字节不变、diagnostics 仅 +1。
+    - **验证**：`cases/verify_fatigue_sn.py` 92 → **111/111**（新增 19 项：全预应力
+      逐端 Δσp 与 Δσc 手工复算、status/basis/note 口径、14 列表头与表注、默认
+      零污染、A 类标签、e_p0 负值同幅值 / 零值 Δσp=0、缺 Ep/Ec/I0_mm4/e_p0_mm /
+      未知 crack_class / 缺 WT/WB 拒绝、As=0 可算、显式限值 ok/fail 判定条目、
+      作用清单 F 措辞、Miner 挂接与表注、逐端血缘 fiber=tendon 与 2D 校核章
+      bound_complete、Miner 血缘边界、模型 III 变幅谱 range 一致与零污染、
+      未裂截面 / B 类混用两表并存）。回归 `verify_fatigue_d60` 40/40、
+      `verify_report_trace_binding` 67/67、`verify_action_scope` 28/28、
+      `verify_workbench_ui` 83/83、`verify_optin_reachability` 173/173、
+      `verify_psc_closed_loop` 13/13、`verify_crack_width_3362` 21/21、ruff 全过。
+    - **边界**：未裂截面线弹性平截面假定，W0 以 `ElemTypeDef` WT/WB 代替、不做
+      孔道换算折减（无 I0 反推）；不含平均应力修正（Goodman）、应力比 ρ、次序
+      效应、裂纹扩展与钢筋连接细节；JTG 3362-2018 未设混凝土疲劳验算专章，显式
+      限值不构成规范合格判定，F 仍列未验清单；未与 Midas PSC 疲劳逐值对拍，
+      不升格能力矩阵。

@@ -883,28 +883,59 @@ def fatigue_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]:
                    if _finite(r.get("allowable_MPa")) else None)
             sv = f"{sig:.2f}" if sig is not None else "—"
             lv = f"{lim:.2f}" if lim is not None else "—"
+            is_unc = str(r.get("psc_class") or "") in ("full", "a")
+            if is_unc:
+                psc_d = r.get("psc") if isinstance(r.get("psc"), Mapping) else {}
+                fiber = "tendon"
+                clause = (
+                    f"§4.3.7 疲劳荷载模型 {model}；未裂截面线弹性平截面假定 "
+                    "Δσp=(Ep/Ec)·ΔM·e_p0/I0（非 JTG 3362 疲劳条文；许用应力幅"
+                    "为使用方显式限值）")
+                params = [
+                    {"name": k, "value": r.get(k),
+                     "source": f"{SOURCE_2D_FATIGUE}#rows"}
+                    for k in ("dN_kNm", "dMy_kNm", "dVz_kN",
+                              "sigma_delta_MPa", "allowable_MPa")]
+                params += [
+                    {"name": k, "value": psc_d.get(k),
+                     "source": f"{SOURCE_2D_FATIGUE}#rows.psc"}
+                    for k in ("alpha_Ep", "I0_mm4", "e_p0_mm", "Ep_MPa",
+                              "Ec_MPa", "sigma_c_top_MPa", "sigma_c_bot_MPa")]
+                detail_txt = f"Δσp={sv} MPa / 显式限值 {lv} MPa"
+                asm = [
+                    "线弹性未裂截面：预应力筋 Δσp=α_Ep·ΔM·e_p0/I0、"
+                    "混凝土边缘 Δσc=ΔM/W0（W0 以 ElemTypeDef WT/WB 代替，"
+                    "不做孔道换算折减）",
+                    "JTG 3362-2018 未设混凝土疲劳验算专章；限值由使用方显式"
+                    "给出，不构成规范验算通过"]
+            else:
+                fiber = "rebar"
+                clause = (
+                    f"§4.3.7 疲劳荷载模型 {model}；许用应力幅为使用方显式"
+                    "限值（非 JTG 3362 条文规定）")
+                params = [
+                    {"name": k, "value": r.get(k),
+                     "source": f"{SOURCE_2D_FATIGUE}#rows"}
+                    for k in ("dN_kNm", "dMy_kNm", "dVz_kN",
+                              "sigma_delta_MPa", "allowable_MPa")]
+                detail_txt = f"Δσs={sv} MPa / 显式限值 {lv} MPa"
+                asm = [
+                    "线弹性应力幅 Δσs=ΔM/(0.87·As·h0)，与 JTG 3362 §6.4.4-2 "
+                    "开裂截面应力同口径",
+                    "JTG 3362-2018 未设混凝土疲劳验算专章；限值由使用方显式"
+                    "给出，不构成规范验算通过"]
             out.append(ControlTrace(
                 check_name=f"2D-疲劳应力幅 E{eid}/{end}",
                 status="pass" if ok else "fail",
                 location={"stage": "成桥态（线性疲劳荷载效应）",
                           "load_case": f"疲劳荷载模型 {model}（JTG D60 §4.3.7）",
-                          "element": eid, "end": end, "fiber": "rebar"},
+                          "element": eid, "end": end, "fiber": fiber},
                 code_version="JTG D60-2015",
-                code_clause=(
-                    f"§4.3.7 疲劳荷载模型 {model}；许用应力幅为使用方显式"
-                    "限值（非 JTG 3362 条文规定）"),
-                parameter_sources=[
-                    {"name": k, "value": r.get(k),
-                     "source": f"{SOURCE_2D_FATIGUE}#rows"}
-                    for k in ("dN_kN", "dMy_kNm", "dVz_kN",
-                              "sigma_delta_MPa", "allowable_MPa")],
+                code_clause=clause,
+                parameter_sources=params,
                 value=sig, limit=lim, unit="MPa",
-                detail=f"Δσs={sv} MPa / 显式限值 {lv} MPa",
-                assumptions=[
-                    "线弹性应力幅 Δσs=ΔM/(0.87·As·h0)，与 JTG 3362 §6.4.4-2 "
-                    "开裂截面应力同口径",
-                    "JTG 3362-2018 未设混凝土疲劳验算专章；限值由使用方显式"
-                    "给出，不构成规范验算通过"],
+                detail=detail_txt,
+                assumptions=asm,
                 source=SOURCE_2D_FATIGUE,
             ))
     mn = st.get("miner") or {}
@@ -917,6 +948,21 @@ def fatigue_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]:
                     if method == "rainflow_spectrum" else "等幅近似")
         curve = mn.get("curve") or {}
         src_name = str(curve.get("source") or "未声明")
+        unc_miner = any(str(x.get("psc_class") or "") in ("full", "a")
+                        for x in rows)
+        if unc_miner:
+            miner_fiber = "tendon"
+            miner_asm = [
+                "线弹性应力幅 + 线性 Palmgren-Miner 累积损伤；不含平均"
+                "应力修正（Goodman）、次序效应、裂纹扩展与钢筋连接细节",
+                "通过次数来自使用方交通量数据源；谱口径：" + spec_txt]
+        else:
+            miner_fiber = "rebar"
+            miner_asm = [
+                "线弹性应力幅 + 线性 Palmgren-Miner 累积损伤；不含平均"
+                "应力修正（Goodman）、次序效应、裂纹扩展与 PSC 预应力筋"
+                "应力幅",
+                "通过次数来自使用方交通量数据源；谱口径：" + spec_txt]
         for r in mn.get("rows") or []:
             if not isinstance(r, Mapping):
                 continue
@@ -949,18 +995,15 @@ def fatigue_traces_2d(state: Mapping[str, Any] | None) -> list[ControlTrace]:
                 status="pass" if ok else "fail",
                 location={"stage": "设计基准期交通荷载",
                           "load_case": f"疲劳荷载模型 {model}（{spec_txt}）",
-                          "element": eid, "end": end, "fiber": "rebar"},
+                          "element": eid, "end": end,
+                          "fiber": miner_fiber},
                 code_version=f"显式 S-N 曲线（{src_name}）",
                 code_clause=(
                     "Palmgren-Miner 线性累积损伤 D=Σn/N；判据 D ≤ "
                     "damage_limit（使用方显式，非规范条文判定）"),
                 parameter_sources=params,
                 value=dmg, limit=lo, unit="1", detail=detail,
-                assumptions=[
-                    "线弹性应力幅 + 线性 Palmgren-Miner 累积损伤；不含平均"
-                    "应力修正（Goodman）、次序效应、裂纹扩展与 PSC 预应力筋"
-                    "应力幅",
-                    "通过次数来自使用方交通量数据源；谱口径：" + spec_txt],
+                assumptions=miner_asm,
                 source=SOURCE_2D_FATIGUE,
             ))
     return out

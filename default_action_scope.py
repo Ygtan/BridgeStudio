@@ -73,7 +73,7 @@ ACTION_CATALOG: dict[str, dict[str, str]] = {
 ACTION_ORDER = tuple(ACTION_CATALOG)
 UNSUPPORTED_REASON = {
     "F": "二维线性静力链默认无疲劳应力幅/循环次数通道，疲劳验算未开展（不是通过）；"
-         "opt-in 可开启 fatigue_d60（JTG D60 §4.3.7 模型 I/II/III）计算 RC / B 类 PSC 应力幅，"
+         "opt-in 可开启 fatigue_d60（JTG D60 §4.3.7 模型 I/II/III）计算 RC / 全预应力·A 类·B 类 PSC 应力幅，"
          "但 JTG 3362-2018 未设混凝土疲劳专章，不构成规范合格判定。",
     "E": "二维线性静力链无反应谱/时程通道，抗震验算未开展（不是通过）；"
          "3D opt-in 链需开启 seismic_equiv=True 并运行 seismic_combination 才计入地震组合。",
@@ -234,14 +234,23 @@ def build_action_scope(
                         f"；另按显式 S-N 曲线（来源：{(mn.get('curve') or {}).get('source', '未声明')}）"
                         f"与通过次数作线性 Miner 累积损伤 D={mn['damage']:.4g}"
                         f"（限值 {mn['damage_limit']:g}{how}，非规范条文判定）")
-                is_psc_f = any(
-                    isinstance(r, Mapping) and r.get("section_type") == "PSC"
-                    for r in (fatigue_result.get("rows") or []))
+                psc_f_rows = [
+                    r for r in (fatigue_result.get("rows") or [])
+                    if isinstance(r, Mapping) and r.get("section_type") == "PSC"]
+                is_psc_f = bool(psc_f_rows)
+                unc_f = is_psc_f and all(
+                    str(r.get("psc_class") or "") in ("full", "a")
+                    for r in psc_f_rows)
+                if unc_f:
+                    psc_phrase = (" 计算全预应力 / A 类 PSC 未裂截面预应力筋应力幅（"
+                                  "Δσp=(Ep/Ec)·ΔM·e_p0/I0，")
+                else:
+                    psc_phrase = (" 计算 B 类 PSC 受拉预应力筋+普通钢筋应力幅（"
+                                  if is_psc_f else " 计算 RC 受拉纵筋应力幅（")
                 item["note"] = (
                     "已按 JTG D60-2015 §4.3.7 模型 "
                     + str(fatigue_result.get("model") or "I")
-                    + (" 计算 B 类 PSC 受拉预应力筋+普通钢筋应力幅（"
-                       if is_psc_f else " 计算 RC 受拉纵筋应力幅（")
+                    + psc_phrase
                     + ("与显式限值对照见疲劳表" if f_status in ("ok", "fail")
                        else "未给许用限值，不作合格判定")
                     + "）" + miner_txt + "；JTG 3362-2018 未设混凝土疲劳验算专章，"

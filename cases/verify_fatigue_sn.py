@@ -9,6 +9,11 @@ S-N 曲线校验与反算（单斜段 / 双斜段 / 截止限）、Miner 判定�
 另含 B 类 PSC 疲劳通道（JTG 3362 §6.4.4-11 应力幅差分）：逐端手工复算、
 缺 psc_crack / Mp2 拒绝、同批 psc_secondary 分离取参、Miner 挂接、
 模型 III 变幅谱与作用清单同步。
+另含全预应力 / A 类 PSC 未裂截面应力幅（Δσp=(Ep/Ec)·ΔM·e_p0/I0、
+Δσc=ΔM/W0）：逐端手工复算、类别标签、e_p0 符号与零值、缺
+Ep/Ec/I0_mm4/e_p0_mm 与 WT/WB 拒绝、无普通纵筋 As=0 可算、显式限值、
+Miner 表注、逐端血缘 fiber=tendon、2D 校核章绑定、模型 III 变幅谱与
+未裂截面 / B 类混用两表并存。
 """
 from __future__ import annotations
 
@@ -770,6 +775,249 @@ def psc_checks() -> None:
               and len(r3.diagnostics) == len(b3.diagnostics) + 1)
 
 
+PSC_UNC = {"crack_class": "full", "Ep": 195000.0, "Ec": 34500.0,
+           "I0_mm4": 2.4e12, "e_p0_mm": 600.0}
+
+
+def uncracked_psc_checks() -> None:
+    """全预应力 / A 类 PSC 未裂截面应力幅（Δσp=α_Ep·ΔM·e_p0/I0）。"""
+    from solve_2d import solve_2d
+
+    with tempfile.TemporaryDirectory() as td:
+        root = pathlib.Path(td)
+        m = _psc_model(1, psc_crack=PSC_UNC)
+        wt = float(m.elem_types[0].WT) * 1e9
+        wb = float(m.elem_types[0].WB) * 1e9
+        base = solve_2d(m, out_dir=root / "unc_base", dat_name="t.dat")
+        r = solve_2d(m, out_dir=root / "unc_r", dat_name="t.dat",
+                     fatigue={"model": "I"})
+        st = r.fatigue
+        rows = st.get("rows") or []
+        alpha = PSC_UNC["Ep"] / PSC_UNC["Ec"]
+        manual_ok = len(rows) > 0
+        for x in rows:
+            dM = x["dMy_kNm"] * 1e6
+            sig = alpha * dM * abs(PSC_UNC["e_p0_mm"]) / PSC_UNC["I0_mm4"]
+            psc = x.get("psc") or {}
+            if (abs(sig - x["sigma_delta_MPa"]) > 1e-9 * max(1.0, sig)
+                    or abs(psc.get("sigma_c_top_MPa", -1.0) - dM / wt)
+                    > 1e-9 * max(1.0, dM / wt)
+                    or abs(psc.get("sigma_c_bot_MPa", -1.0) - dM / wb)
+                    > 1e-9 * max(1.0, dM / wb)
+                    or abs(psc.get("alpha_Ep", 0.0) - alpha) > 1e-12):
+                manual_ok = False
+        check("全预应力：未裂截面 Δσp 与 Δσc 逐端与手工复算一致",
+              manual_ok and len(rows) > 0, f"{len(rows)} 端")
+        check("全预应力：status=stress_range_only、basis/note 标未裂截面 Δσp 口径",
+              st["status"] == "stress_range_only" and len(rows) > 0
+              and all(x.get("psc_class") == "full" for x in rows)
+              and "未裂截面" in st["basis"]
+              and "Δσp=α_Ep·ΔM·e_p0/I0" in st["note"]
+              and "不作规范合格判定" in st["note"])
+        tbl = st["tables"]["fatigue_stress_range_table"]
+        check("全预应力：应力幅表列含 e_p0/I0/α_Ep/Δσp/Δσc上/下 且表注标未裂截面",
+              "全预应力 PSC 未裂截面" in tbl["title"]
+              and {"e_p0 (mm)", "I0 (mm⁴)", "α_Ep", "Δσp (MPa)",
+                   "Δσc上 (MPa)", "Δσc下 (MPa)"} <= set(tbl["headers"])
+              and "不做孔道换算折减" in tbl["note"]
+              and "crack_resistance_3362 §6.3" in tbl["note"])
+        check("全预应力：默认零污染（.dat 逐字节、diagnostics 仅 +1、未请求无章）",
+              r.dat_text == base.dat_text
+              and r.diagnostics[:len(base.diagnostics)] == base.diagnostics
+              and len(r.diagnostics) == len(base.diagnostics) + 1
+              and "全预应力 PSC 未裂截面" in r.diagnostics[-1]
+              and base.fatigue["status"] == "not_requested")
+
+        # A 类同一未裂截面公式，类别标签单独标记
+        ma = _psc_model(1, psc_crack={**PSC_UNC, "crack_class": "A"})
+        ra = solve_2d(ma, out_dir=root / "unc_a", dat_name="t.dat",
+                      fatigue={"model": "I"})
+        ar = ra.fatigue.get("rows") or []
+        check("A 类：psc_class/标题/诊断标 A 类且 Δσp 口径相同",
+              ra.fatigue["status"] == "stress_range_only" and len(ar) > 0
+              and all(x.get("psc_class") == "a" for x in ar)
+              and "A 类 PSC 未裂截面"
+              in ra.fatigue["tables"]["fatigue_stress_range_table"]["title"]
+              and "A 类 PSC 未裂截面" in ra.diagnostics[-1])
+
+        # e_p0 取负值只认幅值；e_p0=0 时预应力筋应力幅为 0、边缘 Δσc 照算
+        mn = _psc_model(1, psc_crack={**PSC_UNC, "e_p0_mm": -600.0})
+        rn = solve_2d(mn, out_dir=root / "unc_n", dat_name="t.dat",
+                      fatigue={"model": "I"})
+        nrows = rn.fatigue.get("rows") or []
+        check("e_p0 取负值：|e_p0| 口径与正向同值（应力幅只认幅值）",
+              len(nrows) == len(rows) and all(
+                  abs(a["sigma_delta_MPa"] - b["sigma_delta_MPa"]) <= 1e-9
+                  for a, b in zip(nrows, rows)))
+        mz = _psc_model(1, psc_crack={**PSC_UNC, "e_p0_mm": 0.0})
+        rz = solve_2d(mz, out_dir=root / "unc_z", dat_name="t.dat",
+                      fatigue={"model": "I"})
+        zrows = rz.fatigue.get("rows") or []
+        check("e_p0=0：预应力筋应力幅为 0、仍产出边缘 Δσc（不补取轴心值）",
+              rz.fatigue["status"] == "stress_range_only" and zrows
+              and all(abs(x["sigma_delta_MPa"]) < 1e-12 for x in zrows)
+              and all((x.get("psc") or {}).get("sigma_c_top_MPa", 0.0) > 0.0
+                      for x in zrows))
+
+        # 拒绝：缺 Ep/Ec/I0_mm4/e_p0_mm、未知 crack_class、缺 WT/WB
+        bad = [
+            ("Ep", {**PSC_UNC, "Ep": 0.0}),
+            ("Ec", {**PSC_UNC, "Ec": None}),
+            ("I0_mm4", {**PSC_UNC, "I0_mm4": 0.0}),
+            ("e_p0_mm", {k: v for k, v in PSC_UNC.items() if k != "e_p0_mm"}),
+            ("crack_class", {**PSC_UNC, "crack_class": "C"}),
+        ]
+        rej_ok = True
+        for key, contract in bad:
+            mb = _psc_model(1, psc_crack=contract)
+            rb_ = solve_2d(mb, out_dir=root / ("unc_bad_" + key),
+                           dat_name="t.dat", fatigue={"model": "I"})
+            if not (rb_.fatigue["status"] == "refused"
+                    and key in rb_.fatigue["note"]
+                    and not rb_.fatigue.get("rows")):
+                rej_ok = False
+        check("全预应力/A 类：缺 Ep/Ec/I0_mm4/e_p0_mm 或未知 crack_class 整章拒绝",
+              rej_ok)
+        mw = _psc_model(1, psc_crack=PSC_UNC)
+        rw_base = solve_2d(mw, out_dir=root / "unc_wt", dat_name="t.dat",
+                           fatigue={"model": "I"})
+        mw.elem_types[0].WT = None
+        mw.elem_types[0].WB = None
+        import fatigue_d60 as _fd_w
+        rw_state = _fd_w.evaluate(rw_base, mw, model="I")
+        check("全预应力：缺 WT/WB 拒绝且不反推毛截面矩",
+              rw_state["status"] == "refused"
+              and "WT、WB" in rw_state["note"])
+
+        # 全预应力构件无普通纵筋（As=0）仍可算，不强制 As/h/as_
+        mna = _psc_model(1, psc_crack=PSC_UNC)
+        mna.elem_types[0].rebar = mna.elem_types[0].rebar.model_copy(
+            update={"As": 0.0})
+        rna = solve_2d(mna, out_dir=root / "unc_noas", dat_name="t.dat",
+                       fatigue={"model": "I"})
+        check("全预应力：As=0（无普通纵筋）不强制 As/h/as_ 仍产出 Δσp",
+              rna.fatigue["status"] == "stress_range_only"
+              and len(rna.fatigue.get("rows") or []) > 0)
+
+        # 显式许用应力幅：ok / fail 两态、判定条目与作用清单
+        r_ok = solve_2d(m, out_dir=root / "unc_ok", dat_name="t.dat",
+                        fatigue={"model": "I", "allowable_MPa": 1e3})
+        r_bad = solve_2d(m, out_dir=root / "unc_bad_lim", dat_name="t.dat",
+                         fatigue={"model": "I", "allowable_MPa": 1e-9})
+        chk = (r_bad.fatigue.get("checks") or [{}])[0]
+        check("全预应力：显式限值 ok/fail 两态与判定条目名称、basis",
+              r_ok.fatigue["status"] == "ok"
+              and r_bad.fatigue["status"] == "fail"
+              and "全预应力 PSC 未裂截面预应力筋应力幅（显式限值）"
+              in chk.get("name", "")
+              and "未裂截面" in chk.get("basis", "")
+              and chk.get("status") == "fail"
+              and "Δσp=" in chk.get("detail", ""))
+        check("全预应力：作用清单 F 标未裂截面预应力筋应力幅且仍 evaluated_check_only",
+              r_ok.action_scope["actions"]["F"]["status"] == "evaluated_check_only"
+              and "全预应力 / A 类 PSC 未裂截面预应力筋应力幅"
+              in r_ok.action_scope["actions"]["F"]["note"])
+
+        # 挂接 Miner 与表注同步
+        r_mn = solve_2d(m, out_dir=root / "unc_mn", dat_name="t.dat",
+                        fatigue={"model": "I", "sn_curve": CURVE,
+                                 "traffic": {"cycles": 1.0e6}})
+        mn_ = r_mn.fatigue.get("miner") or {}
+        cur = fs.SNCurve.from_dict(CURVE)
+        manual_d = 0.0
+        for x in r_mn.fatigue.get("rows") or []:
+            nf = cur.cycles_to_failure(x["sigma_delta_MPa"])
+            if nf is not None and nf != float("inf"):
+                manual_d += 1.0e6 / nf
+        check("全预应力：挂接 Miner 损伤与手工一致且应力幅表注同步",
+              mn_.get("status") in ("ok", "fail")
+              and abs(mn_.get("damage", -1.0) - manual_d)
+              <= 1e-9 * max(1.0, manual_d)
+              and "累积损伤见疲劳 Miner 表"
+              in r_mn.fatigue["tables"]["fatigue_stress_range_table"]["note"])
+
+        # 逐端血缘、2D 校核章绑定与报告呈现
+        from bridgestudio.result.result_trace import (
+            CONCLUSION_COMPLETE as _CC, bundle as _bundle,
+            derive_traces_from_result)
+        import report_2d as _r2d
+
+        tr = [t for t in derive_traces_from_result(r_ok)
+              if t.check_name.startswith("2D-疲劳应力幅")]
+        check("全预应力：显式限值逐端血缘 fiber=tendon 且校核完成",
+              len(tr) == len(r_ok.fatigue["rows"]) and len(tr) > 0
+              and all(t.status == "pass" and t.conclusion == _CC
+                      and t.location.get("fiber") == "tendon"
+                      and any("未裂截面" in a for a in t.assumptions)
+                      for t in tr))
+        rep = _r2d.build_2d_document(r_ok, m, control_traces=_bundle(tr))
+        blk = [b for b in rep.blocks if b["type"] == "checks"]
+        au = {a["check_name"]: a for a in blk[0]["trace_audit"]}
+        nm = ("JTG D60 §4.3.7 疲劳模型 I 全预应力 PSC 未裂截面预应力筋"
+              "应力幅（显式限值）")
+        check("全预应力：2D 校核章判定条目绑定 2D-疲劳应力幅族完成且应力幅表进计算书",
+              nm in {c.name for c in blk[0]["items"]}
+              and au[nm]["state"] == "bound_complete"
+              and au[nm]["families"] == ("2D-疲劳应力幅",)
+              and "全预应力 PSC 未裂截面"
+              in rep.tables["fatigue_stress_range_table"]["title"])
+        mtr = [t for t in derive_traces_from_result(r_mn)
+               if t.check_name.startswith("2D-疲劳累积损伤")]
+        check("全预应力：Miner 血缘 fiber=tendon 且边界不再写「无 PSC 预应力筋应力幅」",
+              len(mtr) == len(mn_.get("rows") or []) and len(mtr) > 0
+              and all(t.location.get("fiber") == "tendon"
+                      and all("PSC 预应力筋" not in a for a in t.assumptions)
+                      for t in mtr))
+
+        # 模型 III 变幅雨流谱与逐档 Miner（应力换算系数同源）
+        m3 = _psc_model(1, psc_crack=PSC_UNC, with_influence=True)
+        b3 = solve_2d(m3, out_dir=root / "unc3_b", dat_name="t.dat")
+        r3 = solve_2d(m3, out_dir=root / "unc3", dat_name="t.dat",
+                      fatigue={"model": "III", "spectrum": True,
+                               "sn_curve": CURVE,
+                               "traffic": {"cycles": 1.0e6}})
+        st3 = r3.fatigue
+        sp3 = st3.get("spectrum") or {}
+        by_key = {(x["elem"], x["end"]): x["sigma_delta_MPa"]
+                  for x in st3.get("rows") or []}
+        check("全预应力：模型 III 变幅谱 range_MPa 与 Δσp 一致（应力换算系数同源）",
+              st3["status"] in ("ok", "fail") and sp3.get("status") == "ok"
+              and len(sp3.get("rows") or []) > 0
+              and all(abs(sr["range_MPa"] - by_key[(sr["elem"], sr["end"])])
+                      <= 1e-9 * max(1.0, sr["range_MPa"])
+                      for sr in sp3["rows"])
+              and (st3.get("miner") or {}).get("method") == "rainflow_spectrum"
+              and {"fatigue_pass_spectrum_table",
+                   "fatigue_spectrum_miner_table"} <= set(st3["tables"]))
+        check("全预应力：模型 III 通道零污染（.dat 不变、diagnostics +1）",
+              r3.dat_text == b3.dat_text
+              and len(r3.diagnostics) == len(b3.diagnostics) + 1)
+
+        # 同一模型混用未裂截面类与 B 类单元类型：两表并存、各自按本类公式
+        mm = _psc_model(1, psc_crack=PSC_UNC)
+        t1 = mm.elem_types[0]
+        t2 = t1.model_copy(update={
+            "id": 2,
+            "rebar": t1.rebar.model_copy(
+                update={"psc_crack": {**PSC_CONTRACT, "Mp2": 0.0}})})
+        mm.elem_types.append(t2)
+        for i, e in enumerate(mm.elements):
+            if i % 2:
+                e.type_id = 2
+        rmix = solve_2d(mm, out_dir=root / "unc_mix", dat_name="t.dat",
+                        fatigue={"model": "I"})
+        mt = rmix.fatigue
+        mrows = mt.get("rows") or []
+        check("混用未裂截面 / B 类：两类行按各自公式且两张应力幅表并存",
+              mt["status"] == "stress_range_only"
+              and any(x.get("psc_class") == "full" for x in mrows)
+              and any(x.get("section_type") == "PSC"
+                      and not x.get("psc_class") for x in mrows)
+              and {"fatigue_stress_range_table",
+                   "fatigue_stress_range_uncracked_table"} <= set(mt["tables"])
+              and "B 类开裂截面" in mt["note"])
+
+
 def main() -> int:
     offline_contracts()
     try:
@@ -780,6 +1028,10 @@ def main() -> int:
         psc_checks()
     except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
         print(f"  SKIP  B 类 PSC 疲劳端到端项：{type(exc).__name__}: {exc}")
+    try:
+        uncracked_psc_checks()
+    except Exception as exc:  # noqa: BLE001  无内核时如实 SKIP
+        print(f"  SKIP  全预应力/A 类 PSC 疲劳端到端项：{type(exc).__name__}: {exc}")
     n = len(CHECKS)
     failed = [c for c in CHECKS if not c[1]]
     print(f"\n{n - len(failed)}/{n} 通过")
